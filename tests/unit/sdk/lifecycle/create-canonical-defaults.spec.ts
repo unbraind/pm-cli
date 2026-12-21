@@ -81,6 +81,41 @@ describe("create canonical defaults", () => {
     }
   });
 
+  it("resolves every spelling to the status a chain of takeovers finally reaches, so resolving again never moves it (pm-bivcrl)", () => {
+    // doing -> working -> in_progress -> building: each later status declares the previous one's id as an alias.
+    const statuses = [
+      { id: "open", roles: ["default_open"] },
+      { id: "working", aliases: ["doing"], roles: ["active"] },
+      { id: "in_progress", aliases: ["working"], roles: ["active"] },
+      { id: "building", aliases: ["in_progress"], roles: ["active"] },
+      { id: "closed", aliases: ["done"], roles: ["terminal", "terminal_done"] },
+      { id: "shipped", aliases: ["closed"], roles: ["terminal", "terminal_done", "default_close"] },
+    ];
+    const registry = resolveRuntimeStatusRegistry({ statuses, workflow: { open_status: "open", in_progress_status: "doing", close_status: "closed" } } as never);
+    expect([registry.in_progress_status, registry.close_status]).toEqual(["building", "shipped"]);
+    for (const [spelling, final] of [["doing", "building"], ["working", "building"], ["in-progress", "building"], ["done", "shipped"], ["closed", "shipped"]]) {
+      const resolved = normalizeStatusInputWithRegistry(spelling, registry);
+      expect(resolved).toBe(final);
+      expect(normalizeStatusInputWithRegistry(resolved, registry)).toBe(final);
+    }
+    expect(resolveStartTaskInProgressStatus(registry)).toBe("building");
+  });
+
+  it("applies close governance to the status the write persists through a takeover (pm-bivcrl)", async () => {
+    await withTempPmPath(async (context) => {
+      await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [
+        { id: "queued", roles: ["default_open"] },
+        { id: "closed", aliases: ["done"], roles: ["terminal", "terminal_done"] },
+        { id: "shipped", aliases: ["closed"], roles: ["terminal", "terminal_done", "default_close"] },
+      ] }));
+      await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({ open_status: "queued", close_status: "closed" }));
+      const client = new PmClient({ pmRoot: context.pmPath });
+      const created = await client.create({ title: "Governed", type: "Task", createMode: "progressive" });
+      // `done` reaches `shipped`, the close status, so the update is a close and needs its reason.
+      await expect(client.update(created.item.id, { status: "done" } as never)).rejects.toThrow(/close/iu);
+    });
+  });
+
   it("starts work in a status with the active role before falling back to the open status, however the open role is spelled (pm-bivcrl)", () => {
     const statuses = [
       { id: "queued", aliases: ["todo"], roles: ["default_open"] },
@@ -249,7 +284,7 @@ describe("create canonical defaults", () => {
       // No value overrides the clear, and the refusal runs before the create gathers its other requirements, so it
       // cannot show that progressive mode would complete: it names the template instead of a retry.
       const refusedStrict: unknown = await client.create({ ...strict, createMode: "strict" } as never).then(() => undefined, (error: unknown) => error);
-      expect((refusedStrict as { context?: { nextSteps?: string[] } }).context?.nextSteps).toEqual([expect.stringContaining("strict mode cannot create the item with this template")]);
+      expect((refusedStrict as { context?: { nextSteps?: string[] } }).context?.nextSteps).toEqual([expect.stringContaining("no retry is offered with this template")]);
       const followed = await client.create({ ...strict, createMode: "progressive" } as never);
       expect(followed.item).not.toHaveProperty("author");
       expect(await historyAuthors(context.pmPath, followed.item.id)).toEqual(["importer"]);
@@ -360,6 +395,16 @@ describe("create canonical defaults", () => {
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "legacy", metadata_key: "created_at", commands: ["list"], type: "string" }] }));
       await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "legacy", to: "limit" }, { dryRun: true }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_option_collision" } });
       await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "legacy", to: "create_mode" }, { dryRun: true }, { path: context.pmPath })).resolves.toBeDefined();
+      // A source declared only inline in settings.json is judged by the registry's entry, as before: renaming it onto
+      // `title` refuses in preview instead of returning a plan execution would reject.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [] }));
+      const settingsPath = path.join(context.pmPath, "settings.json");
+      const settingsBefore = await readFile(settingsPath, "utf8");
+      const inline = JSON.parse(settingsBefore) as { schema: { fields?: unknown[] } };
+      inline.schema.fields = [{ key: "stamp", type: "string" }];
+      await writeFile(settingsPath, JSON.stringify(inline));
+      await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "stamp", to: "title" }, { dryRun: true }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_option_collision" } });
+      await writeFile(settingsPath, settingsBefore);
       // An update-only field may take a name create owns: `--defer-reason` is free on update.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "stamp", metadata_key: "created_at", commands: ["update"], type: "string" }] }));
       await expect(runSchemaEvolutionMigration({ kind: "rename-field", from: "stamp", to: "defer_reason" }, { dryRun: true }, { path: context.pmPath })).resolves.toBeDefined();

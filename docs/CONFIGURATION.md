@@ -863,6 +863,16 @@ summary, not a second registry to edit independently. Status ids and aliases are
 normalized to underscore tokens in both projections (for example,
 `in-progress` becomes `in_progress`) while CLI input continues to accept
 underscore, hyphen, and space spellings through the resolved status registry.
+When two statuses declare the same name, as an id or an alias, the one declared
+later owns it, so a project status can take over a seeded name (`building` with
+alias `in_progress`). A status whose own id another status takes over forwards to
+that status: every spelling resolves to the status a chain of such takeovers
+finally reaches, and resolving that id again never moves it. Workflow roles
+(`open_status`, `in_progress_status`, `close_status` and the rest) resolve through
+the same index, so a role, a status input and the stored item always name one
+status, and every check (close reasons, start blockers, policy probes) judges the
+status the write persists
+([pm-bivcrl](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-bivcrl.toon); repository tracker record, excluded from npm).
 
 ## Custom Runtime Fields
 

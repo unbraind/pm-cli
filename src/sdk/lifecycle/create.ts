@@ -1872,6 +1872,7 @@ async function resolveCreateTypeSelection(
       name: templateName,
       clearedOptionKeys: merge.templateClearedOptionKeys,
       contestedOptionKeys: merge.templateContestedOptionKeys,
+      contestedStoredFields: merge.templateContestedStoredFields,
       suppliesDeferList: merge.templateSuppliesDeferList,
     };
     overriddenClears = merge.templateOverriddenClears;

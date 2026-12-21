@@ -252,6 +252,8 @@ export interface StrictCreateTemplateClears {
   clearedOptionKeys: ReadonlySet<string>;
   /** Of those, the keys whose field the template also sets, so no value given with the template overrides the clear. */
   contestedOptionKeys: ReadonlySet<string>;
+  /** The stored field each contested key clears; a deferral of that field settles the clear. */
+  contestedStoredFields?: ReadonlyMap<string, string>;
 }
 
 /** What a create hands its strict refusals: a route decision that reads workflow policies only when called, and the template provenance of its clears. */

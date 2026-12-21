@@ -46,6 +46,8 @@ export interface CreateTemplateMerge<T> {
   templateClearedOptionKeys: ReadonlySet<string>;
   /** Of those, the keys no value given with the template overrides: the author, and fields the template also sets through a companion option or a schema field that stores them. */
   templateContestedOptionKeys: ReadonlySet<string>;
+  /** The stored field each contested key clears, so a deferral of that field is known to settle it. */
+  templateContestedStoredFields: ReadonlyMap<string, string>;
   /** True when the deferral list in effect is the template's: the caller passed none of their own. */
   templateSuppliesDeferList: boolean;
   /** The template clears the caller's values or deferrals overrode. */
@@ -149,9 +151,9 @@ function overrideTemplateUnsets(
   templateOptions: Readonly<Record<string, unknown>>,
   explicitOptions: TemplateMergeOptions,
   registry: RuntimeFieldRegistry | undefined,
-): { cleared: Set<string>; contested: Set<string>; overridden: TemplateOverriddenClear[] } {
+): { cleared: Set<string>; contested: Map<string, string>; overridden: TemplateOverriddenClear[] } {
   const entries = explicitOptions.unset === undefined ? unsetEntries(merged.unset, registry) : undefined;
-  if (entries === undefined) return { cleared: new Set(), contested: new Set(), overridden: [] };
+  if (entries === undefined) return { cleared: new Set(), contested: new Map(), overridden: [] };
   const valued = new Set(Object.entries(explicitOptions).flatMap(([key, value]) => (value === undefined ? [] : [key])));
   // Keys whose merged value is the caller's own, or which the caller's deferral removes from the template's defaults.
   const settled = new Set([...valued, ...deferredTemplateOverrideKeys(explicitOptions.defer, registry?.definitions)]);
@@ -184,12 +186,12 @@ function overrideTemplateUnsets(
     // A clear of the author is kept against every value (see kept above), so it is contested exactly when the merged options hold an
     // author value, the caller's or the template's: then every mode meets the conflict. A client's default author is attribution and
     // never reaches these options (pm-u3f7di), so without a stated value progressive mode creates the item without an author.
-    contested: new Set(
+    contested: new Map(
       fields
         .filter((field) => (field.metadataKey === "author"
           ? holdsAny(merged, fieldWriters(field, registry))
           : holdsAny(templateOptions, [...withWrittenCompanions([field.optionKey]).slice(1), ...storingFieldKeys(field, registry)])))
-        .map((field) => field.optionKey),
+        .map((field) => [field.optionKey, field.metadataKey]),
     ),
   };
 }
@@ -241,7 +243,8 @@ export function mergeCreateOptionsWithTemplate<T extends TemplateMergeOptions>(
   return {
     options: transferMutationStdinTokenPolicy(explicitOptions, merged as T),
     templateClearedOptionKeys: templateClears.cleared,
-    templateContestedOptionKeys: templateClears.contested,
+    templateContestedOptionKeys: new Set(templateClears.contested.keys()),
+    templateContestedStoredFields: templateClears.contested,
     templateSuppliesDeferList: explicitOptions.defer === undefined && merged.defer !== undefined,
     templateOverriddenClears: templateClears.overridden,
   };

@@ -1282,6 +1282,20 @@ interface RuntimeStatusIndexes {
   byId: Map<string, RuntimeStatusDefinitionResolved>;
 }
 
+/**
+ * Follow a status id through the index until it names itself. Every id is a key of the index, and a later declaration
+ * takes every name it shares with an earlier one, so the chain ends at such an id; the visited set only bounds it.
+ */
+function finalStatusId(id: string, aliasToId: ReadonlyMap<string, string>): string {
+  const visited = new Set<string>();
+  let current = id;
+  while (!visited.has(current)) {
+    visited.add(current);
+    current = aliasToId.get(current)!;
+  }
+  return current;
+}
+
 /** Build normalized identifier and alias indexes for runtime status lookup. */
 function buildRuntimeStatusIndexes(
   definitions: RuntimeStatusDefinitionResolved[],
@@ -1302,6 +1316,10 @@ function buildRuntimeStatusIndexes(
       aliasToId.set(alias.replaceAll("_", " "), definition.id);
     }
   }
+  // A status whose own id another status takes over forwards to that status, so each spelling names the status a
+  // resolution finally reaches, and resolving a resolved id again never moves it: every reader, however many times it
+  // resolves (a role, the request, the stored document), judges the status the write persists.
+  for (const [spelling, id] of aliasToId) aliasToId.set(spelling, finalStatusId(id, aliasToId));
   return { aliasToId, byId };
 }
 

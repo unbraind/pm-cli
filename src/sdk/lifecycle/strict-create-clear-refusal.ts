@@ -73,32 +73,46 @@ interface InheritedClears {
   options: ClearedOption[];
   /** The inherited clears whose field the template also sets itself. */
   contested: ClearedOption[];
+  /** The template's clear of the author, whether or not this refusal names it. */
+  author: ClearedOption | undefined;
 }
 
 function inheritedClears(cleared: readonly ClearedOption[], input: StrictRequiredScalarClearInput): InheritedClears | undefined {
   const template = input.template;
   if (template === undefined) return undefined;
   const options = cleared.filter((option) => template.clearedOptionKeys.has(option.optionKey));
-  // A contested clear withholds routes even when no option this refusal names came from the template's unset list,
-  // such as a clear its legacy `none` token produced.
-  if (options.length === 0 && template.contestedOptionKeys.size === 0) return undefined;
+  // A contested clear or a clear of the author withholds routes even when no option this refusal names came from the
+  // template's unset list, such as a clear its legacy `none` token produced.
+  const author = template.clearedOptionKeys.has("author") ? (cleared.find((option) => option.optionKey === "author") ?? describeOption("author", input.audience, undefined)) : undefined;
+  if (options.length === 0 && template.contestedOptionKeys.size === 0 && author === undefined) return undefined;
   // A contested clear meets every mode whether or not this refusal names its option: the template's own value conflicts
-  // with it. One it does not name is no deferral this refusal offers, so it carries no deferral field.
-  const contested = [...template!.contestedOptionKeys]
-    .map((optionKey) => cleared.find((option) => option.optionKey === optionKey) ?? describeOption(optionKey, input.audience, undefined))
+  // with it. One it does not name is settled by an offered deferral of the field it stores (`due_on` storing `deadline`),
+  // since a deferral overrides every option that writes the field; any other carries no deferral field.
+  const deferrable = new Set(input.routes.deferFields);
+  const storedDeferral = (optionKey: string): string | undefined => {
+    const stored = template.contestedStoredFields?.get(optionKey);
+    return stored !== undefined && deferrable.has(stored) ? stored : undefined;
+  };
+  const contested = [...template.contestedOptionKeys]
+    .map((optionKey) => cleared.find((option) => option.optionKey === optionKey) ?? describeOption(optionKey, input.audience, storedDeferral(optionKey)))
     .sort((left, right) => left.label.localeCompare(right.label));
-  return { name: template.name, options, contested };
+  return { name: template.name, options, contested, author };
 }
 
 const optionNames = (options: readonly ClearedOption[]): string => options.map((option) => option.name).join(", ");
 
-/** Whether the template clears the author this refusal requires: no value overrides that clear, so no strict route completes. */
-const clearsRequiredAuthor = (inherited: InheritedClears | undefined): boolean => inherited?.options.some((option) => option.optionKey === "author") ?? false;
+/**
+ * Whether the template's unset clears the author. No value overrides that clear, so the refusal offers no route while
+ * the template is selected, as when every such clear counted as contested: a route could not show that the create
+ * completes once the author, required by the type or by a workflow policy, stays cleared (pm-u3f7di).
+ */
+const clearsAuthor = (inherited: InheritedClears | undefined): boolean => inherited?.author !== undefined;
 
 /** Name the template whose unset cleared options the caller did not type, and how the command overrides it, or why it cannot. */
 function templateClearStep(inherited: InheritedClears, audience: MutationInputAudience): string {
   const where = audience === "cli" ? "on this command" : "in this request";
-  const named = [...inherited.options, ...inherited.contested.filter((option) => !inherited.options.includes(option))];
+  const byKey = new Map([...inherited.options, ...inherited.contested, ...(inherited.author === undefined ? [] : [inherited.author])].map((option) => [option.optionKey, option]));
+  const named = [...byKey.values()].sort((left, right) => left.label.localeCompare(right.label));
   const clears = `Template "${inherited.name}" clears ${optionNames(named)} through its ${mutationOptionLabel(audience, "unset")} list.`;
   if (inherited.contested.length > 0) {
     const own = inherited.contested.filter((option) => option.optionKey !== "author");
@@ -109,10 +123,10 @@ function templateClearStep(inherited: InheritedClears, audience: MutationInputAu
     ];
     return `${clears} ${reasons.join(", ")}: a value given ${where}, or progressive mode, still meets that conflict. Correct the template, or create without it.`;
   }
-  if (clearsRequiredAuthor(inherited)) {
+  if (clearsAuthor(inherited)) {
     // No author value reaches the request, so the clear is uncontested, but no value overrides it either. This refusal
-    // runs before the create gathers its other requirements, so it cannot show that progressive mode would complete.
-    return `${clears} The author identifies who runs the command, so no value overrides the template's clear of it, and strict mode cannot create the item with this template. Correct the template, or create without it.`;
+    // runs before the create gathers its other requirements, so it cannot show that a retry would complete.
+    return `${clears} The author identifies who runs the command, so no value overrides the template's clear of it, and no retry is offered with this template. Correct the template, or create without it.`;
   }
   const override = inherited.options.some((option) => option.deferField !== undefined) ? "A value or deferral" : "A value";
   return `${clears} ${override} given ${where} overrides the template's clear.`;
@@ -127,13 +141,13 @@ interface ClearRoutes {
 
 function clearRefusalRoutes(cleared: readonly ClearedOption[], input: StrictRequiredScalarClearInput, inherited: InheritedClears | undefined): ClearRoutes {
   const contested = inherited?.contested ?? [];
-  const authorBlocksStrict = clearsRequiredAuthor(inherited);
+  const authorBlocksStrict = clearsAuthor(inherited);
   return {
     value: contested.length === 0 && !authorBlocksStrict,
     // A deferral overrides every option that writes the field, the template's own included, so it still settles a contested clear it covers.
     deferral: cleared.some((option) => option.deferField !== undefined) && !authorBlocksStrict && contested.every((option) => option.deferField !== undefined),
     // Progressive mode relaxes the requirement but meets every contested clear of the template. A template's clear
-    // of a required author is offered no retry at all, as before the clear stopped counting as contested (pm-u3f7di).
+    // of the author is offered no retry at all, as before the clear stopped counting as contested (pm-u3f7di).
     progressive: input.routes.progressiveRelaxes && contested.length === 0 && !authorBlocksStrict,
   };
 }

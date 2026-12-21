@@ -317,13 +317,15 @@ function renamedFieldDefinition(source: RuntimeFieldDefinition, to: string): Run
  * judged again; a same-named definition elsewhere (inline settings beside
  * the fields file) does not make a new rename a resume.
  */
-function assertRenameTargetOptionsAvailable(schemaRaw: string, request: SchemaEvolutionMigrationRequest, resumed: boolean): void {
+function assertRenameTargetOptionsAvailable(schemaRaw: string, settings: PmSettings, request: SchemaEvolutionMigrationRequest, resumed: boolean): void {
   if (request.kind !== "rename-field" || resumed) return;
   // Items move by field key, whether or not the registry kept the source definition.
   assertFieldRenameKeysMovable(request.from, request.to);
   // The stored entry staging copies, read the way staging reads it, so a preview refuses exactly what execution would,
-  // a definition the registry dropped included. Without one, staging refuses the unknown source instead.
-  const source = parseFieldsFile(schemaRaw).fields.find((definition) => definition.key === request.from);
+  // a definition the registry dropped included. A source the fields file does not hold (declared inline in
+  // settings.json) is judged by the registry's entry, as before; execution then refuses it as no custom definition.
+  const source = parseFieldsFile(schemaRaw).fields.find((definition) => definition.key === request.from)
+    ?? settings.schema.fields.find((definition) => normalizeStatusToken(definition.key) === request.from);
   if (source !== undefined) assertFieldDefinitionOptionsAvailable(renamedFieldDefinition(source, request.to));
 }
 
@@ -1208,7 +1210,7 @@ export async function runSchemaEvolutionMigration(
   });
   const schemaPath = schemaPathFor(pmRoot, settings, request);
   const schemaBefore = (await readFileIfExists(schemaPath)) ?? "";
-  assertRenameTargetOptionsAvailable(schemaBefore, request, resolvedPlan.stored);
+  assertRenameTargetOptionsAvailable(schemaBefore, settings, request, resolvedPlan.stored);
   const plan = resolvedPlan.plan;
   if (options.dryRun === true) {
     return {

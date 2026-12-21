@@ -6,7 +6,7 @@ status: open
 priority: 3
 tags[4]: create,strict-mode,ux,workflow-policies
 created_at: "2026-12-10T02:07:32.703Z"
-updated_at: "2026-12-10T02:21:21.048Z"
+updated_at: "2026-12-21T13:43:02.904Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "A strict create refusal under enforced require_fields policies lists, in its next steps, each field the policy would still find absent after the refusal's own retry (an explicitly cleared collection included), in the caller's vocabulary; the check reads policies only when refusing; following every listed step creates the item; spec drives CLI and SDK under a tests-required policy with --clear-tests."
@@ -15,6 +15,9 @@ parent: pm-mpbb
 risk: low
 confidence: medium
 expected_result: "A strict create refused for one option under an enforced require_fields policy names every field the policy would still find absent, so a single retry following its steps creates the item."
-dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-pmozlf,discovered_from,"2026-12-10T02:07:32.703Z","harness:claude-code","cli:create:dep",detected
+  pm-u3f7di,related,"2026-12-21T13:43:02.645Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-21T13:43:01.981Z","harness:claude-code","Another instance of the same class, from Codex rounds 5 and 6 on PR 1881 (pm-u3f7di): the strict clear refusal runs before runCreate gathers the missing schema fields and type options, so it also misses a schema field with required_on_create, not only an enforced require_fields policy. A type requiring author, with a required_on_create area field left missing, gets the author refusal's value and progressive retries, and each is then refused with Missing required option --area. The same happens for a legacy author \"none\" token in a template, which a stated value overrides: main's CLI offers the same routes for the same input, so it is pre-existing. PR 1881 withholds every route only where main did, when the template's unset clears the author. The preflight this item asks for should cover required_on_create schema fields and required type options alongside policies, so following each listed step creates the item.\n"
 body: ""
