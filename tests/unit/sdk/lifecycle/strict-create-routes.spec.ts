@@ -329,6 +329,10 @@ describe("template unset precedence (pm-t4m959)", () => {
     });
     // Nor is an author the template sets beside its own clear of it.
     expect(merge({ unset: ["author"], author: "template-owner" }, {}).templateContestedOptionKeys).toEqual(new Set());
+    // What a retry without the caller's own unset list restores: nothing the caller settles, no entry no field resolves, and
+    // a conflict only where a value meets the restored clear.
+    expect(merge({ unset: ["deadline"] }, { unset: ["goal"], deadline: "2026-12-31" }).templateMasked).toEqual({ conflicts: new Map() });
+    expect(merge({ unset: ["not_a_field", "author"], author: "Taylor" }, { unset: ["goal"] }).templateMasked).toEqual({ authorClear: "author", conflicts: new Map([["author", "author"]]) });
     // An empty `addTags` writes no tags: it contests no clear of tags, and the caller's tags override that clear.
     expect(merge({ unset: ["tags"], addTags: [] }, {}).templateContestedOptionKeys).toEqual(new Set());
     expect(merge({ unset: ["tags"], addTags: [] }, { tags: "x" })).toMatchObject({ options: { tags: "x" }, templateClearedOptionKeys: new Set() });

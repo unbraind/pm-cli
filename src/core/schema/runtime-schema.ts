@@ -1398,12 +1398,10 @@ export function resolveRuntimeStatusRegistry(
   // A workflow role may name a status by an alias (`open_status: todo` for `queued`). Every writer stores
   // and compares the role's status, so the registry resolves it to the canonical id once, here; a name
   // no definition declares stays as written. A role it falls back to resolves the same way.
-  const roleStatus = (value: unknown, fallback: () => string | undefined): string | undefined => {
-    const named = normalizeStatusId(value) ?? fallback();
-    // A role names the status a status input written the same way names. A Map holds no undefined key, so a role an
-    // empty registry cannot fill stays undefined.
-    return resolveStatusTokenId(aliasToId, named!) ?? named;
-  };
+  // A role names the status a status input written the same way names. A Map holds no undefined key, so a role an
+  // empty registry cannot fill stays undefined.
+  const persistedStatus = (named: string | undefined): string | undefined => resolveStatusTokenId(aliasToId, named!) ?? named;
+  const roleStatus = (value: unknown, fallback: () => string | undefined): string | undefined => persistedStatus(normalizeStatusId(value) ?? fallback());
   const openStatus = roleStatus(workflow.open_status, () =>
     preferred("default_open", [
       "open",
@@ -1416,8 +1414,8 @@ export function resolveRuntimeStatusRegistry(
   // Work in progress is never finished work: a role name a terminal status takes over (`doing`, an alias of `building`, which
   // a terminal `archived` aliases) is filled as an unnamed role is. Every reader of the role then agrees with a start.
   const nonterminal = (status: string | undefined): string | undefined => (status !== undefined && roleSets.terminalStatuses.has(status) ? undefined : status);
-  const namedInProgress = normalizeStatusId(workflow.in_progress_status) === undefined ? undefined : nonterminal(roleStatus(workflow.in_progress_status, () => undefined));
-  const inProgressStatus = namedInProgress ?? nonterminal(roleStatus(undefined, inProgressFallback)) ?? openStatus;
+  const namedInProgress = nonterminal(persistedStatus(normalizeStatusId(workflow.in_progress_status)));
+  const inProgressStatus = namedInProgress ?? nonterminal(persistedStatus(inProgressFallback())) ?? openStatus;
   const blockedStatus = roleStatus(workflow.blocked_status, () =>
     preferred("blocked", ["blocked"]));
   const closeStatus = roleStatus(workflow.close_status, () =>
