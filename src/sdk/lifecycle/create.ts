@@ -2664,11 +2664,13 @@ function createProbeStatus(
 /**
  * Whether a retry with a template that clears the author needs one: the type requires it, a required create field stores it, or
  * every stored item must hold it whatever command declares the field. A stated author needs it too once a retry drops the unset
- * list masking the template's clear, which it then meets (pm-u3f7di).
+ * list masking the template's clear, which it then meets; and a type that disables the author option refuses the restored
+ * clear itself (pm-u3f7di).
  */
 function retryNeedsAuthor(template: CreateTemplateProvenance | undefined, typeDefinition: ResolvedItemTypeDefinition, runtimeFields: readonly RuntimeFieldDefinitionResolved[]): boolean {
   if (template?.maskedAuthorConflict === true) return true;
-  if (resolveCommandOptionPolicyState(typeDefinition, "create", buildRequiredCreateOptions(typeDefinition, "strict")).required.includes("author")) return true;
+  const policy = resolveCommandOptionPolicyState(typeDefinition, "create", buildRequiredCreateOptions(typeDefinition, "strict"));
+  if (policy.required.includes("author") || policy.disabled.includes("author")) return true;
   const type = typeDefinition.name;
   return runtimeFields.some((field) => field.metadata_key === "author" && ((field.commands.includes("create") && shouldRequireFieldOnCreate(field, type)) || missingRequiredSchemaFields({}, [field], type).length > 0));
 }

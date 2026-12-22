@@ -924,8 +924,7 @@ async function readWorkspaceResource(
   } else if (uri === "pm://workspace/claims") {
     value = await runMcpAction({
       ...args,
-      action: "list",
-      status: "in_progress",
+      action: "list-in-progress",
       limit: 20,
     });
   } else if (uri === "pm://workspace/focus") {

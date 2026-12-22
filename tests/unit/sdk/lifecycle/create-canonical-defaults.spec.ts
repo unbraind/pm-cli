@@ -17,6 +17,8 @@ import { commitItemMutations } from "../../../../src/sdk/item-transaction.js";
 import { runSchemaAddField, runSchemaAddStatus, runSchemaRemoveStatus } from "../../../../src/sdk/schema.js";
 import { planSchemaEvolutionMigration, runSchemaEvolutionMigration } from "../../../../src/sdk/schema-migration.js";
 import { runProfileApply } from "../../../../src/sdk/profile.js";
+import { handleRequest } from "../../../../src/mcp/server.js";
+import { buildItemContextRelevanceCandidates } from "../../../../src/sdk/context-relevance.js";
 import { runNext } from "../../../../src/sdk/query/next.js";
 import { runList } from "../../../../src/sdk/query/list.js";
 import { runUpdateMany } from "../../../../src/sdk/lifecycle/update-many.js";
@@ -366,6 +368,13 @@ describe("create canonical defaults", () => {
       const masked = (await client.create({ title: "Signed", type: "Signed", template: "anonymous", unset: ["author"], createMode: "strict" } as never).catch((error: unknown) => error)) as { context: { nextSteps: string[] } };
       expect(masked.context.nextSteps).toEqual([expect.stringContaining("no retry is offered with this template")]);
       await expect(client.create({ title: "Signed", type: "Signed", template: "anonymous", author: "alice", createMode: "strict" } as never)).rejects.toThrow(/Cannot combine --unset author/u);
+      // A type that disables the author option refuses the restored clear itself, so its retries are withheld too.
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Unsigned", folder: "unsigneds", required_create_fields: ["deadline"], required_create_repeatables: [], command_option_policies: [{ command: "create", option: "author", enabled: false }] }, { name: "Dated", folder: "dateds", required_create_fields: ["deadline"], required_create_repeatables: [] }]);
+      const disabled = (await client.create({ title: "Unsigned", type: "Unsigned", template: "anonymous", deadline: null, createMode: "strict" } as never).catch((error: unknown) => error)) as { context: { nextSteps: string[] } };
+      expect(disabled.context.nextSteps).toEqual([expect.stringContaining("no retry is offered with this template")]);
+      // The same clear of a type that takes an author keeps its routes.
+      const enabled = (await client.create({ title: "Dated", type: "Dated", template: "anonymous", deadline: null, createMode: "strict" } as never).catch((error: unknown) => error)) as { context: { nextSteps: string[] } };
+      expect(enabled.context.nextSteps).toEqual(expect.arrayContaining([expect.stringContaining("Replace the cleared value")]));
       // A template's rank beside the request's different order contradicts it: refused before the strict contract.
       await runTemplatesSave("ranked", { unset: ["author"], rank: "2" }, { path: context.pmPath });
       await expect(client.create({ title: "Dated", type: "Dated", template: "ranked", order: "1", createMode: "strict" } as never)).rejects.toMatchObject(templateConflict("ranked", /^--order and --rank must match/u));
@@ -706,6 +715,15 @@ describe("create canonical defaults", () => {
       const next = context.runCli(["next", "--json"], { expectJson: true });
       expect(JSON.stringify(next.json)).toContain('"in_progress":1');
       expect(JSON.stringify(next.json)).toContain("resume work");
+      // The SDK alias, the MCP claims resource and the weighted score read the same status.
+      const client = new PmClient({ pmRoot: context.pmPath });
+      expect(JSON.stringify(await client.run("list-in-progress"))).toContain(created.item.id);
+      const claims = (await handleRequest({ id: 1, method: "resources/read", params: { uri: "pm://workspace/claims", arguments: { path: context.pmPath } } })) as { contents: Array<{ text: string }> };
+      expect(claims.contents[0]?.text).toContain(created.item.id);
+      const statusRegistry = resolveRuntimeStatusRegistry((await readSettings(context.pmPath)).schema);
+      const started = (await client.get(created.item.id)).item as never;
+      const [candidate] = buildItemContextRelevanceCandidates([started], { now: new Date().toISOString(), statusRegistry } as never);
+      expect(candidate?.signals.claim_focus).toBe(1);
     });
     await withTempPmPath(async (context) => {
       // A workflow whose in-progress status is also its open status still has one: its items count as started.
