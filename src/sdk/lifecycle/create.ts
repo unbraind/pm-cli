@@ -2730,7 +2730,7 @@ function buildCreateRouteContext(params: {
     deferralAdmitted: (optionKeys) =>
       readCreateDeferralAdmission(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys, params.runtimeFields) }, params.author, params.runtimeFields),
     template,
-    authorNeeded: retryNeedsAuthor(template, typeDefinition, params.runtimeFields),
+    authorNeeded: () => retryNeedsAuthor(template, typeDefinition, params.runtimeFields),
     ...(params.deferredFields.length === 0
       ? {}
       : { existingDeferral: { fields: params.deferredFields, ...(template?.suppliesDeferList === true ? { template: template.name } : {}) } }),

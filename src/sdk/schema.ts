@@ -1350,13 +1350,15 @@ export async function runSchemaRemoveStatus(
     if (removal.removed) {
       // Only emit the advisory orphan-count warning once a removable custom
       // status was actually removed; a no-op/unknown removal would otherwise
-      // surface a misleading items_using_status:* warning. The count reuses the
-      // already-loaded settings (no disk re-read) and is non-blocking.
+      // surface a misleading items_using_status:* warning. The count is non-blocking.
       const removedId = normalizeStatusToken(removal.definition?.id ?? id);
       // Items are read before the write, under the schema in force, as main read them; the warnings then judge them
       // against the registry the next command loads, read back after the write.
       const judged = removedId.length > 0 && !BUILTIN_STATUS_IDS.has(removedId);
-      const itemStatuses = judged ? await readItemStatuses(pmRoot, settings, schema) : [];
+      // The schema is read again under the lock: another writer may have changed the status since the settings were loaded.
+      const inForce = judged ? await readSettings(pmRoot) : settings;
+      const schemaInForce = normalizeRuntimeSchemaSettings(inForce.schema);
+      const itemStatuses = judged ? await readItemStatuses(pmRoot, inForce, schemaInForce) : [];
       await writeAuditedSchemaFile({
         pmRoot,
         filePath: statusesPath,
@@ -1369,7 +1371,7 @@ export async function runSchemaRemoveStatus(
       // pm close / default pm create resolving to an unregistered status. Warn
       // (non-blocking, consistent with remove-type) so the operator re-points
       // the workflow slot via schema/workflows.json or pm config.
-      if (judged) await appendRemovedStatusWarnings(warnings, pmRoot, schema, itemStatuses);
+      if (judged) await appendRemovedStatusWarnings(warnings, pmRoot, schemaInForce, itemStatuses);
       warnings.push(
         ...(await runActiveOnWriteHooks({
           path: statusesPath,

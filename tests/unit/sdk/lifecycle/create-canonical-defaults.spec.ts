@@ -29,6 +29,7 @@ import { assertFieldDefinitionOptionsAvailable } from "../../../../src/sdk/schem
 import { listAllDocumentCandidatesCached, readItemMetadataDerivedIndexStateUnder } from "../../../../src/core/store/item-metadata-cache.js";
 import { queryLinkedFileMetadataIndex } from "../../../../src/core/store/item-metadata-query-index.js";
 import { runFilesLookup } from "../../../../src/sdk/files.js";
+import { acquireLock } from "../../../../src/core/lock/lock.js";
 import { SETTINGS_DEFAULTS } from "../../../../src/core/shared/constants.js";
 import { readSettings } from "../../../../src/core/store/settings.js";
 import { resolveItemTypeRegistry } from "../../../../src/core/item/type-registry.js";
@@ -466,6 +467,39 @@ describe("create canonical defaults", () => {
     });
   });
 
+  it("reads strict-only type policy only when refusing, so a progressive create past it completes (pm-u3f7di)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Imported", folder: "importeds", required_create_fields: ["team"], required_create_repeatables: [] }]);
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "team", type: "string", commands: ["create"] }] }));
+      await runTemplatesSave("anonymous", { unset: ["author"] }, { path: context.pmPath });
+      const imported = await new PmClient({ pmRoot: context.pmPath }).create({ title: "Imported", type: "Imported", template: "anonymous", team: "ops", createMode: "progressive" } as never);
+      expect(imported.item).toMatchObject({ team: "ops" });
+      expect(imported.item).not.toHaveProperty("author");
+    });
+  });
+
+  it("judges a status removal against the schema in force under its lock, not the one loaded before it (pm-bivcrl)", async () => {
+    await withTempPmPath(async (context) => {
+      const settingsPath = path.join(context.pmPath, "settings.json");
+      const review = (role: string) => ({ id: "review", roles: [role] });
+      const inline = JSON.parse(await readFile(settingsPath, "utf8")) as { schema: { statuses?: unknown[]; workflow?: Record<string, unknown> } };
+      inline.schema.statuses = [review("active")];
+      inline.schema.workflow = { ...inline.schema.workflow, in_progress_status: "review" };
+      await writeFile(settingsPath, JSON.stringify(inline));
+      const statusesPath = path.join(context.pmPath, "schema", "statuses.json");
+      await writeFile(statusesPath, JSON.stringify({ statuses: [review("active")] }));
+      await new PmClient({ pmRoot: context.pmPath }).create({ title: "Reviewed", type: "Task", status: "review", createMode: "progressive" } as never);
+      const release = await acquireLock(context.pmPath, "schema-statuses", 1800, "other-writer", false, false, 0);
+      const removal = runSchemaRemoveStatus("review", {}, { path: context.pmPath });
+      // The removal has loaded its settings and waits for the lock while another writer changes the status.
+      await new Promise((resolve) => { setTimeout(resolve, 250); });
+      await writeFile(statusesPath, JSON.stringify({ statuses: [review("blocked")] }));
+      await release();
+      expect((await removal).warnings).toEqual(expect.arrayContaining([expect.stringContaining("items_using_status:1")]));
+    });
+  });
+
   it("judges a value beside a clear by the stored field the clear empties (pm-u3f7di)", async () => {
     await withTempPmPath(async (context) => {
       expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
@@ -609,6 +643,12 @@ describe("create canonical defaults", () => {
     // A finished status is no work in progress even when it also carries the active role.
     const reviewed = resolveRuntimeStatusRegistry({ statuses: [{ id: "reviewed", roles: ["active", "terminal_done"] }, { id: "working", roles: ["active"] }, { id: "open", roles: ["default_open", "active"] }], workflow: { open_status: "open", close_status: "reviewed" } } as never);
     expect(reviewed.in_progress_status).toBe("working");
+    // An alias of `in_progress` on a blocked status never overrides a usable active one.
+    const waiting = resolveRuntimeStatusRegistry({ statuses: [{ id: "waiting", aliases: ["in_progress"], roles: ["blocked"] }, { id: "working", roles: ["active"] }, { id: "queued", roles: ["default_open"] }, { id: "closed", roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "queued", close_status: "closed" } } as never);
+    expect(resolveStartTaskInProgressStatus(waiting)).toBe("working");
+    // An open role left naming a removed status stays the start status when no active one remains.
+    const removedOpen = resolveRuntimeStatusRegistry({ statuses: [{ id: "draft", roles: ["draft"] }, { id: "in_progress", roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "open", close_status: "in_progress" } } as never);
+    expect(resolveStartTaskInProgressStatus(removedOpen)).toBe("open");
     // Without another active status, the role is the open one, as when the workflow names none: a start stays in it.
     const finished = resolveRuntimeStatusRegistry({ statuses: [{ id: "queued", roles: ["default_open"] }, { id: "in_progress", roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "queued", in_progress_status: "in_progress", close_status: "in_progress" } } as never);
     expect(finished.in_progress_status).toBe("queued");

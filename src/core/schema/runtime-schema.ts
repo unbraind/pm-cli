@@ -1256,28 +1256,11 @@ function preferredStatusForRole(
   definitions: RuntimeStatusDefinitionResolved[],
   role: RuntimeStatusRole,
   fallbackValues: string[],
-  fallbackFirst = false,
-  /** Tried only after the role: registered ids to use when no status carries it. */
-  afterRoleFallbacks: string[] = [],
   /** The statuses a role may select: a definition another status takes over keeps none of its roles. */
-  roleCandidates: RuntimeStatusDefinitionResolved[] = definitions,
+  roleCandidates: RuntimeStatusDefinitionResolved[],
 ): string | undefined {
-  const registered = (values: string[]): string | undefined =>
-    values
-      .map((value) => normalizeStatusId(value))
-      .filter((value): value is string => typeof value === "string")
-      .find((normalized) => definitions.some((definition) => definition.id === normalized));
-  const fallbackMatch = registered(fallbackValues);
-  if (fallbackFirst && fallbackMatch !== undefined) {
-    return fallbackMatch;
-  }
-  const withRole = roleCandidates.find((definition) =>
-    definition.roles.includes(role),
-  );
-  if (withRole !== undefined) {
-    return withRole.id;
-  }
-  return fallbackMatch ?? registered(afterRoleFallbacks) ?? definitions[0]?.id;
+  const withRole = roleCandidates.find((definition) => definition.roles.includes(role));
+  return withRole?.id ?? fallbackValues.find((value) => definitions.some((definition) => definition.id === normalizeStatusId(value))) ?? definitions[0]?.id;
 }
 
 interface RuntimeStatusIndexes {
@@ -1393,7 +1376,7 @@ export function resolveRuntimeStatusRegistry(
   const roleSets = buildRuntimeStatusRoleSets(ownStatuses);
   // A role filled from a status's role selects among the statuses a write can persist, by their own roles (pm-bivcrl).
   const preferred = (role: RuntimeStatusRole, fallbackValues: string[]): string | undefined =>
-    preferredStatusForRole(definitions, role, fallbackValues, false, [], ownStatuses);
+    preferredStatusForRole(definitions, role, fallbackValues, ownStatuses);
   const workflow = normalizedSchema.workflow;
   // A workflow role may name a status by an alias (`open_status: todo` for `queued`). Every writer stores
   // and compares the role's status, so the registry resolves it to the canonical id once, here; a name
@@ -1408,23 +1391,15 @@ export function resolveRuntimeStatusRegistry(
       "in_progress",
       STATUS_VALUES[0],
     ])) as string;
-  // The registered `in_progress` id first, then a status with the active role, and only then the open status, so a
-  // workflow whose open role resolves to a registered id still starts work in its active status (pm-bivcrl).
-  // Work in progress is never finished work: a role name a terminal status takes over (`doing`, an alias of `building`, which
-  // a terminal `archived` aliases) is filled as an unnamed role is, and a taken-over `in_progress` id is
-  // passed over for the next active status. Every reader of the role then agrees with a start.
-  const nonterminal = (status: string | undefined): string | undefined => (status !== undefined && roleSets.terminalStatuses.has(status) ? undefined : status);
-  const namedInProgress = nonterminal(persistedStatus(normalizeStatusId(workflow.in_progress_status)));
-  // The spelling resolves through ids and aliases, as a start resolves it (`working` with alias `in_progress`).
-  const spelledInProgress = nonterminal(persistedStatus("in_progress"));
-  const inProgressStatus = namedInProgress ?? persistedStatus(preferredStatusForRole(
-    definitions,
-    "active",
-    spelledInProgress === undefined ? [] : [spelledInProgress],
-    true,
-    [openStatus],
-    ownStatuses.filter((definition) => nonterminal(definition.id) !== undefined),
-  ));
+  // Work in progress is never finished work, so no path to this role reaches a terminal status, and every reader of the role
+  // agrees with a start (pm-bivcrl): the status the workflow names; else the registered `in_progress` id, or an active status
+  // the spelling resolves to; else the first active status; and only then the open status.
+  const startable = ownStatuses.filter((definition) => !roleSets.terminalStatuses.has(definition.id));
+  const namedStatus = persistedStatus(normalizeStatusId(workflow.in_progress_status));
+  const namedInProgress = namedStatus !== undefined && roleSets.terminalStatuses.has(namedStatus) ? undefined : namedStatus;
+  const spelledId = persistedStatus("in_progress");
+  const spelled = startable.find((definition) => definition.id === spelledId && (definition.id === "in_progress" || definition.roles.includes("active")));
+  const inProgressStatus = namedInProgress ?? (spelled ?? startable.find((definition) => definition.roles.includes("active")))?.id ?? openStatus;
   const blockedStatus = roleStatus(workflow.blocked_status, () =>
     preferred("blocked", ["blocked"]));
   const closeStatus = roleStatus(workflow.close_status, () =>
@@ -1450,7 +1425,7 @@ export function resolveRuntimeStatusRegistry(
     blocked_statuses: roleSets.blockedStatuses,
     draft_statuses: roleSets.draftStatuses,
     open_status: openStatus,
-    in_progress_status: inProgressStatus as string,
+    in_progress_status: inProgressStatus,
     blocked_status: blockedStatus as string,
     close_status: closeStatus as string,
     canceled_status: canceledStatus as string,
