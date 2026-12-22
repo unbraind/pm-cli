@@ -33,8 +33,9 @@ export function resolveStartedItemStatus(statusRegistry: RuntimeStatusRegistry):
   ) {
     return statusRegistry.in_progress_status;
   }
+  // Eligible as the registry fills an unnamed role: the `in_progress` id itself, or an active status the spelling resolves to.
   const literal = normalizeStatusInputWithRegistry("in_progress", statusRegistry);
-  if (literal !== undefined && !statusRegistry.terminal_statuses.has(literal)) return literal;
+  if (literal !== undefined && !statusRegistry.terminal_statuses.has(literal) && (literal === "in_progress" || statusRegistry.active_statuses.has(literal))) return literal;
   // A start stays in the open status: it is work in progress only when the workflow names that status as such.
   return statusRegistry.in_progress_status === statusRegistry.open_status && !inProgressRoleFallsBackToOpen(statusRegistry)
     ? statusRegistry.open_status

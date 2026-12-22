@@ -2670,8 +2670,7 @@ function createProbeStatus(
  * list masking the template's clear, which it then meets (pm-u3f7di).
  */
 function retryNeedsAuthor(template: CreateTemplateProvenance | undefined, typeDefinition: ResolvedItemTypeDefinition, runtimeFields: readonly RuntimeFieldDefinitionResolved[]): boolean {
-  if (template === undefined || templateAuthorClear(template, { dropsRequestUnsets: true }) === undefined) return false;
-  if (template.maskedAuthorConflict === true) return true;
+  if (template?.maskedAuthorConflict === true) return true;
   if (resolveCommandOptionPolicyState(typeDefinition, "create", buildRequiredCreateOptions(typeDefinition, "strict")).required.includes("author")) return true;
   const type = typeDefinition.name;
   return runtimeFields.some((field) => field.metadata_key === "author" && ((field.commands.includes("create") && shouldRequireFieldOnCreate(field, type)) || missingRequiredSchemaFields({}, [field], type).length > 0));

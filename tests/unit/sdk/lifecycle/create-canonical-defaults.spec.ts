@@ -646,6 +646,9 @@ describe("create canonical defaults", () => {
     // An alias of `in_progress` on a blocked status never overrides a usable active one.
     const waiting = resolveRuntimeStatusRegistry({ statuses: [{ id: "waiting", aliases: ["in_progress"], roles: ["blocked"] }, { id: "working", roles: ["active"] }, { id: "queued", roles: ["default_open"] }, { id: "closed", roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "queued", close_status: "closed" } } as never);
     expect(resolveStartTaskInProgressStatus(waiting)).toBe("working");
+    // Nor when the active status found first is the open one: a start stays in it.
+    const queuedFirst = resolveRuntimeStatusRegistry({ statuses: [{ id: "queued", aliases: ["todo"], roles: ["default_open", "active"] }, { id: "working", roles: ["active"] }, { id: "waiting", aliases: ["in_progress"], roles: ["blocked"] }, { id: "closed", roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "todo", close_status: "closed" } } as never);
+    expect(resolveStartTaskInProgressStatus(queuedFirst)).toBe("queued");
     // An open role left naming a removed status stays the start status when no active one remains.
     const removedOpen = resolveRuntimeStatusRegistry({ statuses: [{ id: "draft", roles: ["draft"] }, { id: "in_progress", roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "open", close_status: "in_progress" } } as never);
     expect(resolveStartTaskInProgressStatus(removedOpen)).toBe("open");
