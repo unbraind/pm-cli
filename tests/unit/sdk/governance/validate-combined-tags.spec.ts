@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { _testOnly as mcp, handleRequest } from "../../../../src/mcp/server.js";
+import { deriveMutationTransactionId } from "../../../../src/sdk/structured-mutations.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
 import { runCreate } from "../../../../src/sdk/lifecycle/create.js";
 import { runUpdate } from "../../../../src/sdk/lifecycle/update.js";
@@ -69,7 +70,9 @@ describe("combined tags (GH-1882)", () => {
       expect(await stored()).toEqual(["prod", "qa"]);
       await mcp.runAction({ action: "UPDATE", path: context.pmPath, id: item.id, options: { addTags: ["m;n"] } });
       const mutate = (mutations: unknown[]) => handleRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "pm_mutate", arguments: { path: context.pmPath, mutations } } });
-      await mutate([{ op: "update", id: item.id, options: { removeTags: ["m;n"], addTags: ["o;p"] } }]);
+      // A batch row keeps its stated payload, so ids derived from the document do not change with this rule.
+      const { structuredContent } = await mutate([{ op: "update", id: item.id, options: { removeTags: ["m;n"], addTags: ["o;p"] } }]) as { structuredContent: { result: { transaction_id: string } } };
+      expect(structuredContent.result.transaction_id).toBe(deriveMutationTransactionId(JSON.stringify({ schema_version: 1, mutations: [{ op: "update", id: item.id, options: { removeTags: ["m;n"], addTags: ["o;p"] } }] })));
       expect(await stored()).toEqual(["o;p", "prod", "qa"]);
       await expect(mutate(["row"])).rejects.toThrow("Mutation 1 must be an object.");
       await mcp.runAction({ action: "update", path: context.pmPath, id: item.id, options: { removeTags: ["o;p"] } });

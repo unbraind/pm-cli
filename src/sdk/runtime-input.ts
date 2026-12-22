@@ -38,7 +38,7 @@ import {
   type BulkIdsValue,
 } from "../core/io/bulk-ids-input.js";
 import {
-  commaSeparatedTagInput,
+  commaSeparatedTagInput, keepStructuredTagEdits,
   overlayMutationStdinTokenPolicy,
   preserveMutationStdinTokenLiterals,
   transferMutationStdinTokenPolicy,
@@ -48,7 +48,6 @@ const MCP_MUTATION_TRANSPORT = Symbol("pm.mcp-mutation-transport");
 const LITERAL_MUTATION_ACTIONS = new Set(["create", "update", "append"]);
 /** Actions whose tag arrays state tags to store, not a filter; the plan and scheduling actions create items. */
 const TAG_WRITING_ACTIONS = new Set(["create", "update", "update-many", "plan", "meet", "event", "remind"]);
-const TAG_EDIT_KEYS = new Set(["addTags", "add_tags", "removeTags", "remove_tags"]);
 
 const MCP_MUTATION_OPTION_CONTRACTS = {
   create: { parameters: TOOL_CREATE_OPTION_CONTRACTS, aliases: CREATE_COMMANDER_OPTION_REGISTRATION_CONTRACTS, strings: CREATE_COMMANDER_STRING_OPTION_CONTRACTS, repeatables: CREATE_COMMANDER_REPEATABLE_OPTION_CONTRACTS },
@@ -575,10 +574,9 @@ function joinListValue(key: string, value: readonly unknown[], action: string): 
  */
 export function keepMcpTagEdits<T extends Record<string, unknown>>(record: T, action: unknown = record.action): T {
   if (typeof action !== "string" || !TAG_WRITING_ACTIONS.has(normalizeActionName(action))) return record;
-  return { ...record, ...Object.fromEntries(Object.entries(record).map(([key, value]) => {
-    if (TAG_EDIT_KEYS.has(key) && Array.isArray(value)) return [key, value.map((entry: unknown) => typeof entry === "string" ? commaSeparatedTagInput(entry) : entry)];
-    return [key, (key === "options" || key === "update") && isRuntimeRecord(value) ? keepMcpTagEdits(value, action) : value];
-  })) };
+  const kept = keepStructuredTagEdits(record);
+  return { ...kept, ...Object.fromEntries(["options", "update"].filter((key) => isRuntimeRecord(kept[key]))
+    .map((key) => [key, keepMcpTagEdits(kept[key] as Record<string, unknown>, action)])) };
 }
 
 /** Reconcile MCP array/scalar option spellings with CLI flag expectations. */

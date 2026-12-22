@@ -13,8 +13,8 @@ export function includesExtensionCopyPath(source: string, destination: string, c
   if (candidate === destination || isPathWithinDirectory(destination, candidate)) return false;
   const segments = relative.split(path.sep);
   if (segments.includes(".git")) return false;
-  // An ordinary file may carry the name; a directory or a link with it is a dependency tree.
-  if (skipDependencies && segments.includes("node_modules") && (segments.indexOf("node_modules") < segments.length - 1 || lstatSync(candidate, { throwIfNoEntry: false })?.isFile() !== true)) return false;
+  // An ordinary file may carry the name. A destination nested in the source leaves that out too, as it always did.
+  if (skipDependencies && segments.includes("node_modules") && (nestedDestination || segments.indexOf("node_modules") < segments.length - 1 || lstatSync(candidate, { throwIfNoEntry: false })?.isFile() !== true)) return false;
   if (!nestedDestination) return true;
   return !segments.some(
     (segment) => segment === ".agents" || segment.startsWith(".pm-extension-install-backup-"),

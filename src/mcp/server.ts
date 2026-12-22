@@ -145,11 +145,6 @@ export interface JsonRpcRequest {
 
 type ToolHandler = (args: Record<string, unknown>) => Promise<unknown>;
 
-/** Keep the exact tag edits of `pm_mutate` rows; a row that is no object is left for the planner to refuse. */
-function keepMcpRowTagEdits(mutations: unknown): unknown {
-  return (mutations as unknown[]).map((row) => typeof row === "object" && row !== null ? keepMcpTagEdits(row as Record<string, unknown>, "update") : row);
-}
-
 function runMcpAction(args: PmActionInput): Promise<unknown> {
   return runAction(markMcpMutationTransportInput(keepMcpTagEdits(args)));
 }
@@ -393,7 +388,7 @@ const HANDLERS: Record<string, ToolHandler> = {
     const plan = await runWithActiveExtensions(extensionScope, () =>
       planItemMutationDocument({
         pmRoot,
-        input: JSON.stringify({ schema_version: 1, mutations: keepMcpRowTagEdits(args.mutations) }),
+        input: JSON.stringify({ schema_version: 1, mutations: args.mutations }),
         ...(explicitTransactionId === undefined ? {} : { transactionId: explicitTransactionId }),
         ...(upsertKey === undefined ? {} : { upsertKey }),
       }),

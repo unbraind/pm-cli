@@ -72,6 +72,15 @@ export function commaSeparatedTagInput(raw: string): string {
   return !raw.includes(";") || coerceJsonTagArray(raw.trim()) !== null ? raw : JSON.stringify(raw.split(","));
 }
 
+const TAG_EDIT_KEYS = new Set(["addTags", "add_tags", "removeTags", "remove_tags"]);
+
+/** Restate the `addTags` and `removeTags` arrays of a JSON request so that a semicolon stays part of its tag. */
+export function keepStructuredTagEdits<T extends object>(options: T): T {
+  return { ...options, ...Object.fromEntries(Object.entries(options)
+    .filter(([key, value]) => TAG_EDIT_KEYS.has(key) && Array.isArray(value))
+    .map(([key, value]) => [key, (value as unknown[]).map((entry) => typeof entry === "string" ? commaSeparatedTagInput(entry) : entry)])) };
+}
+
 /** Join repeated `--tags` values. Once one is a JSON array, the whole list is restated as JSON so its exact tags survive. */
 export function joinTagFlagValues(values: readonly string[]): string {
   return values.some((value) => coerceJsonTagArray(value.trim()) !== null) ? JSON.stringify(values.flatMap(parseTags)) : values.join(",");
