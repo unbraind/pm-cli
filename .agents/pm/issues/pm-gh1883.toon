@@ -1,0 +1,22 @@
+id: pm-gh1883
+title: "GH-1883: local package install copies node_modules and counts it toward the 10,000-entry scan limit"
+description: "pm package install <local-directory> treats node_modules as package source: the directory is copied into the managed extension, and its files count toward the 10,000-entry scan, so an ordinary checkout stops installing after its dependencies grow. The refusal of an incomplete snapshot is right; what gets counted is not."
+type: Issue
+status: open
+priority: 2
+tags[4]: agent-ux,"area:extensions","area:packages","gh:1883"
+created_at: "2026-12-22T17:07:04.722Z"
+updated_at: "2026-12-22T17:17:02.874Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#3fcdd25f59c0fa803a0195d3"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "A local install skips node_modules in the scan and the copy unless the manifest declares bundleDependencies; a directory install and an archive install of the same package give the same managed copy; a refusal names the largest counted directories; tests cover a package with more than 10,000 dependency files"
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "1) Install an unpacked package source: it works. 2) Add 50 files under node_modules/big and install: all 50 are in the managed copy. 3) Add 10,001 files there and install: refused as an incomplete snapshot."
+expected_result: A local install uses the files npm pack would publish
+actual_result: "node_modules is copied and counted, so large dependencies refuse the install"
+body: ""

@@ -10,6 +10,7 @@
 
 ### Other
 
+- Restore release analyzer evidence: split the create template merge and refresh matured dependencies ([pm-x9me8f](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-x9me8f.toon))
 - Merge the 2026-12-21 Dependabot updates in the create-defaults PR: codeql-action 4.39.6, action-gh-release 3.0.6, dev group (ext-apps, eslint, knip, typescript-eslint, ...), tar 8.1.8 + fast-json-patch 3.1.3, eslint-plugin-unicorn 81 ([pm-geconx](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-geconx.toon))
 
 ## 2026.12.20 - 2026-12-20

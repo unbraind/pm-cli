@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[5]: fields,lifecycle,schema,status,update
 created_at: "2026-12-21T17:46:41.263Z"
-updated_at: "2026-12-21T17:46:41.263Z"
+updated_at: "2026-12-22T14:48:32.855Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "pm update with --status naming the cancel status and a status-storing field naming in_progress keeps the claim, or refuses the conflicting inputs with a typed code.; The unclaimed preflight judges the status the update persists.; Create applies the same rule (it already judges close governance by the persisted status since PR 1881)."
@@ -18,4 +18,6 @@ expected_result: "Every lifecycle effect of a create or update (claim release on
 actual_result: "Update: claim released by the core status even though the field persists in_progress; preflight warns in_progress_item_unclaimed although the write persists open."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-bivcrl,discovered_from,"2026-12-21T17:46:41.263Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-22T14:48:32.854Z","harness:claude-code","Two more instances from the last review of PR 1881, declined there: a schema field that declares the built-in text field close_reason as a number has its value replaced by the judged reason on a closed create, which the write then refuses; and one that declares it as a list stores a list the validator reads as missing. A field definition whose type contradicts a built-in field it stores should be refused when it is defined."
 body: ""

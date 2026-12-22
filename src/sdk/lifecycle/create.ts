@@ -1881,6 +1881,48 @@ function collectTemplateCustomTypeOptions(
     });
 }
 
+/** Merge the template `--template` names into the request, recording what the template cleared, contested and masked. */
+async function mergeSelectedCreateTemplate(options: CreateCommandOptions, global: GlobalOptions, pmRoot: string, settings: PmSettings): Promise<{
+  resolvedOptions: CreateCommandOptions;
+  template?: CreateTemplateProvenance;
+  overriddenClears: readonly TemplateOverriddenClear[];
+}> {
+  if (options.template === undefined) return { resolvedOptions: options, overriddenClears: [] };
+  const templateName = options.template.trim();
+  if (templateName.length === 0) {
+    throw new PmCliError(
+      "--template must not be empty. Omit --template to disable template usage.",
+      EXIT_CODE.USAGE,
+    );
+  }
+  /* c8 ignore next -- template merge path is exercised in templates package integration tests. */
+  const templateOptions = await loadCreateTemplateOptionsFromRuntime(
+    templateName,
+    global,
+    pmRoot,
+  );
+  const fieldRegistry = resolveRuntimeFieldRegistry(settings.schema);
+  const merge = mergeCreateOptionsWithTemplate(templateOptions, options, fieldRegistry);
+  const resolvedOptions = normalizeLegacyNoneCreateOptions(prepareNativeMutationOptions("create", merge.options));
+  const tokens = templateTokenClears(templateTokenClearEntries(templateOptions, merge.options, resolvedOptions as Record<string, unknown>), templateOptions, fieldRegistry);
+  const maskedConflicts = [...merge.templateMasked.conflicts];
+  // A masked clear that meets a value once a retry restores it is contested as a live one is; no value settles the author's.
+  const maskedContested = new Map(maskedConflicts.filter(([, storedField]) => storedField !== "author"));
+  const clearedStoredFields = new Map([...merge.templateClearedStoredFields, ...tokens.clearedStored]);
+  const template: CreateTemplateProvenance = {
+    name: templateName,
+    // A refusal naming a core option attributes the template's clear of a schema field storing it (pm-u3f7di).
+    clearedOptionKeys: new Set([...merge.templateClearedOptionKeys, ...tokens.cleared, ...createCoreOptionKeysStoring(clearedStoredFields.keys())]),
+    clearedStoredFields,
+    ...(merge.templateMasked.authorClear === undefined ? {} : { maskedAuthorClear: merge.templateMasked.authorClear }),
+    maskedAuthorConflict: maskedConflicts.some(([, storedField]) => storedField === "author"),
+    contestedOptionKeys: new Set([...merge.templateContestedOptionKeys, ...tokens.contested.keys(), ...maskedContested.keys()]),
+    contestedStoredFields: new Map([...merge.templateContestedStoredFields, ...tokens.contested, ...maskedContested]),
+    suppliesDeferList: merge.templateSuppliesDeferList,
+  };
+  return { resolvedOptions, template, overriddenClears: merge.templateOverriddenClears };
+}
+
 /** Resolve the target item type and creation mode for `pm create`: merge any `--template` options, apply the governance default-type fallback, map a near-miss `--type` to its canonical synonym (never blocking), and derive the schedule preset and effective create mode. Returns the (possibly template-merged) options alongside the resolved type definition, canonical type name, schedule preset, and create mode. */
 async function resolveCreateTypeSelection(
   options: CreateCommandOptions,
@@ -1898,45 +1940,10 @@ async function resolveCreateTypeSelection(
   /** The selected template, the cleared options its own unset contributes (pm-t4m959), and whether it supplies the deferral list. */
   template?: CreateTemplateProvenance;
 }> {
-  let resolvedOptions = options;
+  const merged = await mergeSelectedCreateTemplate(options, global, pmRoot, settings);
+  const { resolvedOptions, overriddenClears } = merged;
+  let { template } = merged;
   const warnings: string[] = [];
-  let template: CreateTemplateProvenance | undefined;
-  let overriddenClears: readonly TemplateOverriddenClear[] = [];
-  if (resolvedOptions.template !== undefined) {
-    const templateName = resolvedOptions.template.trim();
-    if (templateName.length === 0) {
-      throw new PmCliError(
-        "--template must not be empty. Omit --template to disable template usage.",
-        EXIT_CODE.USAGE,
-      );
-    }
-    /* c8 ignore next -- template merge path is exercised in templates package integration tests. */
-    const templateOptions = await loadCreateTemplateOptionsFromRuntime(
-      templateName,
-      global,
-      pmRoot,
-    );
-    const fieldRegistry = resolveRuntimeFieldRegistry(settings.schema);
-    const merge = mergeCreateOptionsWithTemplate(templateOptions, resolvedOptions, fieldRegistry);
-    resolvedOptions = normalizeLegacyNoneCreateOptions(prepareNativeMutationOptions("create", merge.options));
-    const tokens = templateTokenClears(templateTokenClearEntries(templateOptions, merge.options, resolvedOptions as Record<string, unknown>), templateOptions, fieldRegistry);
-    const maskedConflicts = [...merge.templateMasked.conflicts];
-    // A masked clear that meets a value once a retry restores it is contested as a live one is; no value settles the author's.
-    const maskedContested = new Map(maskedConflicts.filter(([, storedField]) => storedField !== "author"));
-    const clearedStoredFields = new Map([...merge.templateClearedStoredFields, ...tokens.clearedStored]);
-    template = {
-      name: templateName,
-      // A refusal naming a core option attributes the template's clear of a schema field storing it (pm-u3f7di).
-      clearedOptionKeys: new Set([...merge.templateClearedOptionKeys, ...tokens.cleared, ...createCoreOptionKeysStoring(clearedStoredFields.keys())]),
-      clearedStoredFields,
-      ...(merge.templateMasked.authorClear === undefined ? {} : { maskedAuthorClear: merge.templateMasked.authorClear }),
-      maskedAuthorConflict: maskedConflicts.some(([, storedField]) => storedField === "author"),
-      contestedOptionKeys: new Set([...merge.templateContestedOptionKeys, ...tokens.contested.keys(), ...maskedContested.keys()]),
-      contestedStoredFields: new Map([...merge.templateContestedStoredFields, ...tokens.contested, ...maskedContested]),
-      suppliesDeferList: merge.templateSuppliesDeferList,
-    };
-    overriddenClears = merge.templateOverriddenClears;
-  }
   if (resolvedOptions.type === undefined) {
     applyCreateDefaultType(resolvedOptions, settings, typeRegistry);
   }

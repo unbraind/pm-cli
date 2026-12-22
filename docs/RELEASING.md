@@ -929,7 +929,7 @@ injection and before any Sentry upload or finalization, using the derived
 `sentry-injected` profile: the base ceiling plus `max_bytes_per_injected_file`
 for every packed `dist/**/*.js` file. `sentry-cli sourcemaps inject dist/`
 adds one fixed-length snippet to each such file (358 bytes with
-`@sentry/cli` 3.8.2), so a fixed allowance stopped covering the transform once
+`@sentry/cli` 3.8.4), so a fixed allowance stopped covering the transform once
 the file count grew and blocked the already-tagged 2026.11.5
 ([pm-998juj](../.agents/pm/tasks/pm-998juj.toon)).
 `tests/unit/scripts/release/sentry-injection-allowance.spec.ts` runs the

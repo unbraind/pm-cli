@@ -8,7 +8,7 @@
       "name": "@unbrained/pm-cli",
       "version": "2026.12.20",
       "dependencies": {
-        "@sentry/node": "10.78.0",
+        "@sentry/node": "10.78.1",
         "@toon-format/toon": "^4.4.0",
         "commander": "^15.1.0",
         "fast-json-patch": "^3.1.2",
@@ -154,9 +154,9 @@
       }
     },
     "node_modules/@sentry/core": {
-      "version": "10.78.0",
-      "resolved": "https://registry.npmjs.org/@sentry/core/-/core-10.78.0.tgz",
-      "integrity": "sha512-MMR4ME+agrjbvQ0DtTYJJypm+QlCoz9UJgWN8gjcXqlyDjYk69LwPjnaocYN1JyQMy2dx5Hk4S/Rt12gTQ5cGw==",
+      "version": "10.78.1",
+      "resolved": "https://registry.npmjs.org/@sentry/core/-/core-10.78.1.tgz",
+      "integrity": "sha512-yFWh6MbhexgmQHSib7ciF00nUxXPpoyfbmEee9ptuVFeVLGJbkvi1P735jyAtGEIN9U5xyTJskrCKDDLR34hCA==",
       "engines": {
         "node": ">=18"
       },
@@ -165,9 +165,9 @@
       }
     },
     "node_modules/@sentry/node": {
-      "version": "10.78.0",
-      "resolved": "https://registry.npmjs.org/@sentry/node/-/node-10.78.0.tgz",
-      "integrity": "sha512-AE6nyehiCK6zcktrqzzBby5OCBqIL2ZwOyOLqoenczI7ufumfmcOMSpD0IVqjeIC/Kf0N0ymujqGPzqXgu9KrA==",
+      "version": "10.78.1",
+      "resolved": "https://registry.npmjs.org/@sentry/node/-/node-10.78.1.tgz",
+      "integrity": "sha512-x0Og+Jv27vx3OuPlS0H+OOm5+wxO8Ks+KfNCsb/cSWka4cnn/shs5agX6fuja3q1pzhxOn5dKqgM9fymT13Stw==",
       "engines": {
         "node": ">=18"
       },
@@ -176,17 +176,17 @@
         "@opentelemetry/instrumentation": "0.220.0",
         "@opentelemetry/sdk-trace-base": "2.12.1",
         "@sentry/conventions": "0.16.0",
-        "@sentry/core": "10.78.0",
-        "@sentry/node-core": "10.78.0",
-        "@sentry/opentelemetry": "10.78.0",
-        "@sentry/server-utils": "10.78.0",
+        "@sentry/core": "10.78.1",
+        "@sentry/node-core": "10.78.1",
+        "@sentry/opentelemetry": "10.78.1",
+        "@sentry/server-utils": "10.78.1",
         "import-in-the-middle": "3.6.0"
       }
     },
     "node_modules/@sentry/node-core": {
-      "version": "10.78.0",
-      "resolved": "https://registry.npmjs.org/@sentry/node-core/-/node-core-10.78.0.tgz",
-      "integrity": "sha512-HJ3k7xINBiiTzc/QaIRHdt5ugctVYtcZnjruTxFa2tXFJSJYhVtgCE+DzLSkHXbVAlVS/rilAMGcO9GUiIqWTQ==",
+      "version": "10.78.1",
+      "resolved": "https://registry.npmjs.org/@sentry/node-core/-/node-core-10.78.1.tgz",
+      "integrity": "sha512-evILEAx9axkcm78wS7thATuSWQEVbOgSy1V0X+4iILHAqzrnTAC1dm9HoPvC90TeOw8H87/XmKD2sG5+o5/Szw==",
       "peerDependencies": {
         "@opentelemetry/api": ">=1.9.0 <1.10.0",
         "@opentelemetry/core": ">=2.8.0 <3.0.0",
@@ -216,8 +216,8 @@
       },
       "dependencies": {
         "@sentry/conventions": "0.16.0",
-        "@sentry/core": "10.78.0",
-        "@sentry/opentelemetry": "10.78.0",
+        "@sentry/core": "10.78.1",
+        "@sentry/opentelemetry": "10.78.1",
         "import-in-the-middle": "3.6.0"
       },
       "optionalDependencies": {
@@ -228,9 +228,9 @@
       }
     },
     "node_modules/@sentry/opentelemetry": {
-      "version": "10.78.0",
-      "resolved": "https://registry.npmjs.org/@sentry/opentelemetry/-/opentelemetry-10.78.0.tgz",
-      "integrity": "sha512-s47uqNaHres6ijiMsaoI6/DRev80vUqTqRMk0u/DfF9xAJttK7gOGqZBESr0YD2BXA21O+sUPsPeWuHlYHiScA==",
+      "version": "10.78.1",
+      "resolved": "https://registry.npmjs.org/@sentry/opentelemetry/-/opentelemetry-10.78.1.tgz",
+      "integrity": "sha512-yx326o7MyQwTawQdhDP9mFCvpCGIxb5Tmsi/xAQFenY5aV8Bs73W5dva0ImM1EN0BLOW7411TOWQKsU2xTbYcQ==",
       "peerDependencies": {
         "@opentelemetry/api": ">=1.9.0 <1.10.0",
         "@opentelemetry/core": ">=2.8.0 <3.0.0",
@@ -244,19 +244,19 @@
         "@opentelemetry/core": "2.12.1",
         "@opentelemetry/sdk-trace-base": "2.12.1",
         "@sentry/conventions": "0.16.0",
-        "@sentry/core": "10.78.0"
+        "@sentry/core": "10.78.1"
       }
     },
     "node_modules/@sentry/server-utils": {
-      "version": "10.78.0",
-      "resolved": "https://registry.npmjs.org/@sentry/server-utils/-/server-utils-10.78.0.tgz",
-      "integrity": "sha512-MssOiA9SansFX4E51cloHZEy4bYSZyszFNWUWeIGgQiYyTN84PbPJmyLuboj26G/ycSBW2pUERPbcfjxcs7BrA==",
+      "version": "10.78.1",
+      "resolved": "https://registry.npmjs.org/@sentry/server-utils/-/server-utils-10.78.1.tgz",
+      "integrity": "sha512-Ibz0nJVnZq0wn9npUXv+wh8f4h7s2ri6fWDMTFw9cTHuld7R0sa4kIWpezblrhGW1DVeLHuddi10RYAfFQ3UKw==",
       "engines": {
         "node": ">=18"
       },
       "dependencies": {
         "@sentry/conventions": "0.16.0",
-        "@sentry/core": "10.78.0"
+        "@sentry/core": "10.78.1"
       }
     },
     "node_modules/@toon-format/toon": {

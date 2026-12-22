@@ -9,7 +9,7 @@
       "injected_prefix": "dist/",
       "injected_suffix": ".js",
       "max_bytes_per_injected_file": 384,
-      "reason": "sentry-cli sourcemaps inject dist/ adds one fixed-length debug-ID snippet (358 bytes with @sentry/cli 3.8.2) to every emitted dist/**/*.js file; the ceiling is the base ceiling plus this bounded allowance per packed injected file, so injection overhead scales with the file count the base profile already bounds."
+      "reason": "sentry-cli sourcemaps inject dist/ adds one fixed-length debug-ID snippet (358 bytes with @sentry/cli 3.8.4) to every emitted dist/**/*.js file; the ceiling is the base ceiling plus this bounded allowance per packed injected file, so injection overhead scales with the file count the base profile already bounds."
     }
   },
   "max_file_count": 1800,
