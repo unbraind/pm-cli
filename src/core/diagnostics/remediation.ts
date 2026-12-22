@@ -501,6 +501,12 @@ export const REMEDIATION_REGISTRY: readonly RemediationEntry[] = Object.freeze([
     summary:
       "Two or more items share one logical issue code (GH-235); give each a distinct title so the derived code is unique, or close the redundant item with pm close <id> --duplicate-of <canonical-id> (closed-as-duplicate items are excluded from the check).",
   },
+  {
+    code: "validate_metadata_combined_tags",
+    command: 'pm update <id> --tags "<tag>,<tag>"',
+    summary:
+      "A stored tag holds a semicolon, so exact tag filters miss the item (GH-1882); run the fix_command listed for each item under combined_tags.",
+  },
   // --- pm validate: resolution ---
   {
     code: "validate_resolution_missing_fields",

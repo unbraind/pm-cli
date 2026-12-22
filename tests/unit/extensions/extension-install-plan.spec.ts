@@ -3,7 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { buildExtensionInstallPlan, planExtensionDirectoryCopy } from "../../../src/sdk/extension/install-plan.js";
+import { buildExtensionInstallPlan, describeSkippedDependencies, planExtensionDirectoryCopy } from "../../../src/sdk/extension/install-plan.js";
+import { copyExtensionDirectoryForInstall } from "../../../src/sdk/extension/install-runtime.js";
 
 describe("bounded extension copy planning", () => {
   it("measures external snapshots including development files and excludes nested destinations", async () => {
@@ -86,6 +87,49 @@ describe("bounded extension copy planning", () => {
       expect(await buildExtensionInstallPlan({ ...local, source: { kind: "local", input: archive, absolute_path: archive } }, destination, "project")).toMatchObject({ source_mode: "archive", archive_bytes: 13 });
       expect(await buildExtensionInstallPlan({ directory: source, source: { kind: "npm", input: "npm:demo", spec: "demo" } }, destination, "project")).toHaveProperty("source_mode", "npm");
       expect(await buildExtensionInstallPlan({ directory: source, source: { kind: "github", input: "org/repo", owner: "org", repo: "repo", repository: "https://github.com/org/repo.git" } }, destination, "project")).toHaveProperty("source_mode", "github");
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves node_modules out of a directory install unless the package bundles it (GH-1883)", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "pm-copy-dependencies-"));
+    try {
+      const source = path.join(root, "source");
+      await fs.mkdir(path.join(source, "node_modules", "big"), { recursive: true });
+      await fs.mkdir(path.join(source, "lib"));
+      for (let index = 0; index < 12; index += 1) await fs.writeFile(path.join(source, "node_modules", "big", `${index}.js`), "");
+      await fs.writeFile(path.join(source, "lib", "a.js"), "");
+      const destination = path.join(root, "destination");
+      const local = { source: { kind: "local", input: source, absolute_path: source }, directory: source } as const;
+      const manifest = (value: unknown) => fs.writeFile(path.join(source, "package.json"), typeof value === "string" ? value : JSON.stringify(value));
+
+      await manifest({ dependencies: { big: "1", "@unbrained/pm-cli": "1" } });
+      const plan = await buildExtensionInstallPlan(local, destination, "project", { maxEntries: 8 });
+      expect(plan).toMatchObject({ copy: { files: 2, skips_dependencies: true, complete: true }, skipped_dependencies: ["big"] });
+      expect(describeSkippedDependencies(plan)[0]).toContain("extension_dependencies_not_copied:big:");
+      await copyExtensionDirectoryForInstall(source, destination, undefined, plan.copy.skips_dependencies);
+      await expect(fs.stat(path.join(destination, "node_modules"))).rejects.toMatchObject({ code: "ENOENT" });
+      expect((await fs.readdir(destination)).sort()).toEqual(["lib", "package.json"]);
+      expect(await buildExtensionInstallPlan(local, source, "project")).not.toHaveProperty("skipped_dependencies");
+
+      for (const undeclared of ["{", { dependencies: ["big"], bundleDependencies: [] }, { bundledDependencies: false }]) {
+        await manifest(undeclared);
+        const undeclaredPlan = await buildExtensionInstallPlan(local, destination, "project");
+        expect(undeclaredPlan.copy.skips_dependencies).toBe(true);
+        expect(describeSkippedDependencies(undeclaredPlan)).toEqual([]);
+      }
+      for (const bundled of [{ dependencies: { big: "1" }, bundleDependencies: true }, { bundledDependencies: ["big"] }]) {
+        await manifest(bundled);
+        const bundledPlan = await buildExtensionInstallPlan(local, path.join(source, "nested"), "project");
+        expect(bundledPlan).toMatchObject({ copy: { files: 14, skips_dependencies: false } });
+        expect(bundledPlan).not.toHaveProperty("skipped_dependencies");
+      }
+      await expect(buildExtensionInstallPlan(local, destination, "project", { maxEntries: 9 })).rejects.toThrow(/largest counted: .*node_modules: \d+ entries/u);
+      const archive = path.join(root, "archive.tgz");
+      await fs.writeFile(archive, "");
+      expect(await buildExtensionInstallPlan({ ...local, source: { kind: "local", input: archive, absolute_path: archive } }, destination, "project")).toMatchObject({ copy: { files: 14, skips_dependencies: false } });
+      expect(describeSkippedDependencies(undefined)).toEqual([]);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

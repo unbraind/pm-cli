@@ -3830,6 +3830,15 @@
       ],
       "package_version": "2026.12.20",
       "reason": "pm-bivcrl: CONTEXT_SIGNAL_SET_VERSION moves from 2 to 3 on sdk and sdk/query because claim_focus is now judged by the status a start writes instead of the literal in_progress spelling. The constant's name and numeric type are unchanged; only its literal value moves, which is what it exists to signal. A stored snapshot of version 2 is rebuilt on its next read, so no caller has to migrate one. Code that compares a snapshot with the exported constant keeps working; code that hard-coded 2 must read the constant."
+    },
+    {
+      "changes": [
+        "signature ./sdk:ExtensionCopyPlan",
+        "signature ./sdk:ExtensionCopyPlanOptions",
+        "signature ./sdk:ExtensionInstallPlan"
+      ],
+      "package_version": "2026.12.20",
+      "reason": "Additive install-plan members for GH-1883: ExtensionCopyPlan reports skips_dependencies and largest_directories, ExtensionCopyPlanOptions accepts skipDependencies, ExtensionInstallPlan names skipped_dependencies; no member is removed or changed"
     }
   ],
   "entrypoints": {
@@ -9648,13 +9657,13 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ExtensionCopyPlan",
-          "signature": "export interface ExtensionCopyPlan { copy_scope: \"directory_snapshot\" | \"nested_filtered_snapshot\" | \"in_place\"; source_directory: string; destination_directory: string; files: number; bytes: number; directories: number; symlinks: number; other_entries: number; scanned_entries: number; excluded_entries: number; development_entries: number; complete: boolean; stop_reason: \"complete\" | \"entry_limit\" | \"depth_limit\"; max_entries: number; max_depth: number; }"
+          "signature": "export interface ExtensionCopyPlan { copy_scope: \"directory_snapshot\" | \"nested_filtered_snapshot\" | \"in_place\"; source_directory: string; destination_directory: string; files: number; bytes: number; directories: number; symlinks: number; other_entries: number; scanned_entries: number; excluded_entries: number; development_entries: number; complete: boolean; stop_reason: \"complete\" | \"entry_limit\" | \"depth_limit\"; max_entries: number; max_depth: number; skips_dependencies: boolean; largest_directories: { path: string; entries: number; }[]; }"
         },
         {
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ExtensionCopyPlanOptions",
-          "signature": "export interface ExtensionCopyPlanOptions { maxEntries?: number; maxDepth?: number; signal?: AbortSignal; }"
+          "signature": "export interface ExtensionCopyPlanOptions { maxEntries?: number; maxDepth?: number; signal?: AbortSignal; skipDependencies?: boolean; }"
         },
         {
           "classification": "advanced_export",
@@ -9744,7 +9753,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ExtensionInstallPlan",
-          "signature": "export interface ExtensionInstallPlan { source_mode: \"directory\" | \"archive\" | \"npm\" | \"github\"; archive_bytes?: number; copy: ExtensionCopyPlan; packed_alternative?: { cwd: string; pack: { command: \"npm\"; args: string[]; }; install: { command: \"pm\"; args: string[]; }; archive_argument: \"pack_result[0].filename\"; }; }"
+          "signature": "export interface ExtensionInstallPlan { source_mode: \"directory\" | \"archive\" | \"npm\" | \"github\"; archive_bytes?: number; copy: ExtensionCopyPlan; skipped_dependencies?: string[]; packed_alternative?: { cwd: string; pack: { command: \"npm\"; args: string[]; }; install: { command: \"pm\"; args: string[]; }; archive_argument: \"pack_result[0].filename\"; }; }"
         },
         {
           "classification": "advanced_export",
@@ -42566,6 +42575,7 @@
     "validate_merge_decisions_unreviewed",
     "validate_merge_driver_configuration",
     "validate_merge_fence_drift",
+    "validate_metadata_combined_tags",
     "validate_metadata_custom_profile_missing_required_fields",
     "validate_metadata_duplicate_issue_codes",
     "validate_metadata_missing_acceptance_criteria",

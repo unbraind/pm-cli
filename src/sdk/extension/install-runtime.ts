@@ -152,6 +152,7 @@ export const copyExtensionDirectoryWithoutSelfNesting = async (
   destinationDirectory: string,
   copyDirectory: typeof fs.cp,
   temporaryDirectory = os.tmpdir(),
+  skipDependencies?: boolean,
 ): Promise<void> => withHostEnvironmentBoundary("extension_install_copy", async () => {
   const resolvedSource = path.resolve(sourceDirectory);
   const canonicalSource = await fs
@@ -168,7 +169,7 @@ export const copyExtensionDirectoryWithoutSelfNesting = async (
       force: true,
       filter: (sourcePath) => includesExtensionCopyPath(
         canonicalSource, canonicalDestination,
-        path.resolve(sourcePath), false,
+        path.resolve(sourcePath), false, skipDependencies,
       ),
     });
     return;
@@ -203,7 +204,7 @@ export const copyExtensionDirectoryWithoutSelfNesting = async (
       force: true,
       filter: (sourcePath) => includesExtensionCopyPath(
         canonicalSource, canonicalDestination,
-        path.resolve(sourcePath), true,
+        path.resolve(sourcePath), true, skipDependencies,
       ),
     });
     await copyDirectory(stagedDirectory, destinationDirectory, {
@@ -215,11 +216,12 @@ export const copyExtensionDirectoryWithoutSelfNesting = async (
   }
 });
 
-/** Copy one extension directory with bounded transient-race retries. */
+/** Copy one extension directory with bounded transient-race retries. `skipDependencies` leaves out `node_modules`. */
 export const copyExtensionDirectoryForInstall = async (
   sourceDirectory: string,
   destinationDirectory: string,
   copyDirectory: typeof fs.cp = fs.cp,
+  skipDependencies?: boolean,
 ): Promise<void> => {
   for (
     let attempt = 1;
@@ -233,6 +235,8 @@ export const copyExtensionDirectoryForInstall = async (
           sourceDirectory,
           destinationDirectory,
           copyDirectory,
+          undefined,
+          skipDependencies,
         );
       });
       return;

@@ -6,7 +6,7 @@ import { PmCliError } from "../../core/shared/errors.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { includesExtensionCopyPath } from "./copy-scope.js";
 import { resolveCanonicalExtensionInstallDestination } from "./install-runtime.js";
-import { pathExists } from "../../core/fs/fs-utils.js";
+import { pathExists, readFileIfExists } from "../../core/fs/fs-utils.js";
 import { areDirectoriesEquivalent, type ResolvedInstallSource } from "./install-sources.js";
 
 /** Limits filesystem enumeration independently of the size of the source tree. */
@@ -17,6 +17,8 @@ export interface ExtensionCopyPlanOptions {
   maxDepth?: number;
   /** Cancels between filesystem operations and closes every open directory handle. */
   signal?: AbortSignal;
+  /** Leave out `node_modules`; by default only a destination nested in the source excludes it. */
+  skipDependencies?: boolean;
 }
 
 /** Observed logical file bytes, excluding dependency installation, metadata writes, and symlink targets. */
@@ -51,6 +53,10 @@ export interface ExtensionCopyPlan {
   max_entries: number;
   /** Effective maximum directory nesting inspected. */
   max_depth: number;
+  /** True when `node_modules` is neither counted nor copied. */
+  skips_dependencies: boolean;
+  /** Up to three top-level directories holding the most counted entries, largest first. */
+  largest_directories: { path: string; entries: number }[];
 }
 
 const DEVELOPMENT_DIRECTORIES = new Set(["node_modules", ".git", "dist", "build", "coverage"]);
@@ -63,6 +69,8 @@ export interface ExtensionInstallPlan {
   archive_bytes?: number;
   /** Bounded enumeration of the exact selected extension directory. */
   copy: ExtensionCopyPlan;
+  /** Runtime dependencies the package declares whose installed files this directory install leaves out. */
+  skipped_dependencies?: string[];
   /** Suggested argument-vector workflow; substitute the pack result filename before installation. */
   packed_alternative?: {
     cwd: string;
@@ -81,13 +89,16 @@ export async function buildExtensionInstallPlan(
 ): Promise<ExtensionInstallPlan> {
   const localStat = resolved.source.kind === "local" ? await fs.stat(resolved.source.absolute_path) : undefined;
   const sourceMode = resolved.source.kind === "local" ? localStat!.isDirectory() ? "directory" : "archive" : resolved.source.kind;
-  const copy = await planExtensionDirectoryCopy(resolved.directory, destination, options);
+  const packageRoot = resolved.source_root ?? resolved.directory;
+  // An archive holds what npm packed and a repository what it tracks; only a working directory holds a development tree.
+  const dependencies = sourceMode === "directory" ? await readPackageDependencyScope(packageRoot) : undefined;
+  const copy = await planExtensionDirectoryCopy(resolved.directory, destination, { ...options, skipDependencies: dependencies === undefined ? options?.skipDependencies : !dependencies.bundled });
   const plan: ExtensionInstallPlan = {
     source_mode: sourceMode,
     ...(sourceMode === "archive" ? { archive_bytes: localStat!.size } : {}),
     copy,
+    ...skippedRuntimeDependencies(copy, dependencies),
   };
-  const packageRoot = resolved.source_root ?? resolved.directory;
   if (sourceMode === "directory" && (!copy.complete || copy.development_entries > 0 || copy.bytes >= 16 * 1024 * 1024) && await pathExists(path.join(packageRoot, "package.json"))) {
     plan.packed_alternative = {
       cwd: packageRoot,
@@ -96,23 +107,61 @@ export async function buildExtensionInstallPlan(
       archive_argument: "pack_result[0].filename",
     };
   }
-  if (sourceMode === "directory" && !copy.complete) {
-    const limit = copy.stop_reason === "entry_limit"
-      ? `${copy.max_entries} entries`
-      : `${copy.max_depth} directory levels`;
-    throw new PmCliError(
-      `Local extension source scan stopped at ${limit}; the directory snapshot is incomplete and installation was refused. ${plan.packed_alternative ? "Pack the package with npm pack --ignore-scripts --json, then install its archive." : "Install a smaller source directory or a packed archive."}`,
-      EXIT_CODE.USAGE,
-      {
-        code: "extension_install_incomplete_source_scan",
-        reason: copy.stop_reason,
-        nextSteps: plan.packed_alternative
-          ? [`Run npm pack --ignore-scripts --json from the package root, then pm package install <archive-filename> --${scope}.`]
-          : ["Choose a smaller source directory or install a packed archive."],
-      },
-    );
-  }
+  if (sourceMode === "directory" && !copy.complete) throw incompleteSourceScanError(plan, scope);
   return plan;
+}
+
+/** Refuse an incomplete snapshot, naming the directories that hold most of what was counted and the packed route. */
+function incompleteSourceScanError(plan: ExtensionInstallPlan, scope: "project" | "global"): PmCliError {
+  const { copy } = plan;
+  const limit = copy.stop_reason === "entry_limit"
+    ? `${copy.max_entries} entries`
+    : `${copy.max_depth} directory levels`;
+  const largest = copy.largest_directories.map((directory) => `${directory.path}: ${directory.entries} entries`).join(", ");
+  return new PmCliError(
+    `Local extension source scan stopped at ${limit}${largest === "" ? "" : ` (largest counted: ${largest})`}; the directory snapshot is incomplete and installation was refused. ${plan.packed_alternative ? "Pack the package with npm pack --ignore-scripts --json, then install its archive." : "Install a smaller source directory or a packed archive."}`,
+    EXIT_CODE.USAGE,
+    {
+      code: "extension_install_incomplete_source_scan",
+      reason: copy.stop_reason,
+      nextSteps: plan.packed_alternative
+        ? [`Run npm pack --ignore-scripts --json from the package root, then pm package install <archive-filename> --${scope}.`]
+        : ["Choose a smaller source directory or install a packed archive."],
+    },
+  );
+}
+
+/** Name a string-keyed manifest member's keys; any other value names none. */
+function manifestKeys(value: unknown): string[] {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? Object.keys(value) : [];
+}
+
+/** Read whether a package bundles its dependencies, and which runtime ones pm does not link itself. */
+async function readPackageDependencyScope(packageRoot: string): Promise<{ bundled: boolean; runtime: string[] }> {
+  const raw = await readFileIfExists(path.join(packageRoot, "package.json"));
+  let manifest: Record<string, unknown> = {};
+  try {
+    manifest = { ...JSON.parse(raw ?? "{}") as Record<string, unknown> };
+  } catch {
+    // A malformed manifest declares nothing; the installer reports it where it needs the manifest.
+  }
+  const bundle = manifest.bundleDependencies ?? manifest.bundledDependencies;
+  return {
+    bundled: bundle === true || (Array.isArray(bundle) && bundle.length > 0),
+    runtime: manifestKeys(manifest.dependencies).filter((name) => name !== "@unbrained/pm-cli"),
+  };
+}
+
+/** Name the runtime dependencies a directory copy leaves out; an in-place install copies nothing and leaves none out. */
+function skippedRuntimeDependencies(copy: ExtensionCopyPlan, dependencies: { bundled: boolean; runtime: string[] } | undefined): Pick<ExtensionInstallPlan, "skipped_dependencies"> {
+  if (dependencies === undefined || dependencies.bundled || dependencies.runtime.length === 0 || copy.copy_scope === "in_place") return {};
+  return { skipped_dependencies: dependencies.runtime };
+}
+
+/** Warn about declared runtime dependencies a directory install left out, naming the manifest change that ships them. */
+export function describeSkippedDependencies(plan: ExtensionInstallPlan | undefined): string[] {
+  if (plan?.skipped_dependencies === undefined) return [];
+  return [`extension_dependencies_not_copied:${plan.skipped_dependencies.join(",")}: a directory install leaves out node_modules; list packages needed at run time in bundleDependencies, or bundle them into the entry file.`];
 }
 
 /** Inspect one directory tree without copying files, executing code, following symlinks, or collecting an unbounded path list. */
@@ -121,7 +170,7 @@ export async function planExtensionDirectoryCopy(
   destinationDirectory: string,
   options: ExtensionCopyPlanOptions = {},
 ): Promise<ExtensionCopyPlan> {
-  const { maxEntries = 10_000, maxDepth = 64, signal } = options;
+  const { maxEntries = 10_000, maxDepth = 64, signal, skipDependencies } = options;
   if (![maxEntries, maxDepth].every((value) => Number.isSafeInteger(value) && value > 0)) {
     throw new PmCliError("maxEntries and maxDepth must be positive safe integers.", EXIT_CODE.USAGE);
   }
@@ -137,14 +186,17 @@ export async function planExtensionDirectoryCopy(
     files: 0, bytes: 0, directories: 0, symlinks: 0, other_entries: 0,
     scanned_entries: 0, excluded_entries: 0, development_entries: 0,
     complete: true, stop_reason: "complete", max_entries: maxEntries, max_depth: maxDepth,
+    skips_dependencies: skipDependencies ?? scope === "nested_filtered_snapshot", largest_directories: [],
   };
   if (scope === "in_place") return plan;
-  await scanExtensionCopyDirectory(source, 0, plan, signal);
+  const topLevel = new Map<string, number>();
+  await scanExtensionCopyDirectory(source, 0, plan, signal, topLevel);
+  plan.largest_directories = [...topLevel].sort((left, right) => right[1] - left[1]).slice(0, 3).map(([directoryPath, entries]) => ({ path: directoryPath, entries }));
   return plan;
 }
 
 /** Fold entries into a bounded receipt, releasing iterator handles on early completion or failure. */
-async function scanExtensionCopyDirectory(directory: string, depth: number, plan: ExtensionCopyPlan, signal: AbortSignal | undefined): Promise<void> {
+async function scanExtensionCopyDirectory(directory: string, depth: number, plan: ExtensionCopyPlan, signal: AbortSignal | undefined, topLevel: Map<string, number>): Promise<void> {
   signal?.throwIfAborted();
   const handle = await fs.opendir(directory);
   for await (const entry of handle) {
@@ -156,18 +208,20 @@ async function scanExtensionCopyDirectory(directory: string, depth: number, plan
     }
     plan.scanned_entries += 1;
     const candidate = path.join(directory, entry.name);
-    if (!includesExtensionCopyPath(plan.source_directory, plan.destination_directory, candidate, plan.copy_scope === "nested_filtered_snapshot")) {
+    if (!includesExtensionCopyPath(plan.source_directory, plan.destination_directory, candidate, plan.copy_scope === "nested_filtered_snapshot", plan.skips_dependencies)) {
       plan.excluded_entries += 1;
       continue;
     }
-    if (path.relative(plan.source_directory, candidate).split(path.sep).some((segment) => DEVELOPMENT_DIRECTORIES.has(segment))) plan.development_entries += 1;
-    await countExtensionCopyEntry(candidate, depth, plan, signal);
+    const segments = path.relative(plan.source_directory, candidate).split(path.sep);
+    if (segments.some((segment) => DEVELOPMENT_DIRECTORIES.has(segment))) plan.development_entries += 1;
+    if (depth > 0) topLevel.set(segments[0]!, (topLevel.get(segments[0]!) ?? 0) + 1);
+    await countExtensionCopyEntry(candidate, depth, plan, signal, topLevel);
     if (!plan.complete) return;
   }
 }
 
 /** Count one included filesystem entry and recurse only into real directories. */
-async function countExtensionCopyEntry(candidate: string, depth: number, plan: ExtensionCopyPlan, signal: AbortSignal | undefined): Promise<void> {
+async function countExtensionCopyEntry(candidate: string, depth: number, plan: ExtensionCopyPlan, signal: AbortSignal | undefined, topLevel: Map<string, number>): Promise<void> {
   const stat = await fs.lstat(candidate);
   signal?.throwIfAborted();
   if (stat.isDirectory()) {
@@ -177,7 +231,7 @@ async function countExtensionCopyEntry(candidate: string, depth: number, plan: E
       plan.stop_reason = "depth_limit";
       return;
     }
-    await scanExtensionCopyDirectory(candidate, depth + 1, plan, signal);
+    await scanExtensionCopyDirectory(candidate, depth + 1, plan, signal, topLevel);
   } else if (stat.isFile()) {
     plan.files += 1;
     plan.bytes += stat.size;

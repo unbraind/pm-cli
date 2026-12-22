@@ -47,13 +47,16 @@ export function looksLikeStructuredKeyValueEntry(
   return new RegExp(`^(?:[-*+]\\s+)?(?:${keyPattern})\\s*[:=]`, "i").test(raw);
 }
 
-/** Implements parse tags for the public runtime surface of this module. */
+/**
+ * Parse a tag list into sorted, unique, lowercase tags. Commas and semicolons both separate tags, because pm's compact
+ * output joins them with a semicolon and a copied list must round-trip (GH-1882). A JSON array states each tag exactly.
+ */
 export function parseTags(raw: string): string[] {
   const trimmed = raw.trim();
   if (trimmed === "") {
     return [];
   }
-  const source = coerceJsonTagArray(trimmed) ?? trimmed.split(",");
+  const source = coerceJsonTagArray(trimmed) ?? trimmed.split(/[,;]/u);
   const tags = source
     .map((tag) => tag.trim())
     .filter(Boolean)
@@ -61,7 +64,7 @@ export function parseTags(raw: string): string[] {
   return Array.from(new Set(tags)).sort((a, b) => a.localeCompare(b));
 }
 
-/** Merge repeated `--add-tags` / `--remove-tags` values into a single normalized tag list. Each entry can itself be CSV or a JSON array, mirroring the format accepted by `--tags`. Returns a deterministically sorted, deduped list. */
+/** Merge repeated `--add-tags` / `--remove-tags` values into a single normalized tag list. Each entry can itself be a separated list or a JSON array, mirroring the format accepted by `--tags`. Returns a deterministically sorted, deduped list. */
 export function collectTagFlagValues(
   values: readonly string[] | undefined,
 ): string[] {

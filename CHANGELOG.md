@@ -4,9 +4,15 @@
 
 ### Fixed
 
+- Local directory installs copy and count node_modules ([pm-f36y5u](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-f36y5u.toon))
+- GH-1882: --tags "a;b" silently stores one combined tag although compact output prints tags joined with ; ([pm-gh1882](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1882.toon))
 - A create schema field that stores deferred_fields replaces the deferral entries, so a strict create with --defer stores neither the value nor its deferral ([pm-oz8dx7](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-oz8dx7.toon))
 - An SDK client's default author makes every create with a template that clears author fail, though the caller never asked for an author on the item ([pm-u3f7di](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-u3f7di.toon))
 - Create stores the workflow default status as written when open_status names an alias, while an explicit --status alias stores the canonical id ([pm-bivcrl](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-bivcrl.toon))
+
+### Security
+
+- Move the benchmark toolchain to Axios 1.22.0 for GHSA-6746-99mh-37fc ([pm-dt6x6j](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-dt6x6j.toon))
 
 ### Other
 

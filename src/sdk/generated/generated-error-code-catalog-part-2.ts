@@ -1207,6 +1207,11 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
     sources: ["core/diagnostics/remediation.ts"],
   },
   {
+    code: "validate_metadata_combined_tags",
+    exit_code: 1,
+    sources: ["core/diagnostics/remediation.ts"],
+  },
+  {
     code: "validate_metadata_custom_profile_missing_required_fields",
     exit_code: 2,
     stable: true,

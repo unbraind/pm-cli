@@ -102,7 +102,7 @@ import { parseExploreManageFields, projectExploreManageRows } from "./extension/
 import { isRegistryNpmSource } from "./extension/npm-spec.js";
 import { runExtensionMigrateAction } from "./extension/migrations.js";
 import { buildBundledInstallReceipt } from "./extension/install-receipts.js";
-import { buildExtensionInstallPlan, type ExtensionInstallPlan, type ExtensionCopyPlanOptions } from "./extension/install-plan.js";
+import { buildExtensionInstallPlan, describeSkippedDependencies, type ExtensionInstallPlan, type ExtensionCopyPlanOptions } from "./extension/install-plan.js";
 import { inspectExtensionAuthorManifestAtPmRoot } from "./extension/author-manifest.js";
 import {
   IMPLICIT_EXTENSION_ACTIONS,
@@ -2210,6 +2210,8 @@ const persistExtensionInstall = async (
     await copyExtensionDirectoryForInstall(
       validated.directory,
       destinationDirectory,
+      undefined,
+      input.installPlan?.copy.skips_dependencies,
     );
   }
   await ensureExtensionModuleTypeMarker(destinationDirectory);
@@ -2332,7 +2334,7 @@ const performExtensionInstallUnderLock = async (
       persisted.settings,
       persisted.managedState,
     );
-    warnings.push(...refreshedInstalled.warnings);
+    warnings.push(...refreshedInstalled.warnings, ...describeSkippedDependencies(input.installPlan));
     const runtimeProbe = await probeRuntimeCommandPathsForInstall(
       resolvedRoots.pm_root,
       path.dirname(resolvedRoots.selected_root),

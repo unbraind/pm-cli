@@ -1,0 +1,36 @@
+id: pm-f36y5u
+title: Local directory installs copy and count node_modules
+description: "First tranche of GH-1883: a local directory install leaves node_modules out of the scan and the copy unless the manifest bundles dependencies, warns about declared runtime dependencies it leaves out, and names the largest counted directories when it refuses an incomplete scan."
+type: Issue
+status: closed
+priority: 2
+tags[4]: agent-ux,"area:extensions","area:packages","gh:1883"
+created_at: "2026-12-22T19:38:34.545Z"
+updated_at: "2026-12-22T20:00:22.627Z"
+closed_at: "2026-12-22T19:41:32.874Z"
+completed_at: "2026-12-22T19:41:32.874Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "node_modules is neither counted nor copied for a local directory install unless bundleDependencies or bundledDependencies is declared; declared runtime dependencies left out are named in a warning; the incomplete-scan refusal names the largest counted directories; archive, npm and GitHub sources are copied unchanged"
+parent: pm-gh1883
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "Install a local package directory whose node_modules holds more than 10,000 files"
+resolution: The directory planner and copier share one dependency choice read from package.json
+expected_result: The install succeeds and the managed copy has no node_modules from the source
+actual_result: "node_modules was copied and counted, so large dependency trees refused the install"
+files[3]{path,scope}:
+  src/sdk/extension/copy-scope.ts,project
+  src/sdk/extension/install-plan.ts,project
+  tests/unit/extensions/extension-install-plan.spec.ts,project
+close_reason: "Local directory installs no longer copy or count node_modules unless the package bundles its dependencies, warn about declared runtime dependencies left out, and name the largest counted directories when a scan is refused"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-f36y5u
+  gate_id: extension-install-plan
+  negative_control: "With the planner never skipping dependencies, the node_modules case of tests/unit/extensions/extension-install-plan.spec.ts fails: the scan stops at its entry limit"
+  local_checks[2]: extension-install-plan.spec.ts passed,"a package with 10,001 dependency files installed with the built CLI"
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: ""

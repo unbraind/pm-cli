@@ -122,6 +122,7 @@ import {
 } from "./validate-item-reader.js";
 import { buildValidateHistoryDriftCheck } from "./validate-history-drift.js";
 import { findLifecycleDependencyCycleComponents } from "./lifecycle-dependency-cycles.js";
+import { summarizeCombinedTags } from "./validate-combined-tags.js";
 import { summarizeDeferredFieldCuration } from "./validate-deferred-fields.js";
 import {
   buildLifecycleParentGraph,
@@ -1484,6 +1485,11 @@ function buildMetadataCheck(
   if (deferredCuration !== undefined) {
     details.deferred_fields = deferredCuration.details;
     warningTokens.push(deferredCuration.warning);
+  }
+  const combinedTags = summarizeCombinedTags(items, verboseDiagnostics);
+  if (combinedTags !== undefined) {
+    details.combined_tags = combinedTags.details;
+    warningTokens.push(combinedTags.warning);
   }
 
   // Only emit per-field item_ids/truncated keys for the ACTIVE required fields of

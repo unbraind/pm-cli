@@ -2,13 +2,13 @@ id: pm-gh1882
 title: "GH-1882: --tags \"a;b\" silently stores one combined tag although compact output prints tags joined with ;"
 description: "Compact output joins tags with a semicolon, but --tags, --add-tags and --remove-tags split only on a comma. An agent that copies the displayed form stores one combined tag with exit 0 and no warning; later --tag filters miss the item, and one such tag switches the whole tags column to JSON strings for every reader."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: agent-ux,"area:tags","area:toon","gh:1882"
 created_at: "2026-12-22T17:07:03.821Z"
-updated_at: "2026-12-22T17:17:02.265Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#3fcdd25f59c0fa803a0195d3"
+updated_at: "2026-12-22T20:00:21.867Z"
+closed_at: "2026-12-22T19:41:31.875Z"
+completed_at: "2026-12-22T19:41:31.875Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: "--tags a;b never silently stores one combined tag; create, update and the SDK mutation path behave the same; pm validate lists existing combined tags with a copyable fix; tests cover a tag list copied verbatim from compact output"
@@ -17,6 +17,26 @@ risk: medium
 confidence: high
 severity: medium
 repro_steps: "1) pm create --title probe --type Task --tags \"area:a;area:b\". 2) pm get <id> --json shows one tag. 3) pm list --tag area:a does not return the item."
+resolution: parseTags separates on commas and semicolons; a JSON array still states a tag exactly
 expected_result: "Tags copied from compact output round-trip as separate tags, or are refused with a corrected command"
-actual_result: One combined tag is stored without a warning
+actual_result: One combined tag was stored without a warning
+files[4]:
+  - path: src/core/item/parse.ts
+    scope: project
+  - path: src/sdk/governance/validate-combined-tags.ts
+    scope: project
+  - path: tests/unit/core/item/parse-utils.spec.ts
+    scope: project
+  - path: tests/unit/sdk/governance/validate-combined-tags.spec.ts
+    scope: project
+    note: regression tests for the tag round trip and the validate finding
+close_reason: "A tag list copied from compact output now splits on semicolons as on commas in create, update, update-many and the SDK; validate lists stored combined tags with the command that splits each"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1882
+  gate_id: validate-combined-tags
+  negative_control: "With tags split on commas only, tests/unit/sdk/governance/validate-combined-tags.spec.ts and the tag case of tests/unit/core/item/parse-utils.spec.ts fail: create stores area:a;area:b as one tag"
+  local_checks[2]: validate-combined-tags.spec.ts and parse-utils.spec.ts passed,changed lines fully covered by targeted coverage
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""
