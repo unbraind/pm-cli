@@ -1410,12 +1410,13 @@ export function resolveRuntimeStatusRegistry(
     ])) as string;
   // The registered `in_progress` id first, then a status with the active role, and only then the open status, so a
   // workflow whose open role resolves to a registered id still starts work in its active status (pm-bivcrl).
-  const inProgressFallback = (): string | undefined => preferred("active", ["in_progress", "in-progress"], true, [openStatus]);
   // Work in progress is never finished work: a role name a terminal status takes over (`doing`, an alias of `building`, which
-  // a terminal `archived` aliases) is filled as an unnamed role is. Every reader of the role then agrees with a start.
+  // a terminal `archived` aliases) is filled as an unnamed role is, and a taken-over `in_progress` id is
+  // passed over for the next active status. Every reader of the role then agrees with a start.
   const nonterminal = (status: string | undefined): string | undefined => (status !== undefined && roleSets.terminalStatuses.has(status) ? undefined : status);
   const namedInProgress = nonterminal(persistedStatus(normalizeStatusId(workflow.in_progress_status)));
-  const inProgressStatus = namedInProgress ?? nonterminal(persistedStatus(inProgressFallback())) ?? openStatus;
+  const inProgressIds = ["in_progress", "in-progress"].filter((id) => nonterminal(persistedStatus(id)) !== undefined);
+  const inProgressStatus = namedInProgress ?? persistedStatus(preferred("active", inProgressIds, true, [openStatus]));
   const blockedStatus = roleStatus(workflow.blocked_status, () =>
     preferred("blocked", ["blocked"]));
   const closeStatus = roleStatus(workflow.close_status, () =>
@@ -1441,7 +1442,7 @@ export function resolveRuntimeStatusRegistry(
     blocked_statuses: roleSets.blockedStatuses,
     draft_statuses: roleSets.draftStatuses,
     open_status: openStatus,
-    in_progress_status: inProgressStatus,
+    in_progress_status: inProgressStatus as string,
     blocked_status: blockedStatus as string,
     close_status: closeStatus as string,
     canceled_status: canceledStatus as string,

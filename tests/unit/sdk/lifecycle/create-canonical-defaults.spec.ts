@@ -596,6 +596,10 @@ describe("create canonical defaults", () => {
     const overtaken = resolveRuntimeStatusRegistry({ statuses: [{ id: "open", roles: ["default_open", "active"] }, { id: "in_progress", roles: ["active"] }, { id: "building", aliases: ["doing"], roles: ["active"] }, { id: "archived", aliases: ["building"], roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "open", in_progress_status: "doing", close_status: "archived" } } as never);
     expect(overtaken.in_progress_status).toBe("in_progress");
     expect(resolveStartedItemStatus(overtaken)).toBe("in_progress");
+    // A taken-over `in_progress` id is passed over for the next active status, so the open status keeps its own bucket.
+    const next = resolveRuntimeStatusRegistry({ statuses: [{ id: "building", roles: ["active"] }, { id: "open", roles: ["default_open", "active"] }, { id: "in_progress", roles: ["active"] }, { id: "archived", aliases: ["in_progress"], roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "open", close_status: "archived" } } as never);
+    expect(next.in_progress_status).toBe("building");
+    expect(resolveStartedItemStatus(next)).toBe("building");
     // Without another active status, the role is the open one, as when the workflow names none: a start stays in it.
     const finished = resolveRuntimeStatusRegistry({ statuses: [{ id: "queued", roles: ["default_open"] }, { id: "in_progress", roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "queued", in_progress_status: "in_progress", close_status: "in_progress" } } as never);
     expect(finished.in_progress_status).toBe("queued");
