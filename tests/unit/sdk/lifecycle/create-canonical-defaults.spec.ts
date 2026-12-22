@@ -598,6 +598,14 @@ describe("create canonical defaults", () => {
       await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "intake_state", metadata_key: "status", type: "string", commands: ["create"] }, { key: "closing_summary", metadata_key: "resolution", type: "string", commands: ["create"] }] }));
       await expect(importer.create({ title: "Closed", type: "Task", createMode: "progressive", intakeState: "closed", closingSummary: "Done" } as never)).resolves.toMatchObject({ item: { status: "closed", resolution: "Done" } });
       await expect(importer.create({ title: "Unexplained", type: "Task", createMode: "progressive", intakeState: "closed" } as never)).rejects.toMatchObject({ context: { code: "close_reason_required" } });
+      // It judges a stored close reason likewise; a field storing no text neither explains the close nor erases the reason.
+      const statusField = { key: "intake_state", metadata_key: "status", type: "string", commands: ["create"] };
+      await writeFile(fieldsPath, JSON.stringify({ fields: [statusField, { key: "audit_reason", metadata_key: "close_reason", type: "string", commands: ["create"] }] }));
+      const closing = { type: "Task", createMode: "progressive", intakeState: "closed" };
+      await expect(importer.create({ ...closing, title: "Audited", auditReason: "Done" } as never)).resolves.toMatchObject({ item: { close_reason: "Done" } });
+      await expect(importer.create({ ...closing, title: "Blank", auditReason: " ", resolution: "Fixed" } as never)).resolves.toMatchObject({ item: { close_reason: "Fixed" } });
+      await writeFile(fieldsPath, JSON.stringify({ fields: [statusField, { key: "score", metadata_key: "resolution", type: "number", commands: ["create"] }] }));
+      await expect(importer.create({ ...closing, title: "Scored", score: 0 } as never)).rejects.toMatchObject({ context: { code: "close_reason_required" } });
       // Two required fields may share a flag; the default satisfies the one that reads `author`, so deferring the other completes.
       await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "credit_input", metadata_key: "credit", cli_flag: "credit", cli_aliases: ["author"], type: "string", commands: ["create"], required_on_create: true }, { key: "owner", metadata_key: "assignee", cli_flag: "owned-by", type: "string", commands: ["create"], required_on_create: true }] }));
       await expect(importer.create({ title: "Shared", type: "Task", createMode: "strict", defer: ["assignee"], deferReason: "unknown" } as never).catch((error: unknown) => (error as Error).message)).resolves.not.toMatch(/--credit/u);

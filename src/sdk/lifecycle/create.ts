@@ -2361,9 +2361,21 @@ function resolveCreateOrder(
   return order;
 }
 
-/** The resolution the item will hold, which close governance judges beside the status it will hold: a create schema field may store either. */
-function effectiveCreateResolution(resolution: string | undefined, runtimeValues: Readonly<Record<string, unknown>>): string | undefined {
-  return (runtimeValues.resolution as string | undefined) ?? resolution;
+/** The text a create schema field stores under a metadata key; a blank or a value of another type is no text. */
+function storedCreateText(runtimeValues: Readonly<Record<string, unknown>>, metadataKey: string): string | undefined {
+  const value = runtimeValues[metadataKey];
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+/**
+ * Judge the close reason the item will hold, which a create schema field may store as it may store the status. A field
+ * storing no text for it never erases the reason judged here.
+ */
+function settleCreateCloseReason(status: ItemStatus, statusRegistry: RuntimeStatusRegistry, settings: PmSettings, resolvedOptions: CreateCommandOptions, resolution: string | undefined, nowValue: string, runtimeValues: Record<string, unknown>): ReturnType<typeof resolveCreateCloseReason> {
+  const stored = storedCreateText(runtimeValues, "close_reason");
+  const judged = resolveCreateCloseReason(status, statusRegistry, settings, stored === undefined ? resolvedOptions : { ...resolvedOptions, closeReason: stored }, storedCreateText(runtimeValues, "resolution") ?? resolution, nowValue);
+  if (stored === undefined && judged.closeReason !== undefined) delete runtimeValues.close_reason;
+  return judged;
 }
 
 /** Resolve an author-controlled reason for an item created directly in the close status. */
@@ -3216,14 +3228,7 @@ export async function runCreate(
   // GH-249: creating an item directly in the close status must honor
   // governance.require_close_reason, just like `pm close` (errors when missing)
   // and `pm update --status closed` (defaults + warns).
-  const closeReasonResolution = resolveCreateCloseReason(
-    status,
-    statusRegistry,
-    settings,
-    resolvedOptions,
-    effectiveCreateResolution(resolution, runtimeCreateFieldValues.values),
-    nowValue,
-  );
+  const closeReasonResolution = settleCreateCloseReason(status, statusRegistry, settings, resolvedOptions, resolution, nowValue, runtimeCreateFieldValues.values);
   const closeReason = closeReasonResolution.closeReason;
   const closedAt =
     status === statusRegistry.close_status ? nowValue : undefined;
