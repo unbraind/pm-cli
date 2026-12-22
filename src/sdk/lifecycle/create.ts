@@ -147,7 +147,7 @@ import {
   CREATE_UNSET_FIELD_DEFINITIONS,
   literalSentinelAdvisories,
   parseCreateUnsetTargets,
-  resolveCreateCoreUnsetField,
+  createCoreOptionKeysStoring,
   type CreateNullClearableOptionKey,
   type WithNullClears,
   resolveRuntimeUnsetFieldDefinition,
@@ -1172,6 +1172,7 @@ async function requireCreateOptionByType(
   options: CreateCommandOptions,
   createMode: CreateMode,
   clearOptionKeys: Set<string>,
+  clearedStoredFields: ReadonlySet<string>,
   resolvedAuthor: string,
   deferredOptionKeys: ReadonlySet<string>,
   audience: MutationInputAudience,
@@ -1199,7 +1200,10 @@ async function requireCreateOptionByType(
     clearOptionKeys,
     typeName,
   );
-  await assertNoStrictRequiredOptionClears(policyState.required, createMode, clearOptionKeys, audience, routeContext);
+  // A clear of a schema field storing the option's field clears the option (pm-u3f7di). A disabled option is judged by the
+  // caller's own input above, so clearing the schema field that replaces it stays allowed.
+  const strictClears = new Set([...clearOptionKeys, ...createCoreOptionKeysStoring(clearedStoredFields)]);
+  await assertNoStrictRequiredOptionClears(policyState.required, createMode, strictClears, audience, routeContext);
 
   // A configured per-type default_status satisfies a required `status` policy:
   // when --status is omitted, runCreate resolves to that default (or degrades to
@@ -1898,10 +1902,12 @@ async function resolveCreateTypeSelection(
     const merge = mergeCreateOptionsWithTemplate(templateOptions, resolvedOptions, fieldRegistry);
     resolvedOptions = normalizeLegacyNoneCreateOptions(prepareNativeMutationOptions("create", merge.options));
     const tokens = templateTokenClears(templateTokenClearEntries(templateOptions, merge.options, resolvedOptions as Record<string, unknown>), templateOptions, fieldRegistry);
+    const clearedStoredFields = new Map([...merge.templateClearedStoredFields, ...tokens.clearedStored]);
     template = {
       name: templateName,
-      clearedOptionKeys: new Set([...merge.templateClearedOptionKeys, ...tokens.cleared]),
-      clearedStoredFields: new Map([...merge.templateClearedStoredFields, ...tokens.clearedStored]),
+      // A refusal naming a core option attributes the template's clear of a schema field storing it (pm-u3f7di).
+      clearedOptionKeys: new Set([...merge.templateClearedOptionKeys, ...tokens.cleared, ...createCoreOptionKeysStoring(clearedStoredFields.keys())]),
+      clearedStoredFields,
       ...(merge.templateMaskedAuthorClear === undefined ? {} : { maskedAuthorClear: merge.templateMaskedAuthorClear }),
       contestedOptionKeys: new Set([...merge.templateContestedOptionKeys, ...tokens.contested.keys()]),
       contestedStoredFields: new Map([...merge.templateContestedStoredFields, ...tokens.contested]),
@@ -2128,12 +2134,7 @@ function assertNoCreateScalarUnsetConflicts(
   resolvedOptions: CreateCommandOptions,
   unsetTargets: { metadataKeys: Set<string>; optionKeys: Set<string> },
 ): void {
-  const clearedOptionKeys = new Set(unsetTargets.optionKeys);
-  for (const metadataKey of unsetTargets.metadataKeys) {
-    // Matched by its exact stored key: `rank` is an unset alias of `order`, but a schema field storing `rank` is another field.
-    const core = resolveCreateCoreUnsetField(metadataKey);
-    if (core?.metadataKey === metadataKey) clearedOptionKeys.add(core.optionKey);
-  }
+  const clearedOptionKeys = new Set([...unsetTargets.optionKeys, ...createCoreOptionKeysStoring(unsetTargets.metadataKeys)]);
   const scalarOptionPresence: Record<string, boolean> = {
     tags: resolvedOptions.tags !== undefined,
     deadline: resolvedOptions.deadline !== undefined,
@@ -2655,6 +2656,12 @@ function createProbeStatus(
   return options.blockedBy === undefined && !refusedOptionKeys.includes("blockedBy") ? normalizeStatusInput(resolveCreateDefaultStatus(typeDefinition, statusRegistry), statusRegistry) : undefined;
 }
 
+/** Whether the options hold an author value, under `author` or a create schema field storing it. */
+function statesAuthor(options: CreateCommandOptions, runtimeFields: readonly RuntimeFieldDefinitionResolved[]): boolean {
+  const storing = runtimeFields.filter((field) => field.metadata_key === "author" && field.commands.includes("create")).flatMap((field) => resolveCandidateOptionKeys(field));
+  return ["author", ...storing].some((key) => (options as Record<string, unknown>)[key] !== undefined);
+}
+
 /**
  * The route context a create hands its strict refusals: they offer only the routes the rest of this create admits,
  * reading workflow policies only when refusing, probed with the request's type and destination status. A create
@@ -2707,8 +2714,9 @@ function buildCreateRouteContext(params: {
     deferralAdmitted: (optionKeys) =>
       readCreateDeferralAdmission(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys, params.runtimeFields) }, params.author, params.runtimeFields),
     template,
-    // A required create field stores the author, or every stored item must hold it whatever command declares the field.
-    authorFieldRequired: params.runtimeFields.some((field) => field.metadata_key === "author" && ((field.commands.includes("create") && shouldRequireFieldOnCreate(field, type)) || missingRequiredSchemaFields({}, [field], type).length > 0)),
+    // A required create field stores the author, or every stored item must hold it whatever command declares the field; or the
+    // request states an author, which meets the template's clear once a retry drops the unset list masking it.
+    authorNeeded: (template?.maskedAuthorClear !== undefined && statesAuthor(options, params.runtimeFields)) || params.runtimeFields.some((field) => field.metadata_key === "author" && ((field.commands.includes("create") && shouldRequireFieldOnCreate(field, type)) || missingRequiredSchemaFields({}, [field], type).length > 0)),
     ...(params.deferredFields.length === 0
       ? {}
       : { existingDeferral: { fields: params.deferredFields, ...(template?.suppliesDeferList === true ? { template: template.name } : {}) } }),
@@ -2815,7 +2823,7 @@ export async function runCreate(
     author,
     unsetFields: resolveCreateUnsetFields(resolvedOptions.unset, runtimeFieldRegistry),
   });
-  const missingRequiredCreateOptions = await requireCreateOptionByType(typeDefinition, resolvedOptions, createMode, clearOptionKeys, author, deferrals.optionKeys, audience, routeContext);
+  const missingRequiredCreateOptions = await requireCreateOptionByType(typeDefinition, resolvedOptions, createMode, clearOptionKeys, unsetTargets.metadataKeys, author, deferrals.optionKeys, audience, routeContext);
   const missingRequiredCreateFlags = missingCreateOptionFlags(missingRequiredCreateOptions);
   const nowValue = nowIso();
 

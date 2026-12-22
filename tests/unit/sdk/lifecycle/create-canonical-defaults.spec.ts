@@ -480,6 +480,21 @@ describe("create canonical defaults", () => {
       // `sort_hint` stores the order, so the template's own order meets its clear.
       await runTemplatesSave("unsorted", { unset: ["sort_hint"], order: "1" }, { path: context.pmPath });
       await expect(dated({ template: "unsorted" })).rejects.toMatchObject(templateConflict("unsorted", /^Cannot combine --unset order with /u));
+      // A request's own clear masks the template's: a retry dropping it meets the stated author, so none is offered.
+      const masked = (await dated({ template: "unbylined", deadline: null, author: "Taylor" }).catch((error: unknown) => error)) as { context: { nextSteps: string[]; recovery: { suggested_flags?: string[] } } };
+      expect(masked.context.nextSteps).toEqual([expect.stringContaining("no retry is offered with this template")]);
+      expect(masked.context.recovery.suggested_flags).toBeUndefined();
+      const bylined = (await dated({ template: "unbylined", deadline: null, byline: "Taylor" }).catch((error: unknown) => error)) as { context: { nextSteps: string[] } };
+      expect(bylined.context.nextSteps).toEqual([expect.stringContaining("no retry is offered with this template")]);
+      // A strict requirement judges the stored field too: a template clearing `byline` clears the author the type requires.
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Dated", folder: "dateds", required_create_fields: ["deadline"], required_create_repeatables: [] }, { name: "Signed", folder: "signeds", required_create_fields: ["author"], required_create_repeatables: [] }, { name: "Sorted", folder: "sorteds", required_create_fields: ["order"], required_create_repeatables: [] }]);
+      const signed = (await client.create({ title: "Signed", type: "Signed", template: "unbylined", createMode: "strict" } as never).catch((error: unknown) => error)) as { context: { nextSteps: string[] } };
+      expect(signed.context).toMatchObject({ code: "invalid_argument_value", nextSteps: [expect.stringContaining("no retry is offered with this template")] });
+      // A template clearing `sort_hint` clears the required order, and the refusal names the template; the value it offers completes.
+      await runTemplatesSave("unhinted", { unset: ["sort_hint"] }, { path: context.pmPath });
+      const sorted = (options: Record<string, unknown>) => client.create({ title: "Sorted", type: "Sorted", template: "unhinted", createMode: "strict", ...options } as never);
+      await expect(sorted({})).rejects.toMatchObject({ context: { nextSteps: expect.arrayContaining([expect.stringContaining('Template "unhinted" clears order'), expect.stringContaining("Replace the cleared value")]) } });
+      await expect(sorted({ order: "1" })).resolves.toMatchObject({ item: { order: 1 } });
       // A schema field storing tags reads `addTags`: its empty list replaces the tags, so it is a value beside the clear.
       await fields([{ key: "add_tags", cli_flag: "replace-tags", metadata_key: "tags", type: "string_array", commands: ["create"] }]);
       await writeFile(path.join(context.pmPath, "templates", "retagged.json"), JSON.stringify({ name: "retagged", options: { unset: ["tags"], addTags: [] } }));
@@ -553,6 +568,10 @@ describe("create canonical defaults", () => {
     const archiving = resolveRuntimeStatusRegistry({ statuses: [{ id: "working", aliases: ["todo"], roles: ["default_open", "active"] }, { id: "archived", aliases: ["in_progress"], roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "todo", in_progress_status: "working", close_status: "archived" } } as never);
     expect(resolveStartedItemStatus(archiving)).toBe("working");
     expect(resolveStartTaskInProgressStatus(archiving)).toBe("working");
+    // Nor does a configured role reach a terminal status whose alias takes over the one it names.
+    const overtaken = resolveRuntimeStatusRegistry({ statuses: [{ id: "open", roles: ["default_open", "active"] }, { id: "in_progress", roles: ["active"] }, { id: "building", aliases: ["doing"], roles: ["active"] }, { id: "archived", aliases: ["building"], roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "open", in_progress_status: "doing", close_status: "archived" } } as never);
+    expect(overtaken.in_progress_status).toBe("archived");
+    expect(resolveStartedItemStatus(overtaken)).toBe("in_progress");
   });
 
   it("warns when a removal changes a status's lifecycle classes under the same id (pm-bivcrl)", async () => {

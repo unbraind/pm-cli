@@ -800,8 +800,12 @@ describe("strict create refusal routes end to end", () => {
       // SDK callers get the same withholding in their own vocabulary.
       const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
       const sdkRefusal = (await client.create({ ...STRICT_BASE, ...KNOWN, unset: ["due_on"] } as never).catch((error: unknown) => error)) as { code: string; context: { nextSteps: string[] } };
-      expect(sdkRefusal.code).toBe("missing_required_option");
+      // `due_on` stores the deadline, so its unset clears the required deadline: the refusal asks to replace that clear, since a
+      // deadline beside the kept unset would conflict with it (pm-u3f7di), and following it creates the item.
+      expect(sdkRefusal).toMatchObject({ code: "invalid_argument_value", context: { nextSteps: expect.arrayContaining([expect.stringContaining("Replace the cleared value")]) } });
       expect(sdkRefusal.context.nextSteps.join("\n")).not.toContain('defer: ["deadline"]');
+      await expect(client.create({ ...STRICT_BASE, ...KNOWN, unset: ["due_on"], deadline: "2027-01-01" } as never)).rejects.toThrow(/Cannot combine --unset deadline/u);
+      await expect(client.create({ ...STRICT_BASE, ...KNOWN, deadline: "2027-01-01" } as never)).resolves.toMatchObject({ item: { deadline: expect.stringContaining("2027-01-01") } });
 
       // A template's own unset of that field gives way to the deferral, so the step stays offered and following it creates the item.
       expect(context.runCli(["install", "templates", "--project", "--json"]).code).toBe(0);
