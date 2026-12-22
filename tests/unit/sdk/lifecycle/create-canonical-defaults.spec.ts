@@ -498,6 +498,8 @@ describe("create canonical defaults", () => {
       const blank = await new PmClient({ pmRoot: context.pmPath, author: "importer" }).create({ title: "Dated", type: "Dated", template: "blank", deadline: "2027-01-01", createMode: "strict" } as never);
       expect(blank.item).not.toHaveProperty("author");
       expect(await historyAuthors(context.pmPath, blank.item.id)).toEqual(["importer"]);
+      // A blank author the request states beside the clear is a contradiction, as beside a clear of `author`.
+      await expect(dated({ unset: ["byline"], author: "", deadline: "2027-01-01" })).rejects.toThrow(/^Cannot combine --unset author with --author$/u);
       // The same retry restores a template's other self-conflicts (`sort_hint` stores the order it sets), so none is offered either.
       const selfConflicting = (await dated({ template: "unsorted", deadline: null }).catch((error: unknown) => error)) as { context: { nextSteps: string[]; recovery: { suggested_flags?: string[] } } };
       expect(selfConflicting.context.nextSteps).toEqual([expect.stringContaining("the template conflicts with itself")]);
@@ -600,6 +602,13 @@ describe("create canonical defaults", () => {
     const next = resolveRuntimeStatusRegistry({ statuses: [{ id: "building", roles: ["active"] }, { id: "open", roles: ["default_open", "active"] }, { id: "in_progress", roles: ["active"] }, { id: "archived", aliases: ["in_progress"], roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "open", close_status: "archived" } } as never);
     expect(next.in_progress_status).toBe("building");
     expect(resolveStartedItemStatus(next)).toBe("building");
+    // The `in_progress` spelling resolves through aliases, as a start resolves it, before the first active status is taken.
+    const aliased = resolveRuntimeStatusRegistry({ statuses: [{ id: "queued", roles: ["default_open", "active"] }, { id: "working", aliases: ["in_progress"], roles: ["active"] }, { id: "archived", aliases: ["doing"], roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "queued", in_progress_status: "doing", close_status: "archived" } } as never);
+    expect(aliased.in_progress_status).toBe("working");
+    expect(resolveStartedItemStatus(aliased)).toBe("working");
+    // A finished status is no work in progress even when it also carries the active role.
+    const reviewed = resolveRuntimeStatusRegistry({ statuses: [{ id: "reviewed", roles: ["active", "terminal_done"] }, { id: "working", roles: ["active"] }, { id: "open", roles: ["default_open", "active"] }], workflow: { open_status: "open", close_status: "reviewed" } } as never);
+    expect(reviewed.in_progress_status).toBe("working");
     // Without another active status, the role is the open one, as when the workflow names none: a start stays in it.
     const finished = resolveRuntimeStatusRegistry({ statuses: [{ id: "queued", roles: ["default_open"] }, { id: "in_progress", roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "queued", in_progress_status: "in_progress", close_status: "in_progress" } } as never);
     expect(finished.in_progress_status).toBe("queued");

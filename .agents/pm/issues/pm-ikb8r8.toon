@@ -1,0 +1,20 @@
+id: pm-ikb8r8
+title: List open bucket is empty when a workflow's only active status is its open status
+description: "When a workflow names no in-progress status and only its open status carries the active role, the registry fills in_progress_status with the open status. The list open bucket excludes in_progress_status, so pm list-open returns nothing and the in-progress bucket returns every open item, while resolveStartedItemStatus and pm next report no work in progress. Pre-existing on main. PR 1881 lets a workflow whose named in-progress status is terminal reach the same state."
+type: Issue
+status: open
+priority: 3
+tags[4]: list,schema,status,workflow
+created_at: "2026-12-22T09:01:46.360Z"
+updated_at: "2026-12-22T09:01:46.360Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "With only the open status active, the open bucket returns open items, the in-progress bucket returns none, and context counts, stale work, release and claim agree, each reading one classification (inProgressRoleFallsBackToOpen)"
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: Open work is listed as open when the workflow has no in-progress status
+actual_result: pm list-open is empty and pm list-in-progress returns the open items
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-bivcrl,discovered_from,"2026-12-22T09:01:46.360Z","harness:claude-code","cli:create:dep",detected
+body: ""

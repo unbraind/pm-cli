@@ -1392,8 +1392,8 @@ export function resolveRuntimeStatusRegistry(
   const ownStatuses = definitions.filter((definition) => aliasToId.get(definition.id) === definition.id);
   const roleSets = buildRuntimeStatusRoleSets(ownStatuses);
   // A role filled from a status's role selects among the statuses a write can persist, by their own roles (pm-bivcrl).
-  const preferred = (role: RuntimeStatusRole, fallbackValues: string[], fallbackFirst = false, afterRoleFallbacks: string[] = []): string | undefined =>
-    preferredStatusForRole(definitions, role, fallbackValues, fallbackFirst, afterRoleFallbacks, ownStatuses);
+  const preferred = (role: RuntimeStatusRole, fallbackValues: string[]): string | undefined =>
+    preferredStatusForRole(definitions, role, fallbackValues, false, [], ownStatuses);
   const workflow = normalizedSchema.workflow;
   // A workflow role may name a status by an alias (`open_status: todo` for `queued`). Every writer stores
   // and compares the role's status, so the registry resolves it to the canonical id once, here; a name
@@ -1415,8 +1415,16 @@ export function resolveRuntimeStatusRegistry(
   // passed over for the next active status. Every reader of the role then agrees with a start.
   const nonterminal = (status: string | undefined): string | undefined => (status !== undefined && roleSets.terminalStatuses.has(status) ? undefined : status);
   const namedInProgress = nonterminal(persistedStatus(normalizeStatusId(workflow.in_progress_status)));
-  const inProgressIds = ["in_progress", "in-progress"].filter((id) => nonterminal(persistedStatus(id)) !== undefined);
-  const inProgressStatus = namedInProgress ?? persistedStatus(preferred("active", inProgressIds, true, [openStatus]));
+  // The spelling resolves through ids and aliases, as a start resolves it (`working` with alias `in_progress`).
+  const spelledInProgress = nonterminal(persistedStatus("in_progress"));
+  const inProgressStatus = namedInProgress ?? persistedStatus(preferredStatusForRole(
+    definitions,
+    "active",
+    spelledInProgress === undefined ? [] : [spelledInProgress],
+    true,
+    [openStatus],
+    ownStatuses.filter((definition) => nonterminal(definition.id) !== undefined),
+  ));
   const blockedStatus = roleStatus(workflow.blocked_status, () =>
     preferred("blocked", ["blocked"]));
   const closeStatus = roleStatus(workflow.close_status, () =>
