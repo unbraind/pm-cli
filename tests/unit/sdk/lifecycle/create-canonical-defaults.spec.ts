@@ -464,6 +464,16 @@ describe("create canonical defaults", () => {
       await publish(settings.schema, true);
       await publish(settings.schema, false);
       expect(await linked()).toMatchObject({ total: 1, matches: [{ item: { id: created.item.id } }] });
+      // A rebuild that fails publishes no linked files, so the next read that loads them publishes the index again.
+      await publish(other, true);
+      const indexPath = path.join(context.pmPath, "runtime", "metadata-query-index.sqlite");
+      await rm(indexPath, { force: true });
+      await mkdir(indexPath);
+      await publish(settings.schema, true);
+      expect(await linked()).toBeNull();
+      await rm(indexPath, { recursive: true });
+      await publish(settings.schema, true);
+      expect(await linked()).toMatchObject({ total: 1, matches: [{ item: { id: created.item.id } }] });
     });
   });
 
@@ -532,6 +542,10 @@ describe("create canonical defaults", () => {
       const blank = await new PmClient({ pmRoot: context.pmPath, author: "importer" }).create({ title: "Dated", type: "Dated", template: "blank", deadline: "2027-01-01", createMode: "strict" } as never);
       expect(blank.item).not.toHaveProperty("author");
       expect(await historyAuthors(context.pmPath, blank.item.id)).toEqual(["importer"]);
+      // The client default stays attribution: a blank template author does not put it among the stated options.
+      await writeFile(path.join(context.pmPath, "templates", "unsigned.json"), JSON.stringify({ name: "unsigned", options: { author: "" } }));
+      const literal = await new PmClient({ pmRoot: context.pmPath, author: "Null" }).create(withCliMutationInput({ title: "Unsigned", type: "Task", template: "unsigned", createMode: "progressive" }) as never);
+      expect(await historyAuthors(context.pmPath, literal.item.id)).toEqual(["Null"]);
       // A blank author the request states beside the clear is a contradiction, as beside a clear of `author`.
       await expect(dated({ unset: ["byline"], author: "", deadline: "2027-01-01" })).rejects.toThrow(/^Cannot combine --unset author with --author$/u);
       // The same retry restores a template's other self-conflicts (`sort_hint` stores the order it sets), so none is offered either.

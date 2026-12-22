@@ -4,6 +4,7 @@
  * Provides one bounded, reusable similarity contract for create-time
  * governance and package-owned duplicate analysis.
  */
+import { getActiveExtensionRegistrations } from "../core/extensions/index.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { resolveItemTypeRegistry } from "../core/item/type-registry.js";
@@ -489,7 +490,8 @@ export async function findSimilarItems(
   const { limit, threshold } = validateSimilarityOptions(options);
   const pmRoot = resolvePmRoot(options.cwd ?? process.cwd(), options.pmRoot);
   const settings = await readSettings(pmRoot);
-  const typeRegistry = resolveItemTypeRegistry(settings);
+  // The registry every bounded reader publishes under, active extension types included, so one index serves them all.
+  const typeRegistry = resolveItemTypeRegistry(settings, getActiveExtensionRegistrations());
   const indexState = await readItemMetadataDerivedIndexStateUnder(pmRoot, Object.values(typeRegistry.type_to_folder), {
     preferredFormat: settings.item_format,
     typeToFolder: typeRegistry.type_to_folder,

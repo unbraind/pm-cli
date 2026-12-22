@@ -425,15 +425,12 @@ function splitClientDefaultAuthor(
 }
 
 /**
- * A blank author the template gives supplies no author, so a client's default still supplies the item's, as when the
- * default was a request value: the type's author requirement and the stored item then agree (pm-u3f7di). Beside a clear of a
- * schema field storing the author, a blank one the template gives is no value the clear could meet: it is dropped, and no
- * default replaces it. One the request states is kept, so it meets the clear as any stated author does.
+ * A blank author the template gives is no value: it is dropped, so a clear of the author does not meet it, and the client's
+ * default or the configured one supplies the item's author as when the template gives none (pm-u3f7di). One the request
+ * states is kept, so it meets a clear as any stated author does.
  */
-function settleBlankAuthor(resolvedOptions: CreateCommandOptions, stated: string | undefined, clientDefaultAuthor: string | undefined, unsetTargets: { metadataKeys: Set<string>; optionKeys: Set<string> }): void {
-  if (resolvedOptions.author?.trim() !== "") return;
-  if (stated === undefined && unsetTargets.metadataKeys.has("author") && !unsetTargets.optionKeys.has("author")) delete resolvedOptions.author;
-  else if (clientDefaultAuthor !== undefined) resolvedOptions.author = clientDefaultAuthor;
+function dropBlankTemplateAuthor(resolvedOptions: CreateCommandOptions, stated: string | undefined): void {
+  if (stated === undefined && resolvedOptions.author?.trim() === "") delete resolvedOptions.author;
 }
 
 /**
@@ -2799,7 +2796,7 @@ export async function runCreate(
     resolvedOptions.unset,
     runtimeFieldRegistry,
   );
-  settleBlankAuthor(resolvedOptions, options.author, clientDefaultAuthor, unsetTargets);
+  dropBlankTemplateAuthor(resolvedOptions, options.author);
   const { explicitUnsets, clearOptionKeys } = collectCreateClearTargets(
     resolvedOptions,
     unsetTargets,

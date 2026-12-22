@@ -1140,14 +1140,15 @@ async function persistMetadataCacheIfNeeded(params: {
       directory_signatures: params.directorySignatures,
       entries: params.state.newEntries,
     });
-    await persistCache(getManifestCachePath(params.pmRoot), {
+    const manifest: DerivedIndexManifest = {
       version: CACHE_VERSION,
       context_fingerprint: params.contextFingerprint,
       source_cursor: params.sourceCursor,
       entry_count: Object.keys(params.state.newEntries).length,
       directory_signatures: params.directorySignatures,
       linked_files_indexed: params.includeCollections,
-    });
+    };
+    await persistCache(getManifestCachePath(params.pmRoot), manifest);
     const rows = [...params.state.documentsById.values()].map(
       ({ candidate }) => ({
         relativePath: path.relative(params.pmRoot, candidate.item_path),
@@ -1162,6 +1163,10 @@ async function persistMetadataCacheIfNeeded(params: {
         contextFingerprint: params.contextFingerprint,
         sourceCursor: params.sourceCursor,
         rows,
+      }).catch(async (error: unknown) => {
+        // No index holds the linked files, so the next read that loads them publishes again.
+        await persistCache(getManifestCachePath(params.pmRoot), { ...manifest, linked_files_indexed: false });
+        throw error;
       });
     } else {
       await removeItemMetadataQueryIndex(params.pmRoot);
