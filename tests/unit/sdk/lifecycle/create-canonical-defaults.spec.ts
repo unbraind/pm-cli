@@ -574,6 +574,8 @@ describe("create canonical defaults", () => {
       // An own author the spread skips is stated too.
       const hidden = Object.defineProperty(withCliMutationInput({ title: "Hidden", type: "Task", createMode: "progressive" }), "author", { value: "Alice" });
       expect((await runCreate(hidden as never, { path: context.pmPath })).item).toMatchObject({ author: "Alice" });
+      const inherited = Object.setPrototypeOf(withCliMutationInput({ title: "Inherited", type: "Task", createMode: "progressive", unset: ["author"] }), { author: "Eve" }) as object;
+      expect((await runCreate(inherited as never, { path: context.pmPath })).item).not.toHaveProperty("author");
       const literal = await new PmClient({ pmRoot: context.pmPath, author: "Null" }).create(withCliMutationInput({ title: "Unsigned", type: "Task", template: "unsigned", createMode: "progressive" }) as never);
       expect(await historyAuthors(context.pmPath, literal.item.id)).toEqual(["Null"]);
       // A schema field keyed `author` that stores another key still reads the template's blank.

@@ -420,8 +420,8 @@ function splitClientDefaultAuthor(
 ): { input: CreateOperationOptions; clientDefaultAuthor: string | undefined } {
   // CLI-marked input is not cloned later, so it is read once here: every later read of an accessor sees one value.
   const input = isCliMutationInput(source) ? transferMutationStdinTokenPolicy(source, { ...source }) : source;
-  // An author the spread does not copy (non-enumerable or inherited) is stated all the same.
-  if (input !== source && !Object.hasOwn(input, "author")) {
+  // An own author the spread does not copy (a non-enumerable one) is stated all the same; an inherited one is not.
+  if (input !== source && !Object.hasOwn(input, "author") && Object.hasOwn(source, "author")) {
     const { author } = source;
     if (author !== undefined) input.author = author;
   }
