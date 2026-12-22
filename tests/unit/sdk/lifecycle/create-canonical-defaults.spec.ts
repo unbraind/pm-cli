@@ -265,13 +265,13 @@ describe("create canonical defaults", () => {
   });
 
   it("ranks next candidates by the status a start writes, as its summary counts them (pm-bivcrl)", () => {
-    // `in_progress_status: todo` names the open status, so a start writes the registered `in_progress` instead.
+    // `in_progress_status: todo` names the open status, so the role, like a start, is the registered `in_progress` instead.
     const statusRegistry = resolveRuntimeStatusRegistry({ statuses: [
       { id: "open", aliases: ["todo"], roles: ["default_open"] },
       { id: "in_progress", roles: ["active"] },
       { id: "closed", roles: ["terminal", "terminal_done", "default_close"] },
     ], workflow: { open_status: "open", in_progress_status: "todo", close_status: "closed" } } as never);
-    expect(statusRegistry.in_progress_status).toBe("open");
+    expect(statusRegistry.in_progress_status).toBe("in_progress");
     const ranked = [
       { id: "pm-open", rank: 1, item: { id: "pm-open", priority: 3, status: "open" } },
       { id: "pm-started", rank: 2, item: { id: "pm-started", priority: 0, status: "in_progress" } },
@@ -555,6 +555,12 @@ describe("create canonical defaults", () => {
       await writeFile(path.join(context.pmPath, "templates", "unsigned.json"), JSON.stringify({ name: "unsigned", options: { author: "" } }));
       const literal = await new PmClient({ pmRoot: context.pmPath, author: "Null" }).create(withCliMutationInput({ title: "Unsigned", type: "Task", template: "unsigned", createMode: "progressive" }) as never);
       expect(await historyAuthors(context.pmPath, literal.item.id)).toEqual(["Null"]);
+      // A schema field keyed `author` that stores another key still reads the template's blank.
+      const fieldsPath = path.join(context.pmPath, "schema", "fields.json");
+      const fieldsBefore = await readFile(fieldsPath, "utf8").catch(() => JSON.stringify({ fields: [] }));
+      await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "author", metadata_key: "credit", cli_flag: "credit", type: "string", commands: ["create"], required_on_create: true }] }));
+      await expect(new PmClient({ pmRoot: context.pmPath }).create({ title: "Credited", type: "Task", template: "unsigned", createMode: "progressive" } as never)).resolves.toMatchObject({ item: { title: "Credited" } });
+      await writeFile(fieldsPath, fieldsBefore);
       // A blank author the request states beside the clear is a contradiction, as beside a clear of `author`.
       await expect(dated({ unset: ["byline"], author: "", deadline: "2027-01-01" })).rejects.toThrow(/^Cannot combine --unset author with --author$/u);
       // The same retry restores a template's other self-conflicts (`sort_hint` stores the order it sets), so none is offered either.
@@ -720,10 +726,31 @@ describe("create canonical defaults", () => {
       expect(JSON.stringify(await client.run("list-in-progress"))).toContain(created.item.id);
       const claims = (await handleRequest({ id: 1, method: "resources/read", params: { uri: "pm://workspace/claims", arguments: { path: context.pmPath } } })) as { contents: Array<{ text: string }> };
       expect(claims.contents[0]?.text).toContain(created.item.id);
+      // A status the read passes along does not replace the claims selection, while `all` overrides the alias's bucket.
+      const closed = (await handleRequest({ id: 2, method: "resources/read", params: { uri: "pm://workspace/claims", arguments: { path: context.pmPath, status: "closed" } } })) as { contents: Array<{ text: string }> };
+      expect(closed.contents[0]?.text).toContain(created.item.id);
+      const untouched = await client.create({ title: "Untouched", type: "Task", createMode: "progressive" });
+      expect(JSON.stringify(await client.run("list-in-progress"))).not.toContain(untouched.item.id);
+      expect(JSON.stringify(await client.run("list-in-progress", { options: { status: "all" } }))).toContain(untouched.item.id);
       const statusRegistry = resolveRuntimeStatusRegistry((await readSettings(context.pmPath)).schema);
       const started = (await client.get(created.item.id)).item as never;
       const [candidate] = buildItemContextRelevanceCandidates([started], { now: new Date().toISOString(), statusRegistry } as never);
       expect(candidate?.signals.claim_focus).toBe(1);
+    });
+    await withTempPmPath(async (context) => {
+      // Both roles name `queued`, yet a start moves the item to the registered `in_progress`: every reader follows it there.
+      await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [{ id: "queued", aliases: ["todo"], roles: ["active"] }] }));
+      await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({ open_status: "queued", in_progress_status: "todo", close_status: "closed" }));
+      const client = new PmClient({ pmRoot: context.pmPath });
+      const moved = await client.create({ title: "Moved", type: "Task", createMode: "progressive" });
+      const waiting = await client.create({ title: "Waiting", type: "Task", createMode: "progressive" });
+      expect(context.runCli(["claim", moved.item.id, "--start", "--json"]).code).toBe(0);
+      const inProgress = JSON.stringify(await client.run("list-in-progress"));
+      expect(inProgress).toContain(moved.item.id);
+      expect(inProgress).not.toContain(waiting.item.id);
+      const open = JSON.stringify(await runList(undefined, { lifecycleBucket: "open" }, { path: context.pmPath }));
+      expect(open).toContain(waiting.item.id);
+      expect(open).not.toContain(moved.item.id);
     });
     await withTempPmPath(async (context) => {
       // A workflow whose in-progress status is also its open status still has one: its items count as started.
@@ -875,9 +902,11 @@ describe("create canonical defaults", () => {
         await enforceMutationGuardPreflight("update", [created.json.id as string], { priority: "1" }, { author: "agent" }, context.pmPath);
         await enforceMutationGuardPreflight("close", [created.json.id as string], { status: "doing" }, { author: "agent" }, context.pmPath);
         expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("in_progress_item_unclaimed"));
-        // A workflow that names one status for both roles does have in-progress work, as pm health reads it.
+        // A workflow that names one status for both roles starts work in the registered `in_progress`, so only that one warns.
         await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({ open_status: "queued", in_progress_status: "todo", close_status: "done" }));
         await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "queued" }, { author: "agent" }, context.pmPath);
+        expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("in_progress_item_unclaimed"));
+        await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "in_progress" }, { author: "agent" }, context.pmPath);
         expect(stderr).toHaveBeenCalledWith(expect.stringContaining("warning:in_progress_item_unclaimed:"));
         stderr.mockClear();
         // A status update accepts without a definition (the built-in in_progress) warns as well when the role names it.

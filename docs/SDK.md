@@ -743,8 +743,8 @@ clear of the author stands, because the request never stated the default. An `au
 does state, at the top level or in its options, is a value for the item, so a
 template's clear of the author still refuses it. An `author: undefined` the request
 carries states nothing: in the options, the client default still attributes the write; at
-the top level of `client.run`, it replaces that default, so history records the configured or
-detected identity instead ([pm-u3f7di](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-u3f7di.toon); repository tracker record, excluded from npm).
+the top level of `client.run`, it replaces that default, so history records the template's
+author when it gives one, else the configured or detected identity ([pm-u3f7di](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-u3f7di.toon); repository tracker record, excluded from npm).
 
 The example assumes the host application already provides `id`, `pmRoot`,
 `items`, and its schema-aware `terminalStatuses` set.

@@ -1,0 +1,20 @@
+id: pm-vb3w27
+title: Starting an item whose start status is its current status skips the open-blocker check
+description: "isStartTransition compares the current status with the start status, so a workflow whose start stays in the same active status (queued to queued) is no transition: pm claim <id> --start takes ownership of an item with an open blocked_by dependency without --force or a warning. Pre-existing on main; reported by Greptile on PR 1881."
+type: Issue
+status: open
+priority: 3
+tags[4]: blockers,claim,status,workflow
+created_at: "2026-12-22T11:07:32.115Z"
+updated_at: "2026-12-22T11:07:32.115Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "An explicit start checks open blockers under strict and warning enforcement even when the status does not change, while a plain status edit to the same status stays exempt"
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: "An explicit start of a blocked item is refused or warned about, whatever status it starts in"
+actual_result: The blocker check is skipped when the start status equals the current status
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-bivcrl,discovered_from,"2026-12-22T11:07:32.115Z","harness:claude-code","cli:create:dep",detected
+body: ""

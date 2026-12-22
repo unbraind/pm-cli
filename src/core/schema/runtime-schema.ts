@@ -1392,14 +1392,16 @@ export function resolveRuntimeStatusRegistry(
       STATUS_VALUES[0],
     ])) as string;
   // Work in progress is never finished work, so no path to this role reaches a terminal status, and every reader of the role
-  // agrees with a start (pm-bivcrl): the status the workflow names; else the registered `in_progress` id, or an active status
-  // the spelling resolves to; else the first active status; and only then the open status.
+  // agrees with a start (pm-bivcrl): the status the workflow names, unless it is the open one; else the registered `in_progress`
+  // id, or an active status the spelling resolves to; else the open status the workflow named, or the first active status;
+  // and only then the open status.
   const startable = ownStatuses.filter((definition) => !roleSets.terminalStatuses.has(definition.id));
   const namedStatus = persistedStatus(normalizeStatusId(workflow.in_progress_status));
   const namedInProgress = namedStatus !== undefined && roleSets.terminalStatuses.has(namedStatus) ? undefined : namedStatus;
   const spelledId = persistedStatus("in_progress");
   const spelled = startable.find((definition) => definition.id === spelledId && (definition.id === "in_progress" || definition.roles.includes("active")));
-  const inProgressStatus = namedInProgress ?? (spelled ?? startable.find((definition) => definition.roles.includes("active")))?.id ?? openStatus;
+  const distinctInProgress = namedInProgress === openStatus ? undefined : namedInProgress;
+  const inProgressStatus = distinctInProgress ?? spelled?.id ?? namedInProgress ?? startable.find((definition) => definition.roles.includes("active"))?.id ?? openStatus;
   const blockedStatus = roleStatus(workflow.blocked_status, () =>
     preferred("blocked", ["blocked"]));
   const closeStatus = roleStatus(workflow.close_status, () =>

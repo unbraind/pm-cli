@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[4]: create,data-integrity,status,workflow
 created_at: "2026-12-10T02:41:06.244Z"
-updated_at: "2026-12-22T10:37:27.934Z"
+updated_at: "2026-12-22T11:07:50.545Z"
 closed_at: "2026-12-21T09:38:58.282Z"
 completed_at: "2026-12-21T09:38:58.282Z"
 author: "harness:claude-code"
@@ -23,7 +23,7 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-pmozlf,discovered_from,"2026-12-10T02:41:06.244Z","harness:claude-code","cli:create:dep",detected
   pm-tjj008,related,"2026-12-21T17:47:10.407Z","harness:claude-code","cli:update:dep",detected
   pm-dslv7h,related,"2026-12-21T17:47:11.743Z","harness:claude-code","cli:update:dep",detected
-comments[33]:
+comments[34]:
   - created_at: "2026-12-10T09:14:38.277Z"
     author: "harness:claude-code"
     text: "Another case from the PR #1844 review: a project defining cancelled and canceled as distinct status ids gets cancelled rewritten to canceled, because the first normalizeItemMetadata pass in create maps the legacy alias without the status registry. A workflow policy scoped to the status the caller named is then judged against a different one, and strict-create route admission (which normalizes through the registry) probes the wrong status. The fix is one status normalization, through the registry, for probing and persistence alike."
@@ -124,6 +124,9 @@ comments[33]:
   - created_at: "2026-12-22T10:37:27.933Z"
     author: "harness:claude-code"
     text: "Codex round 24 (head d1eec0408), two status readers fixed: the SDK list-in-progress alias (and the MCP claims resource, found by a census of literal in_progress readers) lists the workflow's in-progress role, as the CLI alias does; the weighted relevance score judges started work by the status a start writes, as the next summary and reasons do. Regressions in create-canonical-defaults.spec.ts."
+  - created_at: "2026-12-22T11:07:50.544Z"
+    author: "harness:claude-code"
+    text: "Codex round 25 (head ad7577686) and its bot round. Fixed: when a workflow names one status for both roles, the in-progress role is the registered in_progress status a start already wrote to, so list buckets, context, health and next agree; --status all overrides a list alias's bucket; the MCP claims resource ignores a status passed along; stored context signals scored by the literal spelling are rebuilt (signal set version 3, acknowledged in the SDK surface snapshot). Declined: a workflow whose open status is itself terminal contradicts itself. Pre-existing on main and filed: a start that keeps the same status skips the blocker check."
 files[11]:
   - path: src/cli/migration-gates.ts
     scope: project

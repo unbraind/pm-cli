@@ -427,10 +427,14 @@ function splitClientDefaultAuthor(
 /**
  * A blank author the template gives is no value: it is dropped, so a clear of the author does not meet it, and the client's
  * default or the configured one supplies the item's author as when the template gives none (pm-u3f7di). One the request
- * states is kept, so it meets a clear as any stated author does.
+ * states is kept, so it meets a clear as any stated author does. Returns the dropped entry: a schema field keyed `author`
+ * that stores another key still reads it.
  */
-function dropBlankTemplateAuthor(resolvedOptions: CreateCommandOptions, stated: string | undefined): void {
-  if (stated === undefined && resolvedOptions.author?.trim() === "") delete resolvedOptions.author;
+function dropBlankTemplateAuthor(resolvedOptions: CreateCommandOptions, stated: string | undefined): { author?: string } {
+  const { author } = resolvedOptions;
+  if (stated !== undefined || author?.trim() !== "") return {};
+  delete resolvedOptions.author;
+  return { author };
 }
 
 /**
@@ -2798,7 +2802,7 @@ export async function runCreate(
     resolvedOptions.unset,
     runtimeFieldRegistry,
   );
-  dropBlankTemplateAuthor(resolvedOptions, options.author);
+  const droppedAuthor = dropBlankTemplateAuthor(resolvedOptions, options.author);
   const { explicitUnsets, clearOptionKeys } = collectCreateClearTargets(
     resolvedOptions,
     unsetTargets,
@@ -2810,7 +2814,7 @@ export async function runCreate(
   const extensionRegistrations = getActiveExtensionRegistrations();
   const extensionFieldNames = collectRegisteredItemFieldNames(extensionRegistrations);
   const registeredItemFieldValues = parseRegisteredItemFieldAssignments(resolvedOptions.field, extensionRegistrations, resolveCoreFieldRecovery, createSchemaFieldRecoveryResolver(runtimeFieldRegistry, "create", resolvedOptions as Record<string, unknown>));
-  const runtimeCreateFieldValues = collectRuntimeCreateFieldValues(resolvedOptions as Record<string, unknown>, runtimeFieldRegistry, type);
+  const runtimeCreateFieldValues = collectRuntimeCreateFieldValues({ ...resolvedOptions, ...droppedAuthor }, runtimeFieldRegistry, type);
   // Every contradiction in the option input (a template's included) refuses before the strict contract, so no strict
   // refusal offers a retry that meets one: the retry would carry it unchanged (pm-u3f7di).
   const { tags, order } = withTemplateConflictHint(templateName, () => {

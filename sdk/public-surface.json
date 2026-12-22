@@ -3822,6 +3822,14 @@
       ],
       "package_version": "2026.12.15",
       "reason": "pm-xrd38g: the budget recovery branch of PmReadOutputTruncationDisclosure.recovery declares an optional outputLimit beside outputBudget on sdk and mcp. It is present only when an output limit on the same read cut rows the page cannot continue, so replaying the budget alone would cut them again; the retry then carries both (--output-limit N --output-budget M on the CLI). Every other budget recovery keeps the single outputBudget field, so existing readers compile unchanged, and a caller that spreads the recovery into its next call replays the limit too (tests/types/read-output-contracts.test-d.ts)."
+    },
+    {
+      "changes": [
+        "signature ./sdk:CONTEXT_SIGNAL_SET_VERSION",
+        "signature ./sdk/query:CONTEXT_SIGNAL_SET_VERSION"
+      ],
+      "package_version": "2026.12.20",
+      "reason": "pm-bivcrl: CONTEXT_SIGNAL_SET_VERSION moves from 2 to 3 on sdk and sdk/query because claim_focus is now judged by the status a start writes instead of the literal in_progress spelling. The constant's name and numeric type are unchanged; only its literal value moves, which is what it exists to signal. A stored snapshot of version 2 is rebuilt on its next read, so no caller has to migrate one. Code that compares a snapshot with the exported constant keeps working; code that hard-coded 2 must read the constant."
     }
   ],
   "entrypoints": {
@@ -7030,7 +7038,7 @@
           "classification": "supported",
           "kind": "value",
           "name": "CONTEXT_SIGNAL_SET_VERSION",
-          "signature": "2"
+          "signature": "3"
         },
         {
           "classification": "supported",
@@ -35950,7 +35958,7 @@
           "classification": "supported",
           "kind": "value",
           "name": "CONTEXT_SIGNAL_SET_VERSION",
-          "signature": "2"
+          "signature": "3"
         },
         {
           "classification": "supported",

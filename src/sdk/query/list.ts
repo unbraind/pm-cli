@@ -1793,8 +1793,12 @@ function resolveListStatusSelection(
     options.status as ItemStatus | undefined,
     statusRegistry,
   );
+  const explicitAllStatuses = isStatusAllFilterInput(options.status);
   let lifecycleStatus: ItemStatus[] | undefined;
-  if (options.lifecycleBucket === "in_progress") {
+  // `--status all` names every status, so it overrides an alias's bucket as any stated status does.
+  if (explicitAllStatuses) {
+    lifecycleStatus = undefined;
+  } else if (options.lifecycleBucket === "in_progress") {
     lifecycleStatus = [statusRegistry.in_progress_status];
   } else if (options.lifecycleBucket === "open") {
     lifecycleStatus = [...statusRegistry.active_statuses]
@@ -1805,7 +1809,6 @@ function resolveListStatusSelection(
     explicitStatus ??
     lifecycleStatus ??
     resolveStatusFilter(status, statusRegistry);
-  const explicitAllStatuses = isStatusAllFilterInput(options.status);
   const effectiveOptions =
     explicitStatus || explicitAllStatuses
       ? { ...options, excludeTerminal: false }
