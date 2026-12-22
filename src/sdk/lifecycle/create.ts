@@ -421,10 +421,7 @@ function splitClientDefaultAuthor(
   // CLI-marked input is not cloned later, so it is read once here: every later read of an accessor sees one value.
   const input = isCliMutationInput(source) ? transferMutationStdinTokenPolicy(source, { ...source }) : source;
   // An own author the spread does not copy (a non-enumerable one) is stated all the same; an inherited one is not.
-  if (input !== source && !Object.hasOwn(input, "author") && Object.hasOwn(source, "author")) {
-    const { author } = source;
-    if (author !== undefined) input.author = author;
-  }
+  if (input !== source && !Object.hasOwn(input, "author") && Object.hasOwn(source, "author")) input.author = source.author;
   if (!hasClientDefaultAuthor(global) || input.author === undefined) return { input, clientDefaultAuthor: undefined };
   const { author: clientDefaultAuthor, ...rest } = input;
   // The CLI/literal input markers and stdin-token policy are keyed by the caller's own options object; the copy carries them.
@@ -2365,6 +2362,11 @@ function resolveCreateOrder(
 }
 
 /** Resolve an author-controlled reason for an item created directly in the close status. */
+/** The resolution the item will hold, which close governance judges beside the status it will hold: a create schema field may store either. */
+function effectiveCreateResolution(resolution: string | undefined, runtimeValues: Readonly<Record<string, unknown>>): string | undefined {
+  return (runtimeValues.resolution as string | undefined) ?? resolution;
+}
+
 function resolveCreateCloseReason(
   status: ItemStatus,
   statusRegistry: RuntimeStatusRegistry,
@@ -3219,7 +3221,7 @@ export async function runCreate(
     statusRegistry,
     settings,
     resolvedOptions,
-    resolution,
+    effectiveCreateResolution(resolution, runtimeCreateFieldValues.values),
     nowValue,
   );
   const closeReason = closeReasonResolution.closeReason;

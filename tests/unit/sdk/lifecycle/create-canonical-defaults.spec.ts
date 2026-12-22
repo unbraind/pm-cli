@@ -594,6 +594,10 @@ describe("create canonical defaults", () => {
       await expect(importer.create({ title: "Required", type: "Task", createMode: "progressive" } as never)).resolves.toMatchObject({ item: { author: "importer" } });
       await expect(importer.create({ title: "Cleared", type: "Task", createMode: "progressive", unset: ["author"] } as never)).rejects.toThrow(/--author/u);
       await expect(importer.create({ title: "Null", type: "Task", createMode: "progressive", details: null } as never)).rejects.toThrow(/details/u);
+      // Close governance judges the resolution a create field stores beside the status one stores.
+      await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "intake_state", metadata_key: "status", type: "string", commands: ["create"] }, { key: "closing_summary", metadata_key: "resolution", type: "string", commands: ["create"] }] }));
+      await expect(importer.create({ title: "Closed", type: "Task", createMode: "progressive", intakeState: "closed", closingSummary: "Done" } as never)).resolves.toMatchObject({ item: { status: "closed", resolution: "Done" } });
+      await expect(importer.create({ title: "Unexplained", type: "Task", createMode: "progressive", intakeState: "closed" } as never)).rejects.toMatchObject({ context: { code: "close_reason_required" } });
       // Two required fields may share a flag; the default satisfies the one that reads `author`, so deferring the other completes.
       await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "credit_input", metadata_key: "credit", cli_flag: "credit", cli_aliases: ["author"], type: "string", commands: ["create"], required_on_create: true }, { key: "owner", metadata_key: "assignee", cli_flag: "owned-by", type: "string", commands: ["create"], required_on_create: true }] }));
       await expect(importer.create({ title: "Shared", type: "Task", createMode: "strict", defer: ["assignee"], deferReason: "unknown" } as never).catch((error: unknown) => (error as Error).message)).resolves.not.toMatch(/--credit/u);

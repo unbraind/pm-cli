@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[4]: create,data-integrity,status,workflow
 created_at: "2026-12-10T02:41:06.244Z"
-updated_at: "2026-12-22T12:19:00.679Z"
+updated_at: "2026-12-22T13:58:12.574Z"
 closed_at: "2026-12-21T09:38:58.282Z"
 completed_at: "2026-12-21T09:38:58.282Z"
 author: "harness:claude-code"
@@ -24,7 +24,7 @@ dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-tjj008,related,"2026-12-21T17:47:10.407Z","harness:claude-code","cli:update:dep",detected
   pm-dslv7h,related,"2026-12-21T17:47:11.743Z","harness:claude-code","cli:update:dep",detected
   pm-ikb8r8,related,"2026-12-22T11:29:55.640Z","harness:claude-code","cli:update:dep",detected
-comments[37]:
+comments[38]:
   - created_at: "2026-12-10T09:14:38.277Z"
     author: "harness:claude-code"
     text: "Another case from the PR #1844 review: a project defining cancelled and canceled as distinct status ids gets cancelled rewritten to canceled, because the first normalizeItemMetadata pass in create maps the legacy alias without the status registry. A workflow policy scoped to the status the caller named is then judged against a different one, and strict-create route admission (which normalizes through the registry) probes the wrong status. The fix is one status normalization, through the registry, for probing and persistence alike."
@@ -137,6 +137,9 @@ comments[37]:
   - created_at: "2026-12-22T12:19:00.679Z"
     author: "harness:claude-code"
     text: "Bot round on 444a68ec5, fixed: when the in-progress role names a status no definition registers beside a registered start status, the list buckets hold both, as the unclaimed-work warning judges them."
+  - created_at: "2026-12-22T13:58:12.574Z"
+    author: "harness:claude-code"
+    text: "Bot round on 5ce296531, fixed: close governance judges the resolution a create schema field stores, as it judges the status one stores, so a closed create explained through such a field completes. The hosted coverage gate found one uncovered implicit else that the local changed-line check could not see; the branch is gone and the check now counts implicit arms."
 files[11]:
   - path: src/cli/migration-gates.ts
     scope: project
