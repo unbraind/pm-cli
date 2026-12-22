@@ -14,7 +14,6 @@ import { inspectRuntimeFieldDefinition, normalizeStatusInputWithRegistry, PM_OWN
 import { CLIENT_DEFAULT_AUTHOR, hasClientDefaultAuthor } from "../../../../src/sdk/invocation-author.js";
 import { runTemplatesSave } from "../../../../src/sdk/templates.js";
 import { commitItemMutations } from "../../../../src/sdk/item-transaction.js";
-import { resolveStartTaskInProgressStatus } from "../../../../src/sdk/start-task-status.js";
 import { runSchemaAddField, runSchemaAddStatus, runSchemaRemoveStatus } from "../../../../src/sdk/schema.js";
 import { planSchemaEvolutionMigration, runSchemaEvolutionMigration } from "../../../../src/sdk/schema-migration.js";
 import { runProfileApply } from "../../../../src/sdk/profile.js";
@@ -66,6 +65,9 @@ function runJson(context: TempPmContext, args: string[]): { code: number; json: 
 }
 
 describe("create canonical defaults", () => {
+  // A contradiction in a create's options refuses before the strict contract, naming the selected template (pm-u3f7di).
+  const templateConflict = (template: string, conflict: RegExp) => ({ message: expect.stringMatching(conflict), context: { nextSteps: [expect.stringContaining(`Template "${template}" is part of these options`)] } });
+
   it("resolves a workflow role named by an alias to its canonical status, and keeps an undeclared name as written (pm-bivcrl)", () => {
     const registry = resolveRuntimeStatusRegistry({ statuses: STATUSES, workflow: { open_status: "todo", in_progress_status: "doing", close_status: "done" } } as never);
     expect(registry).toMatchObject({ open_status: "queued", in_progress_status: "in_progress", close_status: "closed", canceled_status: "canceled", blocked_status: "blocked" });
@@ -315,14 +317,11 @@ describe("create canonical defaults", () => {
       const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
       // `labels` stores `tags`, so the template's own `addTags` meets its clear in every mode, as it would meet a clear of `tags`.
       await runTemplatesSave("relabel", { unset: ["author", "labels"], addTags: ["blue"] }, { path: context.pmPath });
-      const missing: unknown = await client.create({ title: "Dated", type: "Dated", template: "relabel", createMode: "strict" } as never).catch((error: unknown) => error);
-      expect(missing).toMatchObject({ context: { code: "missing_required_option", nextSteps: expect.arrayContaining([expect.stringContaining("no retry is offered with this template")]), recovery: { suggested_flags: [] } } });
+      // The conflict refuses before the strict contract, so no strict refusal offers a retry that meets it.
+      await expect(client.create({ title: "Dated", type: "Dated", template: "relabel", createMode: "strict" } as never)).rejects.toMatchObject(templateConflict("relabel", /^Cannot combine --unset tags with --add-tags$/u));
       await expect(client.create({ title: "Dated", type: "Dated", template: "relabel", deadline: "2027-01-01", createMode: "progressive" } as never)).rejects.toThrow(/Cannot combine --unset tags/u);
       await runTemplatesSave("relabel-undated", { unset: ["author", "labels", "deadline"], addTags: ["blue"] }, { path: context.pmPath });
-      const cleared = (await client.create({ title: "Dated", type: "Dated", template: "relabel-undated", createMode: "strict" } as never).catch((error: unknown) => error)) as { context?: { reason?: string; nextSteps?: string[]; recovery?: unknown } };
-      expect(cleared.context?.reason).toBe("strict_required_scalar_cleared");
-      expect(cleared.context?.nextSteps).toEqual([expect.stringContaining("sets labels through another of its options, so the template conflicts with itself")]);
-      expect(cleared.context?.recovery).toEqual({ recovery_mode: "compact", missing: ["deadline"] });
+      await expect(client.create({ title: "Dated", type: "Dated", template: "relabel-undated", createMode: "strict" } as never)).rejects.toMatchObject(templateConflict("relabel-undated", /^Cannot combine --unset tags with --add-tags$/u));
       // A clear of `byline`, which stores the author a required create field holds, is a clear of the author: no value overrides it.
       await writeItemTypeDefinitions(context.pmPath, [{ name: "Bylined", folder: "bylineds", required_create_fields: [], required_create_repeatables: [], command_option_policies: [{ command: "create", option: "author", enabled: false }] }]);
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "byline", metadata_key: "author", type: "string", commands: ["create"], required_on_create: true }] }));
@@ -348,22 +347,44 @@ describe("create canonical defaults", () => {
       // A create field storing `type` decides the stored type, so a requirement of the requested type alone does not refuse.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "team", metadata_key: "team", type: "string", commands: ["update"], required: true, required_types: ["Task"] }, { key: "chosen_type", metadata_key: "type", type: "string", commands: ["create"] }] }));
       await expect(client.create({ title: "Chosen", type: "Task", chosenType: "Issue", createMode: "progressive" } as never)).resolves.toMatchObject({ item: { type: "Issue" } });
+      // A requirement of every type holds whatever type is stored, so it still refuses before any strict refusal.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "team", metadata_key: "team", type: "string", commands: ["update"], required: true }, { key: "chosen_type", metadata_key: "type", type: "string", commands: ["create"] }] }));
+      await expect(client.create({ title: "Chosen", type: "Dated", chosenType: "Issue", createMode: "strict" } as never)).rejects.toMatchObject({ context: { code: "missing_required_option", field: "team", nextSteps: [expect.stringContaining('Add "create" to the commands of schema field team'), expect.stringContaining("relax the required flag")] } });
     });
   });
 
-  it("offers a deferral as the only route past a template's clears only when it covers every cleared option (pm-u3f7di)", async () => {
+  it("offers the routes past a template's legacy author clear, which normalization leaves holding no author (pm-u3f7di)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Dated", folder: "dateds", required_create_fields: ["deadline"], required_create_repeatables: [] }]);
+      await runTemplatesSave("unsigned", { author: "none", unset: ["author", "deadline"] }, { path: context.pmPath });
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      const refusal = (await client.create(withCliMutationInput({ title: "Dated", type: "Dated", template: "unsigned", createMode: "strict" }) as never).catch((error: unknown) => error)) as { context: { reason?: string; nextSteps: string[] } };
+      expect(refusal.context.reason).toBe("strict_required_scalar_cleared");
+      expect(refusal.context.nextSteps.join(" ")).toMatch(/Replace the cleared value with a concrete one/u);
+      await expect(client.create(withCliMutationInput({ title: "Dated", type: "Dated", template: "unsigned", deadline: "2027-01-01", createMode: "strict" }) as never)).resolves.toMatchObject({ item: { deadline: expect.stringContaining("2027-01-01") } });
+    });
+  });
+
+  it("refuses a template that contradicts itself or the request before any strict refusal, so no route meets the contradiction (pm-u3f7di)", async () => {
     await withTempPmPath(async (context) => {
       expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
       await writeItemTypeDefinitions(context.pmPath, [{ name: "Planned", folder: "planneds", required_create_fields: ["deadline", "goal"], required_create_repeatables: [] }]);
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "due_on", metadata_key: "deadline", type: "string", commands: ["create"] }] }));
       const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
-      // The template sets `dueOn` (field `due_on`), which stores the deadline it clears, so no value overrides that clear: a deferral is the
-      // only route, and one of the deadline leaves the goal clear, which refuses the retry again.
+      // The template sets `dueOn` (field `due_on`), which stores the deadline it clears: every retry with it would carry that conflict.
       await runTemplatesSave("self-dated", { unset: ["author", "deadline", "goal"], dueOn: "2027-01-01" }, { path: context.pmPath });
-      const both = (await client.create({ title: "Planned", type: "Planned", template: "self-dated", createMode: "strict" } as never).catch((error: unknown) => error)) as { context: { reason?: string; nextSteps: string[] } };
-      expect(both.context.reason).toBe("strict_required_scalar_cleared");
-      expect(both.context.nextSteps.join(" ")).not.toMatch(/defer it instead/iu);
-      await expect(client.create({ title: "Planned", type: "Planned", template: "self-dated", defer: ["deadline"], deferReason: "Unknown", createMode: "strict" } as never)).rejects.toMatchObject({ context: { reason: "strict_required_scalar_cleared" } });
+      await expect(client.create({ title: "Planned", type: "Planned", template: "self-dated", createMode: "strict" } as never)).rejects.toMatchObject(templateConflict("self-dated", /^Cannot combine --unset deadline with its value flag$/u));
+      // A template deferring the deadline it sets through `dueOn`: the goal's value retry would meet that deferral, so none is offered.
+      await runTemplatesSave("deferred-dated", { unset: ["author", "goal"], defer: ["deadline"], deferReason: "unknown", dueOn: "2027-01-01" }, { path: context.pmPath });
+      await expect(client.create({ title: "Planned", type: "Planned", template: "deferred-dated", createMode: "strict" } as never)).rejects.toMatchObject({ ...templateConflict("deferred-dated", /^Cannot both defer and set deadline/u), context: { code: "create_deferral_conflict" } });
+      // A template's legacy `none` clear of tags meets the caller's own `addTags`.
+      await runTemplatesSave("tagless", { unset: ["author"], tags: "none" }, { path: context.pmPath });
+      await expect(client.create(withCliMutationInput({ title: "Planned", type: "Planned", template: "tagless", addTags: ["blue"], createMode: "strict" }) as never)).rejects.toMatchObject(templateConflict("tagless", /^Cannot combine --unset tags with --add-tags$/u));
+      // Without a template, the same contradiction names no template.
+      const untemplated = (await client.create({ title: "Plain", type: "Task", unset: ["tags"], addTags: ["blue"], createMode: "progressive" } as never).catch((error: unknown) => error)) as { message: string; context: { nextSteps?: string[] } };
+      expect(untemplated.message).toBe("Cannot combine --unset tags with --add-tags");
+      expect(untemplated.context.nextSteps).toBeUndefined();
     });
   });
 
@@ -669,6 +690,11 @@ describe("create canonical defaults", () => {
         stderr.mockClear();
         await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "queued" }, { author: "agent" }, context.pmPath);
         expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("in_progress_item_unclaimed"));
+        // A terminal status is never in-progress work, even one carrying the `in_progress` alias a start would resolve.
+        inline.schema.statuses = [{ id: "queued", roles: ["default_open", "active"] }, { id: "closed", aliases: ["in_progress"], roles: ["terminal", "terminal_done", "default_close"] }];
+        await writeFile(settingsPath, JSON.stringify(inline));
+        await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "closed" }, { author: "agent", force: true }, context.pmPath);
+        expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("in_progress_item_unclaimed"));
         inline.schema.statuses = [{ id: "working", roles: ["default_open", "active"] }, { id: "closed", roles: ["terminal", "terminal_done", "default_close"] }];
         // Naming that status as the in-progress one makes it in-progress work again.
         inline.schema.workflow = { open_status: "working", in_progress_status: "working", close_status: "closed" };
@@ -856,12 +882,10 @@ describe("create canonical defaults", () => {
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "byline", metadata_key: "author", type: "string", commands: ["create"] }] }));
       await runTemplatesSave("bylined", { author: "none", byline: "Taylor", unset: ["deadline"] }, { path: context.pmPath });
       const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
-      const refusal: unknown = await client.create(withCliMutationInput({ title: "Dated", type: "Dated", template: "bylined", createMode: "strict" }) as never).catch((error: unknown) => error);
-      // The clear refusal names the template's legacy author clear and withholds every route: no flags, no retry.
-      expect(refusal).toMatchObject({ message: expect.stringContaining('template "bylined" clears --author, --deadline'), context: { nextSteps: [expect.stringContaining("progressive mode, still meets that conflict")] } });
-      expect((refusal as { context: { recovery: unknown } }).context.recovery).toEqual({ recovery_mode: "compact", missing: ["--deadline"] });
+      // The template's legacy author clear meets the author its `byline` sets: that conflict refuses before the strict contract.
+      await expect(client.create(withCliMutationInput({ title: "Dated", type: "Dated", template: "bylined", createMode: "strict" }) as never)).rejects.toMatchObject(templateConflict("bylined", /^Cannot combine --unset author with its value flag$/u));
       // A collection token (`comment: none`) becomes a collection clear, not an unset entry, so it is no scalar clear.
-      expect([...templateTokenClears(["comment", "author"], {}, {}, undefined).cleared]).toEqual(["author"]);
+      expect([...templateTokenClears(["comment", "author"], {}, undefined).cleared]).toEqual(["author"]);
       // Every mode meets the conflict, so no route the refusal withheld completes.
       await expect(client.create(withCliMutationInput({ title: "Dated", type: "Dated", template: "bylined", deadline: "2027-01-01", createMode: "progressive" }) as never)).rejects.toThrow(/Cannot combine --unset author/u);
     });
@@ -875,12 +899,10 @@ describe("create canonical defaults", () => {
       // `estimatedMinutes: none` becomes the unset entry `estimate`, while the template's `budget` stores the same field.
       await runTemplatesSave("budgeted", { unset: ["author"], estimatedMinutes: "none", budget: "30" }, { path: context.pmPath });
       const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
-      const refusal: unknown = await client.create(withCliMutationInput({ title: "Estimated", type: "Estimated", template: "budgeted", createMode: "strict" }) as never).catch((error: unknown) => error);
-      expect(refusal).toMatchObject({ context: { code: expect.any(String) } });
-      expect(JSON.stringify((refusal as { context?: unknown }).context)).not.toMatch(/--create-mode progressive|"suggested_flags":\["/u);
+      await expect(client.create(withCliMutationInput({ title: "Estimated", type: "Estimated", template: "budgeted", createMode: "strict" }) as never)).rejects.toMatchObject(templateConflict("budgeted", /^Cannot combine --unset estimate/u));
       await expect(client.create(withCliMutationInput({ title: "Estimated", type: "Estimated", template: "budgeted", createMode: "progressive" }) as never)).rejects.toThrow(/Cannot combine --unset/u);
       // A template token under `rank` clears `order`, as the normalization writes it.
-      expect([...templateTokenClears(["order"], {}, {}, undefined).cleared]).toEqual(["order"]);
+      expect([...templateTokenClears(["order"], {}, undefined).cleared]).toEqual(["order"]);
     });
   });
 
@@ -910,7 +932,7 @@ describe("create canonical defaults", () => {
     });
   });
 
-  it("offers no missing-option retry past a template that conflicts with itself or clears an author an undecided type may require (pm-u3f7di)", async () => {
+  it("refuses a template that conflicts with itself before its missing-option refusal, and offers no retry past an author clear an undecided type may require (pm-u3f7di)", async () => {
     await withTempPmPath(async (context) => {
       expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
       await writeItemTypeDefinitions(context.pmPath, [{ name: "Dated", folder: "dateds", required_create_fields: ["deadline"], required_create_repeatables: [] }]);
@@ -918,9 +940,11 @@ describe("create canonical defaults", () => {
       const refusal = async (template: string) => ((await client.create({ title: "Dated", type: "Dated", template, createMode: "strict" } as never).catch((error: unknown) => error)) as { context?: { code?: string; nextSteps?: string[]; recovery?: { suggested_flags?: string[] } } }).context;
       // The template clears tags and adds one, so every retry with it meets that conflict.
       await runTemplatesSave("tagged", { unset: ["author", "tags"], addTags: ["blue"] }, { path: context.pmPath });
-      const conflicted = await refusal("tagged");
-      expect(conflicted).toMatchObject({ code: "missing_required_option", recovery: { suggested_flags: [] } });
-      expect(conflicted?.nextSteps).toEqual(expect.arrayContaining([expect.stringMatching(/Template "tagged" clears .*tags.* no retry is offered with this template/u)]));
+      await expect(client.create({ title: "Dated", type: "Dated", template: "tagged", createMode: "strict" } as never)).rejects.toMatchObject(templateConflict("tagged", /^Cannot combine --unset tags with --add-tags$/u));
+      // An empty companion in a hand-written template meets no clear, so the missing deadline's routes are offered and complete with it.
+      await writeFile(path.join(context.pmPath, "templates", "emptied.json"), JSON.stringify({ name: "emptied", options: { unset: ["tags"], addTags: [] } }));
+      expect(await refusal("emptied")).toMatchObject({ code: "missing_required_option", recovery: { suggested_flags: expect.arrayContaining(["--deadline"]) } });
+      await expect(client.create({ title: "Dated", type: "Dated", template: "emptied", deadline: "2027-01-01", createMode: "strict" } as never)).resolves.toMatchObject({ item: { deadline: expect.stringContaining("2027-01-01") } });
       await expect(client.create({ title: "Dated", type: "Dated", template: "tagged", deadline: "2026-12-31", createMode: "strict" } as never)).rejects.toThrow(/Cannot combine --unset tags with --add-tags/u);
       // A create schema field storing the type leaves the destination, and so any policy requiring the author, undecided.
       await runTemplatesSave("anonymous", { unset: ["author"] }, { path: context.pmPath });

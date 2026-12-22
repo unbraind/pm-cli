@@ -22,6 +22,7 @@
  * deferral list in effect is the template's, which a caller's own list replaces.
  */
 import { transferMutationStdinTokenPolicy } from "../../core/item/parse.js";
+import { PmCliError } from "../../core/shared/errors.js";
 import { resolveCandidateOptionKeys } from "../../core/schema/runtime-field-values.js";
 import type { RuntimeFieldRegistry } from "../../core/schema/runtime-schema.js";
 import { deferredStoredFields, deferredTemplateOverrideKeys } from "./create-deferrals.js";
@@ -150,9 +151,12 @@ function fieldWriters(field: ResolvedUnsetEntry, registry: RuntimeFieldRegistry 
   return [...field.settlingKeys, ...(core?.metadataKey === field.metadataKey ? withWrittenCompanions([core.optionKey]) : []), ...storingFieldKeys(field, registry)];
 }
 
-/** Whether the options hold a value under any of the keys. */
+/** Whether the options hold a value under any of the keys. An empty `addTags` adds nothing, so it writes no tags (pm-u3f7di). */
 function holdsAny(options: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean {
-  return keys.some((key) => Object.hasOwn(options, key) && options[key] !== undefined);
+  return keys.some((key) => {
+    const value = Object.hasOwn(options, key) ? options[key] : undefined;
+    return value !== undefined && !(key === "addTags" && Array.isArray(value) && value.length === 0);
+  });
 }
 
 function overrideTemplateUnsets(
@@ -193,7 +197,7 @@ function overrideTemplateUnsets(
     cleared: new Set(fields.map((field) => field.optionKey)),
     // Keyed by stored field: two clears may share an option key (`author` the core field, and a schema field keyed `author`).
     clearedStored: new Map(fields.map((field) => [field.metadataKey, field.optionKey])),
-    contested: contestedClears(fields, merged, templateOptions, registry),
+    contested: contestedClears(fields, templateOptions, registry),
   };
 }
 
@@ -210,28 +214,25 @@ function writtenCompanionKeys(field: ResolvedUnsetEntry): string[] {
  * The template clears no mode overrides, keyed by option to the stored field each clears. The template's own value under a
  * companion (`addTags`, `rank`) or a schema field storing the cleared field meets that clear whatever the caller adds. A value
  * under the field's own name does not: the caller's value replaces it (and CLI `none` is a clear). A clear of the author is kept
- * against every value (see overrideTemplateUnsets), so it is contested exactly when the options hold an author value, the
- * caller's or the template's: then every mode meets the conflict. A client's default author is attribution and never reaches
+ * against every value (see overrideTemplateUnsets), but an author value beside it is a contradiction create refuses before any
+ * strict refusal, so the author's clear is never contested here; a client's default author is attribution and never reaches
  * these options (pm-u3f7di), so without a stated value progressive mode creates the item without an author.
  */
-function contestedClears(fields: readonly ResolvedUnsetEntry[], options: Readonly<Record<string, unknown>>, templateOptions: Readonly<Record<string, unknown>>, registry: RuntimeFieldRegistry | undefined): Map<string, string> {
+function contestedClears(fields: readonly ResolvedUnsetEntry[], templateOptions: Readonly<Record<string, unknown>>, registry: RuntimeFieldRegistry | undefined): Map<string, string> {
   return new Map(
     fields
-      .filter((field) => (field.metadataKey === "author"
-        ? holdsAny(options, fieldWriters(field, registry))
-        : holdsAny(templateOptions, [...writtenCompanionKeys(field), ...storingFieldKeys(field, registry)])))
+      .filter((field) => field.metadataKey !== "author" && holdsAny(templateOptions, [...writtenCompanionKeys(field), ...storingFieldKeys(field, registry)]))
       .map((field) => [field.optionKey, field.metadataKey]),
   );
 }
 
 /**
  * The clears a template's legacy `none` values make: the unset entries the create's normalization wrote for the template's
- * tokens. They are judged by the rule the template's unset list meets, against the options as the create reads them
- * after that normalization, so a token clear is cleared and contested exactly as the same unset entry would be (pm-u3f7di).
+ * tokens. They are judged by the rule the template's unset list meets, so a token clear is cleared and contested exactly as
+ * the same unset entry would be (pm-u3f7di).
  */
 export function templateTokenClears(
   tokenEntries: readonly string[],
-  normalized: Readonly<Record<string, unknown>>,
   templateOptions: Readonly<Record<string, unknown>>,
   registry: RuntimeFieldRegistry | undefined,
 ): { cleared: ReadonlySet<string>; clearedStored: ReadonlyMap<string, string>; contested: ReadonlyMap<string, string> } {
@@ -240,7 +241,7 @@ export function templateTokenClears(
     cleared: new Set(fields.map((field) => field.optionKey)),
     // Keyed by stored field: two clears may share an option key (`author` the core field, and a schema field keyed `author`).
     clearedStored: new Map(fields.map((field) => [field.metadataKey, field.optionKey])),
-    contested: contestedClears(fields, normalized, templateOptions, registry),
+    contested: contestedClears(fields, templateOptions, registry),
   };
 }
 
@@ -297,4 +298,19 @@ export function mergeCreateOptionsWithTemplate<T extends TemplateMergeOptions>(
     templateSuppliesDeferList: explicitOptions.defer === undefined && merged.defer !== undefined,
     templateOverriddenClears: templateClears.overridden,
   };
+}
+
+/**
+ * Run option-conflict checks, pointing a refusal at the selected template, which may supply either side of the conflict:
+ * create refuses every contradiction in its options before the strict contract, so no refusal offers a retry that meets one
+ * (pm-u3f7di). Anything but a refusal passes through unchanged.
+ */
+export function withTemplateConflictHint<T>(templateName: string | undefined, check: () => T): T {
+  try {
+    return check();
+  } catch (error) {
+    if (templateName === undefined || !(error instanceof PmCliError)) throw error;
+    const hint = `Template "${templateName}" is part of these options: if it supplies either side of this conflict, correct the template, or create without it.`;
+    throw new PmCliError(error.message, error.exitCode, { ...error.context, nextSteps: [...(error.context.nextSteps ?? []), hint] });
+  }
 }

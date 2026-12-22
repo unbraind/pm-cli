@@ -214,17 +214,15 @@ export interface StrictCreateRoutes {
 }
 
 /**
- * A selected template no retry gets past. Its unset clears an author an enforced workflow policy (or a destination the
- * create cannot decide yet) requires, or it clears options a value meets in every mode: the template's own value, or
- * the author the request states.
+ * A selected template no retry gets past: its unset clears an author an enforced workflow policy (or a destination the
+ * create cannot decide yet) requires. A template contradicting itself never reaches a refusal: create refuses that
+ * contradiction first (pm-u3f7di).
  */
-export type TemplateRetryBlock = { template: string; cause: "author_required" } | { template: string; cause: "contested"; optionKeys: string[] };
-
-/** The block a template's contested clears put on every retry with it, if any. */
-export function contestedTemplateBlock(template: StrictCreateTemplateClears | undefined): TemplateRetryBlock | undefined {
-  return template === undefined || template.contestedOptionKeys.size === 0
-    ? undefined
-    : { template: template.name, cause: "contested", optionKeys: [...template.contestedOptionKeys].sort((left, right) => left.localeCompare(right)) };
+export interface TemplateRetryBlock {
+  /** The selected template's name. */
+  template: string;
+  /** Why no retry gets past it: its unset clears an author the create may require. */
+  cause: "author_required";
 }
 
 /** Decide the routes a strict-create refusal may offer for the options it names. */

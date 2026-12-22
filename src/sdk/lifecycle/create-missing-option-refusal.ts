@@ -84,10 +84,7 @@ function strictRouteSteps(input: MissingCreateOptionsInput, routes: StrictCreate
   const block = routes.templateBlocksRetry;
   if (block !== undefined) {
     const unset = mutationOptionLabel(input.audience, "unset");
-    const reason =
-      block.cause === "author_required"
-        ? `clears the author through its ${unset} list, and an enforced workflow policy may require one. The author identifies who runs the command, so no value overrides the template's clear of it`
-        : `clears ${block.optionKeys.map((optionKey) => (input.audience === "cli" ? commandOptionFlagLabel("create", optionKey).split("/", 1)[0]! : optionKey)).join(", ")} through its ${unset} list while a value meets that clear in every mode, the template's own or the author the request states`;
+    const reason = `clears the author through its ${unset} list, and an enforced workflow policy may require one. The author identifies who runs the command, so no value overrides the template's clear of it`;
     return [`Template "${block.template}" ${reason}, so no retry is offered with this template. Correct the template, or create without it.`];
   }
   return [
@@ -166,12 +163,13 @@ export function assertCreateWritesReadableItem(record: Readonly<Record<string, u
  * built-in field is left to that check, which knows whether this create wrote it.
  */
 export function assertCreateCanStoreRequiredFields(definitions: readonly RuntimeFieldDefinitionResolved[], type: string, extensionFieldNames: readonly string[]): void {
-  // A create field storing `type` may change the type the item is stored as, so a type-specific requirement is left to
-  // the write check, which judges the stored type.
-  if (definitions.some((definition) => definition.metadata_key === "type" && definition.commands.includes("create"))) return;
+  // A create field storing `type` may change the type the item is stored as, so a requirement of some types only is left to
+  // the write check, which judges the stored type; a requirement of every type holds whatever type is stored.
+  const typeMayChange = definitions.some((definition) => definition.metadata_key === "type" && definition.commands.includes("create"));
   const builtIn = new Set<string>(ITEM_METADATA_KEY_ORDER);
   const unwritable = missingRequiredSchemaFields({}, definitions, type).filter(
     (definition) =>
+      !(typeMayChange && definition.required_types.length > 0) &&
       !builtIn.has(definition.metadata_key) &&
       !extensionFieldNames.includes(definition.metadata_key) &&
       !definitions.some((writer) => writer.metadata_key === definition.metadata_key && writer.commands.includes("create")),

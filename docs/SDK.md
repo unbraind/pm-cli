@@ -1481,8 +1481,9 @@ value the selected type takes as a custom type option never), a schema field's
 value under any of its option names included, unless the template also holds
 its own value for that field, under another name or through a schema field
 that stores it. A template that sets the cleared field through a schema field
-storing it, or through a companion (`addTags`, `rank`), conflicts with itself, so the refusal offers only a deferral that
-covers the field and says to correct the template (pm-t4m959). A clear is judged by the stored field it empties, whichever
+storing it, or through a companion (`addTags`, `rank`), conflicts with itself: create refuses that contradiction before
+the strict contract, as it refuses every contradiction in its options, and names the template, so no refusal offers a
+retry that meets it (pm-t4m959). A clear is judged by the stored field it empties, whichever
 name it uses (pm-u3f7di): a clear of a schema field storing `tags` meets the template's own `addTags`, and a clear of a
 schema field storing the author (`unset: ["byline"]`) is a clear of the author, which no value overrides, so while the
 type or an enforced policy requires the author no retry is offered with that template.

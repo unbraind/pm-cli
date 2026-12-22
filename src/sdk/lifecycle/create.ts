@@ -114,10 +114,10 @@ import {
   isLegacyNoneToken,
 } from "./legacy-none-tokens.js";
 import { strictRequiredScalarClearRefusal } from "./strict-create-clear-refusal.js";
-import { contestedTemplateBlock, readCreateDeferralAdmission, templateAuthorClear, readCreateWorkflowFieldRequirement, strictCreateRouteContext, withSchemaFieldReaders, type StrictCreateRouteContext, type StrictCreateRoutes, type StrictCreateTemplateClears, type TemplateRetryBlock } from "./strict-create-routes.js";
+import { readCreateDeferralAdmission, templateAuthorClear, readCreateWorkflowFieldRequirement, strictCreateRouteContext, withSchemaFieldReaders, type StrictCreateRouteContext, type StrictCreateTemplateClears } from "./strict-create-routes.js";
 import { assertCreateCanStoreRequiredFields, assertCreateWritesReadableItem, assertNoMissingRequiredCreateOptions, CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG, missingCreateOptionFlags } from "./create-missing-option-refusal.js";
 import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
-import { mergeCreateOptionsWithTemplate, resolveCreateUnsetFields, restoreTypeOptionOverriddenClears, templateTokenClears, type TemplateOverriddenClear } from "./create-template-merge.js";
+import { mergeCreateOptionsWithTemplate, resolveCreateUnsetFields, restoreTypeOptionOverriddenClears, templateTokenClears, withTemplateConflictHint, type TemplateOverriddenClear } from "./create-template-merge.js";
 import {
   suggestNextLifecycleTransition,
   type LifecycleTransitionSuggestion,
@@ -1895,7 +1895,7 @@ async function resolveCreateTypeSelection(
     const fieldRegistry = resolveRuntimeFieldRegistry(settings.schema);
     const merge = mergeCreateOptionsWithTemplate(templateOptions, resolvedOptions, fieldRegistry);
     resolvedOptions = normalizeLegacyNoneCreateOptions(prepareNativeMutationOptions("create", merge.options));
-    const tokens = templateTokenClears(templateTokenClearEntries(templateOptions, merge.options, resolvedOptions as Record<string, unknown>), resolvedOptions as Record<string, unknown>, templateOptions, fieldRegistry);
+    const tokens = templateTokenClears(templateTokenClearEntries(templateOptions, merge.options, resolvedOptions as Record<string, unknown>), templateOptions, fieldRegistry);
     template = {
       name: templateName,
       clearedOptionKeys: new Set([...merge.templateClearedOptionKeys, ...tokens.cleared]),
@@ -2704,12 +2704,6 @@ function buildCreateRouteContext(params: {
   });
 }
 
-/** The routes a strict missing-option refusal offers: none past a template whose clears a value contests, otherwise those the route context admits. */
-async function strictMissingOptionRoutes(routeContext: StrictCreateRouteContext, optionKeys: readonly string[], alsoRequiredInEveryMode: boolean): Promise<StrictCreateRoutes> {
-  const block: TemplateRetryBlock | undefined = contestedTemplateBlock(routeContext.template);
-  return block === undefined ? routeContext.routes(optionKeys, alsoRequiredInEveryMode) : { progressiveRelaxes: false, deferFields: [], templateBlocksRetry: block };
-}
-
 /** Refuse the create for every missing required input, offering in strict mode only the routes the rest of the create admits. */
 async function refuseMissingCreateOptions(params: {
   combinedMissingFlags: string[];
@@ -2733,7 +2727,7 @@ async function refuseMissingCreateOptions(params: {
     audience: params.audience,
     // Required type options and schema-field flags stay required in every create mode. A template's contested clear
     // meets every retry with the template, so it withholds every route (pm-u3f7di).
-    routes: params.createMode === "strict" ? await strictMissingOptionRoutes(params.routeContext, params.missingRequiredCreateOptions, combinedMissingFlags.length > missingRequiredCreateFlags.length) : undefined,
+    routes: params.createMode === "strict" ? await params.routeContext.routes(params.missingRequiredCreateOptions, combinedMissingFlags.length > missingRequiredCreateFlags.length) : undefined,
   });
 }
 
@@ -2778,17 +2772,27 @@ export async function runCreate(
     resolvedOptions,
     unsetTargets,
   );
-  assertNoCreateScalarUnsetConflicts(resolvedOptions, unsetTargets);
+  const templateName = typeSelection.template?.name;
+  withTemplateConflictHint(templateName, () => assertNoCreateScalarUnsetConflicts(resolvedOptions, unsetTargets));
   assertNoLegacyCreateScalarTokens(resolvedOptions);
   const deferrals = resolveCreateDeferrals(resolvedOptions, audience);
-  // Contradictory option input refuses before the strict contract; schema-field values are checked once resolved.
-  assertNoCreateDeferralConflicts(deferrals, resolvedOptions, unsetTargets.metadataKeys, audience);
+  const extensionRegistrations = getActiveExtensionRegistrations();
+  const extensionFieldNames = collectRegisteredItemFieldNames(extensionRegistrations);
+  const registeredItemFieldValues = parseRegisteredItemFieldAssignments(resolvedOptions.field, extensionRegistrations, resolveCoreFieldRecovery, createSchemaFieldRecoveryResolver(runtimeFieldRegistry, "create", resolvedOptions as Record<string, unknown>));
+  const runtimeCreateFieldValues = collectRuntimeCreateFieldValues(resolvedOptions as Record<string, unknown>, runtimeFieldRegistry, type);
+  // Every contradiction in the option input (a template's included) refuses before the strict contract, so no strict
+  // refusal offers a retry that meets one: the retry would carry it unchanged (pm-u3f7di).
+  const tags = withTemplateConflictHint(templateName, () => {
+    assertNoCreateDeferralConflicts(deferrals, resolvedOptions, unsetTargets.metadataKeys, audience, runtimeCreateFieldValues.values);
+    assertNoCreateFieldUnsetConflicts(registeredItemFieldValues, runtimeCreateFieldValues, unsetTargets);
+    return resolveCreateTags(unsetTargets.metadataKeys, resolvedOptions);
+  });
 
   const author = resolveAuthor(
     attributionAuthorCandidate(resolvedOptions.author, clientDefaultAuthor),
     settings.author_default,
   );
-  assertCreateCanStoreRequiredFields(runtimeFieldRegistry.definitions, typeDefinition.name, collectRegisteredItemFieldNames(getActiveExtensionRegistrations()));
+  assertCreateCanStoreRequiredFields(runtimeFieldRegistry.definitions, typeDefinition.name, extensionFieldNames);
   const routeContext = buildCreateRouteContext({
     pmRoot,
     typeDefinition,
@@ -2839,22 +2843,6 @@ export async function runCreate(
     typeOptions.values,
     typeRegistry,
   );
-  const extensionRegistrations = getActiveExtensionRegistrations();
-  const extensionFieldNames = collectRegisteredItemFieldNames(
-    extensionRegistrations,
-  );
-  const registeredItemFieldValues = parseRegisteredItemFieldAssignments(
-    resolvedOptions.field,
-    extensionRegistrations,
-    resolveCoreFieldRecovery,
-    createSchemaFieldRecoveryResolver(runtimeFieldRegistry, "create", resolvedOptions as Record<string, unknown>),
-  );
-  const runtimeCreateFieldValues = collectRuntimeCreateFieldValues(
-    resolvedOptions as Record<string, unknown>,
-    runtimeFieldRegistry,
-    type,
-  );
-  assertNoCreateDeferralConflicts(deferrals, resolvedOptions, unsetTargets.metadataKeys, audience, runtimeCreateFieldValues.values);
   // A deferral satisfies a schema field's create requirement for the key it writes, as it does a type's.
   runtimeCreateFieldValues.missing_required_flags = withoutDeferredRuntimeRequirements(runtimeCreateFieldValues.missing_required_flags, deferrals, runtimeFieldRegistry.definitions, type, resolvedOptions as Record<string, unknown>);
   const missingRequiredRuntimeFlagSet = new Set(
@@ -2862,11 +2850,6 @@ export async function runCreate(
   );
   const missingRequiredRuntimeFields = runtimeFieldRegistry.definitions.filter(
     (field) => missingRequiredRuntimeFlagSet.has(`--${field.cli_flag}`),
-  );
-  assertNoCreateFieldUnsetConflicts(
-    registeredItemFieldValues,
-    runtimeCreateFieldValues,
-    unsetTargets,
   );
   const missingRequiredTypeOptionKeys = collectMissingRequiredTypeOptionKeys(
     validatedTypeOptions.errors,
@@ -2908,7 +2891,6 @@ export async function runCreate(
       ? resolvePriority(resolvedOptions.priority)
       : 2;
   const unsetKeys = unsetTargets.metadataKeys;
-  const tags = resolveCreateTags(unsetKeys, resolvedOptions);
   const deadline = resolveUnsettableTransformed(
     unsetKeys,
     "deadline",
