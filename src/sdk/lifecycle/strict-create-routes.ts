@@ -266,7 +266,7 @@ export interface StrictCreateTemplateClears {
   name: string;
   /** Option keys the template's unset still clears. */
   clearedOptionKeys: ReadonlySet<string>;
-  /** The stored field each of those keys clears; guards judge the field (a clear of `byline` storing `author` clears the author). */
+  /** The stored fields those clears empty, each to the option key clearing it; guards judge the field (a clear of `byline` storing `author` clears the author). */
   clearedStoredFields: ReadonlyMap<string, string>;
   /** Of those, the keys whose field the template also sets, so no value given with the template overrides the clear. */
   contestedOptionKeys: ReadonlySet<string>;
@@ -279,7 +279,7 @@ export interface StrictCreateTemplateClears {
  * undefined. Every guard on a template's author clear reads this one judgement of the stored field (pm-u3f7di).
  */
 export function templateAuthorClear(template: StrictCreateTemplateClears | undefined): string | undefined {
-  return [...(template?.clearedStoredFields ?? [])].find(([, stored]) => stored === "author")?.[0];
+  return template?.clearedStoredFields.get("author");
 }
 
 /** What a create hands its strict refusals: a route decision that reads workflow policies only when called, and the template provenance of its clears. */

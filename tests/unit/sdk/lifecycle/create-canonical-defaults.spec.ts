@@ -335,6 +335,22 @@ describe("create canonical defaults", () => {
     });
   });
 
+  it("sees a template's author clear beside a schema field keyed author, and judges a stored type by the type it stores (pm-u3f7di)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Dated", folder: "dateds", required_create_fields: ["deadline"], required_create_repeatables: [] }]);
+      // Two clears share the option key `author`: the core author, and a schema field keyed `author` storing `credit`.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "author", metadata_key: "credit", cli_flag: "credit", type: "string", commands: ["create"] }, { key: "stored_author", metadata_key: "author", type: "string", commands: ["update"], required: true }] }));
+      await runTemplatesSave("shared", { unset: ["author", "credit"] }, { path: context.pmPath });
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      const shared: unknown = await client.create({ title: "Dated", type: "Dated", template: "shared", createMode: "strict" } as never).catch((error: unknown) => error);
+      expect(shared).toMatchObject({ context: { code: "missing_required_option", nextSteps: expect.arrayContaining([expect.stringContaining("no retry is offered with this template")]), recovery: { suggested_flags: [] } } });
+      // A create field storing `type` decides the stored type, so a requirement of the requested type alone does not refuse.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "team", metadata_key: "team", type: "string", commands: ["update"], required: true, required_types: ["Task"] }, { key: "chosen_type", metadata_key: "type", type: "string", commands: ["create"] }] }));
+      await expect(client.create({ title: "Chosen", type: "Task", chosenType: "Issue", createMode: "progressive" } as never)).resolves.toMatchObject({ item: { type: "Issue" } });
+    });
+  });
+
   it("offers a deferral as the only route past a template's clears only when it covers every cleared option (pm-u3f7di)", async () => {
     await withTempPmPath(async (context) => {
       expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
@@ -643,6 +659,17 @@ describe("create canonical defaults", () => {
         await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({}));
         await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "working" }, { author: "agent" }, context.pmPath);
         expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("in_progress_item_unclaimed"));
+        // The role falls back to the open status, but a start writes `building`, which claims the `in_progress` spelling:
+        // moving an item there is in-progress work, as `next` counts it.
+        inline.schema.statuses = [{ id: "queued", roles: ["default_open", "active"] }, { id: "building", aliases: ["in_progress"], roles: ["active"] }, { id: "closed", roles: ["terminal", "terminal_done", "default_close"] }];
+        inline.schema.workflow = { open_status: "queued", close_status: "closed" };
+        await writeFile(settingsPath, JSON.stringify(inline));
+        await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "in_progress" }, { author: "agent" }, context.pmPath);
+        expect(stderr).toHaveBeenCalledWith(expect.stringContaining("warning:in_progress_item_unclaimed:"));
+        stderr.mockClear();
+        await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "queued" }, { author: "agent" }, context.pmPath);
+        expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("in_progress_item_unclaimed"));
+        inline.schema.statuses = [{ id: "working", roles: ["default_open", "active"] }, { id: "closed", roles: ["terminal", "terminal_done", "default_close"] }];
         // Naming that status as the in-progress one makes it in-progress work again.
         inline.schema.workflow = { open_status: "working", in_progress_status: "working", close_status: "closed" };
         await writeFile(settingsPath, JSON.stringify(inline));

@@ -166,6 +166,9 @@ export function assertCreateWritesReadableItem(record: Readonly<Record<string, u
  * built-in field is left to that check, which knows whether this create wrote it.
  */
 export function assertCreateCanStoreRequiredFields(definitions: readonly RuntimeFieldDefinitionResolved[], type: string, extensionFieldNames: readonly string[]): void {
+  // A create field storing `type` may change the type the item is stored as, so a type-specific requirement is left to
+  // the write check, which judges the stored type.
+  if (definitions.some((definition) => definition.metadata_key === "type" && definition.commands.includes("create"))) return;
   const builtIn = new Set<string>(ITEM_METADATA_KEY_ORDER);
   const unwritable = missingRequiredSchemaFields({}, definitions, type).filter(
     (definition) =>

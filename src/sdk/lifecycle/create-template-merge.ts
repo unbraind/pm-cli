@@ -44,7 +44,7 @@ export interface CreateTemplateMerge<T> {
   options: T;
   /** Option keys the template's own unset list still clears after the caller's overrides. */
   templateClearedOptionKeys: ReadonlySet<string>;
-  /** The stored field each of those keys clears: a schema field's clear (`byline`) empties the field it stores (`author`). */
+  /** The stored fields those clears empty, each to the option key clearing it: a clear of `byline` empties `author`. */
   templateClearedStoredFields: ReadonlyMap<string, string>;
   /** Of those, the keys no value given with the template overrides: the author, and fields the template also sets through a companion option or a schema field that stores them. */
   templateContestedOptionKeys: ReadonlySet<string>;
@@ -79,12 +79,13 @@ export function restoreTypeOptionOverriddenClears(
   overridden: readonly TemplateOverriddenClear[],
   consumed: ReadonlySet<string>,
 ): { unset: string[]; optionKeys: string[]; storedFields: Map<string, string> } | undefined {
+  // storedFields maps each stored field a restored clear empties to its option key, as the template provenance keys it.
   const restored = overridden.filter((clear) => clear.overriddenBy.length > 0 && clear.overriddenBy.every((key) => consumed.has(key)));
   if (restored.length === 0) return undefined;
   return {
     unset: [...(unset ?? []), ...restored.map((clear) => clear.entry)],
     optionKeys: restored.map((clear) => clear.optionKey),
-    storedFields: new Map(restored.map((clear) => [clear.optionKey, clear.metadataKey])),
+    storedFields: new Map(restored.map((clear) => [clear.metadataKey, clear.optionKey])),
   };
 }
 
@@ -190,7 +191,8 @@ function overrideTemplateUnsets(
   return {
     overridden,
     cleared: new Set(fields.map((field) => field.optionKey)),
-    clearedStored: new Map(fields.map((field) => [field.optionKey, field.metadataKey])),
+    // Keyed by stored field: two clears may share an option key (`author` the core field, and a schema field keyed `author`).
+    clearedStored: new Map(fields.map((field) => [field.metadataKey, field.optionKey])),
     contested: contestedClears(fields, merged, templateOptions, registry),
   };
 }
@@ -236,7 +238,8 @@ export function templateTokenClears(
   const fields = tokenEntries.flatMap((entry) => resolveCreateUnsetEntry(entry, registry) ?? []);
   return {
     cleared: new Set(fields.map((field) => field.optionKey)),
-    clearedStored: new Map(fields.map((field) => [field.optionKey, field.metadataKey])),
+    // Keyed by stored field: two clears may share an option key (`author` the core field, and a schema field keyed `author`).
+    clearedStored: new Map(fields.map((field) => [field.metadataKey, field.optionKey])),
     contested: contestedClears(fields, normalized, templateOptions, registry),
   };
 }

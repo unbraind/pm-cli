@@ -580,7 +580,7 @@ describe("template unset precedence (pm-t4m959)", () => {
     const unrecorded = strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "cli", routes: { progressiveRelaxes: true, deferFields: ["deadline"] }, template: { ...storedAlike, contestedStoredFields: undefined } });
     expect(unrecorded.context?.nextSteps).toEqual([expect.stringContaining('Template "dated" clears')]);
     // A template with no clear of its own leaves the refusal as it was.
-    const untouched = strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "cli", routes: { progressiveRelaxes: true, deferFields: [] }, template: { name: "plain", clearedOptionKeys: new Set(), contestedOptionKeys: new Set() } });
+    const untouched = strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "cli", routes: { progressiveRelaxes: true, deferFields: [] }, template: { name: "plain", clearedOptionKeys: new Set(), clearedStoredFields: new Map(), contestedOptionKeys: new Set() } });
     expect(untouched.context?.nextSteps?.join(" ")).not.toContain("Template");
     // A contested clear the refusal does not name still meets every mode: the template sets goal through another option.
     const elsewhere = { name: "anonymous", clearedOptionKeys: new Set(["author", "goal"]), clearedStoredFields: storedAsNamed(["author", "goal"]), contestedOptionKeys: new Set(["goal"]) };

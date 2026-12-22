@@ -47,3 +47,12 @@ export function resolveStartedItemStatus(statusRegistry: RuntimeStatusRegistry):
 export function inProgressRoleFallsBackToOpen(statusRegistry: RuntimeStatusRegistry): boolean {
   return statusRegistry.in_progress_status === statusRegistry.open_status && !workflowNamesInProgressStatus(statusRegistry);
 }
+
+/**
+ * Whether a status is in-progress work: the status a start writes (resolveStartedItemStatus, as `next` counts it), or the
+ * in-progress role unless it only falls back to the open status. The unclaimed-work warning reads it (pm-bivcrl).
+ */
+export function isInProgressWorkStatus(statusRegistry: RuntimeStatusRegistry, status: string | undefined): boolean {
+  if (status === undefined) return false;
+  return status === resolveStartedItemStatus(statusRegistry) || (!inProgressRoleFallsBackToOpen(statusRegistry) && status === statusRegistry.in_progress_status);
+}

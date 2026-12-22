@@ -878,9 +878,11 @@ roles do not follow it: the role sets (terminal, active, blocked, draft) and the
 roles a workflow fills from a status's role consider only the statuses a write
 can persist, by their own definitions, so an active status that takes over
 `closed` stays active. A role, a status input and the
-stored item therefore always name one status, and every check (close reasons,
-start blockers, `--blocked-by`, policy probes) judges the status the write persists,
-including one a create schema field stores. `pm schema remove-status` warns for
+stored item therefore always name one status, and every create check (close
+reasons, start blockers, `--blocked-by`, policy probes) judges the status the
+write persists, including one a create schema field stores. On update, a schema
+field storing `status` can still replace the status after those checks
+([pm-tjj008](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-tjj008.toon)). `pm schema remove-status` warns for
 every workflow role and stored item whose status the removal changes, leaves
 unregistered, or moves to other lifecycle classes under the same id (a
 resurfaced definition that is terminal where the removed one was active),
