@@ -1,0 +1,17 @@
+id: pm-fkmt7x
+title: Move CodSpeed to 6.1.1 by porting the Axios removal patch
+description: "Dependabot cannot update @codspeed/vitest-plugin to 6.1.1: the workspace patches @codspeed/core 6.1.0 by exact version, so every weekly npm run ends in a dependency_file_not_resolvable error. Port the reviewed patch and its integrity policy to 6.1.1, or drop it if upstream no longer bundles Axios."
+type: Chore
+status: open
+priority: 3
+tags[2]: "area:quality",dependencies
+created_at: "2026-12-22T17:30:12.075Z"
+updated_at: "2026-12-22T17:35:27.583Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: @codspeed/vitest-plugin and @codspeed/core resolve to 6.1.1 with the Axios removal still proven by the runtime suite; the Dependabot npm run no longer fails on it
+parent: pm-doxj
+risk: low
+confidence: medium
+expected_result: The CodSpeed packages move to 6.1.1 and Dependabot's npm run succeeds
+body: ""

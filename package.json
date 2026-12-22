@@ -264,7 +264,7 @@
     "node": ">=22.18.0"
   },
   "dependencies": {
-    "@sentry/node": "10.78.0",
+    "@sentry/node": "10.78.1",
     "@toon-format/toon": "^4.4.0",
     "commander": "^15.1.0",
     "fast-json-patch": "^3.1.2",
@@ -285,7 +285,7 @@
     "@codspeed/vitest-plugin": "^6.1.0",
     "@eslint/js": "^10.0.1",
     "@modelcontextprotocol/ext-apps": "2.1.0",
-    "@sentry/cli": "3.8.2",
+    "@sentry/cli": "3.8.4",
     "@stryker-mutator/core": "10.1.1",
     "@stryker-mutator/vitest-runner": "10.1.1",
     "@types/node": "26.6.12",
@@ -303,7 +303,7 @@
     "greptile": "^3.7.0",
     "jscpd": "^5.4.3",
     "knip": "6.56.0",
-    "marked": "18.4.1",
+    "marked": "18.4.2",
     "parse5": "8.1.1",
     "tinyglobby": "^0.2.17",
     "tsx": "^4.23.15",

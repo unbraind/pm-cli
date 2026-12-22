@@ -49,11 +49,6 @@
       "count": 1
     }
   },
-  "src/sdk/extension/command-options.ts": {
-    "sonarjs/cognitive-complexity": {
-      "count": 2
-    }
-  },
   "src/core/checkpoint/checkpoint-gc.ts": {
     "sonarjs/cognitive-complexity": {
       "count": 2
@@ -171,6 +166,11 @@
       "count": 1
     }
   },
+  "src/sdk/extension/command-options.ts": {
+    "sonarjs/cognitive-complexity": {
+      "count": 2
+    }
+  },
   "src/sdk/governance/health.ts": {
     "no-useless-assignment": {
       "count": 1
@@ -194,9 +194,6 @@
   },
   "src/sdk/lifecycle/create.ts": {
     "no-useless-assignment": {
-      "count": 1
-    },
-    "sonarjs/cognitive-complexity": {
       "count": 1
     }
   },

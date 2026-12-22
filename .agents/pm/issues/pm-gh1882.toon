@@ -1,0 +1,22 @@
+id: pm-gh1882
+title: "GH-1882: --tags \"a;b\" silently stores one combined tag although compact output prints tags joined with ;"
+description: "Compact output joins tags with a semicolon, but --tags, --add-tags and --remove-tags split only on a comma. An agent that copies the displayed form stores one combined tag with exit 0 and no warning; later --tag filters miss the item, and one such tag switches the whole tags column to JSON strings for every reader."
+type: Issue
+status: open
+priority: 2
+tags[4]: agent-ux,"area:tags","area:toon","gh:1882"
+created_at: "2026-12-22T17:07:03.821Z"
+updated_at: "2026-12-22T17:17:02.265Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#3fcdd25f59c0fa803a0195d3"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "--tags a;b never silently stores one combined tag; create, update and the SDK mutation path behave the same; pm validate lists existing combined tags with a copyable fix; tests cover a tag list copied verbatim from compact output"
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "1) pm create --title probe --type Task --tags \"area:a;area:b\". 2) pm get <id> --json shows one tag. 3) pm list --tag area:a does not return the item."
+expected_result: "Tags copied from compact output round-trip as separate tags, or are refused with a corrected command"
+actual_result: One combined tag is stored without a warning
+body: ""
