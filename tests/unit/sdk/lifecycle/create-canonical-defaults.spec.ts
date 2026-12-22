@@ -23,7 +23,7 @@ import { runNext } from "../../../../src/sdk/query/next.js";
 import { runList } from "../../../../src/sdk/query/list.js";
 import { runCreate } from "../../../../src/sdk/lifecycle/create.js";
 import { runUpdateMany } from "../../../../src/sdk/lifecycle/update-many.js";
-import { inProgressWorkStatus, resolveStartedItemStatus, resolveStartTaskInProgressStatus } from "../../../../src/sdk/start-task-status.js";
+import { inProgressWorkStatuses, resolveStartedItemStatus, resolveStartTaskInProgressStatus } from "../../../../src/sdk/start-task-status.js";
 import { templateTokenClears } from "../../../../src/sdk/lifecycle/create-template-merge.js";
 import { applyNextRankingPolicy, describeRankingPolicyReason } from "../../../../src/sdk/query/next-ranking-policy.js";
 import type { ActionableEntry } from "../../../../src/sdk/actionability.js";
@@ -369,6 +369,14 @@ describe("create canonical defaults", () => {
       const masked = (await client.create({ title: "Signed", type: "Signed", template: "anonymous", unset: ["author"], createMode: "strict" } as never).catch((error: unknown) => error)) as { context: { nextSteps: string[] } };
       expect(masked.context.nextSteps).toEqual([expect.stringContaining("no retry is offered with this template")]);
       await expect(client.create({ title: "Signed", type: "Signed", template: "anonymous", author: "alice", createMode: "strict" } as never)).rejects.toThrow(/Cannot combine --unset author/u);
+      // A restored clear beside the template's own deferral, or its legacy rank clear, meets every retry's value too.
+      await writeFile(path.join(context.pmPath, "templates", "deferred.json"), JSON.stringify({ name: "deferred", options: { unset: ["deadline"], defer: ["deadline"], deferReason: "unknown" } }));
+      const deferred = (await client.create({ title: "Deferred", type: "Signed", template: "deferred", unset: ["author"], createMode: "strict" } as never).catch((error: unknown) => error)) as { context: { nextSteps: string[] } };
+      expect(deferred.context.nextSteps.join(" ")).not.toContain("Replace the cleared value");
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Ranked", folder: "rankeds", required_create_fields: ["author", "order"], required_create_repeatables: [] }]);
+      await writeFile(path.join(context.pmPath, "templates", "unranked.json"), JSON.stringify({ name: "unranked", options: { rank: "none" } }));
+      const unranked = (await client.create(withCliMutationInput({ title: "Ranked", type: "Ranked", template: "unranked", unset: ["author", "order"], createMode: "strict" }) as never).catch((error: unknown) => error)) as { context: { nextSteps: string[] } };
+      expect(unranked.context.nextSteps.join(" ")).not.toContain("Replace the cleared value");
       // A type that disables the author option refuses the restored clear itself, so its retries are withheld too.
       await writeItemTypeDefinitions(context.pmPath, [{ name: "Unsigned", folder: "unsigneds", required_create_fields: ["deadline"], required_create_repeatables: [], command_option_policies: [{ command: "create", option: "author", enabled: false }] }, { name: "Dated", folder: "dateds", required_create_fields: ["deadline"], required_create_repeatables: [] }]);
       const disabled = (await client.create({ title: "Unsigned", type: "Unsigned", template: "anonymous", deadline: null, createMode: "strict" } as never).catch((error: unknown) => error)) as { context: { nextSteps: string[] } };
@@ -577,6 +585,15 @@ describe("create canonical defaults", () => {
       await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "author", type: "string", commands: ["create"] }] }));
       const fallback = await new PmClient({ pmRoot: context.pmPath, author: "importer" }).create({ title: "Fallback", type: "Task", template: "unsigned", createMode: "progressive" } as never);
       expect(fallback.item).toMatchObject({ author: "importer" });
+      // A field create requires takes the client default as main gave it, whether it stores the author or another key, but
+      // never past a clear; and a stated null still reaches the field's own validation.
+      const importer = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "author", type: "string", commands: ["create"], required_on_create: true }, { key: "details", type: "object", commands: ["create"] }] }));
+      await expect(importer.create({ title: "Required", type: "Task", createMode: "progressive" } as never)).resolves.toMatchObject({ item: { author: "importer" } });
+      await expect(importer.create({ title: "Cleared", type: "Task", createMode: "progressive", unset: ["author"] } as never)).rejects.toThrow(/--author/u);
+      await expect(importer.create({ title: "Null", type: "Task", createMode: "progressive", details: null } as never)).rejects.toThrow(/details/u);
+      await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "author", metadata_key: "credit", cli_flag: "credit", type: "string", commands: ["create"], required_on_create: true }] }));
+      await expect(importer.create({ title: "Credit default", type: "Task", createMode: "progressive" } as never)).resolves.toMatchObject({ item: { credit: "importer" } });
       // A field only an optional create field stores refuses first, so no strict refusal offers a retry that lacks it.
       await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "team", type: "string", commands: ["update"], required: true }, { key: "squad", metadata_key: "team", type: "string", commands: ["create"] }] }));
       await expect(new PmClient({ pmRoot: context.pmPath }).create({ title: "Teamless", type: "Task", createMode: "strict" } as never)).rejects.toMatchObject({ context: { code: "missing_required_option", field: "team", nextSteps: [expect.stringContaining("through a create option that writes it"), expect.any(String)] } });
@@ -702,7 +719,10 @@ describe("create canonical defaults", () => {
     // A role naming a status no definition registers still selects the items an update stored in it.
     const unregistered = resolveRuntimeStatusRegistry({ statuses: [{ id: "queued", roles: ["default_open", "active"] }, { id: "closed", roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "queued", in_progress_status: "in_progress", close_status: "closed" } } as never);
     expect(resolveStartedItemStatus(unregistered)).toBeNull();
-    expect(inProgressWorkStatus(unregistered)).toBe("in_progress");
+    expect(inProgressWorkStatuses(unregistered)).toEqual(["in_progress"]);
+    // Beside a registered start status, both hold in-progress work, as the unclaimed-work warning judges it.
+    const beside = resolveRuntimeStatusRegistry({ statuses: [{ id: "queued", roles: ["default_open", "active"] }, { id: "in_progress", roles: ["active"] }, { id: "closed", roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "queued", in_progress_status: "blocked", close_status: "closed" } } as never);
+    expect(inProgressWorkStatuses(beside)).toEqual(["in_progress", "blocked"]);
     // An open role left naming a removed status stays the start status when no active one remains.
     const removedOpen = resolveRuntimeStatusRegistry({ statuses: [{ id: "draft", roles: ["draft"] }, { id: "in_progress", roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "open", close_status: "in_progress" } } as never);
     expect(resolveStartTaskInProgressStatus(removedOpen)).toBe("open");

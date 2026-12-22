@@ -429,14 +429,24 @@ function splitClientDefaultAuthor(
 /**
  * A blank author the template gives is no value: it is dropped, so a clear of the author does not meet it, and the client's
  * default or the configured one supplies the item's author as when the template gives none (pm-u3f7di). One the request
- * states is kept, so it meets a clear as any stated author does. Returns what a schema field reads in its place: one keyed
- * `author` that stores another key still reads the blank when no other spelling gives it a value.
+ * states is kept, so it meets a clear as any stated author does. Returns the dropped blank.
  */
-function dropBlankTemplateAuthor(resolvedOptions: CreateCommandOptions, stated: string | undefined): (field: RuntimeFieldDefinitionResolved) => unknown {
+function dropBlankTemplateAuthor(resolvedOptions: CreateCommandOptions, stated: string | undefined): string | undefined {
   const { author } = resolvedOptions;
-  if (stated !== undefined || author?.trim() !== "") return () => undefined;
+  if (stated !== undefined || author?.trim() !== "") return undefined;
   delete resolvedOptions.author;
-  return (field) => (field.metadata_key !== "author" && resolveCandidateOptionKeys(field).includes("author") ? author : undefined);
+  return author;
+}
+
+/**
+ * What a schema field reading the `author` option takes when no option of its own gives it a value: the template's blank,
+ * unless it stores the item's author, else the client's default, unless the create clears the field (pm-u3f7di).
+ */
+function authorFieldFallback(blank: string | undefined, clientDefault: string | undefined, clearedFields: ReadonlySet<string>): (field: RuntimeFieldDefinitionResolved) => string | undefined {
+  return (field) => {
+    if (clearedFields.has(field.metadata_key) || !resolveCandidateOptionKeys(field).includes("author")) return undefined;
+    return field.metadata_key === "author" ? clientDefault : (blank ?? clientDefault);
+  };
 }
 
 /**
@@ -2804,7 +2814,7 @@ export async function runCreate(
     resolvedOptions.unset,
     runtimeFieldRegistry,
   );
-  const droppedAuthor = dropBlankTemplateAuthor(resolvedOptions, options.author);
+  const blankAuthor = dropBlankTemplateAuthor(resolvedOptions, options.author);
   const { explicitUnsets, clearOptionKeys } = collectCreateClearTargets(
     resolvedOptions,
     unsetTargets,
@@ -2816,7 +2826,7 @@ export async function runCreate(
   const extensionRegistrations = getActiveExtensionRegistrations();
   const extensionFieldNames = collectRegisteredItemFieldNames(extensionRegistrations);
   const registeredItemFieldValues = parseRegisteredItemFieldAssignments(resolvedOptions.field, extensionRegistrations, resolveCoreFieldRecovery, createSchemaFieldRecoveryResolver(runtimeFieldRegistry, "create", resolvedOptions as Record<string, unknown>));
-  const runtimeCreateFieldValues = collectCreateFieldValuesWithFallback(resolvedOptions as Record<string, unknown>, runtimeFieldRegistry, type, droppedAuthor);
+  const runtimeCreateFieldValues = collectCreateFieldValuesWithFallback(resolvedOptions as Record<string, unknown>, runtimeFieldRegistry, type, authorFieldFallback(blankAuthor, clientDefaultAuthor, unsetTargets.metadataKeys));
   // Every contradiction in the option input (a template's included) refuses before the strict contract, so no strict
   // refusal offers a retry that meets one: the retry would carry it unchanged (pm-u3f7di).
   const { tags, order } = withTemplateConflictHint(templateName, () => {

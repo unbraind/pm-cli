@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[4]: create,data-integrity,status,workflow
 created_at: "2026-12-10T02:41:06.244Z"
-updated_at: "2026-12-22T11:57:41.638Z"
+updated_at: "2026-12-22T12:19:00.679Z"
 closed_at: "2026-12-21T09:38:58.282Z"
 completed_at: "2026-12-21T09:38:58.282Z"
 author: "harness:claude-code"
@@ -24,7 +24,7 @@ dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-tjj008,related,"2026-12-21T17:47:10.407Z","harness:claude-code","cli:update:dep",detected
   pm-dslv7h,related,"2026-12-21T17:47:11.743Z","harness:claude-code","cli:update:dep",detected
   pm-ikb8r8,related,"2026-12-22T11:29:55.640Z","harness:claude-code","cli:update:dep",detected
-comments[36]:
+comments[37]:
   - created_at: "2026-12-10T09:14:38.277Z"
     author: "harness:claude-code"
     text: "Another case from the PR #1844 review: a project defining cancelled and canceled as distinct status ids gets cancelled rewritten to canceled, because the first normalizeItemMetadata pass in create maps the legacy alias without the status registry. A workflow policy scoped to the status the caller named is then judged against a different one, and strict-create route admission (which normalizes through the registry) probes the wrong status. The fix is one status normalization, through the registry, for probing and persistence alike."
@@ -134,6 +134,9 @@ comments[36]:
   - created_at: "2026-12-22T11:57:41.637Z"
     author: "harness:claude-code"
     text: "Codex round 27 (head 3f4c50c20) and its bot round, fixed by construction. The SDK list-in-progress alias selects its bucket exactly where its literal status used to apply: a nested status replaces it, a flat status or another bucket does not. The list buckets select the status a start writes, then the role unless it only falls back to the open status, so an open status carrying the in_progress spelling keeps its started items."
+  - created_at: "2026-12-22T12:19:00.679Z"
+    author: "harness:claude-code"
+    text: "Bot round on 444a68ec5, fixed: when the in-progress role names a status no definition registers beside a registered start status, the list buckets hold both, as the unclaimed-work warning judges them."
 files[11]:
   - path: src/cli/migration-gates.ts
     scope: project

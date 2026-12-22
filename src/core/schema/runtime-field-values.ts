@@ -536,7 +536,8 @@ export function collectCreateFieldValuesWithFallback(
   const missingRequiredFlags: string[] = [];
   for (const definition of fieldRegistry.command_to_fields.get("create") ??
     []) {
-    const rawValue = readRuntimeFieldOptionValue(options, definition) ?? fallback(definition);
+    const stated = readRuntimeFieldOptionValue(options, definition);
+    const rawValue = stated === undefined ? fallback(definition) : stated;
     if (rawValue === undefined) {
       if (shouldRequireFieldOnCreate(definition, itemTypeName)) {
         missingRequiredFlags.push(`--${definition.cli_flag}`);

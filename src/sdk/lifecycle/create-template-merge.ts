@@ -25,6 +25,7 @@ import { transferMutationStdinTokenPolicy } from "../../core/item/parse.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { resolveCandidateOptionKeys } from "../../core/schema/runtime-field-values.js";
 import type { RuntimeFieldRegistry } from "../../core/schema/runtime-schema.js";
+import { isLegacyNoneToken } from "./legacy-none-tokens.js";
 import { deferredStoredFields, deferredTemplateOverrideKeys } from "./create-deferrals.js";
 import {
   expandUnsetFieldTokens,
@@ -325,16 +326,22 @@ export function mergeCreateOptionsWithTemplate<T extends TemplateMergeOptions>(
 
 /**
  * The template's clears as a retry without the caller's own unset list meets them, read from the merge that retry makes. A
- * restored clear beside a value of the same stored field is a contradiction create refuses.
+ * restored clear beside a value or a deferral of the same stored field is a contradiction create refuses. The template's
+ * legacy `rank: none` clears `order` again once the request's own clear of it is gone, whatever `order` value replaces it.
  */
 function maskedTemplateClears(templateOptions: Readonly<Record<string, unknown>>, explicitOptions: TemplateMergeOptions, registry: RuntimeFieldRegistry | undefined): MaskedTemplateClears {
-  if (explicitOptions.unset === undefined || templateOptions.unset === undefined) return { conflicts: new Map() };
+  if (explicitOptions.unset === undefined) return { conflicts: new Map() };
   const retry = mergeCreateOptionsWithTemplate(templateOptions, { ...explicitOptions, unset: undefined }, registry).options as Record<string, unknown>;
   const restored = (unsetEntries(retry.unset, registry) ?? []).flatMap((entry) => resolveCreateUnsetEntry(entry, registry) ?? []);
   const author = restored.find((field) => field.metadataKey === "author");
+  const deferred: ReadonlySet<string> = deferredStoredFields(retry.defer);
+  const rankClear = typeof retry.rank === "string" && isLegacyNoneToken(retry.rank) && parseCreateUnsetTargets(explicitOptions.unset, registry).metadataKeys.has("order");
   return {
     ...(author === undefined ? {} : { authorClear: author.optionKey }),
-    conflicts: new Map(restored.filter((field) => holdsAny(retry, fieldWriters(field, registry), storingFieldKeys(field, registry))).map((field) => [field.optionKey, field.metadataKey])),
+    conflicts: new Map([
+      ...restored.filter((field) => deferred.has(field.metadataKey) || holdsAny(retry, fieldWriters(field, registry), storingFieldKeys(field, registry))).map((field) => [field.optionKey, field.metadataKey] as const),
+      ...(rankClear ? [["order", "order"] as const] : []),
+    ]),
   };
 }
 

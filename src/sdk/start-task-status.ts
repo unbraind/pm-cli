@@ -52,11 +52,14 @@ export function inProgressRoleFallsBackToOpen(statusRegistry: RuntimeStatusRegis
 }
 
 /**
- * The status whose items are in-progress work: the one a start writes, else the in-progress role unless it only falls back
- * to the open status, which holds no started work. The list buckets select and exclude it (pm-bivcrl).
+ * The statuses whose items are in-progress work: the one a start writes, and the in-progress role unless it only falls back
+ * to the open status, which holds no started work. They differ when the role names a status no definition registers. The
+ * list buckets select and exclude them (pm-bivcrl).
  */
-export function inProgressWorkStatus(statusRegistry: RuntimeStatusRegistry): string | undefined {
-  return resolveStartedItemStatus(statusRegistry) ?? (inProgressRoleFallsBackToOpen(statusRegistry) ? undefined : statusRegistry.in_progress_status);
+export function inProgressWorkStatuses(statusRegistry: RuntimeStatusRegistry): string[] {
+  const started = resolveStartedItemStatus(statusRegistry);
+  const role = inProgressRoleFallsBackToOpen(statusRegistry) ? [] : [statusRegistry.in_progress_status];
+  return [...new Set([...(started === null ? [] : [started]), ...role])];
 }
 
 /**
@@ -66,5 +69,5 @@ export function inProgressWorkStatus(statusRegistry: RuntimeStatusRegistry): str
  */
 export function isInProgressWorkStatus(statusRegistry: RuntimeStatusRegistry, status: string | undefined): boolean {
   if (status === undefined || statusRegistry.terminal_statuses.has(status)) return false;
-  return status === resolveStartedItemStatus(statusRegistry) || (!inProgressRoleFallsBackToOpen(statusRegistry) && status === statusRegistry.in_progress_status);
+  return inProgressWorkStatuses(statusRegistry).includes(status);
 }

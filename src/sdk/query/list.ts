@@ -3,7 +3,7 @@
  *
  * Implements the pm list command surface and its agent-facing runtime behavior.
  */
-import { inProgressWorkStatus } from "../start-task-status.js";
+import { inProgressWorkStatuses } from "../start-task-status.js";
 import { collectRegisteredItemFieldNames } from "../../core/extensions/item-fields.js";
 import { renderPmCommand } from "../command-line.js";
 import type { PmReadOutputMetadata } from "../read-output-contracts.js";
@@ -1795,12 +1795,12 @@ function resolveListStatusSelection(
     statusRegistry,
   );
   let lifecycleStatus: ItemStatus[] | undefined;
-  const inProgress = inProgressWorkStatus(statusRegistry);
+  const inProgress = inProgressWorkStatuses(statusRegistry);
   if (options.lifecycleBucket === "in_progress") {
-    lifecycleStatus = inProgress === undefined ? [] : [inProgress];
+    lifecycleStatus = inProgress;
   } else if (options.lifecycleBucket === "open") {
     lifecycleStatus = [...statusRegistry.active_statuses]
-      .filter((entry) => entry !== inProgress)
+      .filter((entry) => !inProgress.includes(entry))
       .sort((left, right) => left.localeCompare(right));
   }
   const resolvedStatus =
