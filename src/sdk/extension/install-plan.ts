@@ -20,7 +20,7 @@ export interface ExtensionCopyPlanOptions {
   signal?: AbortSignal;
   /**
    * Leave out `node_modules`; by default only a destination nested in the source excludes it. An install decides this
-   * from the source: only a local directory whose package bundles nothing leaves them out, and `false` keeps them there.
+   * from the source: only a local directory whose package bundles nothing leaves them out, and `false` keeps the default there.
    */
   skipDependencies?: boolean;
 }
@@ -126,8 +126,8 @@ function prefersPackedArchive(plan: ExtensionInstallPlan): boolean {
  * Decide what a local directory install does with `node_modules`. Only a working directory holds a development tree: an
  * archive holds what npm packed, a repository what it tracks, and a retained rollback backup the dependencies that worked.
  */
-async function resolveDirectoryDependencyScope(packageRoot: string, directory: string, options: ExtensionCopyPlanOptions | undefined): Promise<DependencyScope> {
-  return options?.skipDependencies === false || isInstallBackup(await fs.realpath(directory)) ? { bundled: true, runtime: [] } : await readPackageDependencyScope(packageRoot, directory);
+async function resolveDirectoryDependencyScope(packageRoot: string, directory: string, options: ExtensionCopyPlanOptions | undefined): Promise<DependencyScope | undefined> {
+  return options?.skipDependencies === false || isInstallBackup(await fs.realpath(directory)) ? undefined : await readPackageDependencyScope(packageRoot, directory);
 }
 
 /** Refuse an incomplete snapshot, naming the directories that hold most of what was counted and the packed route. */

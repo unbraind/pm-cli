@@ -574,7 +574,7 @@ function joinListValue(key: string, value: readonly unknown[], action: string): 
  * Only the transport knows they were arrays: the same fields hold repeatable flag text for command line and SDK callers.
  */
 export function keepMcpTagEdits<T extends Record<string, unknown>>(record: T, action: unknown = record.action): T {
-  if (typeof action !== "string" || !TAG_WRITING_ACTIONS.has(action)) return record;
+  if (typeof action !== "string" || !TAG_WRITING_ACTIONS.has(normalizeActionName(action))) return record;
   return { ...record, ...Object.fromEntries(Object.entries(record).map(([key, value]) => {
     if (TAG_EDIT_KEYS.has(key) && Array.isArray(value)) return [key, value.map((entry: unknown) => typeof entry === "string" ? commaSeparatedTagInput(entry) : entry)];
     return [key, (key === "options" || key === "update") && isRuntimeRecord(value) ? keepMcpTagEdits(value, action) : value];

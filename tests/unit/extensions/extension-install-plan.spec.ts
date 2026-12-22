@@ -132,6 +132,13 @@ describe("bounded extension copy planning", () => {
       const outer = { ...local, source_root: root };
       await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ dependencies: { outer: "1" } }));
       expect(await buildExtensionInstallPlan(outer, destination, "project")).toMatchObject({ skipped_dependencies: ["outer", "big", "sharp"] });
+      // A bundled alias below its own source keeps the default its real copy uses.
+      expect((await buildExtensionInstallPlan(local, path.join(source, ".agents", "nested"), "project", { skipDependencies: false })).copy).toMatchObject({ copy_scope: "nested_filtered_snapshot", skips_dependencies: true });
+      // An ordinary file with the name is copied like any other.
+      const asset = path.join(root, "asset");
+      await fs.mkdir(path.join(asset, "assets"), { recursive: true });
+      await fs.writeFile(path.join(asset, "assets", "node_modules"), "asset");
+      expect((await buildExtensionInstallPlan({ source: { kind: "local", input: asset, absolute_path: asset }, directory: asset }, destination, "project")).copy).toMatchObject({ files: 1, skips_dependencies: true, excluded_dependency_trees: 0 });
       // A tree below another directory is left out too, and named; without an installed tree nothing is.
       const deep = path.join(root, "deep");
       await fs.mkdir(path.join(deep, "dist", "node_modules", "helper"), { recursive: true });

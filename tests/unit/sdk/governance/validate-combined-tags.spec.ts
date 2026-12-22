@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { _testOnly as mcp } from "../../../../src/mcp/server.js";
+import { _testOnly as mcp, handleRequest } from "../../../../src/mcp/server.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
 import { runCreate } from "../../../../src/sdk/lifecycle/create.js";
 import { runUpdate } from "../../../../src/sdk/lifecycle/update.js";
@@ -33,11 +33,11 @@ describe("combined tags (GH-1882)", () => {
       expect(result.warnings).toContain("validate_metadata_combined_tags:1");
       const details = result.checks[0]!.details as { combined_tags: { rows: { fix_command: string }[] }; fix_hints: string[] };
       expect(details.combined_tags.rows[0]!.fix_command).toContain(`${item.id} `);
-      expect(details.combined_tags.rows[0]!.fix_command).toContain("--tags=area:a,area:b,keep");
+      expect(details.combined_tags.rows[0]!.fix_command).toContain("--add-tags=area:a,area:b");
       // The command names the tracker validate judged, and the generic hint leads to these commands.
       expect(details.combined_tags.rows[0]!.fix_command).toContain("--pm-path");
       expect(details.fix_hints).toContain("pm validate --check-metadata --json");
-      await runUpdate(item.id, { tags: "area:a,area:b,keep" }, global);
+      await runUpdate(item.id, { removeTags: ['["area:a;area:b"]'], addTags: ["area:a,area:b"] }, global);
       expect((await runValidate({ checkMetadata: true }, global)).warnings.join()).not.toContain("combined_tags");
     });
   });
@@ -67,6 +67,12 @@ describe("combined tags (GH-1882)", () => {
       const stored = async () => (await runList(undefined, {}, { ...global, json: true })).items[0]!.tags;
       await mcp.runAction({ action: "update", path: context.pmPath, id: item.id, options: { removeTags: ["qa;prod"] } });
       expect(await stored()).toEqual(["prod", "qa"]);
+      await mcp.runAction({ action: "UPDATE", path: context.pmPath, id: item.id, options: { addTags: ["m;n"] } });
+      const mutate = (mutations: unknown[]) => handleRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "pm_mutate", arguments: { path: context.pmPath, mutations } } });
+      await mutate([{ op: "update", id: item.id, options: { removeTags: ["m;n"], addTags: ["o;p"] } }]);
+      expect(await stored()).toEqual(["o;p", "prod", "qa"]);
+      await expect(mutate(["row"])).rejects.toThrow("Mutation 1 must be an object.");
+      await mcp.runAction({ action: "update", path: context.pmPath, id: item.id, options: { removeTags: ["o;p"] } });
       // Scalars stay text wherever a bulk edit states them.
       await mcp.runAction({ action: "update-many", path: context.pmPath, options: { list: { ids: item.id }, addTags: "x;y", removeTags: "qa;prod" } });
       expect(await stored()).toEqual(["x", "y"]);
@@ -75,11 +81,11 @@ describe("combined tags (GH-1882)", () => {
     });
   });
 
-  it("splits only the combined tag and states the list as JSON when plain text would change it", () => {
+  it("edits only the combined tag and states its parts as JSON when plain text would change one", () => {
     const command = (tags: string[]) => summarizeCombinedTags([{ id: "pm-1", tags }], true)!.details.rows[0]!.fix_command;
-    expect(command(["a;b", "keep,me"])).toBe(renderPmCommand(["update", "pm-1", '--tags=["a","b","keep,me"]']));
-    expect(command(["none;none"])).toBe(renderPmCommand(["update", "pm-1", '--tags=["none"]']));
-    expect(command(["a;b"])).toBe(renderPmCommand(["update", "pm-1", "--tags=a,b"]));
+    expect(command(["a;b", "keep,me"])).toBe(renderPmCommand(["update", "pm-1", '--remove-tags=["a;b"]', "--add-tags=a,b"]));
+    expect(command(["x,y;z"])).toBe(renderPmCommand(["update", "pm-1", '--remove-tags=["x,y;z"]', '--add-tags=["x,y","z"]']));
+    expect(command([";"])).toBe(renderPmCommand(["update", "pm-1", '--remove-tags=[";"]']));
   });
 
   it("bounds the rows unless diagnostics are verbose and ignores items without tag lists", () => {

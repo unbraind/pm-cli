@@ -17,7 +17,7 @@ export interface CombinedTagRow {
   id: string;
   /** Stored tags that hold a semicolon. */
   tags: string[];
-  /** Command that stores the same list as separate tags. */
+  /** Command that replaces the combined tags with their parts and leaves the other tags alone. */
   fix_command: string;
 }
 
@@ -36,11 +36,11 @@ export interface CombinedTagSummary {
   warning: string;
 }
 
-/** Restate a stored list with each combined tag split; JSON whenever plain text would change a tag or read as a clear. */
-function splitCombinedTags(tags: readonly string[]): string {
-  const separate = [...new Set(tags.flatMap((tag) => tag.split(";")).map((tag) => tag.trim()).filter(Boolean))];
-  const plain = separate.length > 1 && separate.every((tag) => /^[\w:./#@+-]+$/u.test(tag));
-  return plain ? separate.join(",") : JSON.stringify(separate);
+/** Arguments that replace combined tags with their parts; other tags are not restated, so a concurrent edit survives. */
+function splitTagArguments(combined: readonly string[]): string[] {
+  const parts = [...new Set(combined.flatMap((tag) => tag.split(";")).map((tag) => tag.trim()).filter(Boolean))];
+  const list = parts.every((tag) => /^[\w:./#@+-]+$/u.test(tag)) ? parts.join(",") : JSON.stringify(parts);
+  return [`--remove-tags=${JSON.stringify(combined)}`, ...(parts.length === 0 ? [] : [`--add-tags=${list}`])];
 }
 
 /** Summarize every item that stores a combined tag, or return undefined when none does. */
@@ -57,7 +57,7 @@ export function summarizeCombinedTags(
     rows.push({
       id: item.id,
       tags: combined,
-      fix_command: renderPmCommand([...scopeArgs, "update", item.id, `--tags=${splitCombinedTags(tags)}`]),
+      fix_command: renderPmCommand([...scopeArgs, "update", item.id, ...splitTagArguments(combined)]),
     });
   }
   if (rows.length === 0) return undefined;

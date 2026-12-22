@@ -1,0 +1,23 @@
+id: pm-fnj5ah
+title: "Remediation hints, upgrade commands and the backup recovery command omit the selected tracker"
+description: "With --pm-path /other/.pm, three emitted commands omit that tracker, so running them from another workspace reads or changes the default one: the fix_hints of pm validate and pm health (static table in src/core/diagnostics/remediation.ts), the command of a pm package upgrade row (packageCommandFor in src/sdk/governance/upgrade.ts), and rollback.recovery_command (src/sdk/extension/install-snapshot.ts). Per-item fix_command values already carry the tracker. Found by review of PR 1889; the behaviour predates it."
+type: Issue
+status: open
+priority: 2
+tags[4]: packages,recovery,tracker-scope,validate
+created_at: "2026-12-22T21:53:14.063Z"
+updated_at: "2026-12-22T22:06:46.278Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "Each of the three carries the selected tracker when it was chosen explicitly, and stays unchanged for the default tracker. A test runs each emitted command from a decoy workspace and proves the decoy is untouched."
+parent: pm-doxj
+risk: low
+confidence: high
+severity: medium
+repro_steps: "1. Create trackers A and B. 2. From A run pm --pm-path B/.agents/pm validate --check-metadata --fix-hints with a combined tag in B. 3. Run the emitted hint from A: it reads A. The upgrade command and rollback.recovery_command behave the same way."
+expected_result: Each emitted command names the explicitly selected tracker.
+actual_result: Each emitted command omits it and acts on the default tracker of the current directory.
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-5fb5jz,related,"2026-12-22T21:53:14.063Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1882,discovered_from,"2026-12-22T21:53:14.063Z","harness:claude-code","cli:create:dep",detected
+body: ""
