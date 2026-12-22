@@ -196,7 +196,7 @@ import {
 } from "../../types/index.js";
 import { normalizeStatusInputWithRegistry, type RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
 import { isCliMutationInput } from "../../core/item/literal-mutation-input.js";
-import { collectCreateFieldValuesWithFallback, resolveCandidateOptionKeys, shouldRequireFieldOnCreate } from "../../core/schema/runtime-field-values.js";
+import { collectRuntimeCreateFieldValues, resolveCandidateOptionKeys, shouldRequireFieldOnCreate } from "../../core/schema/runtime-field-values.js";
 import { applyRegisteredItemFieldDefaultsForWrite } from "../../core/extensions/item-fields.js";
 import { assertIdentityFieldsWithoutUrlCredentials, parseIdentityOption } from "../../core/shared/url-credentials.js";
 
@@ -420,6 +420,11 @@ function splitClientDefaultAuthor(
 ): { input: CreateOperationOptions; clientDefaultAuthor: string | undefined } {
   // CLI-marked input is not cloned later, so it is read once here: every later read of an accessor sees one value.
   const input = isCliMutationInput(source) ? transferMutationStdinTokenPolicy(source, { ...source }) : source;
+  // An author the spread does not copy (non-enumerable or inherited) is stated all the same.
+  if (input !== source && !Object.hasOwn(input, "author")) {
+    const { author } = source;
+    if (author !== undefined) input.author = author;
+  }
   if (!hasClientDefaultAuthor(global) || input.author === undefined) return { input, clientDefaultAuthor: undefined };
   const { author: clientDefaultAuthor, ...rest } = input;
   // The CLI/literal input markers and stdin-token policy are keyed by the caller's own options object; the copy carries them.
@@ -427,26 +432,25 @@ function splitClientDefaultAuthor(
 }
 
 /**
- * A blank author the template gives is no value: it is dropped, so a clear of the author does not meet it, and the client's
- * default or the configured one supplies the item's author as when the template gives none (pm-u3f7di). One the request
- * states is kept, so it meets a clear as any stated author does. Returns the dropped blank.
+ * Keep the client's default a stated author where a create schema field reads the `author` option: that option then
+ * feeds the project's own field, whose requirement, deferral and clear all read it, so it stays among the options as any
+ * stated value does. Elsewhere the default only attributes the write (pm-u3f7di).
  */
-function dropBlankTemplateAuthor(resolvedOptions: CreateCommandOptions, stated: string | undefined): string | undefined {
-  const { author } = resolvedOptions;
-  if (stated !== undefined || author?.trim() !== "") return undefined;
-  delete resolvedOptions.author;
-  return author;
+function settleDefaultAuthor(resolvedOptions: CreateCommandOptions, clientDefault: string | undefined, stated: string | undefined, runtimeFields: readonly RuntimeFieldDefinitionResolved[]): { resolvedOptions: CreateCommandOptions; clientDefaultAuthor: string | undefined; keepsBlankAuthor: boolean } {
+  const authorIsShared = runtimeFields.some((field) => field.commands.includes("create") && resolveCandidateOptionKeys(field).includes("author"));
+  const keepsBlankAuthor = authorIsShared || stated !== undefined;
+  if (!authorIsShared || clientDefault === undefined) return { resolvedOptions, clientDefaultAuthor: clientDefault, keepsBlankAuthor };
+  resolvedOptions.author = clientDefault;
+  return { resolvedOptions: normalizeLegacyNoneCreateOptions(resolvedOptions), clientDefaultAuthor: undefined, keepsBlankAuthor };
 }
 
 /**
- * What a schema field reading the `author` option takes when no option of its own gives it a value: the template's blank,
- * unless it stores the item's author, else the client's default, unless the create clears the field (pm-u3f7di).
+ * A blank author the template gives is no value: it is dropped, so a clear of the author does not meet it, and the client's
+ * default or the configured one supplies the item's author as when the template gives none (pm-u3f7di). One the request
+ * states, or one a schema field reads, is kept.
  */
-function authorFieldFallback(blank: string | undefined, clientDefault: string | undefined, clearedFields: ReadonlySet<string>): (field: RuntimeFieldDefinitionResolved) => string | undefined {
-  return (field) => {
-    if (clearedFields.has(field.metadata_key) || !resolveCandidateOptionKeys(field).includes("author")) return undefined;
-    return field.metadata_key === "author" ? clientDefault : (blank ?? clientDefault);
-  };
+function dropBlankTemplateAuthor(resolvedOptions: CreateCommandOptions, kept: boolean): void {
+  if (!kept && resolvedOptions.author?.trim() === "") delete resolvedOptions.author;
 }
 
 /**
@@ -2296,7 +2300,7 @@ function assertNoCreateFieldUnsetConflicts(
       EXIT_CODE.USAGE,
     );
   }
-  /* c8 ignore start -- collectCreateFieldValuesWithFallback always returns a `values` object, so the `?? {}` fallback is unreachable. */
+  /* c8 ignore start -- collectRuntimeCreateFieldValues always returns a `values` object, so the `?? {}` fallback is unreachable. */
   for (const fieldKey of Object.keys(runtimeCreateFieldValues.values ?? {})) {
     /* c8 ignore stop */
     if (!unsetTargets.metadataKeys.has(fieldKey)) {
@@ -2783,7 +2787,7 @@ export async function runCreate(
   input: CreateOperationOptions,
   global: GlobalOptions,
 ): Promise<CreateResult> {
-  const { input: statedInput, clientDefaultAuthor } = splitClientDefaultAuthor(input, global);
+  const { input: statedInput, clientDefaultAuthor: splitAuthor } = splitClientDefaultAuthor(input, global);
   // Typed nulls on clearable fields fold into unset here, and value validation refuses any other null (GH-1655).
   const options = prepareNativeMutationOptions("create", statedInput) as CreateCommandOptions;
   // Refusals speak the caller's vocabulary: CLI flags, or SDK option keys (GH-1655).
@@ -2797,6 +2801,9 @@ export async function runCreate(
   const settings = await readSettings(pmRoot);
   const statusRegistry = resolveRuntimeStatusRegistry(settings.schema);
   const runtimeFieldRegistry = resolveRuntimeFieldRegistry(settings.schema);
+  const settled = settleDefaultAuthor(resolvedOptions, splitAuthor, options.author, runtimeFieldRegistry.definitions);
+  const { clientDefaultAuthor, keepsBlankAuthor } = settled;
+  resolvedOptions = settled.resolvedOptions;
   const typeRegistry = resolveItemTypeRegistry(
     settings,
     getActiveExtensionRegistrations(),
@@ -2814,7 +2821,7 @@ export async function runCreate(
     resolvedOptions.unset,
     runtimeFieldRegistry,
   );
-  const blankAuthor = dropBlankTemplateAuthor(resolvedOptions, options.author);
+  dropBlankTemplateAuthor(resolvedOptions, keepsBlankAuthor);
   const { explicitUnsets, clearOptionKeys } = collectCreateClearTargets(
     resolvedOptions,
     unsetTargets,
@@ -2826,7 +2833,7 @@ export async function runCreate(
   const extensionRegistrations = getActiveExtensionRegistrations();
   const extensionFieldNames = collectRegisteredItemFieldNames(extensionRegistrations);
   const registeredItemFieldValues = parseRegisteredItemFieldAssignments(resolvedOptions.field, extensionRegistrations, resolveCoreFieldRecovery, createSchemaFieldRecoveryResolver(runtimeFieldRegistry, "create", resolvedOptions as Record<string, unknown>));
-  const runtimeCreateFieldValues = collectCreateFieldValuesWithFallback(resolvedOptions as Record<string, unknown>, runtimeFieldRegistry, type, authorFieldFallback(blankAuthor, clientDefaultAuthor, unsetTargets.metadataKeys));
+  const runtimeCreateFieldValues = collectRuntimeCreateFieldValues(resolvedOptions as Record<string, unknown>, runtimeFieldRegistry, type);
   // Every contradiction in the option input (a template's included) refuses before the strict contract, so no strict
   // refusal offers a retry that meets one: the retry would carry it unchanged (pm-u3f7di).
   const { tags, order } = withTemplateConflictHint(templateName, () => {
@@ -3316,7 +3323,7 @@ export async function runCreate(
     explicitUnsetKeys,
     [
       ...Object.keys(registeredItemFieldValues),
-      /* c8 ignore start -- collectCreateFieldValuesWithFallback always returns a `values` object, so the `?? {}` fallback is unreachable. */
+      /* c8 ignore start -- collectRuntimeCreateFieldValues always returns a `values` object, so the `?? {}` fallback is unreachable. */
       ...Object.keys(runtimeCreateFieldValues.values ?? {}),
       /* c8 ignore stop */
     ],

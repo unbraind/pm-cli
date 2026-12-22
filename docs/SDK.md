@@ -741,7 +741,9 @@ supplies the item's `author` only when neither the request nor a selected templa
 supplies or clears one. A template's `author` is stored instead, and a template's
 clear of the author stands, because the request never stated the default. An `author` the request
 does state, at the top level or in its options, is a value for the item, so a
-template's clear of the author still refuses it. An `author: undefined` the request
+template's clear of the author still refuses it. Where a create schema
+field reads the `author` option, the client default counts as stated, because that
+option feeds the project's own field. An `author: undefined` the request
 carries states nothing: in the options, the client default still attributes the write; at
 the top level of `client.run`, it replaces that default, so history records the template's
 author when it gives one, else the configured or detected identity ([pm-u3f7di](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-u3f7di.toon); repository tracker record, excluded from npm).

@@ -522,22 +522,11 @@ export function collectRuntimeCreateFieldValues(
   fieldRegistry: RuntimeFieldRegistry,
   itemTypeName: string | undefined,
 ): { values: Record<string, unknown>; missing_required_flags: string[] } {
-  return collectCreateFieldValuesWithFallback(options, fieldRegistry, itemTypeName, () => undefined);
-}
-
-/** Collect create field values, asking `fallback` for a field no option of its own gives one (internal). */
-export function collectCreateFieldValuesWithFallback(
-  options: Record<string, unknown>,
-  fieldRegistry: RuntimeFieldRegistry,
-  itemTypeName: string | undefined,
-  fallback: (definition: RuntimeFieldDefinitionResolved) => unknown,
-): { values: Record<string, unknown>; missing_required_flags: string[] } {
   const values: Record<string, unknown> = {};
   const missingRequiredFlags: string[] = [];
   for (const definition of fieldRegistry.command_to_fields.get("create") ??
     []) {
-    const stated = readRuntimeFieldOptionValue(options, definition);
-    const rawValue = stated === undefined ? fallback(definition) : stated;
+    const rawValue = readRuntimeFieldOptionValue(options, definition);
     if (rawValue === undefined) {
       if (shouldRequireFieldOnCreate(definition, itemTypeName)) {
         missingRequiredFlags.push(`--${definition.cli_flag}`);

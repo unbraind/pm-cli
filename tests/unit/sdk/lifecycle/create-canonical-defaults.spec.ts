@@ -348,8 +348,10 @@ describe("create canonical defaults", () => {
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "author", metadata_key: "credit", cli_flag: "credit", type: "string", commands: ["create"] }, { key: "stored_author", metadata_key: "author", type: "string", commands: ["update"], required: true }] }));
       await runTemplatesSave("shared", { unset: ["author", "credit"] }, { path: context.pmPath });
       const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
-      const shared: unknown = await client.create({ title: "Dated", type: "Dated", template: "shared", createMode: "strict" } as never).catch((error: unknown) => error);
+      const shared: unknown = await new PmClient({ pmRoot: context.pmPath }).create({ title: "Dated", type: "Dated", template: "shared", createMode: "strict" } as never).catch((error: unknown) => error);
       expect(shared).toMatchObject({ context: { code: "missing_required_option", nextSteps: expect.arrayContaining([expect.stringContaining("no retry is offered with this template")]), recovery: { suggested_flags: [] } } });
+      // That schema field reads the `author` option, so a client's default stays a stated value and meets the template's clear.
+      await expect(client.create({ title: "Dated", type: "Dated", template: "shared", createMode: "strict" } as never)).rejects.toThrow(/Cannot combine --unset author/u);
       // A create field storing `type` decides the stored type, so a requirement of the requested type alone does not refuse.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "team", metadata_key: "team", type: "string", commands: ["update"], required: true, required_types: ["Task"] }, { key: "chosen_type", metadata_key: "type", type: "string", commands: ["create"] }] }));
       await expect(client.create({ title: "Chosen", type: "Task", chosenType: "Issue", createMode: "progressive" } as never)).resolves.toMatchObject({ item: { type: "Issue" } });
@@ -569,6 +571,9 @@ describe("create canonical defaults", () => {
       const accessed = await runCreate(marked as never, { path: context.pmPath });
       expect(accessed.item).toMatchObject({ author: "Ann" });
       expect(await historyAuthors(context.pmPath, accessed.item.id)).toEqual(["Ann"]);
+      // An own author the spread skips is stated too.
+      const hidden = Object.defineProperty(withCliMutationInput({ title: "Hidden", type: "Task", createMode: "progressive" }), "author", { value: "Alice" });
+      expect((await runCreate(hidden as never, { path: context.pmPath })).item).toMatchObject({ author: "Alice" });
       const literal = await new PmClient({ pmRoot: context.pmPath, author: "Null" }).create(withCliMutationInput({ title: "Unsigned", type: "Task", template: "unsigned", createMode: "progressive" }) as never);
       expect(await historyAuthors(context.pmPath, literal.item.id)).toEqual(["Null"]);
       // A schema field keyed `author` that stores another key still reads the template's blank.
@@ -576,12 +581,7 @@ describe("create canonical defaults", () => {
       const fieldsBefore = await readFile(fieldsPath, "utf8").catch(() => JSON.stringify({ fields: [] }));
       await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "author", metadata_key: "credit", cli_flag: "credit", type: "string", commands: ["create"], required_on_create: true }] }));
       await expect(new PmClient({ pmRoot: context.pmPath }).create({ title: "Credited", type: "Task", template: "unsigned", createMode: "progressive" } as never)).resolves.toMatchObject({ item: { title: "Credited" } });
-      // Another spelling of that field wins over the blank, and a field storing the author itself never reads it.
-      const credited = await new PmClient({ pmRoot: context.pmPath }).create({ title: "Named", type: "Task", template: "unsigned", credit: "Taylor", createMode: "progressive" } as never);
-      expect(credited.item).toMatchObject({ credit: "Taylor" });
-      // Each field judges the blank by its own spellings, so a value for one never takes it from another.
-      await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "author", metadata_key: "credit", cli_flag: "credit", type: "string", commands: ["create"] }, { key: "author_", metadata_key: "signature", cli_flag: "signature", type: "string", commands: ["create"], required_on_create: true }] }));
-      await expect(new PmClient({ pmRoot: context.pmPath }).create({ title: "Signed", type: "Task", template: "unsigned", credit: "Taylor", createMode: "progressive" } as never)).resolves.toMatchObject({ item: { credit: "Taylor" } });
+      // Where a create field reads the `author` option, a client's default is stated as before, so it replaces the blank.
       await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "author", type: "string", commands: ["create"] }] }));
       const fallback = await new PmClient({ pmRoot: context.pmPath, author: "importer" }).create({ title: "Fallback", type: "Task", template: "unsigned", createMode: "progressive" } as never);
       expect(fallback.item).toMatchObject({ author: "importer" });
@@ -592,6 +592,9 @@ describe("create canonical defaults", () => {
       await expect(importer.create({ title: "Required", type: "Task", createMode: "progressive" } as never)).resolves.toMatchObject({ item: { author: "importer" } });
       await expect(importer.create({ title: "Cleared", type: "Task", createMode: "progressive", unset: ["author"] } as never)).rejects.toThrow(/--author/u);
       await expect(importer.create({ title: "Null", type: "Task", createMode: "progressive", details: null } as never)).rejects.toThrow(/details/u);
+      // Two required fields may share a flag; the default satisfies the one that reads `author`, so deferring the other completes.
+      await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "credit_input", metadata_key: "credit", cli_flag: "credit", cli_aliases: ["author"], type: "string", commands: ["create"], required_on_create: true }, { key: "owner", metadata_key: "assignee", cli_flag: "owned-by", type: "string", commands: ["create"], required_on_create: true }] }));
+      await expect(importer.create({ title: "Shared", type: "Task", createMode: "strict", defer: ["assignee"], deferReason: "unknown" } as never).catch((error: unknown) => (error as Error).message)).resolves.not.toMatch(/--credit/u);
       await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "author", metadata_key: "credit", cli_flag: "credit", type: "string", commands: ["create"], required_on_create: true }] }));
       await expect(importer.create({ title: "Credit default", type: "Task", createMode: "progressive" } as never)).resolves.toMatchObject({ item: { credit: "importer" } });
       // A field only an optional create field stores refuses first, so no strict refusal offers a retry that lacks it.
