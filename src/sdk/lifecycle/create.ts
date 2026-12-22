@@ -2361,12 +2361,12 @@ function resolveCreateOrder(
   return order;
 }
 
-/** Resolve an author-controlled reason for an item created directly in the close status. */
 /** The resolution the item will hold, which close governance judges beside the status it will hold: a create schema field may store either. */
 function effectiveCreateResolution(resolution: string | undefined, runtimeValues: Readonly<Record<string, unknown>>): string | undefined {
   return (runtimeValues.resolution as string | undefined) ?? resolution;
 }
 
+/** Resolve an author-controlled reason for an item created directly in the close status. */
 function resolveCreateCloseReason(
   status: ItemStatus,
   statusRegistry: RuntimeStatusRegistry,
