@@ -396,6 +396,12 @@ async function refreshManagedRecord(
   );
 }
 
+/** Say that a replacement did not activate, and how to recover the previous copy when it could not be restored. */
+function describeFailedReplacement(rollback: unknown): string {
+  const recovery = typeof rollback === "object" && rollback !== null ? (rollback as { recovery_command?: unknown }).recovery_command : undefined;
+  return `The replacement did not activate.${typeof recovery === "string" ? ` The previous version could not be restored; recover it with: ${recovery}` : ""}`;
+}
+
 async function upgradePackageRecord(
   record: ManagedExtensionRecord,
   options: UpgradeCommandOptions,
@@ -436,7 +442,7 @@ async function upgradePackageRecord(
     );
     const warnings = installed.warnings.length > 0 ? { warnings: installed.warnings } : {};
     if (!installed.ok) {
-      return { ...planned, ...warnings, status: "failed", error: "The replacement did not activate; run the command to see its install report." };
+      return { ...planned, ...warnings, status: "failed", error: describeFailedReplacement(installed.details.rollback) };
     }
     const refreshed = await refreshManagedRecord(scope, global, record);
     return {

@@ -3848,6 +3848,14 @@
       ],
       "package_version": "2026.12.20",
       "reason": "Additive members only: ExtensionInstallPlan adds archive_restores_dependencies and UpgradePackageResult adds warnings (GH-1883)"
+    },
+    {
+      "changes": [
+        "signature ./sdk:ExtensionCopyPlan",
+        "signature ./sdk:ExtensionInstallPlan"
+      ],
+      "package_version": "2026.12.20",
+      "reason": "Install plan receipts gain excluded_dependency_trees; archive_restores_dependencies, never released, is dropped (GH-1883)"
     }
   ],
   "entrypoints": {
@@ -9666,7 +9674,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ExtensionCopyPlan",
-          "signature": "export interface ExtensionCopyPlan { copy_scope: \"directory_snapshot\" | \"nested_filtered_snapshot\" | \"in_place\"; source_directory: string; destination_directory: string; files: number; bytes: number; directories: number; symlinks: number; other_entries: number; scanned_entries: number; excluded_entries: number; development_entries: number; complete: boolean; stop_reason: \"complete\" | \"entry_limit\" | \"depth_limit\"; max_entries: number; max_depth: number; skips_dependencies: boolean; largest_directories: { path: string; entries: number; }[]; }"
+          "signature": "export interface ExtensionCopyPlan { copy_scope: \"directory_snapshot\" | \"nested_filtered_snapshot\" | \"in_place\"; source_directory: string; destination_directory: string; files: number; bytes: number; directories: number; symlinks: number; other_entries: number; scanned_entries: number; excluded_entries: number; development_entries: number; complete: boolean; stop_reason: \"complete\" | \"entry_limit\" | \"depth_limit\"; max_entries: number; max_depth: number; skips_dependencies: boolean; excluded_dependency_trees: number; largest_directories: { path: string; entries: number; }[]; }"
         },
         {
           "classification": "advanced_export",
@@ -9762,7 +9770,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ExtensionInstallPlan",
-          "signature": "export interface ExtensionInstallPlan { source_mode: \"directory\" | \"archive\" | \"npm\" | \"github\"; archive_bytes?: number; copy: ExtensionCopyPlan; skipped_dependencies?: string[]; archive_restores_dependencies?: boolean; packed_alternative?: { cwd: string; pack: { command: \"npm\"; args: string[]; }; install: { command: \"pm\"; args: string[]; }; archive_argument: \"pack_result[0].filename\"; }; }"
+          "signature": "export interface ExtensionInstallPlan { source_mode: \"directory\" | \"archive\" | \"npm\" | \"github\"; archive_bytes?: number; copy: ExtensionCopyPlan; skipped_dependencies?: string[]; packed_alternative?: { cwd: string; pack: { command: \"npm\"; args: string[]; }; install: { command: \"pm\"; args: string[]; }; archive_argument: \"pack_result[0].filename\"; }; }"
         },
         {
           "classification": "advanced_export",

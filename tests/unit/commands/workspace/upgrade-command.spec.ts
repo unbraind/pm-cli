@@ -710,12 +710,19 @@ describe("upgrade command", () => {
         version: 1,
         updated_at: "2026-05-12T00:00:00.000Z",
         state: { entries: [initialRecord] },
+      })
+      .mockResolvedValue({
+        version: 1,
+        updated_at: "2026-05-12T00:00:00.000Z",
+        state: { entries: [initialRecord] },
       });
     const runExtensionMock = vi
       .fn()
       .mockResolvedValueOnce({ ok: true, warnings: [] })
       .mockRejectedValueOnce("string-package-failure")
-      .mockRejectedValueOnce(new Error("error-package-failure"));
+      .mockRejectedValueOnce(new Error("error-package-failure"))
+      .mockResolvedValueOnce({ ok: false, warnings: [], details: { rollback: { recovery_command: "pm package install backup --project" } } })
+      .mockResolvedValueOnce({ ok: false, warnings: [], details: {} });
     vi.doMock("../../../../src/sdk/extension.js", () => ({
       readManagedExtensionState: readManagedStateMock,
       runExtension: runExtensionMock,
@@ -769,6 +776,10 @@ describe("upgrade command", () => {
         status: "failed",
         error: "error-package-failure",
       });
+      // A copy the rollback could not restore is named by its recovery command.
+      for (const error of ["The replacement did not activate. The previous version could not be restored; recover it with: pm package install backup --project", "The replacement did not activate."]) {
+        expect((await mockedUpgrade.runUpgrade("github-ext", { packagesOnly: true }, { path: "/tmp/mock-upgrade-path" })).packages[0]).toMatchObject({ status: "failed", error });
+      }
     } finally {
       vi.doUnmock("../../../../src/sdk/extension.js");
       vi.resetModules();

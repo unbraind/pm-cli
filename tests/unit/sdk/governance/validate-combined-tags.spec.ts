@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { markCliMutationInput } from "../../../../src/core/item/literal-mutation-input.js";
+import { _testOnly as mcp } from "../../../../src/mcp/server.js";
+import { PmClient } from "../../../../src/sdk/runtime.js";
 import { runCreate } from "../../../../src/sdk/lifecycle/create.js";
 import { runUpdate } from "../../../../src/sdk/lifecycle/update.js";
 import { runList } from "../../../../src/sdk/query/list.js";
@@ -8,7 +9,7 @@ import { summarizeCombinedTags } from "../../../../src/sdk/governance/validate-c
 import { coalesceRepeatedListFlags } from "../../../../src/sdk/cli-bootstrap.js";
 import { renderPmCommand } from "../../../../src/sdk/command-line.js";
 import { toImportTags } from "../../../../src/sdk/package-import-adapters.js";
-import { normalizeMcpOptionsArrays } from "../../../../src/sdk/runtime-input.js";
+import { keepMcpTagEdits, normalizeMcpOptionsArrays } from "../../../../src/sdk/runtime-input.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 describe("combined tags (GH-1882)", () => {
@@ -33,9 +34,9 @@ describe("combined tags (GH-1882)", () => {
       const details = result.checks[0]!.details as { combined_tags: { rows: { fix_command: string }[] }; fix_hints: string[] };
       expect(details.combined_tags.rows[0]!.fix_command).toContain(`${item.id} `);
       expect(details.combined_tags.rows[0]!.fix_command).toContain("--tags=area:a,area:b,keep");
-      // The command names the tracker validate judged, and the generic hint edits only the combined tag.
+      // The command names the tracker validate judged, and the generic hint leads to these commands.
       expect(details.combined_tags.rows[0]!.fix_command).toContain("--pm-path");
-      expect(details.fix_hints).toContain(String.raw`pm update <id> --remove-tags "[\"<combined tag>\"]" --add-tags "<tag>,<tag>"`);
+      expect(details.fix_hints).toContain("pm validate --check-metadata --json");
       await runUpdate(item.id, { tags: "area:a,area:b,keep" }, global);
       expect((await runValidate({ checkMetadata: true }, global)).warnings.join()).not.toContain("combined_tags");
     });
@@ -46,15 +47,32 @@ describe("combined tags (GH-1882)", () => {
     expect(normalizeMcpOptionsArrays({ tags: ["a;b", "cd"] }, "list").tags).toBe("a;b,cd");
     expect(normalizeMcpOptionsArrays({ tags: ["a", "b,c"] }, "update").tags).toBe("a,b,c");
     for (const action of ["plan", "meet", "event", "remind", "update-many"]) expect(normalizeMcpOptionsArrays({ tags: ["a;b"] }, action).tags).toBe('["a;b"]');
-    expect(normalizeMcpOptionsArrays({ addTags: ["a;b", 7], remove_tags: ["c"] }, "update")).toEqual({ addTags: ['["a;b"]', 7], remove_tags: ["c"] });
-    const typed = markCliMutationInput({ addTags: ["a;b"] });
-    expect(normalizeMcpOptionsArrays(typed, "update").addTags).toEqual(["a;b"]);
+    const edits = { addTags: ["a;b", 7], remove_tags: ["c"] };
+    const kept = { addTags: ['["a;b"]', 7], remove_tags: ["c"] };
+    expect(keepMcpTagEdits({ action: "update-many", ...edits, options: { ...edits, update: edits, list: { ids: "pm-1" } } })).toEqual({ action: "update-many", ...kept, options: { ...kept, update: kept, list: { ids: "pm-1" } } });
+    expect(keepMcpTagEdits({ action: "list", ...edits })).toEqual({ action: "list", ...edits });
+    expect(keepMcpTagEdits({ ...edits })).toEqual(edits);
     expect(coalesceRepeatedListFlags(["--tags", '["a;b"]', "keep"], new Set(["--tags"]), new Set(), new Set(["--tags"])).argv).toEqual(['--tags=["a;b","keep"]']);
     expect(coalesceRepeatedListFlags(["--tags", '["a;b"]', "--tags", "cd;ef"], new Set(["--tags"])).argv).toEqual(['--tags=["a;b","cd","ef"]']);
     expect(coalesceRepeatedListFlags(["--tags", "a", "--tags", "b"], new Set(["--tags"])).argv).toEqual(["--tags=a,b"]);
     expect(coalesceRepeatedListFlags(["--fields", "[a]", "--fields", "b"], new Set(["--fields"])).argv).toEqual(["--fields=[a],b"]);
     expect(toImportTags("release;candidate, beta")).toEqual(["beta", "release;candidate"]);
     expect(toImportTags('["x;y"]')).toEqual(["x;y"]);
+  });
+
+  it("edits exact tags over MCP and text lists through the SDK client", async () => {
+    await withTempPmPath(async (context) => {
+      const global = { path: context.pmPath };
+      const { item } = await runCreate({ title: "Edited", type: "Task", createMode: "progressive", tags: '["qa;prod","qa","prod"]' }, global);
+      const stored = async () => (await runList(undefined, {}, { ...global, json: true })).items[0]!.tags;
+      await mcp.runAction({ action: "update", path: context.pmPath, id: item.id, options: { removeTags: ["qa;prod"] } });
+      expect(await stored()).toEqual(["prod", "qa"]);
+      // Scalars stay text wherever a bulk edit states them.
+      await mcp.runAction({ action: "update-many", path: context.pmPath, options: { list: { ids: item.id }, addTags: "x;y", removeTags: "qa;prod" } });
+      expect(await stored()).toEqual(["x", "y"]);
+      await new PmClient({ pmRoot: context.pmPath }).update(item.id, { addTags: ["c;d"], removeTags: ["x;y"] });
+      expect(await stored()).toEqual(["c", "d"]);
+    });
   });
 
   it("splits only the combined tag and states the list as JSON when plain text would change it", () => {

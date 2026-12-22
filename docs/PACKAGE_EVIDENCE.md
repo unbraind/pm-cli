@@ -22,10 +22,10 @@ When that leaves out an installed tree and the package declares runtime
 dependencies, the plan names them in `skipped_dependencies`, and the install (or
 the `warnings` of a package upgrade) reports
 `extension_dependencies_not_copied:<names>`. Declaring `bundleDependencies`
-always keeps them. The packed archive is offered as well when
-`archive_restores_dependencies` is true: an archive install installs what the
-root manifest declares, except peer dependencies. Archives, npm packages
-and GitHub repositories are copied as they were published. All copied directory sources exclude
+always keeps them. Archives, npm packages and GitHub repositories are copied
+whole, and so is a local directory named through npm (`npm:./local-package`).
+An archive install also runs npm for the root manifest's own dependencies,
+except peers. All copied directory sources exclude
 `.git` entries at every depth, including worktree files and symlinks, and count
 those entries in `excluded_entries`. Nested destinations also exclude `.agents`
 and installer backup directories at every depth using the

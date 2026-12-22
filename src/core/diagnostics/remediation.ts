@@ -503,9 +503,9 @@ export const REMEDIATION_REGISTRY: readonly RemediationEntry[] = Object.freeze([
   },
   {
     code: "validate_metadata_combined_tags",
-    command: String.raw`pm update <id> --remove-tags "[\"<combined tag>\"]" --add-tags "<tag>,<tag>"`,
+    command: "pm validate --check-metadata --json",
     summary:
-      "A stored tag holds a semicolon, so exact tag filters miss the item (GH-1882); run the fix_command listed for each item under combined_tags.",
+      "A stored tag holds a semicolon, so exact tag filters miss the item (GH-1882); combined_tags lists each item with the fix_command that splits its tag.",
   },
   // --- pm validate: resolution ---
   {

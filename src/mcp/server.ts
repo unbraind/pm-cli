@@ -58,6 +58,7 @@ import { commitItemMutations } from "../sdk/item-transaction.js";
 import {
   isRuntimeRecord,
   lifecycleAliasHonouredOptionKeys,
+  keepMcpTagEdits,
   markMcpMutationTransportInput,
 } from "../sdk/runtime-input.js";
 import { attachOutputTokenAccounting } from "../sdk/output-token-accounting.js";
@@ -145,7 +146,7 @@ export interface JsonRpcRequest {
 type ToolHandler = (args: Record<string, unknown>) => Promise<unknown>;
 
 function runMcpAction(args: PmActionInput): Promise<unknown> {
-  return runAction(markMcpMutationTransportInput(args));
+  return runAction(markMcpMutationTransportInput(keepMcpTagEdits(args)));
 }
 
 const PM_PACKAGE_ROOT_ENV = "PM_CLI_PACKAGE_ROOT";

@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: agent-ux,"area:extensions","area:packages","gh:1883"
 created_at: "2026-12-22T19:38:34.545Z"
-updated_at: "2026-12-22T21:00:14.662Z"
+updated_at: "2026-12-22T21:28:36.478Z"
 closed_at: "2026-12-22T19:41:32.874Z"
 completed_at: "2026-12-22T19:41:32.874Z"
 author: "harness:claude-code"
@@ -20,9 +20,10 @@ repro_steps: "Install a local package directory whose node_modules holds more th
 resolution: The directory planner and copier share one dependency choice read from package.json
 expected_result: The install succeeds and the managed copy has no node_modules from the source
 actual_result: "node_modules was copied and counted, so large dependency trees refused the install"
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-12-22T20:35:31.866Z","harness:claude-code","Review round 1, fixed: an extension directory's own manifest counts, a rollback backup and a bundled alias keep their dependencies, optional and peer dependencies are named, and the warning points to the packed archive, which installs them."
   "2026-12-22T21:00:13.903Z","harness:claude-code","Review round 2, fixed: the warning appears only when an installed tree is left out, and offers the archive only when an archive install restores every named dependency. A package upgrade returns install warnings and reports a replacement that does not activate as failed."
+  "2026-12-22T21:28:36.477Z","harness:claude-code","Review round 3, fixed: a dependency tree at any depth counts for the warning; the warning recommends bundleDependencies only, because the archive route cannot restore every declaration; a byte order mark or a pipe at package.json no longer misleads or stalls planning; a failed upgrade names the recovery command for a copy it could not restore."
 files[4]{path,scope}:
   src/sdk/extension/copy-scope.ts,project
   src/sdk/extension/install-plan.ts,project
