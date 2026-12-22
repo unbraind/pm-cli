@@ -17,7 +17,10 @@ export interface ExtensionCopyPlanOptions {
   maxDepth?: number;
   /** Cancels between filesystem operations and closes every open directory handle. */
   signal?: AbortSignal;
-  /** Leave out `node_modules`; by default only a destination nested in the source excludes it. */
+  /**
+   * Leave out `node_modules`; by default only a destination nested in the source excludes it. An install decides this
+   * from the source: only a local directory whose package bundles nothing leaves them out, and `false` keeps them there.
+   */
   skipDependencies?: boolean;
 }
 
@@ -90,16 +93,15 @@ export async function buildExtensionInstallPlan(
   const localStat = resolved.source.kind === "local" ? await fs.stat(resolved.source.absolute_path) : undefined;
   const sourceMode = resolved.source.kind === "local" ? localStat!.isDirectory() ? "directory" : "archive" : resolved.source.kind;
   const packageRoot = resolved.source_root ?? resolved.directory;
-  // An archive holds what npm packed and a repository what it tracks; only a working directory holds a development tree.
-  const dependencies = sourceMode === "directory" ? await readPackageDependencyScope(packageRoot) : undefined;
-  const copy = await planExtensionDirectoryCopy(resolved.directory, destination, { ...options, skipDependencies: dependencies === undefined ? options?.skipDependencies : !dependencies.bundled });
+  const dependencies = sourceMode === "directory" ? await resolveDirectoryDependencyScope(packageRoot, resolved.directory, options) : undefined;
+  const copy = await planExtensionDirectoryCopy(resolved.directory, destination, { ...options, skipDependencies: dependencies === undefined ? undefined : !dependencies.bundled });
   const plan: ExtensionInstallPlan = {
     source_mode: sourceMode,
     ...(sourceMode === "archive" ? { archive_bytes: localStat!.size } : {}),
     copy,
     ...skippedRuntimeDependencies(copy, dependencies),
   };
-  if (sourceMode === "directory" && (!copy.complete || copy.development_entries > 0 || copy.bytes >= 16 * 1024 * 1024) && await pathExists(path.join(packageRoot, "package.json"))) {
+  if (sourceMode === "directory" && prefersPackedArchive(plan) && await pathExists(path.join(packageRoot, "package.json"))) {
     plan.packed_alternative = {
       cwd: packageRoot,
       pack: { command: "npm", args: ["pack", "--ignore-scripts", "--json"] },
@@ -109,6 +111,20 @@ export async function buildExtensionInstallPlan(
   }
   if (sourceMode === "directory" && !copy.complete) throw incompleteSourceScanError(plan, scope);
   return plan;
+}
+
+/** Whether a directory snapshot is incomplete, large, holds development files or leaves out runtime dependencies. */
+function prefersPackedArchive(plan: ExtensionInstallPlan): boolean {
+  const { complete, development_entries, bytes } = plan.copy;
+  return !complete || plan.skipped_dependencies !== undefined || development_entries > 0 || bytes >= 16 * 1024 * 1024;
+}
+
+/**
+ * Decide what a local directory install does with `node_modules`. Only a working directory holds a development tree: an
+ * archive holds what npm packed, a repository what it tracks, and a retained rollback backup the dependencies that worked.
+ */
+async function resolveDirectoryDependencyScope(packageRoot: string, directory: string, options: ExtensionCopyPlanOptions | undefined): Promise<{ bundled: boolean; runtime: string[] }> {
+  return options?.skipDependencies === false || isInstallBackup(directory) ? { bundled: true, runtime: [] } : await readPackageDependencyScope(packageRoot, directory);
 }
 
 /** Refuse an incomplete snapshot, naming the directories that hold most of what was counted and the packed route. */
@@ -136,8 +152,19 @@ function manifestKeys(value: unknown): string[] {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? Object.keys(value) : [];
 }
 
-/** Read whether a package bundles its dependencies, and which runtime ones pm does not link itself. */
-async function readPackageDependencyScope(packageRoot: string): Promise<{ bundled: boolean; runtime: string[] }> {
+/** Whether a directory lies in the backup an install retains when it cannot restore the previous copy. */
+function isInstallBackup(directory: string): boolean {
+  return path.resolve(directory).split(path.sep).some((segment) => segment.startsWith(".pm-extension-install-backup-"));
+}
+
+/** Join the dependency declarations of the package root and of an extension directory with its own manifest. */
+async function readPackageDependencyScope(packageRoot: string, directory: string): Promise<{ bundled: boolean; runtime: string[] }> {
+  const scopes = await Promise.all([...new Set([packageRoot, directory].map((entry) => path.resolve(entry)))].map(readManifestDependencies));
+  return { bundled: scopes.some((scope) => scope.bundled), runtime: [...new Set(scopes.flatMap((scope) => scope.runtime))] };
+}
+
+/** Read whether one manifest bundles its dependencies, and which runtime ones an archive install would install. */
+async function readManifestDependencies(packageRoot: string): Promise<{ bundled: boolean; runtime: string[] }> {
   const raw = await readFileIfExists(path.join(packageRoot, "package.json"));
   let manifest: Record<string, unknown> = {};
   try {
@@ -148,7 +175,7 @@ async function readPackageDependencyScope(packageRoot: string): Promise<{ bundle
   const bundle = manifest.bundleDependencies ?? manifest.bundledDependencies;
   return {
     bundled: bundle === true || (Array.isArray(bundle) && bundle.length > 0),
-    runtime: manifestKeys(manifest.dependencies).filter((name) => name !== "@unbrained/pm-cli"),
+    runtime: [manifest.dependencies, manifest.optionalDependencies, manifest.peerDependencies].flatMap(manifestKeys).filter((name) => name !== "@unbrained/pm-cli"),
   };
 }
 
@@ -161,7 +188,7 @@ function skippedRuntimeDependencies(copy: ExtensionCopyPlan, dependencies: { bun
 /** Warn about declared runtime dependencies a directory install left out, naming the manifest change that ships them. */
 export function describeSkippedDependencies(plan: ExtensionInstallPlan | undefined): string[] {
   if (plan?.skipped_dependencies === undefined) return [];
-  return [`extension_dependencies_not_copied:${plan.skipped_dependencies.join(",")}: a directory install leaves out node_modules; list packages needed at run time in bundleDependencies, or bundle them into the entry file.`];
+  return [`extension_dependencies_not_copied:${plan.skipped_dependencies.join(",")}: a directory install leaves out node_modules; pack the package with npm pack --ignore-scripts and install the archive, which installs them, or declare bundleDependencies.`];
 }
 
 /** Inspect one directory tree without copying files, executing code, following symlinks, or collecting an unbounded path list. */
@@ -186,7 +213,7 @@ export async function planExtensionDirectoryCopy(
     files: 0, bytes: 0, directories: 0, symlinks: 0, other_entries: 0,
     scanned_entries: 0, excluded_entries: 0, development_entries: 0,
     complete: true, stop_reason: "complete", max_entries: maxEntries, max_depth: maxDepth,
-    skips_dependencies: skipDependencies ?? scope === "nested_filtered_snapshot", largest_directories: [],
+    skips_dependencies: scope !== "in_place" && (skipDependencies ?? scope === "nested_filtered_snapshot"), largest_directories: [],
   };
   if (scope === "in_place") return plan;
   const topLevel = new Map<string, number>();

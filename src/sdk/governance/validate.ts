@@ -122,6 +122,7 @@ import {
 } from "./validate-item-reader.js";
 import { buildValidateHistoryDriftCheck } from "./validate-history-drift.js";
 import { findLifecycleDependencyCycleComponents } from "./lifecycle-dependency-cycles.js";
+import { resolveFindingCommandScopeArgs } from "./finding-command-scope.js";
 import { summarizeCombinedTags } from "./validate-combined-tags.js";
 import { summarizeDeferredFieldCuration } from "./validate-deferred-fields.js";
 import {
@@ -1410,6 +1411,7 @@ function buildMetadataCheck(
   statusRegistry: RuntimeStatusRegistry,
   verboseDiagnostics: boolean,
   configuredIssueCodePrefixes: readonly string[],
+  scopeArgs: readonly string[],
 ): {
   check: ValidateCheck;
   warnings: string[];
@@ -1486,7 +1488,7 @@ function buildMetadataCheck(
     details.deferred_fields = deferredCuration.details;
     warningTokens.push(deferredCuration.warning);
   }
-  const combinedTags = summarizeCombinedTags(items, verboseDiagnostics);
+  const combinedTags = summarizeCombinedTags(items, verboseDiagnostics, scopeArgs);
   if (combinedTags !== undefined) {
     details.combined_tags = combinedTags.details;
     warningTokens.push(combinedTags.warning);
@@ -3361,6 +3363,7 @@ async function executeRequestedValidateChecks(params: {
       params.statusRegistry,
       fullDiagnostics,
       [params.settings.id_prefix],
+      resolveFindingCommandScopeArgs(params.global, params.pmRoot),
     );
     state.closeReasonBackfillRows = built.closeReasonBackfillRows;
     state.estimateBackfillRows = built.estimateBackfillRows;

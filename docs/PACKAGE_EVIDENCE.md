@@ -15,11 +15,13 @@ the copy policy. External local directories are directory snapshots, including
 development artifacts other than `.git` and `node_modules`. A local directory
 install leaves out `node_modules` at every depth, unless `package.json` declares
 `bundleDependencies` (or `bundledDependencies`) as `true` or a non-empty list;
-then the whole tree is copied. `copy.skips_dependencies` reports the choice.
+then the whole tree is copied. An extension directory's own `package.json` counts
+as well as the package root's. A bundled alias and a backup retained by a failed
+rollback keep their dependencies. `copy.skips_dependencies` reports the choice.
 When the package declares other runtime `dependencies`, the plan names them in
 `skipped_dependencies`, and the install warns with
-`extension_dependencies_not_copied:<names>`: bundle them, because an archive
-without bundled dependencies does not hold them either. Archives, npm packages
+`extension_dependencies_not_copied:<names>`: install the packed archive instead,
+because an archive install installs them, or bundle them. Archives, npm packages
 and GitHub repositories are copied as they were published. All copied directory sources exclude
 `.git` entries at every depth, including worktree files and symlinks, and count
 those entries in `excluded_entries`. Nested destinations also exclude `.agents`

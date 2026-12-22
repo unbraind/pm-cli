@@ -104,14 +104,29 @@ describe("bounded extension copy planning", () => {
       const local = { source: { kind: "local", input: source, absolute_path: source }, directory: source } as const;
       const manifest = (value: unknown) => fs.writeFile(path.join(source, "package.json"), typeof value === "string" ? value : JSON.stringify(value));
 
-      await manifest({ dependencies: { big: "1", "@unbrained/pm-cli": "1" } });
+      await manifest({ dependencies: { big: "1", "@unbrained/pm-cli": "1" }, optionalDependencies: { sharp: "1" }, peerDependencies: { big: "1" } });
       const plan = await buildExtensionInstallPlan(local, destination, "project", { maxEntries: 8 });
-      expect(plan).toMatchObject({ copy: { files: 2, skips_dependencies: true, complete: true }, skipped_dependencies: ["big"] });
-      expect(describeSkippedDependencies(plan)[0]).toContain("extension_dependencies_not_copied:big:");
+      expect(plan).toMatchObject({ copy: { files: 2, skips_dependencies: true, complete: true }, skipped_dependencies: ["big", "sharp"], packed_alternative: { cwd: source } });
+      expect(describeSkippedDependencies(plan)[0]).toContain("extension_dependencies_not_copied:big,sharp:");
       await copyExtensionDirectoryForInstall(source, destination, undefined, plan.copy.skips_dependencies);
       await expect(fs.stat(path.join(destination, "node_modules"))).rejects.toMatchObject({ code: "ENOENT" });
       expect((await fs.readdir(destination)).sort()).toEqual(["lib", "package.json"]);
-      expect(await buildExtensionInstallPlan(local, source, "project")).not.toHaveProperty("skipped_dependencies");
+      const inPlace = await buildExtensionInstallPlan(local, source, "project");
+      expect(inPlace).not.toHaveProperty("skipped_dependencies");
+      expect(inPlace.copy).toMatchObject({ copy_scope: "in_place", skips_dependencies: false });
+      // A bundled alias states false, and a retained rollback backup is an installed copy: both keep what they hold.
+      expect((await buildExtensionInstallPlan(local, destination, "project", { skipDependencies: false })).copy).toMatchObject({ files: 14, skips_dependencies: false });
+      const backup = path.join(root, ".pm-extension-install-backup-x", "destination");
+      await fs.cp(source, backup, { recursive: true });
+      const backupPlan = await buildExtensionInstallPlan({ source: { kind: "local", input: backup, absolute_path: backup }, directory: backup }, destination, "project");
+      expect(backupPlan).toMatchObject({ copy: { files: 14, skips_dependencies: false } });
+      expect(backupPlan).not.toHaveProperty("skipped_dependencies");
+      // An extension directory below the package root counts with its own manifest.
+      const outer = { ...local, source_root: root };
+      await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ dependencies: { outer: "1" } }));
+      expect(await buildExtensionInstallPlan(outer, destination, "project")).toHaveProperty("skipped_dependencies", ["outer", "big", "sharp"]);
+      await manifest({ bundleDependencies: ["big"] });
+      expect((await buildExtensionInstallPlan(outer, destination, "project")).copy.skips_dependencies).toBe(false);
 
       for (const undeclared of ["{", { dependencies: ["big"], bundleDependencies: [] }, { bundledDependencies: false }]) {
         await manifest(undeclared);
@@ -129,6 +144,8 @@ describe("bounded extension copy planning", () => {
       const archive = path.join(root, "archive.tgz");
       await fs.writeFile(archive, "");
       expect(await buildExtensionInstallPlan({ ...local, source: { kind: "local", input: archive, absolute_path: archive } }, destination, "project")).toMatchObject({ copy: { files: 14, skips_dependencies: false } });
+      const npm = { directory: source, source: { kind: "npm", input: "npm:demo", spec: "demo" } } as const;
+      expect((await buildExtensionInstallPlan(npm, destination, "project", { skipDependencies: true })).copy).toMatchObject({ files: 14, skips_dependencies: false });
       expect(describeSkippedDependencies(undefined)).toEqual([]);
     } finally {
       await fs.rm(root, { recursive: true, force: true });

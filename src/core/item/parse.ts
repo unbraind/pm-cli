@@ -64,6 +64,19 @@ export function parseTags(raw: string): string[] {
   return Array.from(new Set(tags)).sort((a, b) => a.localeCompare(b));
 }
 
+/**
+ * Restate a comma-joined tag list for {@link parseTags} so that a semicolon stays part of its tag. Arrays and imported
+ * metadata were never copied from compact output, so only commas separate them.
+ */
+export function commaSeparatedTagInput(raw: string): string {
+  return !raw.includes(";") || coerceJsonTagArray(raw.trim()) !== null ? raw : JSON.stringify(raw.split(","));
+}
+
+/** Join repeated `--tags` values. Once one is a JSON array, the whole list is restated as JSON so its exact tags survive. */
+export function joinTagFlagValues(values: readonly string[]): string {
+  return values.some((value) => coerceJsonTagArray(value.trim()) !== null) ? JSON.stringify(values.flatMap(parseTags)) : values.join(",");
+}
+
 /** Merge repeated `--add-tags` / `--remove-tags` values into a single normalized tag list. Each entry can itself be a separated list or a JSON array, mirroring the format accepted by `--tags`. Returns a deterministically sorted, deduped list. */
 export function collectTagFlagValues(
   values: readonly string[] | undefined,

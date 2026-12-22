@@ -38,6 +38,7 @@ import {
   type BulkIdsValue,
 } from "../core/io/bulk-ids-input.js";
 import {
+  commaSeparatedTagInput,
   overlayMutationStdinTokenPolicy,
   preserveMutationStdinTokenLiterals,
   transferMutationStdinTokenPolicy,
@@ -45,6 +46,8 @@ import {
 
 const MCP_MUTATION_TRANSPORT = Symbol("pm.mcp-mutation-transport");
 const LITERAL_MUTATION_ACTIONS = new Set(["create", "update", "append"]);
+/** Actions whose `tags` array states the tags to store, not a filter. */
+const TAG_WRITING_ACTIONS = new Set(["create", "update", "update-many"]);
 
 const MCP_MUTATION_OPTION_CONTRACTS = {
   create: { parameters: TOOL_CREATE_OPTION_CONTRACTS, aliases: CREATE_COMMANDER_OPTION_REGISTRATION_CONTRACTS, strings: CREATE_COMMANDER_STRING_OPTION_CONTRACTS, repeatables: CREATE_COMMANDER_REPEATABLE_OPTION_CONTRACTS },
@@ -559,6 +562,12 @@ const UNIVERSAL_READ_OUTPUT_OPTION_KEYS = [
   "outputRowContract",
 ] as const;
 
+/** Join an array for a CLI list flag; the tags an action stores keep their semicolons (GH-1882). */
+function joinMcpListValue(key: string, value: readonly unknown[], action: string): string {
+  const joined = value.join(",");
+  return key === "tags" && TAG_WRITING_ACTIONS.has(action) ? commaSeparatedTagInput(joined) : joined;
+}
+
 /** Reconcile MCP array/scalar option spellings with CLI flag expectations. */
 export function normalizeMcpOptionsArrays(
   options: Record<string, unknown>,
@@ -573,7 +582,7 @@ export function normalizeMcpOptionsArrays(
     : SCALAR_TO_ARRAY_FIELDS;
   for (const [key, value] of Object.entries(options)) {
     if (Array.isArray(value) && ARRAY_TO_CSV_FIELDS.has(key)) {
-      result[key] = value.join(",");
+      result[key] = joinMcpListValue(key, value, action);
       continue;
     }
     if (key === "note" && preserveStandaloneNote) {

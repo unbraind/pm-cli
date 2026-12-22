@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: agent-ux,"area:extensions","area:packages","gh:1883"
 created_at: "2026-12-22T19:38:34.545Z"
-updated_at: "2026-12-22T20:00:22.627Z"
+updated_at: "2026-12-22T20:35:31.866Z"
 closed_at: "2026-12-22T19:41:32.874Z"
 completed_at: "2026-12-22T19:41:32.874Z"
 author: "harness:claude-code"
@@ -20,6 +20,8 @@ repro_steps: "Install a local package directory whose node_modules holds more th
 resolution: The directory planner and copier share one dependency choice read from package.json
 expected_result: The install succeeds and the managed copy has no node_modules from the source
 actual_result: "node_modules was copied and counted, so large dependency trees refused the install"
+comments[1]{created_at,author,text}:
+  "2026-12-22T20:35:31.866Z","harness:claude-code","Review round 1, fixed: an extension directory's own manifest counts, a rollback backup and a bundled alias keep their dependencies, optional and peer dependencies are named, and the warning points to the packed archive, which installs them."
 files[3]{path,scope}:
   src/sdk/extension/copy-scope.ts,project
   src/sdk/extension/install-plan.ts,project

@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: agent-ux,"area:tags","area:toon","gh:1882"
 created_at: "2026-12-22T17:07:03.821Z"
-updated_at: "2026-12-22T20:00:21.867Z"
+updated_at: "2026-12-22T20:35:32.589Z"
 closed_at: "2026-12-22T19:41:31.875Z"
 completed_at: "2026-12-22T19:41:31.875Z"
 author: "harness:claude-code"
@@ -20,8 +20,12 @@ repro_steps: "1) pm create --title probe --type Task --tags \"area:a;area:b\". 2
 resolution: parseTags separates on commas and semicolons; a JSON array still states a tag exactly
 expected_result: "Tags copied from compact output round-trip as separate tags, or are refused with a corrected command"
 actual_result: One combined tag was stored without a warning
-files[4]:
+comments[1]{created_at,author,text}:
+  "2026-12-22T20:35:31.200Z","harness:claude-code","Review round 1, fixed: only text splits on semicolons; MCP arrays, repeated JSON values and imported metadata keep their exact tags. The validate fix command splits only the combined tag and names the tracker it judged."
+files[5]:
   - path: src/core/item/parse.ts
+    scope: project
+  - path: src/sdk/governance/finding-command-scope.ts
     scope: project
   - path: src/sdk/governance/validate-combined-tags.ts
     scope: project

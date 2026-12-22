@@ -2496,7 +2496,7 @@ const runSingleExtensionInstall = async (
       validated.manifest.name,
     );
     const installPlan = ctx.options.dryRun === true || (installSource.kind === "local" && bundledAliasName === null)
-      ? await buildExtensionInstallPlan(resolvedSource, path.join(resolvedRoots.selected_root, destinationDirectoryName), ctx.scope, ctx.options.copyPlan)
+      ? await buildExtensionInstallPlan(resolvedSource, path.join(resolvedRoots.selected_root, destinationDirectoryName), ctx.scope, bundledAliasName === null ? ctx.options.copyPlan : { ...ctx.options.copyPlan, skipDependencies: false })
       : undefined;
     if (ctx.options.dryRun === true) {
       return ctx.withResult({

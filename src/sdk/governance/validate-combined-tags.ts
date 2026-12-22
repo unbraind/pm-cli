@@ -6,7 +6,6 @@
  * stored as one tag, which no exact tag filter matches. Each row carries the
  * command that splits it.
  */
-import { parseTags } from "../../core/item/parse.js";
 import { renderPmCommand } from "../../core/shared/command-line.js";
 
 /** Bounded number of item rows reported without `--verbose`. */
@@ -37,10 +36,18 @@ export interface CombinedTagSummary {
   warning: string;
 }
 
+/** Restate a stored list with each combined tag split; JSON whenever plain text would change a tag or read as a clear. */
+function splitCombinedTags(tags: readonly string[]): string {
+  const separate = [...new Set(tags.flatMap((tag) => tag.split(";")).map((tag) => tag.trim()).filter(Boolean))];
+  const plain = separate.length > 1 && separate.every((tag) => /^[\w:./#@+-]+$/u.test(tag));
+  return plain ? separate.join(",") : JSON.stringify(separate);
+}
+
 /** Summarize every item that stores a combined tag, or return undefined when none does. */
 export function summarizeCombinedTags(
   items: readonly { id: string; tags?: unknown }[],
   verboseDiagnostics: boolean,
+  scopeArgs: readonly string[] = [],
 ): CombinedTagSummary | undefined {
   const rows: CombinedTagRow[] = [];
   for (const item of items) {
@@ -50,7 +57,7 @@ export function summarizeCombinedTags(
     rows.push({
       id: item.id,
       tags: combined,
-      fix_command: renderPmCommand(["update", item.id, `--tags=${parseTags(tags.join(",")).join(",")}`]),
+      fix_command: renderPmCommand([...scopeArgs, "update", item.id, `--tags=${splitCombinedTags(tags)}`]),
     });
   }
   if (rows.length === 0) return undefined;
