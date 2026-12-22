@@ -92,6 +92,7 @@ describe("combined tags (GH-1882)", () => {
     const command = (tags: string[]) => summarizeCombinedTags([{ id: "pm-1", tags }], true)!.details.rows[0]!.fix_command;
     expect(command(["a;b", "keep,me"])).toBe(renderPmCommand(["update", "pm-1", '--remove-tags=["a;b"]', "--add-tags=a,b"]));
     expect(command(["x,y;z"])).toBe(renderPmCommand(["update", "pm-1", '--remove-tags=["x,y;z"]', '--add-tags=["x,y","z"]']));
+    expect(summarizeCombinedTags([{ id: "many", tags: ["a;b"] }], false)!.details.rows[0]!.fix_command).toBe(renderPmCommand(["update", "#many", '--remove-tags=["a;b"]', "--add-tags=a,b"]));
     expect(command([";"])).toBe(renderPmCommand(["update", "pm-1", '--remove-tags=[";"]']));
   });
 

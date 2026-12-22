@@ -139,16 +139,14 @@ describe("bounded extension copy planning", () => {
       await fs.mkdir(path.join(asset, "assets"), { recursive: true });
       await fs.writeFile(path.join(asset, "assets", "node_modules"), "asset");
       expect((await buildExtensionInstallPlan({ source: { kind: "local", input: asset, absolute_path: asset }, directory: asset }, destination, "project")).copy).toMatchObject({ files: 1, skips_dependencies: true, excluded_dependency_trees: 0 });
-      // Nested in its source, a copy takes a bundled real tree only: the SDK link is written inside that path.
-      const linked = path.join(root, "linked");
-      await fs.mkdir(path.join(linked, "sub", "node_modules"), { recursive: true });
-      await fs.writeFile(path.join(linked, "package.json"), JSON.stringify({ dependencies: { helper: "1" }, bundleDependencies: true }));
-      const nestedPlan = () => buildExtensionInstallPlan({ source: { kind: "local", input: linked, absolute_path: linked }, directory: linked }, path.join(linked, ".agents", "nested"), "project");
-      await fs.symlink(path.join(source, "node_modules"), path.join(linked, "node_modules"), process.platform === "win32" ? "junction" : "dir");
-      expect((await nestedPlan()).copy).toMatchObject({ files: 1, directories: 2, symlinks: 0, excluded_dependency_trees: 1 });
-      await fs.unlink(path.join(linked, "node_modules"));
-      await fs.writeFile(path.join(linked, "node_modules"), "file");
-      expect((await nestedPlan()).copy).toMatchObject({ files: 1, excluded_entries: 1, excluded_dependency_trees: 0 });
+      // Nested in its source, a copy never takes the tree, bundled or not, and says so.
+      await manifest({ dependencies: { big: "1" }, bundleDependencies: true });
+      const nested = await buildExtensionInstallPlan(local, path.join(source, ".agents", "nested"), "project");
+      expect(nested).toMatchObject({ copy: { files: 2, skips_dependencies: true, excluded_dependency_trees: 1 }, skipped_dependencies: ["big"] });
+      expect(describeSkippedDependencies(nested)[0]).toContain("never copies node_modules");
+      await copyExtensionDirectoryForInstall(source, path.join(source, ".agents", "nested"), undefined, false);
+      await expect(fs.stat(path.join(source, ".agents", "nested", "node_modules"))).rejects.toMatchObject({ code: "ENOENT" });
+      await fs.rm(path.join(source, ".agents"), { recursive: true });
       // A tree below another directory is left out too, and named; without an installed tree nothing is.
       const deep = path.join(root, "deep");
       await fs.mkdir(path.join(deep, "dist", "node_modules", "helper"), { recursive: true });
@@ -171,7 +169,7 @@ describe("bounded extension copy planning", () => {
       }
       for (const bundled of [{ dependencies: { big: "1" }, bundleDependencies: true }, { bundledDependencies: ["big"] }, `\uFEFF${JSON.stringify({ bundleDependencies: ["big"] })}`]) {
         await manifest(bundled);
-        const bundledPlan = await buildExtensionInstallPlan(local, path.join(source, "nested"), "project");
+        const bundledPlan = await buildExtensionInstallPlan(local, destination, "project");
         expect(bundledPlan).toMatchObject({ copy: { files: 14, skips_dependencies: false } });
         expect(bundledPlan).not.toHaveProperty("skipped_dependencies");
       }

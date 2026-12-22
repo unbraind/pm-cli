@@ -193,14 +193,14 @@ async function readManifestDependencies(packageRoot: string): Promise<Dependency
 
 /** Name the runtime dependencies a directory copy leaves out; without an excluded tree there is none. */
 function skippedRuntimeDependencies(copy: ExtensionCopyPlan, dependencies: DependencyScope | undefined): Pick<ExtensionInstallPlan, "skipped_dependencies"> {
-  if (dependencies === undefined || dependencies.bundled || dependencies.runtime.length === 0 || copy.excluded_dependency_trees === 0) return {};
+  if (dependencies === undefined || dependencies.runtime.length === 0 || copy.excluded_dependency_trees === 0) return {};
   return { skipped_dependencies: dependencies.runtime };
 }
 
 /** Warn about declared runtime dependencies a directory install left out, naming the manifest change that ships them. */
 export function describeSkippedDependencies(plan: ExtensionInstallPlan | undefined): string[] {
   if (plan?.skipped_dependencies === undefined) return [];
-  return [`extension_dependencies_not_copied:${plan.skipped_dependencies.join(",")}: a directory install leaves out node_modules; declare bundleDependencies to copy it.`];
+  return [`extension_dependencies_not_copied:${plan.skipped_dependencies.join(",")}: ${plan.copy.copy_scope === "nested_filtered_snapshot" ? "an install into the package's own directory never copies node_modules" : "a directory install leaves out node_modules; declare bundleDependencies to copy it"}.`];
 }
 
 /** Inspect one directory tree without copying files, executing code, following symlinks, or collecting an unbounded path list. */
@@ -225,7 +225,7 @@ export async function planExtensionDirectoryCopy(
     files: 0, bytes: 0, directories: 0, symlinks: 0, other_entries: 0,
     scanned_entries: 0, excluded_entries: 0, development_entries: 0,
     complete: true, stop_reason: "complete", max_entries: maxEntries, max_depth: maxDepth,
-    skips_dependencies: scope !== "in_place" && (skipDependencies ?? scope === "nested_filtered_snapshot"), excluded_dependency_trees: 0, largest_directories: [],
+    skips_dependencies: scope === "nested_filtered_snapshot" || (scope === "directory_snapshot" && skipDependencies === true), excluded_dependency_trees: 0, largest_directories: [],
   };
   if (scope === "in_place") return plan;
   const topLevel = new Map<string, number>();

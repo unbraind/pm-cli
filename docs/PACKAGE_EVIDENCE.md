@@ -22,7 +22,8 @@ When that leaves out an installed tree and the package declares runtime
 dependencies, the plan names them in `skipped_dependencies`, and the install (or
 the `warnings` of a package upgrade) reports
 `extension_dependencies_not_copied:<names>`. Declaring `bundleDependencies`
-always keeps them. Archives, npm packages and GitHub repositories are copied
+keeps them, except in an install into the package's own directory, which never
+copies `node_modules`. Archives, npm packages and GitHub repositories are copied
 whole, and so is a local directory named through npm (`npm:./local-package`).
 An archive install also runs npm for the root manifest's own dependencies,
 except peers. All copied directory sources exclude

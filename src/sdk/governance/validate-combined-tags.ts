@@ -54,10 +54,11 @@ export function summarizeCombinedTags(
     const tags = Array.isArray(item.tags) ? item.tags.filter((tag): tag is string => typeof tag === "string") : [];
     const combined = tags.filter((tag) => tag.includes(";"));
     if (combined.length === 0) continue;
+    // `pm update many` is the bulk command, so an imported item with that id is addressed as `#many`.
     rows.push({
       id: item.id,
       tags: combined,
-      fix_command: renderPmCommand([...scopeArgs, "update", item.id, ...splitTagArguments(combined)]),
+      fix_command: renderPmCommand([...scopeArgs, "update", item.id === "many" ? "#many" : item.id, ...splitTagArguments(combined)]),
     });
   }
   if (rows.length === 0) return undefined;
