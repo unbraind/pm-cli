@@ -6,7 +6,7 @@ status: open
 priority: 3
 tags[4]: list,schema,status,workflow
 created_at: "2026-12-22T09:01:46.360Z"
-updated_at: "2026-12-22T09:01:46.360Z"
+updated_at: "2026-12-22T11:29:53.730Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "With only the open status active, the open bucket returns open items, the in-progress bucket returns none, and context counts, stale work, release and claim agree, each reading one classification (inProgressRoleFallsBackToOpen)"
@@ -17,4 +17,6 @@ expected_result: Open work is listed as open when the workflow has no in-progres
 actual_result: pm list-open is empty and pm list-in-progress returns the open items
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-bivcrl,discovered_from,"2026-12-22T09:01:46.360Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-22T11:29:53.730Z","harness:claude-code","The list buckets are done in PR 1881: with only the open status active, list-open returns the open items and list-in-progress none. Remaining: context counts, stale work, release and claim still read the role itself."
 body: ""

@@ -863,8 +863,10 @@ summary, not a second registry to edit independently. Status ids and aliases are
 normalized to underscore tokens in both projections (for example,
 `in-progress` becomes `in_progress`) while CLI input continues to accept
 underscore, hyphen, and space spellings through the resolved status registry.
-When two statuses declare the same name, as an id or an alias, the one declared
-later owns it, so a project status can take over a seeded name (`building` with
+When two statuses declare the same name, as an id or an alias, the later one in
+resolution order owns it: statuses resolve by `order`, then id, not by their
+position in the file. Of two entries with the same id, the last in the file
+replaces the other. So a project status can take over a seeded name (`building` with
 alias `in_progress`). A status whose own id another status takes over forwards to
 that status: every spelling resolves to the status a chain of such takeovers
 finally reaches, and resolving that id again never moves it. Workflow roles

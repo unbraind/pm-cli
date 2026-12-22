@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[4]: create,data-integrity,status,workflow
 created_at: "2026-12-10T02:41:06.244Z"
-updated_at: "2026-12-22T11:07:50.545Z"
+updated_at: "2026-12-22T11:29:55.901Z"
 closed_at: "2026-12-21T09:38:58.282Z"
 completed_at: "2026-12-21T09:38:58.282Z"
 author: "harness:claude-code"
@@ -19,11 +19,12 @@ severity: low
 resolution: "resolveRuntimeStatusRegistry resolves every workflow role (open, in_progress, blocked, close, canceled) to its canonical id once; a role naming an undeclared status stays as written. Create's metadata pass runs through the internal normalizeItemMetadataWithStatusRegistry with the resolved registry, so a project's own cancelled status is no longer rewritten to canceled. schema remove-status compares workflow slots through the alias map, so a role naming the removed status by an alias is warned about. Public normalizeItemMetadata signature unchanged."
 expected_result: A defaulted create with open_status todo (alias of queued) stores and reports queued; --status cancelled stores cancelled when the project declares it; remove-status warns for a role naming the status by alias
 actual_result: "create-canonical-defaults.spec (CLI and SDK) passes: receipt and stored status are queued, own cancelled kept, remove-status warns status_referenced_by_workflow:in_progress_status for a role named by alias; runtime-schema-command-flags.spec now expects the canonical triage for the alias 'to do'; changed-line coverage has 0 gaps"
-dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-pmozlf,discovered_from,"2026-12-10T02:41:06.244Z","harness:claude-code","cli:create:dep",detected
   pm-tjj008,related,"2026-12-21T17:47:10.407Z","harness:claude-code","cli:update:dep",detected
   pm-dslv7h,related,"2026-12-21T17:47:11.743Z","harness:claude-code","cli:update:dep",detected
-comments[34]:
+  pm-ikb8r8,related,"2026-12-22T11:29:55.640Z","harness:claude-code","cli:update:dep",detected
+comments[35]:
   - created_at: "2026-12-10T09:14:38.277Z"
     author: "harness:claude-code"
     text: "Another case from the PR #1844 review: a project defining cancelled and canceled as distinct status ids gets cancelled rewritten to canceled, because the first normalizeItemMetadata pass in create maps the legacy alias without the status registry. A workflow policy scoped to the status the caller named is then judged against a different one, and strict-create route admission (which normalizes through the registry) probes the wrong status. The fix is one status normalization, through the registry, for probing and persistence alike."
@@ -127,6 +128,9 @@ comments[34]:
   - created_at: "2026-12-22T11:07:50.544Z"
     author: "harness:claude-code"
     text: "Codex round 25 (head ad7577686) and its bot round. Fixed: when a workflow names one status for both roles, the in-progress role is the registered in_progress status a start already wrote to, so list buckets, context, health and next agree; --status all overrides a list alias's bucket; the MCP claims resource ignores a status passed along; stored context signals scored by the literal spelling are rebuilt (signal set version 3, acknowledged in the SDK surface snapshot). Declined: a workflow whose open status is itself terminal contradicts itself. Pre-existing on main and filed: a start that keeps the same status skips the blocker check."
+  - created_at: "2026-12-22T11:29:52.142Z"
+    author: "harness:claude-code"
+    text: "Codex round 26 (head a91234a1a) and its bot round, fixed. The MCP claims resource pins the in-progress bucket whatever status or bucket a read passes. A stated status, all included, replaces the bucket only at the list alias, so an explicit bucket in update-many still bounds the update. CONFIGURATION.md: name ownership follows order, then id. The list buckets no longer treat an open fallback as in-progress work (part of pm-ikb8r8)."
 files[11]:
   - path: src/cli/migration-gates.ts
     scope: project

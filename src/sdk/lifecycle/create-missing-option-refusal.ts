@@ -15,6 +15,7 @@ import { mutationOptionLabel, type MutationInputAudience } from "../../core/item
 import type { RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
+import { shouldRequireFieldOnCreate } from "../../core/schema/runtime-field-values.js";
 import { missingRequiredSchemaFields } from "../../core/item/item-format.js";
 import type { RuntimeFieldRegistry } from "../../core/schema/runtime-schema.js";
 import { ITEM_METADATA_KEY_ORDER } from "../../core/shared/constants.js";
@@ -160,21 +161,26 @@ export function assertCreateWritesReadableItem(record: Readonly<Record<string, u
  * Refuse, before any strict refusal offers a route, a create no request completes: a schema field every stored item of
  * the type must hold stores a custom field nothing in create writes (no create schema field or extension field stores
  * it). Every value, deferral and progressive retry would leave it empty, which the write check refuses (pm-u3f7di). A
- * built-in field is left to that check, which knows whether this create wrote it.
+ * built-in field is left to that check, which knows whether this create wrote it. A field only optional create fields
+ * store refuses too when this create gives none a value: no strict refusal names it, so its routes would meet that check.
  */
-export function assertCreateCanStoreRequiredFields(definitions: readonly RuntimeFieldDefinitionResolved[], type: string, extensionFieldNames: readonly string[]): void {
+export function assertCreateCanStoreRequiredFields(definitions: readonly RuntimeFieldDefinitionResolved[], type: string, extensionFieldNames: readonly string[], values: Readonly<Record<string, unknown>>): void {
   // A create field storing `type` may change the type the item is stored as, so a requirement of some types only is left to
   // the write check, which judges the stored type; a requirement of every type holds whatever type is stored.
   const typeMayChange = definitions.some((definition) => definition.metadata_key === "type" && definition.commands.includes("create"));
   const builtIn = new Set<string>(ITEM_METADATA_KEY_ORDER);
-  const unwritable = missingRequiredSchemaFields({}, definitions, type).filter(
+  const unsupplied = missingRequiredSchemaFields(values, definitions, type).filter(
     (definition) =>
       !(typeMayChange && definition.required_types.length > 0) &&
       !builtIn.has(definition.metadata_key) &&
-      !extensionFieldNames.includes(definition.metadata_key) &&
-      !definitions.some((writer) => writer.metadata_key === definition.metadata_key && writer.commands.includes("create")),
+      !extensionFieldNames.includes(definition.metadata_key),
   );
+  const writersOf = (metadataKey: string) => definitions.filter((writer) => writer.metadata_key === metadataKey && writer.commands.includes("create"));
+  const unwritable = unsupplied.filter((definition) => writersOf(definition.metadata_key).length === 0);
   if (unwritable.length > 0) throw unreadableItemRefusal(unwritable, type, true);
+  // A writer create requires is named by the strict refusal itself, beside the other missing options.
+  const optional = unsupplied.filter((definition) => !writersOf(definition.metadata_key).some((writer) => shouldRequireFieldOnCreate(writer, type)));
+  if (optional.length > 0) throw unreadableItemRefusal(optional, type, false);
 }
 
 function unreadableItemRefusal(missing: readonly RuntimeFieldDefinitionResolved[], type: string, unwritable: boolean): PmCliError {

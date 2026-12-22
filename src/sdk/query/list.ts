@@ -3,6 +3,7 @@
  *
  * Implements the pm list command surface and its agent-facing runtime behavior.
  */
+import { inProgressRoleFallsBackToOpen } from "../start-task-status.js";
 import { collectRegisteredItemFieldNames } from "../../core/extensions/item-fields.js";
 import { renderPmCommand } from "../command-line.js";
 import type { PmReadOutputMetadata } from "../read-output-contracts.js";
@@ -1793,22 +1794,21 @@ function resolveListStatusSelection(
     options.status as ItemStatus | undefined,
     statusRegistry,
   );
-  const explicitAllStatuses = isStatusAllFilterInput(options.status);
   let lifecycleStatus: ItemStatus[] | undefined;
-  // `--status all` names every status, so it overrides an alias's bucket as any stated status does.
-  if (explicitAllStatuses) {
-    lifecycleStatus = undefined;
-  } else if (options.lifecycleBucket === "in_progress") {
-    lifecycleStatus = [statusRegistry.in_progress_status];
+  // A role that only falls back to the open status holds no started work: its items are open ones (pm-ikb8r8).
+  const inProgress = inProgressRoleFallsBackToOpen(statusRegistry) ? undefined : statusRegistry.in_progress_status;
+  if (options.lifecycleBucket === "in_progress") {
+    lifecycleStatus = inProgress === undefined ? [] : [inProgress];
   } else if (options.lifecycleBucket === "open") {
     lifecycleStatus = [...statusRegistry.active_statuses]
-      .filter((entry) => entry !== statusRegistry.in_progress_status)
+      .filter((entry) => entry !== inProgress)
       .sort((left, right) => left.localeCompare(right));
   }
   const resolvedStatus =
     explicitStatus ??
     lifecycleStatus ??
     resolveStatusFilter(status, statusRegistry);
+  const explicitAllStatuses = isStatusAllFilterInput(options.status);
   const effectiveOptions =
     explicitStatus || explicitAllStatuses
       ? { ...options, excludeTerminal: false }

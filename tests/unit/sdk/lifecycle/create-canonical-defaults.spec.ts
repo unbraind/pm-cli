@@ -560,6 +560,16 @@ describe("create canonical defaults", () => {
       const fieldsBefore = await readFile(fieldsPath, "utf8").catch(() => JSON.stringify({ fields: [] }));
       await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "author", metadata_key: "credit", cli_flag: "credit", type: "string", commands: ["create"], required_on_create: true }] }));
       await expect(new PmClient({ pmRoot: context.pmPath }).create({ title: "Credited", type: "Task", template: "unsigned", createMode: "progressive" } as never)).resolves.toMatchObject({ item: { title: "Credited" } });
+      // Another spelling of that field wins over the blank, and a field storing the author itself never reads it.
+      const credited = await new PmClient({ pmRoot: context.pmPath }).create({ title: "Named", type: "Task", template: "unsigned", credit: "Taylor", createMode: "progressive" } as never);
+      expect(credited.item).toMatchObject({ credit: "Taylor" });
+      await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "author", type: "string", commands: ["create"] }] }));
+      const fallback = await new PmClient({ pmRoot: context.pmPath, author: "importer" }).create({ title: "Fallback", type: "Task", template: "unsigned", createMode: "progressive" } as never);
+      expect(fallback.item).toMatchObject({ author: "importer" });
+      // A field only an optional create field stores refuses first, so no strict refusal offers a retry that lacks it.
+      await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "team", type: "string", commands: ["update"], required: true }, { key: "squad", metadata_key: "team", type: "string", commands: ["create"] }] }));
+      await expect(new PmClient({ pmRoot: context.pmPath }).create({ title: "Teamless", type: "Task", createMode: "strict" } as never)).rejects.toMatchObject({ context: { code: "missing_required_option", field: "team", nextSteps: [expect.stringContaining("through a create option that writes it"), expect.any(String)] } });
+      await expect(new PmClient({ pmRoot: context.pmPath }).create({ title: "Teamed", type: "Task", squad: "ops", createMode: "progressive" } as never)).resolves.toMatchObject({ item: { team: "ops" } });
       await writeFile(fieldsPath, fieldsBefore);
       // A blank author the request states beside the clear is a contradiction, as beside a clear of `author`.
       await expect(dated({ unset: ["byline"], author: "", deadline: "2027-01-01" })).rejects.toThrow(/^Cannot combine --unset author with --author$/u);
@@ -729,6 +739,8 @@ describe("create canonical defaults", () => {
       // A status the read passes along does not replace the claims selection, while `all` overrides the alias's bucket.
       const closed = (await handleRequest({ id: 2, method: "resources/read", params: { uri: "pm://workspace/claims", arguments: { path: context.pmPath, status: "closed" } } })) as { contents: Array<{ text: string }> };
       expect(closed.contents[0]?.text).toContain(created.item.id);
+      const bucketed = (await handleRequest({ id: 3, method: "resources/read", params: { uri: "pm://workspace/claims", arguments: { path: context.pmPath, options: { lifecycleBucket: "open" } } } })) as { contents: Array<{ text: string }> };
+      expect(bucketed.contents[0]?.text).toContain(created.item.id);
       const untouched = await client.create({ title: "Untouched", type: "Task", createMode: "progressive" });
       expect(JSON.stringify(await client.run("list-in-progress"))).not.toContain(untouched.item.id);
       expect(JSON.stringify(await client.run("list-in-progress", { options: { status: "all" } }))).toContain(untouched.item.id);
@@ -764,12 +776,15 @@ describe("create canonical defaults", () => {
       // A workflow without an in-progress status starts work in the open status, so no item counts as in progress.
       const settingsPath = path.join(context.pmPath, "settings.json");
       const inline = JSON.parse(await readFile(settingsPath, "utf8")) as { schema: { statuses?: unknown[]; workflow?: unknown } };
-      inline.schema.statuses = [{ id: "queued", roles: ["default_open"] }, { id: "closed", roles: ["terminal", "terminal_done", "default_close"] }];
+      inline.schema.statuses = [{ id: "queued", roles: ["default_open", "active"] }, { id: "closed", roles: ["terminal", "terminal_done", "default_close"] }];
       inline.schema.workflow = { open_status: "queued", close_status: "closed" };
       await writeFile(settingsPath, JSON.stringify(inline));
       await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [] }));
       await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({}));
       await new PmClient({ pmRoot: context.pmPath }).create({ title: "Queued", type: "Task", createMode: "progressive" });
+      // Nor does the in-progress bucket list one, while the open bucket lists them all.
+      expect((await runList(undefined, { lifecycleBucket: "in_progress" }, { path: context.pmPath })).items).toEqual([]);
+      expect((await runList(undefined, { lifecycleBucket: "open" }, { path: context.pmPath })).items.map((item) => item.title)).toEqual(["Queued"]);
       const next = JSON.stringify(await runNext({}, { path: context.pmPath }));
       expect(next).toContain('"in_progress":0');
       expect(next).not.toContain("resume work");
