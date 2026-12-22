@@ -47,7 +47,7 @@ import {
 const MCP_MUTATION_TRANSPORT = Symbol("pm.mcp-mutation-transport");
 const LITERAL_MUTATION_ACTIONS = new Set(["create", "update", "append"]);
 /** Actions whose tag arrays state tags to store, not a filter; the plan and scheduling actions create items. */
-const TAG_WRITING_ACTIONS = new Set(["create", "update", "update-many", "plan", "meet", "event", "remind"]);
+const TAG_WRITING_ACTIONS = new Set(["create", "update", "update-many", "plan", "meet", "event", "remind", "claim", "release", "start-task", "pause-task"]);
 
 const MCP_MUTATION_OPTION_CONTRACTS = {
   create: { parameters: TOOL_CREATE_OPTION_CONTRACTS, aliases: CREATE_COMMANDER_OPTION_REGISTRATION_CONTRACTS, strings: CREATE_COMMANDER_STRING_OPTION_CONTRACTS, repeatables: CREATE_COMMANDER_REPEATABLE_OPTION_CONTRACTS },

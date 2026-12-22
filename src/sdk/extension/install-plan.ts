@@ -249,7 +249,7 @@ async function scanExtensionCopyDirectory(directory: string, depth: number, plan
     const candidate = path.join(directory, entry.name);
     if (!includesExtensionCopyPath(plan.source_directory, plan.destination_directory, candidate, plan.copy_scope === "nested_filtered_snapshot", plan.skips_dependencies)) {
       plan.excluded_entries += 1;
-      if (entry.name === "node_modules") plan.excluded_dependency_trees += 1;
+      if (entry.name === "node_modules" && !entry.isFile()) plan.excluded_dependency_trees += 1;
       continue;
     }
     const segments = path.relative(plan.source_directory, candidate).split(path.sep);

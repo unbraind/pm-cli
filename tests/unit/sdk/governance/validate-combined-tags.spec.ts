@@ -76,6 +76,10 @@ describe("combined tags (GH-1882)", () => {
       expect(await stored()).toEqual(["o;p", "prod", "qa"]);
       await expect(mutate(["row"])).rejects.toThrow("Mutation 1 must be an object.");
       await mcp.runAction({ action: "update", path: context.pmPath, id: item.id, options: { removeTags: ["o;p"] } });
+      // A start updates the item too.
+      await mcp.runAction({ action: "start-task", path: context.pmPath, id: item.id, options: { addTags: ["s;t"] } });
+      expect(await stored()).toEqual(["prod", "qa", "s;t"]);
+      await mcp.runAction({ action: "release", path: context.pmPath, id: item.id, options: { pause: true, removeTags: ["s;t"] } });
       // Scalars stay text wherever a bulk edit states them.
       await mcp.runAction({ action: "update-many", path: context.pmPath, options: { list: { ids: item.id }, addTags: "x;y", removeTags: "qa;prod" } });
       expect(await stored()).toEqual(["x", "y"]);
