@@ -29,7 +29,9 @@ import type {
   RuntimeSchemaSettings,
 } from "../../types/index.js";
 
-const CACHE_VERSION = 8;
+// 9: status resolution follows the last declaration to a fixpoint and resolves workflow roles, so entries resolved by
+// the earlier rule are rebuilt (pm-bivcrl).
+const CACHE_VERSION = 9;
 /** Minimum item count at which derived-index mutations use cross-process locking. */
 export const DEFAULT_DERIVED_INDEX_MINIMUM_ITEMS = 500;
 const DERIVED_INDEX_LOCK_ID = "metadata-derived-index";
@@ -129,6 +131,8 @@ interface DerivedIndexManifest {
   source_cursor: string;
   entry_count: number;
   directory_signatures: DirectorySignatures;
+  /** Whether the published query index holds every item's linked files: a light read, which never loads them, publishes false. */
+  linked_files_indexed?: boolean;
 }
 
 /** Split parsed item-metadata into the light scalar/small fields (everything except the heavy collection arrays) and the heavy collection fields. Only keys that are actually present are moved, so an item without comments stays without comments in both tiers. */
@@ -1108,6 +1112,7 @@ async function persistMetadataCacheIfNeeded(params: {
   directorySignatures: DirectorySignatures;
   state: DocumentCacheMutableState;
   minimumIndexedItems: number;
+  includeCollections: boolean;
 }): Promise<void> {
   const metadataDirty =
     params.state.misses.metadata ||
@@ -1120,7 +1125,10 @@ async function persistMetadataCacheIfNeeded(params: {
   if (
     !metadataDirty &&
     params.existingCache !== null &&
-    params.existingCache.context_fingerprint === params.contextFingerprint
+    params.existingCache.context_fingerprint === params.contextFingerprint &&
+    // A retained context's cache (a schema restored after another was indexed) is current, but the published index
+    // may still be the other context's, which this context's readers refuse: republish it (pm-bivcrl).
+    (await publishedUnderContext(params.pmRoot, params.contextFingerprint, params))
   ) {
     return;
   }
@@ -1132,18 +1140,21 @@ async function persistMetadataCacheIfNeeded(params: {
       directory_signatures: params.directorySignatures,
       entries: params.state.newEntries,
     });
-    await persistCache(getManifestCachePath(params.pmRoot), {
+    const manifest: DerivedIndexManifest = {
       version: CACHE_VERSION,
       context_fingerprint: params.contextFingerprint,
       source_cursor: params.sourceCursor,
       entry_count: Object.keys(params.state.newEntries).length,
       directory_signatures: params.directorySignatures,
-    });
+      linked_files_indexed: params.includeCollections,
+    };
+    await persistCache(getManifestCachePath(params.pmRoot), manifest);
     const rows = [...params.state.documentsById.values()].map(
       ({ candidate }) => ({
         relativePath: path.relative(params.pmRoot, candidate.item_path),
         metadata: splitHeavyMetadata(candidate.metadata).light,
-        linkedFiles: candidate.metadata.files ?? [],
+        // A light read never loaded the files, so it must not publish an item as linking none (pm-bivcrl).
+        ...(params.includeCollections ? { linkedFiles: candidate.metadata.files ?? [] } : {}),
       }),
     );
     if (rows.length >= params.minimumIndexedItems) {
@@ -1152,6 +1163,10 @@ async function persistMetadataCacheIfNeeded(params: {
         contextFingerprint: params.contextFingerprint,
         sourceCursor: params.sourceCursor,
         rows,
+      }).catch(async (error: unknown) => {
+        // No index holds the linked files, so the next read that loads them publishes again.
+        await persistCache(getManifestCachePath(params.pmRoot), { ...manifest, linked_files_indexed: false });
+        throw error;
       });
     } else {
       await removeItemMetadataQueryIndex(params.pmRoot);
@@ -1266,13 +1281,40 @@ export interface ItemMetadataDerivedIndexState {
   entry_count: number;
 }
 
+/** The read context a derived-index row was resolved under: rows resolve statuses and fields through the schema. */
+export interface ItemMetadataDerivedIndexReadContext {
+  /** Preferred item format of the read. */
+  preferredFormat: ItemFormat | undefined;
+  /** Type-to-folder map of the read. */
+  typeToFolder: Record<string, string>;
+  /** Runtime schema the read resolves item metadata through. */
+  schema: RuntimeSchemaSettings | undefined;
+}
+
 /** Read the effective derived-index cursor without exposing cache file layout. */
 export async function readItemMetadataDerivedIndexState(
   pmRoot: string,
   folders?: readonly string[],
 ): Promise<ItemMetadataDerivedIndexState | null> {
+  return readItemMetadataDerivedIndexStateUnder(pmRoot, folders, undefined);
+}
+
+/**
+ * Read the derived-index cursor for a reader of its rows, which admits the index only when it was published under the
+ * reader's context: a row resolved through another schema (one a status removal read before it changed the schema,
+ * or one a hand edit replaced) holds statuses this read would not resolve the same way (pm-bivcrl). Internal: every
+ * SDK reader of index rows calls it; a reader of the cursor alone calls readItemMetadataDerivedIndexState.
+ */
+export async function readItemMetadataDerivedIndexStateUnder(
+  pmRoot: string,
+  folders: readonly string[] | undefined,
+  context: ItemMetadataDerivedIndexReadContext | undefined,
+): Promise<ItemMetadataDerivedIndexState | null> {
   const manifest = await loadDerivedIndexManifest(pmRoot);
   if (manifest === null) return null;
+  if (context !== undefined && manifest.context_fingerprint !== computeContextFingerprint(context.preferredFormat, context.typeToFolder, context.schema, resolveActiveExtensionFieldNames())) {
+    return null;
+  }
   const delta = await loadDerivedIndexDelta(pmRoot);
   if (delta.invalid) {
     await removeDerivedIndexFiles(pmRoot);
@@ -1562,6 +1604,22 @@ function candidatesFromDerivedIndex(params: {
     .map((entry) => entry.candidate);
 }
 
+/**
+ * Whether the published index is this read context's. A retained context's cache serves a read only while it is;
+ * otherwise the read scans once and republishes it (see persistMetadataCacheIfNeeded), so bounded reads use the index
+ * again after a schema is restored (pm-bivcrl). A read that loads the collections also republishes an index a light
+ * read published without linked files, so `files lookup` scans once and is served by the index again.
+ */
+async function publishedUnderContext(
+  pmRoot: string,
+  contextFingerprint: string,
+  read: { includeCollections: boolean; minimumIndexedItems: number },
+): Promise<boolean> {
+  const manifest = await loadDerivedIndexManifest(pmRoot);
+  if (manifest?.context_fingerprint !== contextFingerprint) return false;
+  return !read.includeCollections || manifest.entry_count < read.minimumIndexedItems || manifest.linked_files_indexed === true;
+}
+
 function canUseDerivedIndex(params: {
   forceSourceScan: boolean;
   contextFingerprint: string;
@@ -1700,7 +1758,8 @@ export async function listAllDocumentCandidatesCached(
       includeCollections,
       previousBodies,
       previousCollections,
-    })
+    }) &&
+    (await publishedUnderContext(pmRoot, contextFingerprint, { includeCollections, minimumIndexedItems }))
   ) {
     return candidatesFromDerivedIndex({
       pmRoot,
@@ -1771,6 +1830,7 @@ export async function listAllDocumentCandidatesCached(
     directorySignatures: stableDirectorySignatures,
     state,
     minimumIndexedItems,
+    includeCollections,
   });
 
   if (includeBody) {

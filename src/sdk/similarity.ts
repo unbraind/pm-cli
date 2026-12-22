@@ -4,6 +4,7 @@
  * Provides one bounded, reusable similarity contract for create-time
  * governance and package-owned duplicate analysis.
  */
+import { getActiveExtensionRegistrations } from "../core/extensions/index.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { resolveItemTypeRegistry } from "../core/item/type-registry.js";
@@ -12,7 +13,7 @@ import { resolveRuntimeStatusRegistry } from "../core/schema/runtime-schema.js";
 import { listAllItemMetadataLight } from "../core/store/item-store.js";
 import { resolvePmRoot } from "../core/store/paths.js";
 import { readSettings } from "../core/store/settings.js";
-import { readItemMetadataDerivedIndexState } from "../core/store/item-metadata-cache.js";
+import { readItemMetadataDerivedIndexStateUnder } from "../core/store/item-metadata-cache.js";
 import { querySimilarItemMetadataIndex } from "../core/store/item-metadata-query-index.js";
 import { collectDuplicateCandidatePairs, MAX_DUPLICATE_CANDIDATE_PAIRS } from "./query/duplicate-candidates.js";
 import type { ItemMetadata } from "../types/index.js";
@@ -489,11 +490,13 @@ export async function findSimilarItems(
   const { limit, threshold } = validateSimilarityOptions(options);
   const pmRoot = resolvePmRoot(options.cwd ?? process.cwd(), options.pmRoot);
   const settings = await readSettings(pmRoot);
-  const typeRegistry = resolveItemTypeRegistry(settings);
-  const indexState = await readItemMetadataDerivedIndexState(
-    pmRoot,
-    Object.values(typeRegistry.type_to_folder),
-  );
+  // The registry every bounded reader publishes under, active extension types included, so one index serves them all.
+  const typeRegistry = resolveItemTypeRegistry(settings, getActiveExtensionRegistrations());
+  const indexState = await readItemMetadataDerivedIndexStateUnder(pmRoot, Object.values(typeRegistry.type_to_folder), {
+    preferredFormat: settings.item_format,
+    typeToFolder: typeRegistry.type_to_folder,
+    schema: settings.schema,
+  });
   const tokens = tokenizeSimilarityText(title);
   const indexed =
     indexState && tokens.length > 0

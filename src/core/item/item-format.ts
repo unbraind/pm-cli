@@ -693,6 +693,19 @@ function assertTypeOptionsField(record: Record<string, unknown>): void {
   }
 }
 
+/**
+ * The schema fields a stored item of this type must hold but the record leaves without a value: the fields reading the
+ * item requires (see coerceRuntimeItemMetadataFields), whatever command declares them. A writer refuses such a record,
+ * so it never persists an item its own read rejects.
+ */
+export function missingRequiredSchemaFields(
+  record: Readonly<Record<string, unknown>>,
+  definitions: readonly RuntimeFieldRegistry["definitions"][number][],
+  itemType: string,
+): RuntimeFieldRegistry["definitions"] {
+  return definitions.filter((definition) => record[definition.metadata_key] === undefined && runtimeFieldRequiredForType(definition, itemType));
+}
+
 function coerceRuntimeItemMetadataFields(
   record: Record<string, unknown>,
   itemType: string,
@@ -1727,9 +1740,25 @@ export function normalizeItemMetadata(
     "schema" | "extensionFieldNames" | "onWarning"
   > = {},
 ): ItemMetadata {
+  return normalizeItemMetadataWithStatusRegistry(itemMetadata, options, undefined);
+}
+
+/**
+ * Normalize item metadata whose status the caller already resolved through a status registry. Without a schema,
+ * status still resolves through that registry, so a project that declares `cancelled` as its own status keeps it
+ * instead of meeting the built-in alias map (pm-bivcrl). Internal: create's pre-write pass.
+ */
+export function normalizeItemMetadataWithStatusRegistry(
+  itemMetadata: ItemMetadata,
+  options: Pick<
+    ItemDocumentFormatOptions,
+    "schema" | "extensionFieldNames" | "onWarning"
+  >,
+  statusRegistry: RuntimeStatusRegistry | undefined,
+): ItemMetadata {
   const runtimeContext = resolveRuntimeSchemaValidationContext(options);
   const normalizedStatus =
-    normalizeStatusInput(itemMetadata.status, runtimeContext?.statusRegistry) ??
+    normalizeStatusInput(itemMetadata.status, runtimeContext?.statusRegistry ?? statusRegistry) ??
     itemMetadata.status;
   const tags = Array.from(
     new Set(

@@ -12,7 +12,8 @@ import type { ItemMetadata, LinkedFile, LinkScope } from "../../types/index.js";
 import { loadDatabaseSync, loadStableDatabaseSync } from "./sqlite-runtime.js";
 
 const QUERY_INDEX_FILENAME = "metadata-query-index.sqlite";
-const QUERY_INDEX_VERSION = "5";
+// 6: rows hold statuses resolved by the fixpoint rule of pm-bivcrl; rows resolved by the earlier rule are rebuilt.
+const QUERY_INDEX_VERSION = "6";
 type DatabaseSyncConstructor = typeof DatabaseSync;
 
 let RuntimeDatabaseSync: DatabaseSyncConstructor | null | undefined;
@@ -32,7 +33,10 @@ export interface ItemMetadataQueryIndexRow {
   relativePath: string;
   /** Light item metadata serialized into the row store. */
   metadata: ItemMetadata;
-  /** Heavy linked-file records projected separately for reverse traceability. */
+  /**
+   * Heavy linked-file records projected separately for reverse traceability. Omitted when the read did not load them:
+   * an index holding such a row answers no linked-file query.
+   */
   linkedFiles?: readonly LinkedFile[];
 }
 
@@ -280,6 +284,7 @@ export async function rebuildItemMetadataQueryIndex(options: {
     writeMetadata(database, "version", QUERY_INDEX_VERSION);
     writeMetadata(database, "context_fingerprint", options.contextFingerprint);
     writeMetadata(database, "source_cursor", options.sourceCursor);
+    writeMetadata(database, "linked_files_indexed", String(options.rows.every((row) => row.linkedFiles !== undefined)));
     for (const row of options.rows) insertRow(database, row);
     database.exec("COMMIT");
     database.close();
@@ -499,7 +504,7 @@ export async function queryItemMetadataIndex(options: {
 /**
  * Resolve items that link any requested project-relative path without loading
  * heavy item collections. Returns null when the optional projection is absent,
- * stale, or corrupt so callers can fall back to authoritative item reads.
+ * stale, corrupt, or published without linked files so callers can fall back to authoritative item reads.
  */
 export async function queryLinkedFileMetadataIndex(options: {
   pmRoot: string;
@@ -519,6 +524,7 @@ export async function queryLinkedFileMetadataIndex(options: {
     const metadata = readIndexMetadata(database);
     if (
       metadata.version !== QUERY_INDEX_VERSION ||
+      metadata.linked_files_indexed !== "true" ||
       metadata.source_cursor !== options.expectedSourceCursor
     ) {
       database.close();

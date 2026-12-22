@@ -15,6 +15,7 @@ import {
   selectActionableEntries,
   type ActionableEntry,
 } from "../actionability.js";
+import { resolveStartedItemStatus } from "../start-task-status.js";
 import {
   resolveRuntimeStatusRegistry,
   type RuntimeStatusRegistry,
@@ -22,7 +23,6 @@ import {
   type GlobalOptions,
   PmCliError,
   nowIso,
-  normalizeStatusInput,
   normalizeStatusForRegistry,
   resolvePmRoot,
   readSettings,
@@ -360,7 +360,7 @@ function buildRecommendationReasons(
 ): string[] {
   const item = entry.item;
   const reasons: string[] = [];
-  const inProgressStatus = normalizeStatusInput("in_progress", statusRegistry);
+  const inProgressStatus = resolveStartedItemStatus(statusRegistry);
   reasons.push(
     normalizeStatusForRegistry(item.status, statusRegistry) === inProgressStatus
       ? "resume work"
@@ -490,7 +490,7 @@ function inProgressReadyCount(
   ready: NextActionableItem[],
   statusRegistry: RuntimeStatusRegistry,
 ): number {
-  const inProgressStatus = normalizeStatusInput("in_progress", statusRegistry);
+  const inProgressStatus = resolveStartedItemStatus(statusRegistry);
   return ready.filter(
     (item) =>
       normalizeStatusForRegistry(item.status, statusRegistry) ===

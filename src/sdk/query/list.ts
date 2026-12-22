@@ -3,6 +3,7 @@
  *
  * Implements the pm list command surface and its agent-facing runtime behavior.
  */
+import { inProgressWorkStatuses } from "../start-task-status.js";
 import { collectRegisteredItemFieldNames } from "../../core/extensions/item-fields.js";
 import { renderPmCommand } from "../command-line.js";
 import type { PmReadOutputMetadata } from "../read-output-contracts.js";
@@ -67,7 +68,7 @@ import {
 } from "../../core/store/item-store.js";
 import {
   HEAVY_METADATA_KEYS,
-  readItemMetadataDerivedIndexState,
+  readItemMetadataDerivedIndexStateUnder,
 } from "../../core/store/item-metadata-cache.js";
 import { queryItemMetadataIndex } from "../../core/store/item-metadata-query-index.js";
 import { resolvePmRoot } from "../../core/store/paths.js";
@@ -1160,8 +1161,9 @@ function resolveListFilterSet(
   );
   return {
     idsFilter: parseIdsFilter(options.ids),
-    statusSet:
-      status && status.length > 0 ? new Set<ItemStatus>(status) : undefined,
+    // A lifecycle bucket the workflow leaves empty (an `open` bucket whose only active status is the in-progress one)
+    // selects no status, so it matches no item rather than every item; a status filter never parses to an empty list.
+    statusSet: status === undefined ? undefined : new Set<ItemStatus>(status),
     excludeTerminal: options.excludeTerminal === true,
     typeFilter: parseTypeFilterSet(options.type, typeRegistry),
     tagFilters: parseListTagFilters(options.tag),
@@ -1793,11 +1795,12 @@ function resolveListStatusSelection(
     statusRegistry,
   );
   let lifecycleStatus: ItemStatus[] | undefined;
+  const inProgress = inProgressWorkStatuses(statusRegistry);
   if (options.lifecycleBucket === "in_progress") {
-    lifecycleStatus = [statusRegistry.in_progress_status];
+    lifecycleStatus = inProgress;
   } else if (options.lifecycleBucket === "open") {
     lifecycleStatus = [...statusRegistry.active_statuses]
-      .filter((entry) => entry !== statusRegistry.in_progress_status)
+      .filter((entry) => !inProgress.includes(entry))
       .sort((left, right) => left.localeCompare(right));
   }
   const resolvedStatus =
@@ -1945,13 +1948,18 @@ async function tryLoadIndexedListPage(params: {
     Object.entries(options).some(
       ([key, value]) => value !== undefined && !supportedOptionKeys.has(key),
     ),
+    // A selection that names no status matches no item; the index reads an empty status list as no filter.
+    statusSelection.resolvedStatus?.length === 0,
   ].includes(true);
   if (requiresFallback) {
     return null;
   }
-  const indexState = await readItemMetadataDerivedIndexState(runtime.pmRoot, [
-    ...new Set(Object.values(runtime.typeRegistry.type_to_folder)),
-  ]);
+  // Admit only an index published under this read's schema, whose rows resolve statuses as this read does (pm-bivcrl).
+  const indexState = await readItemMetadataDerivedIndexStateUnder(
+    runtime.pmRoot,
+    [...new Set(Object.values(runtime.typeRegistry.type_to_folder))],
+    { preferredFormat: runtime.settings.item_format, typeToFolder: runtime.typeRegistry.type_to_folder, schema: runtime.settings.schema },
+  );
   if (!indexState) return null;
   const limit = parseIntegerLimit(options.limit);
   const offset = parseOffset(options.offset) ?? 0;

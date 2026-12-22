@@ -922,10 +922,13 @@ async function readWorkspaceResource(
   if (uri === "pm://workspace/context") {
     value = await runMcpAction({ ...args, action: "context", limit: 10 });
   } else if (uri === "pm://workspace/claims") {
+    // The resource always lists work in progress: no status or bucket the read passes along replaces that selection.
+    const { status: _status, options, ...scope } = args;
+    const { status: _optionStatus, ...listOptions } = asRecordClone(options);
     value = await runMcpAction({
-      ...args,
+      ...scope,
+      options: { ...listOptions, lifecycleBucket: "in_progress", excludeTerminal: false },
       action: "list",
-      status: "in_progress",
       limit: 20,
     });
   } else if (uri === "pm://workspace/focus") {

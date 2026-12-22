@@ -36,7 +36,7 @@ import type { GlobalOptions } from "../core/shared/command-types.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { asRecordClone, bindToReceiver } from "../core/shared/primitives.js";
-import { HOISTED_ACTION_OPTION_KEYS, lifecycleAliasOptions, readDispatchSubcommand } from "./runtime-input.js";
+import { HOISTED_ACTION_OPTION_KEYS, isRuntimeRecord, lifecycleAliasOptions, readDispatchSubcommand } from "./runtime-input.js";
 import { assertMutationOptionBag } from "./runtime/mutation-value-validation.js";
 export { withCliMutationInput, withLiteralMutationInput } from "./lifecycle/cli-input.js";
 import { createAsyncReadWriteGate } from "../core/shared/serial-queue.js";
@@ -135,6 +135,7 @@ import {
 import { runHistoryAttest,type HistoryAttestCommandOptions } from "./history/attestation-command.js";
 import type { InitCommandOptions,InitResult } from "./init.js";
 import { INIT_INVOCATION_CWD } from "./init.js";
+import { CLIENT_DEFAULT_AUTHOR, hasClientDefaultAuthor } from "./invocation-author.js";
 import type { LearningsCommandOptions,LearningsResult } from "./learnings.js";
 import type { AppendCommandOptions,AppendResult } from "./lifecycle/append.js";
 import type {
@@ -713,6 +714,16 @@ interface PmClientDefaults {
   [ACTIVE_EXTENSION_HOST_CONTEXT]?: true;
 }
 
+/**
+ * Whether a request object states an author, read from its own property descriptor so no getter runs a second time:
+ * a defined data value, or an accessor (never invoked here, so counted as stated). An `author: undefined` data value
+ * states nothing; the dispatcher fills it with the client's default, which only attributes the write (pm-u3f7di).
+ */
+function writesAuthor(record: object): boolean {
+  const descriptor = Object.getOwnPropertyDescriptor(record, "author");
+  return descriptor !== undefined && (descriptor.get !== undefined || descriptor.set !== undefined || descriptor.value !== undefined);
+}
+
 /** Command options of a read method combined with the universal read-output controls. */
 export type ReadOptions<Options> = Options & PmReadOutputOptions;
 
@@ -902,7 +913,14 @@ export class PmClient {
 
   /** Run any native or extension-contributed action through the SDK dispatcher. */
   run(action: PmActionName, args: PmClientRunArgs = {}): Promise<unknown> {
-    return runAction({ ...this.defaults, ...args, action });
+    // The client's author attributes history; only an author the request states is a value for the item (pm-u3f7di). The
+    // descriptor is read before the spread runs an accessor, which may change it.
+    const statesAuthor = writesAuthor(args);
+    const input: PmActionInput = { ...this.defaults, ...args, action };
+    const nested = input.options;
+    const requestStatesAuthor = statesAuthor || (isRuntimeRecord(nested) && writesAuthor(nested));
+    if (this.defaults.author !== undefined && !requestStatesAuthor) Reflect.set(input, CLIENT_DEFAULT_AUTHOR, true);
+    return runAction(input);
   }
 
   private runTyped<Result>(
@@ -3281,7 +3299,15 @@ function resolveSdkActionInput(args: PmActionInput): {
   const action = alias?.action ?? normalizedAction;
   const resolvedArgs: Record<string, unknown> = { ...args, action };
   if (alias?.options !== undefined) {
-    resolvedArgs.options = { ...alias.options, ...lifecycleAliasOptions(normalizedAction, action, args, asRecordClone(args.options)) };
+    const stated = lifecycleAliasOptions(normalizedAction, action, args, asRecordClone(args.options));
+    const { lifecycleBucket, ...defaults } = alias.options;
+    resolvedArgs.options = { ...defaults, ...stated };
+    // A bucket selects as an alias's default status does: a nested `status` replaces it, and nothing else, a flat status
+    // or another bucket included, competes with it.
+    if (lifecycleBucket !== undefined && !Object.hasOwn(stated, "status")) {
+      resolvedArgs.options = { ...defaults, ...stated, lifecycleBucket };
+      delete resolvedArgs.status;
+    }
   }
   if (action === "package") {
     resolvedArgs.options = {
@@ -3312,6 +3338,7 @@ function revisionRecoveryScopeArgs(args: PmActionInput, global: GlobalOptions, e
 export async function runAction(args: PmActionInput): Promise<unknown> {
   const resolved = resolveSdkActionInput(args);
   const global = globalOptions(resolved.args);
+  if (hasClientDefaultAuthor(args)) Reflect.set(global, CLIENT_DEFAULT_AUTHOR, true);
   capturePmCommandScope(global);
   const invalidateWorkspaceContractsCache =
     shouldInvalidateWorkspaceContractsCacheAfterAction(resolved.action);

@@ -11,10 +11,14 @@
  * cleared-value refusal's.
  */
 import { commandOptionFlagLabel } from "../../core/item/type-registry.js";
-import type { MutationInputAudience } from "../../core/item/literal-mutation-input.js";
+import { mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
 import type { RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
+import { shouldRequireFieldOnCreate } from "../../core/schema/runtime-field-values.js";
+import { missingRequiredSchemaFields } from "../../core/item/item-format.js";
+import type { RuntimeFieldRegistry } from "../../core/schema/runtime-schema.js";
+import { ITEM_METADATA_KEY_ORDER } from "../../core/shared/constants.js";
 import { strictCreateDeferralStep, strictCreateProgressiveStep, type StrictCreateRoutes } from "./strict-create-routes.js";
 
 /** Truthful empty-collection alternatives for strict required create fields. */
@@ -78,6 +82,12 @@ function runtimeFieldSyntax(fields: readonly RuntimeFieldDefinitionResolved[]): 
 
 /** The strict routes besides a value: a deferral for deferrable fields, then progressive mode (and the lightweight schedule preset that implies it) when it relaxes every missing input. */
 function strictRouteSteps(input: MissingCreateOptionsInput, routes: StrictCreateRoutes): string[] {
+  const block = routes.templateBlocksRetry;
+  if (block !== undefined) {
+    const unset = mutationOptionLabel(input.audience, "unset");
+    const reason = `clears the author through its ${unset} list, and an enforced workflow policy may require one. The author identifies who runs the command, so no value overrides the template's clear of it`;
+    return [`Template "${block.template}" ${reason}, so no retry is offered with this template. Correct the template, or create without it.`];
+  }
   return [
     ...(routes.deferFields.length > 0 ? [strictCreateDeferralStep(routes, input.audience, "inventing one")] : []),
     ...(routes.progressiveRelaxes ? [strictCreateProgressiveStep(input.audience)] : []),
@@ -131,7 +141,60 @@ export function assertNoMissingRequiredCreateOptions(input: MissingCreateOptions
         : {
             recovery_mode: "compact",
             missing_required_fields: combinedMissingFlags,
-            suggested_flags: [...collectionClearFlags, ...combinedMissingFlags, ...(routes.progressiveRelaxes ? ["--create-mode progressive"] : [])],
+            // A retry with a template that clears a policy-required author fails whatever it adds, so no flag is suggested.
+            suggested_flags: routes.templateBlocksRetry === undefined ? [...collectionClearFlags, ...combinedMissingFlags, ...(routes.progressiveRelaxes ? ["--create-mode progressive"] : [])] : [],
           },
+  });
+}
+
+/**
+ * Refuse a create whose item its own read would reject: a schema field every stored item of the type must hold has no
+ * value. The template may clear the author it stores, so no retry of this create supplies it. Persisting the item would
+ * leave it unreadable (pm-u3f7di).
+ */
+export function assertCreateWritesReadableItem(record: Readonly<Record<string, unknown>>, fieldRegistry: RuntimeFieldRegistry, type: string): void {
+  const missing = missingRequiredSchemaFields(record, fieldRegistry.definitions, type);
+  if (missing.length > 0) throw unreadableItemRefusal(missing, type, false);
+}
+
+/**
+ * Refuse, before any strict refusal offers a route, a create no request completes: a schema field every stored item of
+ * the type must hold stores a custom field nothing in create writes (no create schema field or extension field stores
+ * it). Every value, deferral and progressive retry would leave it empty, which the write check refuses (pm-u3f7di). A
+ * built-in field is left to that check, which knows whether this create wrote it. A field only optional create fields
+ * store refuses too when this create gives none a value: no strict refusal names it, so its routes would meet that check.
+ */
+export function assertCreateCanStoreRequiredFields(definitions: readonly RuntimeFieldDefinitionResolved[], type: string, extensionFieldNames: readonly string[], values: Readonly<Record<string, unknown>>): void {
+  // A create field storing `type` may change the type the item is stored as, so a requirement of some types only is left to
+  // the write check, which judges the stored type; a requirement of every type holds whatever type is stored.
+  const typeMayChange = definitions.some((definition) => definition.metadata_key === "type" && definition.commands.includes("create"));
+  const builtIn = new Set<string>(ITEM_METADATA_KEY_ORDER);
+  const unsupplied = missingRequiredSchemaFields(values, definitions, type).filter(
+    (definition) =>
+      !(typeMayChange && definition.required_types.length > 0) &&
+      !builtIn.has(definition.metadata_key) &&
+      !extensionFieldNames.includes(definition.metadata_key),
+  );
+  const writersOf = (metadataKey: string) => definitions.filter((writer) => writer.metadata_key === metadataKey && writer.commands.includes("create"));
+  const unwritable = unsupplied.filter((definition) => writersOf(definition.metadata_key).length === 0);
+  if (unwritable.length > 0) throw unreadableItemRefusal(unwritable, type, true);
+  // A writer create requires is named by the strict refusal itself, beside the other missing options.
+  const optional = unsupplied.filter((definition) => !writersOf(definition.metadata_key).some((writer) => shouldRequireFieldOnCreate(writer, type)));
+  if (optional.length > 0) throw unreadableItemRefusal(optional, type, false);
+}
+
+function unreadableItemRefusal(missing: readonly RuntimeFieldDefinitionResolved[], type: string, unwritable: boolean): PmCliError {
+  const stored = missing.map((definition) => definition.metadata_key).join(", ");
+  const fields = missing.map((definition) => definition.key).join(", ");
+  const supply = unwritable
+    ? `Add "create" to the commands of schema field ${fields}, so create can write ${stored}.`
+    : missing.some((definition) => definition.metadata_key === "author")
+      ? "State the item's author, and create without a template that clears it."
+      : `Give ${stored} a value through a create option that writes it.`;
+  return new PmCliError(`Create would write a "${type}" item without ${stored}, which every stored "${type}" item must hold (schema field ${fields})`, EXIT_CODE.USAGE, {
+    code: "missing_required_option",
+    field: missing[0]!.metadata_key,
+    required: `Every stored "${type}" item must hold ${stored}; an item without it cannot be read.`,
+    nextSteps: [supply, `Or relax the required flag of schema field ${fields} before creating such items.`],
   });
 }

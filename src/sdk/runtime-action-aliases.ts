@@ -25,7 +25,8 @@ const LIST_ACTION_ALIASES: Record<string, SdkActionAlias> = {
   },
   "list-in-progress": {
     action: "list",
-    options: { status: "in_progress", excludeTerminal: false },
+    // The workflow's in-progress role, as the CLI alias lists it: the literal spelling misses items a start moved to `working`.
+    options: { lifecycleBucket: "in_progress", excludeTerminal: false },
   },
   "list-blocked": {
     action: "list",

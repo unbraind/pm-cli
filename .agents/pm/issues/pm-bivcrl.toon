@@ -2,11 +2,13 @@ id: pm-bivcrl
 title: "Create stores the workflow default status as written when open_status names an alias, while an explicit --status alias stores the canonical id"
 description: "With schema/workflows.json open_status set to an alias (todo for a status queued), a create without --status stores status todo, while create --status todo stores queued. resolveCreateDefaultStatus normalizes a type's configured default_status but returns statusRegistry.open_status as written. Readers normalize it again (list --status queued and list --status todo both find the item, and workflow policies select it as queued), so nothing refuses, but the stored record carries a non-canonical id that exports, diffs and raw TOON readers see. Found while replaying a Codex finding on PR #1844, which fixed only the policy probe to compare the canonical id."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[4]: create,data-integrity,status,workflow
 created_at: "2026-12-10T02:41:06.244Z"
-updated_at: "2026-12-10T09:14:38.278Z"
+updated_at: "2026-12-22T14:15:55.487Z"
+closed_at: "2026-12-21T09:38:58.282Z"
+completed_at: "2026-12-21T09:38:58.282Z"
 author: "harness:claude-code"
 estimated_minutes: 45
 acceptance_criteria: "A create without --status stores the canonical status id when workflow.open_status names an alias, exactly as create --status <alias> does; a spec creates through CLI and SDK with open_status todo aliasing queued and reads the stored record; existing items keep their stored value (no migration in this item)."
@@ -14,10 +16,178 @@ parent: pm-mpbb
 risk: low
 confidence: high
 severity: low
-expected_result: A defaulted create stores the canonical status id.
-actual_result: A defaulted create stores the alias named by workflow.open_status.
-dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+resolution: "resolveRuntimeStatusRegistry resolves every workflow role (open, in_progress, blocked, close, canceled) to its canonical id once; a role naming an undeclared status stays as written. Create's metadata pass runs through the internal normalizeItemMetadataWithStatusRegistry with the resolved registry, so a project's own cancelled status is no longer rewritten to canceled. schema remove-status compares workflow slots through the alias map, so a role naming the removed status by an alias is warned about. Public normalizeItemMetadata signature unchanged."
+expected_result: A defaulted create with open_status todo (alias of queued) stores and reports queued; --status cancelled stores cancelled when the project declares it; remove-status warns for a role naming the status by alias
+actual_result: "create-canonical-defaults.spec (CLI and SDK) passes: receipt and stored status are queued, own cancelled kept, remove-status warns status_referenced_by_workflow:in_progress_status for a role named by alias; runtime-schema-command-flags.spec now expects the canonical triage for the alias 'to do'; changed-line coverage has 0 gaps"
+dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-pmozlf,discovered_from,"2026-12-10T02:41:06.244Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
-  "2026-12-10T09:14:38.277Z","harness:claude-code","Another case from the PR #1844 review: a project defining cancelled and canceled as distinct status ids gets cancelled rewritten to canceled, because the first normalizeItemMetadata pass in create maps the legacy alias without the status registry. A workflow policy scoped to the status the caller named is then judged against a different one, and strict-create route admission (which normalizes through the registry) probes the wrong status. The fix is one status normalization, through the registry, for probing and persistence alike."
+  pm-tjj008,related,"2026-12-21T17:47:10.407Z","harness:claude-code","cli:update:dep",detected
+  pm-dslv7h,related,"2026-12-21T17:47:11.743Z","harness:claude-code","cli:update:dep",detected
+  pm-ikb8r8,related,"2026-12-22T11:29:55.640Z","harness:claude-code","cli:update:dep",detected
+comments[39]:
+  - created_at: "2026-12-10T09:14:38.277Z"
+    author: "harness:claude-code"
+    text: "Another case from the PR #1844 review: a project defining cancelled and canceled as distinct status ids gets cancelled rewritten to canceled, because the first normalizeItemMetadata pass in create maps the legacy alias without the status registry. A workflow policy scoped to the status the caller named is then judged against a different one, and strict-create route admission (which normalizes through the registry) probes the wrong status. The fix is one status normalization, through the registry, for probing and persistence alike."
+  - created_at: "2026-12-21T08:54:23.580Z"
+    author: "harness:claude-code"
+    text: "Investigation 2026-12-21: replayed on main 2026.12.20. Two defects, both confirmed. (1) Defaulted create with workflow.open_status: todo (alias of queued) stored queued but its receipt, hooks and policy probe saw todo, because resolveRuntimeStatusRegistry kept every workflow role (open/in_progress/blocked/close/canceled) as written; claim/release/close/copy happened to re-normalize. (2) A project declaring cancelled as its own status id got create --status cancelled rewritten to canceled, because create's normalizeItemMetadata pass ran without a registry and fell back to the built-in alias map. Fix by construction: the registry resolves each role status to its canonical id once (an undeclared name stays as written), and normalizeItemMetadata accepts a resolved statusRegistry that create passes."
+  - created_at: "2026-12-21T10:05:59.428Z"
+    author: "harness:claude-code"
+    text: "Codex review round 1 on PR 1881 found two more readers of the in-progress role that did not read it canonically; both are fixed there. (1) The CLI unclaimed-update warning (src/cli/migration-gates.ts) compared the raw request against the raw role, so a role spelled doing never matched --status in_progress. Both sides now resolve through the registry's alias map. (2) Create's next_transition hint advertised pm claim --start but computed its target from the literal in_progress. It now calls resolveStartTaskInProgressStatus, the function claim --start runs, so to_status is what the command does. A census of src for raw workflow role reads found no other reader outside the registry."
+  - created_at: "2026-12-21T10:13:41.550Z"
+    author: "harness:claude-code"
+    text: "Greptile review on PR 1881 found that resolving roles through the alias index exposed an index flaw: the index was built in definition order, so a later status declaring another status's exact id as an alias took that id over. With open_status: open and a later queued status aliased open, the role resolved to queued, and status input normalization had the same collision. Fixed in buildRuntimeStatusIndexes: an exact status id always names its own status, and an alias or spelling variant never overwrites it, in either definition order. The test covers both orders."
+  - created_at: "2026-12-21T10:38:22.256Z"
+    author: "harness:claude-code"
+    text: "Codex review round 2 on PR 1881 found two more alias-resolution gaps, both fixed there. (1) The exact-id rule protected only the id itself, not its spelling variants: with in_progress then review aliased 'in progress', the spellings in-progress and 'in progress' still resolved to review. buildRuntimeStatusIndexes now gives every spelling of an id (as declared, and with underscores as hyphens or spaces) to that id, in either definition order. (2) The CLI unclaimed-update preflight kept its own normalizer, which did not collapse repeated separators the way the registry does. It now resolves the request with normalizeStatusInputWithRegistry, compares with the registry's canonical in_progress_status, and skips a workflow whose in-progress role falls back to the open status. The removed normalizedLifecycleStatus had no other reader. Round 2 also found that the history canonical form rewrites a project-declared cancelled status to canceled. That defect predates this change (reproduced with pm update on the released 2026.12.20) and needs a history hash epoch, so it is filed separately as pm-s4fdl5 (discovered from this item)."
+  - created_at: "2026-12-21T11:27:57.660Z"
+    author: "harness:claude-code"
+    text: "Codex review round 4 and Greptile on PR 1881:\n- The in-progress role now prefers a registered in_progress id, then a status with the active role, and only then the open status. Once open_status resolved to its canonical id, the open status matched the fallback-first list before the active role was examined, and pm claim --start left the item open.\n- The unclaimed in-progress warning now follows one rule: warn when the requested status resolves to the registry's in-progress status. A status the workflow names for both roles (open_status queued, in_progress_status todo as an alias of queued) warns again, as pm health reads it. The earlier open-status exclusion was unreachable for settings-loaded workflows, because the settings loader always fills in_progress_status.\n"
+  - created_at: "2026-12-21T11:38:02.007Z"
+    author: "harness:claude-code"
+    text: "The status index is back to main's semantics: each spelling names the status that declares it last, as an id or an alias. Hosted CI on PR 1881 caught a regression: tests/integration/lifecycle-composition-sdk.spec.ts (\"resolves composition statuses through a custom workflow\") expects a project status `building` with alias `in_progress`, declared after the seeded built-in `in_progress`, to take that name over, and pm claim --start to move into `building`. Round 1's exact-id-wins rule (from Greptile's \"aliases override exact status IDs\") handed the spelling back to the seeded status, so start left the item in `in_progress`. On main, Greptile's scenario resolved the role and a status input written the same way to one status, so it was not a defect. pm-bivcrl needs exactly that invariant, and the new test asserts it: a workflow role resolves as normalizeStatusInputWithRegistry resolves the same spelling, in both declaration orders, with the takeover case included.\n"
+  - created_at: "2026-12-21T12:48:03.670Z"
+    author: "harness:claude-code"
+    text: "Codex review round 5 on PR 1881:\n- Create's next_transition hint now reports the status the start writes: normalizeStatusForRegistry over resolveStartTaskInProgressStatus, the same double resolution start-blockers already uses. When another status declares the in-progress status's own name as an alias, the update writes that status.\n- The unclaimed-work preflight now normalizes the requested status with normalizeStatusInput, the normalizer update uses. It accepts built-in statuses without a definition, so a workflow naming in_progress that its statuses do not declare warns again, as on main.\n"
+  - created_at: "2026-12-21T13:43:04.529Z"
+    author: "harness:claude-code"
+    text: "Codex review round 6 on PR 1881 found five readers disagreeing with persistence through alias takeover chains (doing to working to in_progress to building; done to closed to shipped). Main's last-declared-wins index is not idempotent: an id whose own spelling a later status declares as an alias resolves on to that status, so each reader stopped after a different number of lookups. Once the role resolved to the end of the chain, close governance (close_reason_required), start blockers, reopen and claim receipts, the create hint and the strict policy probe each judged an intermediate status the write never persists. The index now resolves every spelling to the status its chain finally reaches (finalStatusId; a later declaration takes every name it shares, so chains cannot cycle). Resolving again never moves an id, and every reader judges the persisted status by construction. Precedence is unchanged, the round-5 double resolution in the hint is gone, and CONFIGURATION.md documents the rule.\n"
+  - created_at: "2026-12-21T14:59:03.584Z"
+    author: "harness:claude-code"
+    text: "Codex round 7 on PR 1881: three replays found readers still holding a raw status id after round 6's fixpoint index. First, a role filled from a status's role (no configured slot) skipped the index, so done → shipped missed close_status closed. Second, a built-in spelling no project status declares (cancelled → canceled) was returned without the index, so an archived status that took over canceled escaped close governance. Third, --blocked-by picked the raw blocked id from the role set, which archived had taken over. Fix: the registry resolves configured and fallback roles alike, maps every role set (terminal, terminal_done, terminal_canceled, active, blocked, draft) through the index, and normalizeStatusInput resolves the built-in fallback through the registry. All three replays refused with close_reason_required on main, wrongly succeeded on 5466b5b21, and refuse again now. Each fails without the fix (create-canonical-defaults.spec.ts).\n"
+  - created_at: "2026-12-21T15:13:35.418Z"
+    author: "harness:claude-code"
+    text: "Greptile on PR 1881 (head 5466b5b21): with the fixpoint index, removing queued (the only status declaring todo, itself taken over by waiting) no longer warned that open_status: todo depends on it, because the check compared final ids only (todo → waiting). Removal now compares each workflow slot and stored item status before and after the removal (statusRemovalLoses). A spelling whose resolution changes, or no longer reaches a registered status, warns. This generalizes main's exact-id check. CodeRabbit's start-hint fallback finding (blank in_progress_status with building aliasing in_progress) was already settled by round 7's fallback-role resolution: the hint and in_progress_status are both building.\n"
+  - created_at: "2026-12-21T16:15:26.244Z"
+    author: "harness:claude-code"
+    text: "Codex round 8 on PR 1881 (head 1a3f362c8), status family. Each fix makes the stored status the one every reader judges. (1) A create schema field storing status is spread after close governance, so the create now judges the status that field persists (persistedCreateStatus). (2) --blocked-by resolves the preferred blocked name through the index before testing the role set, which holds persisted ids. (3) The cancelled built-in spelling is folded into the index itself (BUILTIN_STATUS_SPELLINGS), so workflow roles resolve it as inputs do. (4) A status removal reads each item's stored spelling under an identity schema (every known spelling registered as itself), then compares its resolution under the pre-removal registry and the one the next command loads, which is read back after the write and may resurface a shadowed inline definition. Every replay fails without the fix (create-canonical-defaults.spec.ts).\n"
+  - created_at: "2026-12-21T16:37:07.392Z"
+    author: "harness:claude-code"
+    text: "Greptile on PR 1881 (head 1a3f362c8): mapping every role set through the takeover index (round 7) carried a taken-over definition's roles to the status that took it over. An active working that aliases closed became terminal, so close-many skipped it and parent-close stopped counting it as an active child. The role sets now come only from definitions the index keeps as their own status (aliasToId.get(id) === id), each classified by its own roles. Consequence: when the only blocked-role status is taken over by a terminal one, --blocked-by keeps the open status, consistent with the stored status. Greptile's cancelled close-slot finding on the same head is settled by round 8's built-in spelling in the index.\n"
+  - created_at: "2026-12-21T17:47:08.993Z"
+    author: "harness:claude-code"
+    text: "Codex round 9 on PR 1881 (head 587e234f6), status family. Fixed: (1, P1) round 8's identity-schema item scan published the shared SQLite list index from a synthetic schema, so later list pages returned wrong results. Removal now reads item statuses before the write, under the schema in force (as main did), then judges them against the registry read back after the write. The stored-spelling precision that needs a raw, non-publishing reader is filed as pm-dslv7h. (3) Removal also compares each workflow role's effective status before and after, so an implicit in_progress role that falls back to an active status warns when that status is removed. (7) next counts and explains in-progress items by the status a start writes (resolveStartTaskInProgressStatus), not the literal in_progress. Filed as a class, pre-existing on main for literal spellings: (2) update claim release and (8) the unclaimed preflight judge the core status before a status-storing schema field overrides it, now pm-tjj008.\n"
+  - created_at: "2026-12-21T17:57:17.618Z"
+    author: "harness:claude-code"
+    text: "Bot round on PR 1881 (head 587e234f6). Greptile: folding the cancelled spelling into alias_to_id (round 8) made it a taken token, so pm schema add-status cancelled was refused in a workspace whose canceled declares no such alias. The fold is reverted. Workflow roles now apply the built-in spelling locally in roleStatus, and normalizeStatusInput resolves the built-in fallback through the registry (round 7's form), so roles and inputs still agree and the spelling stays free to declare. CodeRabbit: the automatic in-progress fallback could select a taken-over active definition (working, taken over by a terminal archived), so the start target was terminal. A role filled from a status's role now selects only among statuses that remain their own (ownStatuses), as the role sets do; fallback values still come from every definition and resolve through the index. Tests in create-canonical-defaults.spec.ts fail without the fix.\n"
+  - created_at: "2026-12-21T18:56:05.711Z"
+    author: "harness:claude-code"
+    text: "Codex round 10 on PR 1881 (head 936fcfb9f), status family. Five findings shared one root cause: each status reader resolved a token its own way, some through the alias index alone and some also through the built-in cancelled spelling. One rule, resolveStatusTokenId in core/schema/status-token.ts, now does it for all of them. It checks the declared token first, then a built-in spelling no status declares (own keys only, so an undeclared role named constructor or __proto__ stays a string). Its readers: normalizeStatusInputWithRegistry (and through it the create's field-status judge and the blocked preference), normalizeStatusInput, workflow roles, type transition rule endpoints, pm schema show-status and status-removal warnings. next: the ranking policy (tier and reason) now judges in-progress items by resolveStartedItemStatus, the status a start writes, as the summary and reasons do. A next-command fixture whose in_progress_status named an unregistered status now registers it, because a start never writes an unregistered status. Every finding replays failing on 936fcfb9f and passing now.\n"
+  - created_at: "2026-12-21T19:05:17.822Z"
+    author: "harness:claude-code"
+    text: "Bot round on PR 1881 (head 936fcfb9f). Greptile: when open_status and in_progress_status both name in_progress, next counted no item as in progress, because the start-status guard returned null whenever the start status equalled the open status. resolveStartedItemStatus now returns null only when the workflow has no in-progress status and a start falls back to its open status. resolveStartTaskInProgressStatus is that result, or the open status, so start and next share one rule. CodeRabbit: the schema migration's pre-plan read (needed since round 6, so a dry run reads it too) uses readOptionalRegularFile, so a named pipe fails instead of stalling the preview. Greptile's removal case and both prototype-lookup threads are closed by round 10's resolveStatusTokenId.\n"
+  - created_at: "2026-12-21T20:09:56.331Z"
+    author: "harness:claude-code"
+    text: "Codex round 11 on PR 1881 (head 1607be8cb), status family. Fixed: (P1) when a takeover pruned the open bucket's statuses (queued takes over open with only the open role, so the only active status left is in_progress), the bucket became an empty status list, which list and the index read as no filter. pm list-open and update-many --lifecycle open then matched every item, and a bulk update would have changed all of them. An empty selection now matches no item: the scan's status set is an empty set, and the indexed page falls back to the scan. A status filter never parses to an empty list, so only an empty bucket reaches this. (P2) A workflow that names its open status as its in-progress status, with no literal in_progress registered, counts that status as started. The registry records in_progress_configured, and resolveStartedItemStatus is null only for an unnamed fallback to the open status. Start behavior is unchanged. (P2) Removal warnings judge items and workflow roles by one rule, statusMoves: another id, no registration, or other lifecycle classes under the same id, such as a resurfaced terminal definition where the removed one was active.\n"
+  - created_at: "2026-12-21T20:48:20.185Z"
+    author: "harness:claude-code"
+    text: "Correction to the round 11 note above: the fact that a workflow names its in-progress status is not a registry field. Adding one changed the public RuntimeStatusRegistry signature, which the SDK surface gate classifies as breaking. The registry builder instead records it in an internal module, core/schema/status-registry-provenance.ts, which no SDK entrypoint exports, and resolveStartedItemStatus reads it there. The public surface is unchanged (0 classified changes).\n"
+  - created_at: "2026-12-21T22:21:34.521Z"
+    author: "harness:claude-code"
+    text: "Codex round 12 (head 1b3868cd5), two P2 findings, both fixed. (1) Entries the metadata cache and the SQLite query index resolved under the earlier status rule were reused after upgrade, because the schema fingerprint is unchanged when only the resolution algorithm changes. CACHE_VERSION 8->9 and QUERY_INDEX_VERSION 5->6 rebuild them. (2) An index published under another read context was admitted, because indexed reads checked only the source cursor. The pre-removal status scan reads under the old schema and publishes, so list --status <old spelling> --limit returned nothing. Fix by construction: every SDK reader of index rows (list, schema-migration remap selection, similarity, files lookup) calls the new internal readItemMetadataDerivedIndexStateUnder with its own format, type-folder map and schema. It admits the index only when the manifest's context fingerprint matches. The public readItemMetadataDerivedIndexState is unchanged (SDK surface: 0 classified changes). End-to-end check: a real 505-item tracker still serves bounded list pages from the index (completeness unchecked). Test: create-canonical-defaults 'reads past a derived index published under another schema' fails without the fix."
+  - created_at: "2026-12-22T00:27:17.501Z"
+    author: "harness:claude-code"
+    text: "Bot round on 55274e781 (Greptile, CodeRabbit). Fixed: (1) The unclaimed-work warning no longer fires when the in-progress role only falls back to the open status. That case is judged by one predicate, inProgressRoleFallsBackToOpen, which resolveStartedItemStatus reads too. A status the workflow names for both roles, and a literal built-in in_progress the role names, still warn. (2) A schema restored after another was indexed served its retained cache while the published index stayed the other context's. The derived-index fast path now requires the published manifest to match the read's context, so the read scans once and republishes, and bounded reads use the index again. (3) Docs: removal warnings judge stored items by their resolved status, so no warning is not proof that no item changes (the filed raw-reader item). SDK.md: readItemMetadataDerivedIndexState returns the cursor without a context check; pm's own row readers check context. Declined: an explicit status all plus a lifecycle bucket selects the bucket on main too, so an empty bucket matching nothing is consistent. An empty bucket's bounded list scanning instead of serving an empty page is performance-only on a degenerate workflow. Tests: create-canonical-defaults 'republishes the derived index when a schema restored...' and the unclaimed fallback case; each fails without its fix."
+  - created_at: "2026-12-22T01:34:40.650Z"
+    author: "harness:claude-code"
+    text: "Codex round 14 (head 79b66f228), P2 fixed, plus the matching Greptile and CodeRabbit threads. When the in-progress role falls back to the open status but a start writes a distinct status (an in_progress alias), the 79b66f228 warning skip dropped a warning main emits. The warning now reads one classification, isInProgressWorkStatus (start-task-status.ts): the status a start writes (resolveStartedItemStatus, as next counts it), or the in-progress role unless it only falls back to the open status. Covered: an alias start target warns; a registered in_progress that is also the open status warns; a status named for both roles warns; an unnamed fallback stays silent. Docs: COMMANDS.md and SDK.md say a workflow whose role only falls back to open has no in-progress work to resume; CONFIGURATION.md scopes the persisted-status checks to create, with the filed update-path limit."
+  - created_at: "2026-12-22T03:41:06.034Z"
+    author: "harness:claude-code"
+    text: "Bot round on 269498f60: isInProgressWorkStatus excludes terminal statuses, so moving an item to a terminal status carrying the in_progress alias no longer suggests a claim. Declined, with reason: an update whose schema field storing status replaces the --status value after the warning reads it (--status doing --new-state open). That is the filed update-path status-override limit, and the warning judges the --status input as update's other checks do."
+  - created_at: "2026-12-22T04:32:14.351Z"
+    author: "harness:claude-code"
+    text: "Codex round 16 (head ecdbe46d7), fixed. P1: resolveStartedItemStatus no longer resolves the in_progress literal to a terminal status. With open todo (alias of working), in_progress working and a terminal archived carrying the alias, canonicalized roles had made a start fall back to archived; it now stays at the named shared status working, as on main. P2: persistedCreateStatus resolves a create field's stored status with normalizeStatusInput, the metadata writer's resolver with built-in spellings, so intake_state:open beside status:shipped stores an open item without closure governance or stamps. Each test fails without its fix."
+  - created_at: "2026-12-22T07:46:37.477Z"
+    author: "harness:claude-code"
+    text: "Bot round on ecdbe46d7 (CodeRabbit), fixed with Codex round 16. A light read never loads linked files, yet it published the query index as if every item linked none, so files lookup answered no matches from the index. Main has the same defect on any light cache miss; the republish this change adds reached it more often. The index now records whether its rows carry linked files, queryLinkedFileMetadataIndex answers only when they do, lookup falls back to the source scan otherwise, and the next read that loads collections republishes the index. Regression: 'never answers a linked-file query from an index a light read published without linked files'; it fails with the source change reversed."
+  - created_at: "2026-12-22T08:06:40.059Z"
+    author: "harness:claude-code"
+    text: "Codex round 17 (head c1667c187), fixed. A start never enters a terminal status through the configured in-progress role either: with in_progress_status naming doing (alias of building) and a terminal archived aliasing building, the role resolves to archived, and a start now falls back to in_progress. One predicate, registered and nonterminal, covers the role and the literal fallback. Regression in create-canonical-defaults.spec.ts."
+  - created_at: "2026-12-22T08:23:53.373Z"
+    author: "harness:claude-code"
+    text: "Codex round 18 on 7b3106891, fixed at the registry. The in-progress role never resolves to a terminal status: a role name a terminal status takes over is filled as an unnamed role is, so list buckets, context, stale work, health, claim and handoff agree with a start without a guard each. Declined, with reason: a workflow whose only in_progress spelling is terminal starts work in its open status, so moving a blocked item there is a start, as main already treats every workflow without an in-progress status (isStartTransition documents that fallback)."
+  - created_at: "2026-12-22T08:40:57.663Z"
+    author: "harness:claude-code"
+    text: "Codex round 19 (head 26a656f68), fixed. Filling the in-progress role passes over an in_progress id a terminal status takes over and picks the next active status, so the open status keeps its own list bucket and moving an item there is not a start. The one finding of the round; regression in create-canonical-defaults.spec.ts."
+  - created_at: "2026-12-22T09:02:18.670Z"
+    author: "harness:claude-code"
+    text: "Codex round 20 and bot round on 26a656f68 and 7b8a15695, fixed. The in-progress role is nonterminal on all three paths: the status the workflow names, the one the in_progress spelling resolves to through ids and aliases (as a start resolves it), and the active-role search. An unnamed role with a status aliasing in_progress is now that status, so list buckets and a start agree. The open bucket of a workflow whose only active status is its open one is pre-existing and filed as pm-ikb8r8."
+  - created_at: "2026-12-22T09:24:59.615Z"
+    author: "harness:claude-code"
+    text: "Codex round 21 and bot round on 7b8a15695 and a65557c76, fixed. The in-progress role follows one stated rule: the nonterminal status the workflow names; else the registered in_progress id, or an active status the spelling resolves to; else the first active status; else the open status, registered or not. A blocked status aliasing in_progress no longer overrides a usable active one. A status removal reads the schema again under its lock, so its warnings judge the definition in force when another writer changed it while the removal waited; the regression fails without the re-read."
+  - created_at: "2026-12-22T09:46:26.520Z"
+    author: "harness:claude-code"
+    text: "Codex round 22 (head 7b37765ff), fixed. A start applies the eligibility the registry applies when it fills an unnamed role: the in_progress id itself, or an active status the spelling resolves to. A blocked status aliasing in_progress is no longer where a start goes when the first active status is the open one. The one finding of the round; regression in create-canonical-defaults.spec.ts. Latency A/B of create against main on this host: minimum 398 ms on main, 399 ms here."
+  - created_at: "2026-12-22T10:07:38.343Z"
+    author: "harness:claude-code"
+    text: "Bot round on 7b37765ff, fixed: a failed query-index rebuild leaves the manifest without linked files, so the next read that loads them publishes again; similarity reads under the registry with active extension types, as every bounded reader publishes. Declined: a start into an open role naming a removed custom status, a degenerate workflow. Main fails the same way when no usable in-progress status exists; with a terminal in_progress it starts the item into that terminal status, the defect fixed here."
+    edited_at: "2026-12-22T10:25:45.933Z"
+  - created_at: "2026-12-22T10:37:27.933Z"
+    author: "harness:claude-code"
+    text: "Codex round 24 (head d1eec0408), two status readers fixed: the SDK list-in-progress alias (and the MCP claims resource, found by a census of literal in_progress readers) lists the workflow's in-progress role, as the CLI alias does; the weighted relevance score judges started work by the status a start writes, as the next summary and reasons do. Regressions in create-canonical-defaults.spec.ts."
+  - created_at: "2026-12-22T11:07:50.544Z"
+    author: "harness:claude-code"
+    text: "Codex round 25 (head ad7577686) and its bot round. Fixed: when a workflow names one status for both roles, the in-progress role is the registered in_progress status a start already wrote to, so list buckets, context, health and next agree; --status all overrides a list alias's bucket; the MCP claims resource ignores a status passed along; stored context signals scored by the literal spelling are rebuilt (signal set version 3, acknowledged in the SDK surface snapshot). Declined: a workflow whose open status is itself terminal contradicts itself. Pre-existing on main and filed: a start that keeps the same status skips the blocker check."
+  - created_at: "2026-12-22T11:29:52.142Z"
+    author: "harness:claude-code"
+    text: "Codex round 26 (head a91234a1a) and its bot round, fixed. The MCP claims resource pins the in-progress bucket whatever status or bucket a read passes. A stated status, all included, replaces the bucket only at the list alias, so an explicit bucket in update-many still bounds the update. CONFIGURATION.md: name ownership follows order, then id. The list buckets no longer treat an open fallback as in-progress work (part of pm-ikb8r8)."
+  - created_at: "2026-12-22T11:57:41.637Z"
+    author: "harness:claude-code"
+    text: "Codex round 27 (head 3f4c50c20) and its bot round, fixed by construction. The SDK list-in-progress alias selects its bucket exactly where its literal status used to apply: a nested status replaces it, a flat status or another bucket does not. The list buckets select the status a start writes, then the role unless it only falls back to the open status, so an open status carrying the in_progress spelling keeps its started items."
+  - created_at: "2026-12-22T12:19:00.679Z"
+    author: "harness:claude-code"
+    text: "Bot round on 444a68ec5, fixed: when the in-progress role names a status no definition registers beside a registered start status, the list buckets hold both, as the unclaimed-work warning judges them."
+  - created_at: "2026-12-22T13:58:12.574Z"
+    author: "harness:claude-code"
+    text: "Bot round on 5ce296531, fixed: close governance judges the resolution a create schema field stores, as it judges the status one stores, so a closed create explained through such a field completes. The hosted coverage gate found one uncovered implicit else that the local changed-line check could not see; the branch is gone and the check now counts implicit arms."
+  - created_at: "2026-12-22T14:15:55.487Z"
+    author: "harness:claude-code"
+    text: "Codex round 32 (head 457557ba7) and its bot round, fixed: close governance judges the close reason and resolution the item will hold, stored by a create schema field or stated by a core option, and counts only non-blank text. A field storing a blank reason no longer erases the one judged."
+files[11]:
+  - path: src/cli/migration-gates.ts
+    scope: project
+  - path: src/core/item/item-format.ts
+    scope: project
+  - path: src/core/schema/runtime-schema.ts
+    scope: project
+  - path: src/core/schema/status-registry-provenance.ts
+    scope: project
+    note: Internal record of whether the workflow a status registry was resolved from names its in-progress status; read by resolveStartedItemStatus without changing the public registry shape (PR 1881 round 11)
+  - path: src/sdk/lifecycle/create.ts
+    scope: project
+  - path: src/sdk/lifecycle/lifecycle-transitions.ts
+    scope: project
+  - path: src/sdk/schema.ts
+    scope: project
+  - path: tests/unit/commands/lifecycle/lifecycle-transitions.spec.ts
+    scope: project
+  - path: tests/unit/commands/workspace/schema-command.spec.ts
+    scope: project
+  - path: tests/unit/core/schema/runtime-schema-command-flags.spec.ts
+    scope: project
+  - path: tests/unit/sdk/lifecycle/create-canonical-defaults.spec.ts
+    scope: project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/sdk/lifecycle/create-canonical-defaults.spec.ts,project,"harness:claude-code","2026-12-21T08:54:47.792Z",local_mutation,fix/create-canonical-defaults
+test_runs[1]:
+  - run_id: test-local-mxx315p0-gre38r
+    kind: test
+    status: passed
+    started_at: "2026-12-21T09:38:11.836Z"
+    finished_at: "2026-12-21T09:38:23.892Z"
+    recorded_at: "2026-12-21T09:38:23.892Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test tests/unit/sdk/lifecycle/create-canonical-defaults.spec.ts,schema,schema,source,local_source_ref
+close_reason: "A workflow role named by an alias resolves to its canonical status in the registry, and create normalizes status through the registry it resolved"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-bivcrl
+  gate_id: create-canonical-defaults
+  negative_control: "With main source, tests/unit/sdk/lifecycle/create-canonical-defaults.spec.ts fails: a defaulted create under open_status todo stores and reports todo instead of queued, a project-declared cancelled status is rewritten to canceled, remove-status does not warn for a role naming the status by alias, and pm update --status in_progress under in_progress_status doing prints no unclaimed warning (verified by reverting src/cli/migration-gates.ts)"
+  local_checks[3]: tests/unit/sdk/lifecycle/create-canonical-defaults.spec.ts passed,"runtime-schema-command-flags, schema-command, lifecycle-transitions and mutation-guard-adapters specs passed",changed lines of 14 source files fully covered by targeted coverage
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

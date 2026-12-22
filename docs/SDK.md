@@ -736,6 +736,18 @@ command action. The direct functions accept the typed command options plus a
 `GlobalOptions` tracker path, while `PmClient` remains the ergonomic façade for
 applications that want shared workspace/author defaults:
 
+A client's default `author` attributes every write in history. On a create it
+supplies the item's `author` only when neither the request nor a selected template
+supplies or clears one. A template's `author` is stored instead, and a template's
+clear of the author stands, because the request never stated the default. An `author` the request
+does state, at the top level or in its options, is a value for the item, so a
+template's clear of the author still refuses it. Where a create schema
+field reads the `author` option, the client default counts as stated, because that
+option feeds the project's own field. An `author: undefined` the request
+carries states nothing: in the options, the client default still attributes the write; at
+the top level of `client.run`, it replaces that default, so history records the template's
+author when it gives one, else the configured or detected identity ([pm-u3f7di](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-u3f7di.toon); repository tracker record, excluded from npm).
+
 The example assumes the host application already provides `id`, `pmRoot`,
 `items`, and its schema-aware `terminalStatuses` set.
 
@@ -1473,8 +1485,12 @@ value the selected type takes as a custom type option never), a schema field's
 value under any of its option names included, unless the template also holds
 its own value for that field, under another name or through a schema field
 that stores it. A template that sets the cleared field through a schema field
-storing it, or through a companion (`addTags`, `rank`), conflicts with itself, so the refusal offers only a deferral that
-covers the field and says to correct the template (pm-t4m959).
+storing it, or through a companion (`addTags`, `rank`), conflicts with itself: create refuses that contradiction before
+the strict contract, as it refuses every contradiction in its options, and names the template, so no refusal offers a
+retry that meets it (pm-t4m959). A clear is judged by the stored field it empties, whichever
+name it uses (pm-u3f7di): a clear of a schema field storing `tags` meets the template's own `addTags`, and a clear of a
+schema field storing the author (`unset: ["byline"]`) is a clear of the author, which no value overrides, so while the
+type or an enforced policy requires the author no retry is offered with that template.
 `PmCreateActionOptions`,
 `PmUpdateActionOptions`, `CreateOperationOptions` and `UpdateOperationOptions`
 type the clearable fields as nullable, so `runCreate`/`runUpdate` accept the
@@ -3167,7 +3183,13 @@ the JSON metadata/body/collection tiers. Bounded default-order light `list`
 pages consume this index directly. Heavy projections, extension read hooks,
 trees, custom runtime fields, dependency-aware filtering, unsupported filters,
 and stale/missing indexes take the canonical fallback path with identical
-result contracts. Custom hosts may call `queryItemMetadataIndex` directly, but
+result contracts. An index published under another read context (another
+schema, type-folder map or item format) is stale too, because its rows hold
+statuses resolved through that schema: pm's own readers of index rows (`list`,
+schema migrations, similarity, `files lookup`) admit the index only when it
+was published under their own context. `readItemMetadataDerivedIndexState`
+returns the cursor without that check, so a custom host that reads rows after
+changing the schema must rebuild the index or read authoritative storage. Custom hosts may call `queryItemMetadataIndex` directly, but
 must treat `null` as an instruction to rebuild or use authoritative storage.
 The separate history-event index is also optional. Recognized native SQLite
 failures while starting its write transaction invalidate that projection before
@@ -3509,7 +3531,9 @@ const report = await scoreContextCandidates(signalRead.candidates);
 
 `pm next` applies a ranking policy after scoring: `priority_floor` (the
 default, from `context.next_ranking_policy` or the `rankingPolicy` option)
-resumes in-progress work, then orders by priority tier with relevance inside a
+resumes in-progress work (items in the status a start writes, as the internal
+`resolveStartedItemStatus` classifies it: none when the in-progress role only
+falls back to the open status), then orders by priority tier with relevance inside a
 tier; `weighted` keeps the blended score order. The response discloses it as
 `filters.ranking_policy`, and the recommendation reasons name the disagreement
 when the score leader differs from the recommendation (GH-1618).

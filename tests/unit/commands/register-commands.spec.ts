@@ -1473,7 +1473,8 @@ describe("operation command actions", () => {
       statuses: [{ id: "queued", roles: ["active", "default_open"] }, { id: "building", aliases: ["in_progress"], roles: ["active"] }, ...terminal],
       workflow: { open_status: "queued", close_status: "done", canceled_status: "dropped" },
     } as never);
-    expect(aliased.in_progress_status).toBe("queued");
+    // The unnamed role is the status a start writes, so list buckets and a start agree (pm-bivcrl).
+    expect(aliased.in_progress_status).toBe("building");
     expect(resolveStartTaskInProgressStatus(aliased)).toBe("building");
     // A workflow still naming a removed status never starts into it.
     const dangling = resolveRuntimeStatusRegistry({

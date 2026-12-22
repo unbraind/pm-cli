@@ -83,13 +83,14 @@ describe("schema command helper coverage", () => {
           close_status: "done",
           canceled_status: undefined,
         },
-        "in_progress",
+        // A slot references the removed status when the removal changes or unregisters what it resolves to (pm-bivcrl).
+        (value) => value === "in-progress",
       ),
     ).toEqual(["in_progress_status"]);
     expect(
       _testOnlySchemaCommand.workflowSlotsReferencing(
         { open_status: "open" },
-        "closed",
+        () => false,
       ),
     ).toEqual([]);
   });

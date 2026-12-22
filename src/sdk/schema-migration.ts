@@ -6,7 +6,7 @@
  * primitives so every applied item keeps its normal lock, history, and index
  * guarantees.
  */
-import { assertFieldDefinitionOptionsAvailable } from "./schema/field-option-collisions.js";
+import { assertFieldDefinitionOptionsAvailable, assertFieldRenameKeysMovable } from "./schema/field-option-collisions.js";
 import { assertInitializedTracker } from "./environment/tracker-preflight.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -14,6 +14,7 @@ import path from "node:path";
 import {
   isFileMissingError,
   readFileIfExists,
+  readOptionalRegularFile,
   writeFileAtomic,
 } from "../core/fs/fs-utils.js";
 import { appendWorkspaceHistoryChange } from "../core/history/workspace-history.js";
@@ -51,10 +52,8 @@ import { PmCliError } from "../core/shared/errors.js";
 import { resolveAuthor } from "../core/shared/author.js";
 import { toErrorMessage } from "../core/shared/primitives.js";
 import type { ItemMetadata, PmSettings, RuntimeFieldDefinition } from "../types/index.js";
-import {
-  readItemMetadataDerivedIndexState,
-  queryItemMetadataIndex,
-} from "./item-metadata-index.js";
+import { queryItemMetadataIndex } from "./item-metadata-index.js";
+import { readItemMetadataDerivedIndexStateUnder } from "../core/store/item-metadata-cache.js";
 import {
   commitWorkspaceTransaction,
   type WorkspaceTransactionStep,
@@ -317,9 +316,15 @@ function renamedFieldDefinition(source: RuntimeFieldDefinition, to: string): Run
  * judged again; a same-named definition elsewhere (inline settings beside
  * the fields file) does not make a new rename a resume.
  */
-function assertRenameTargetOptionsAvailable(settings: PmSettings, request: SchemaEvolutionMigrationRequest, resumed: boolean): void {
-  if (request.kind !== "rename-field" || resumed) return;
-  const source = settings.schema.fields.find((definition) => normalizeStatusToken(definition.key) === request.from);
+function assertRenameTargetOptionsAvailable(schemaRaw: string, settings: PmSettings, request: SchemaEvolutionMigrationRequest): void {
+  if (request.kind !== "rename-field") return;
+  // Items move by field key, whether or not the registry kept the source definition.
+  assertFieldRenameKeysMovable(request.from, request.to);
+  // The stored entry staging copies, read the way staging reads it, so a preview refuses exactly what execution would,
+  // a definition the registry dropped included. A source the fields file does not hold (declared inline in
+  // settings.json) is judged by the registry's entry, as before; execution then refuses it as no custom definition.
+  const source = parseFieldsFile(schemaRaw).fields.find((definition) => definition.key === request.from)
+    ?? settings.schema.fields.find((definition) => normalizeStatusToken(definition.key) === request.from);
   if (source !== undefined) assertFieldDefinitionOptionsAvailable(renamedFieldDefinition(source, request.to));
 }
 
@@ -339,6 +344,7 @@ function mutateFieldDefinition(
     if (targetIndex >= 0) return serializeFieldsFile(file);
     if (sourceIndex < 0)
       throw new TypeError(`Unknown custom field "${request.from}".`);
+    assertFieldRenameKeysMovable(request.from, request.to);
     const target = renamedFieldDefinition(file.fields[sourceIndex], request.to);
     // The stored entry is what gets copied, so it is judged again here: a duplicate key in the file can differ from the hydrated one.
     assertFieldDefinitionOptionsAvailable(target);
@@ -672,10 +678,11 @@ async function candidateItems(params: {
     getActiveExtensionRegistrations(),
   );
   const folders = [...new Set(Object.values(typeRegistry.type_to_folder))];
-  const indexState = await readItemMetadataDerivedIndexState(
-    params.pmRoot,
-    folders,
-  );
+  const indexState = await readItemMetadataDerivedIndexStateUnder(params.pmRoot, folders, {
+    preferredFormat: params.settings.item_format,
+    typeToFolder: typeRegistry.type_to_folder,
+    schema: params.settings.schema,
+  });
   const query =
     params.request.kind === "rename-type"
       ? { types: [params.request.from] }
@@ -959,6 +966,8 @@ function itemStep(params: {
       };
     },
     apply: async () => {
+      // A plan stored before this guard existed is not judged again on resume, so each pending forward move is.
+      if (params.request.kind === "rename-field") assertFieldRenameKeysMovable(params.request.from, params.request.to);
       const settings = await readSettings(params.pmRoot);
       const typeToFolder = resolveItemTypeRegistry(
         settings,
@@ -1024,6 +1033,8 @@ async function resolveMigrationPlan(params: {
   settings: PmSettings;
   migrationId: string;
   request: SchemaEvolutionMigrationRequest;
+  /** The schema file the migration stages, as it stands before the migration. */
+  schemaRaw: string;
 }): Promise<{ plan: SchemaEvolutionMigrationPlan; stored: boolean }> {
   const storedPlan = await readStoredPlan(params.pmRoot, params.migrationId);
   if (storedPlan) {
@@ -1035,6 +1046,8 @@ async function resolveMigrationPlan(params: {
     }
     return { plan: storedPlan, stored: true };
   }
+  // A new rename is judged before any item is planned, so its typed refusal comes before an item's target collision.
+  assertRenameTargetOptionsAvailable(params.schemaRaw, params.settings, params.request);
   const candidates = await candidateItems({
     pmRoot: params.pmRoot,
     settings: params.settings,
@@ -1193,13 +1206,16 @@ export async function runSchemaEvolutionMigration(
       : requiredMigrationId(options.migrationId);
   const settings = await readSettings(pmRoot);
   const author = resolveAuthor(options.author, settings.author_default);
+  const schemaPath = schemaPathFor(pmRoot, settings, request);
+  // Read before the plan resolves, so a dry run reads it too: a special file fails instead of stalling the preview.
+  const schemaBefore = (await readOptionalRegularFile(schemaPath)) ?? "";
   const resolvedPlan = await resolveMigrationPlan({
     pmRoot,
     settings,
     migrationId,
     request,
+    schemaRaw: schemaBefore,
   });
-  assertRenameTargetOptionsAvailable(settings, request, resolvedPlan.stored);
   const plan = resolvedPlan.plan;
   if (options.dryRun === true) {
     return {
@@ -1210,8 +1226,6 @@ export async function runSchemaEvolutionMigration(
       migrated_item_count: 0,
     };
   }
-  const schemaPath = schemaPathFor(pmRoot, settings, request);
-  const schemaBefore = (await readFileIfExists(schemaPath)) ?? "";
   if (!resolvedPlan.stored) {
     await validateAndStoreMigrationPlan({
       pmRoot,

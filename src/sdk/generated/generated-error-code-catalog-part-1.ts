@@ -1446,4 +1446,10 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     exit_code: 1,
     sources: ["core/diagnostics/remediation.ts"],
   },
+  {
+    code: "merge_git_config_unwritable",
+    exit_code: 5,
+    stable: true,
+    sources: ["sdk/merge/install.ts"],
+  },
 ];

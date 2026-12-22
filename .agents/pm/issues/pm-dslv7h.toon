@@ -1,0 +1,21 @@
+id: pm-dslv7h
+title: Status removal warnings cannot read the spelling an item stores without publishing the shared query index
+description: "pm schema remove-status counts items whose status the removal changes by reading items through the cached light reader, which resolves each stored status through the schema it is given and publishes the shared SQLite list index from that read. An item that stores a non-final spelling (open, which a later chain of takeovers resolves to queued, written before the takeover was configured) is therefore judged by its resolved id, not by the spelling it stores, so removing a status in the middle of the chain does not count it. Reading under a synthetic identity schema to keep the spelling poisoned the shared index (Codex round 9 on PR 1881), so the PR reads as main did. Items written since PR 1881 store the final id, so only items written before a takeover was configured are affected."
+type: Issue
+status: open
+priority: 3
+tags[4]: index,schema,status,store
+created_at: "2026-12-21T17:46:50.709Z"
+updated_at: "2026-12-21T17:46:50.709Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "A non-publishing raw status reader exists in core/store, with a test that the list index is unchanged after it runs.; remove-status counts an item storing a non-final spelling whose resolution the removal changes.; pm list results are unchanged by a remove-status of an unrelated status."
+parent: pm-doxj
+risk: low
+confidence: high
+severity: low
+expected_result: "A source scan that returns each item's stored status spelling without touching or publishing the metadata cache and list index exists, and remove-status judges each stored spelling under the registry before the removal and the one the next command loads."
+actual_result: "An item storing open under the chain open, working, waiting, queued is not counted when waiting is removed, although its status then reads working instead of queued."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-bivcrl,discovered_from,"2026-12-21T17:46:50.709Z","harness:claude-code","cli:create:dep",detected
+body: ""

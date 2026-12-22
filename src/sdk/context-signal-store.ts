@@ -27,7 +27,8 @@ import { canonicalizeContextRecencyCoordinate } from "./context/recency.js";
 export const CONTEXT_SIGNAL_STORE_FORMAT_VERSION = 3;
 
 /** Current canonical signal-vector version. */
-export const CONTEXT_SIGNAL_SET_VERSION = 2;
+// 3: claim focus is judged by the status a start writes (pm-bivcrl); snapshots scored by the literal spelling are rebuilt.
+export const CONTEXT_SIGNAL_SET_VERSION = 3;
 
 const STORED_CONTEXT_SIGNAL_NAMES = [
   "recency",

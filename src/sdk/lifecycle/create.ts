@@ -22,7 +22,6 @@ import {
   generateItemId,
   normalizeItemId,
   canonicalDocument,
-  normalizeItemMetadata,
   serializeItemDocument,
   assertParentReferenceIsNotSelf,
   isPlaceholderReferenceToken,
@@ -55,7 +54,6 @@ import {
   printError,
   buildInvalidTypeError,
   resolveTypeSynonym,
-  collectRuntimeCreateFieldValues,
   type RuntimeFieldRegistry,
   resolveItemTypesFilePath,
   resolveRuntimeFieldRegistry,
@@ -115,10 +113,10 @@ import {
   isLegacyNoneToken,
 } from "./legacy-none-tokens.js";
 import { strictRequiredScalarClearRefusal } from "./strict-create-clear-refusal.js";
-import { readCreateDeferralAdmission, readCreateWorkflowFieldRequirement, strictCreateRouteContext, withSchemaFieldReaders, type StrictCreateRouteContext, type StrictCreateTemplateClears } from "./strict-create-routes.js";
-import { assertNoMissingRequiredCreateOptions, CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG, missingCreateOptionFlags } from "./create-missing-option-refusal.js";
+import { type StrictCreateRetry, readCreateDeferralAdmission, templateAuthorClear, readCreateWorkflowFieldRequirement, strictCreateRouteContext, withSchemaFieldReaders, type StrictCreateRouteContext, type StrictCreateTemplateClears } from "./strict-create-routes.js";
+import { assertCreateCanStoreRequiredFields, assertCreateWritesReadableItem, assertNoMissingRequiredCreateOptions, CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG, missingCreateOptionFlags } from "./create-missing-option-refusal.js";
 import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
-import { mergeCreateOptionsWithTemplate, resolveCreateUnsetFields, restoreTypeOptionOverriddenClears, type TemplateOverriddenClear } from "./create-template-merge.js";
+import { mergeCreateOptionsWithTemplate, resolveCreateUnsetFields, restoreTypeOptionOverriddenClears, templateTokenClears, withTemplateConflictHint, type TemplateOverriddenClear } from "./create-template-merge.js";
 import {
   suggestNextLifecycleTransition,
   type LifecycleTransitionSuggestion,
@@ -142,10 +140,13 @@ import {
 import { attachLinkedTestMutationProvenance } from "../test/trust.js";
 import { parseLinkedTestPhase } from "../test/run-phases.js";
 import { stampRequiredItemFormat } from "../environment/project-runtime-compatibility.js";
+import { hasClientDefaultAuthor } from "../invocation-author.js";
+import { missingRequiredSchemaFields, normalizeItemMetadataWithStatusRegistry } from "../../core/item/item-format.js";
 import {
   CREATE_UNSET_FIELD_DEFINITIONS,
   literalSentinelAdvisories,
   parseCreateUnsetTargets,
+  createCoreOptionKeysStoring,
   type CreateNullClearableOptionKey,
   type WithNullClears,
   resolveRuntimeUnsetFieldDefinition,
@@ -193,8 +194,9 @@ import {
   RISK_VALUES,
   SCOPE_VALUES,
 } from "../../types/index.js";
-import type { RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
-import { resolveCandidateOptionKeys } from "../../core/schema/runtime-field-values.js";
+import { normalizeStatusInputWithRegistry, type RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
+import { isCliMutationInput } from "../../core/item/literal-mutation-input.js";
+import { collectRuntimeCreateFieldValues, resolveCandidateOptionKeys, shouldRequireFieldOnCreate } from "../../core/schema/runtime-field-values.js";
 import { applyRegisteredItemFieldDefaultsForWrite } from "../../core/extensions/item-fields.js";
 import { assertIdentityFieldsWithoutUrlCredentials, parseIdentityOption } from "../../core/shared/url-credentials.js";
 
@@ -351,6 +353,18 @@ function parseCreatedAt(value: string | undefined, currentIso: string): string {
 const CREATE_LEGACY_NONE_COLLECTION_NORMALIZERS =
   createLegacyNoneCollectionNormalizers<CreateCommandOptions>();
 
+/** The unset entries the create's normalization wrote for the template's legacy `none` values that reached the merged options. */
+function templateTokenClearEntries(templateOptions: Record<string, unknown>, merged: Record<string, unknown>, normalized: Record<string, unknown>): string[] {
+  return Object.keys(templateOptions)
+    .filter((key) => typeof templateOptions[key] === "string" && merged[key] === templateOptions[key] && isLegacyNoneToken(templateOptions[key] as string) && normalized[key] === undefined)
+    .map(legacyNoneUnsetEntry);
+}
+
+/** The unset entry the legacy `none` normalization writes for an option: its canonical clear name (`estimate` for `estimatedMinutes`). */
+function legacyNoneUnsetEntry(optionKey: string): string {
+  return optionKey === "rank" ? "order" : (CREATE_OPTION_KEY_TO_UNSET_CANONICAL.get(optionKey) ?? optionKey);
+}
+
 function normalizeLegacyNoneCreateOptions(
   options: CreateCommandOptions,
 ): CreateCommandOptions {
@@ -383,14 +397,8 @@ function normalizeLegacyNoneCreateOptions(
     if (typeof candidate !== "string" || !isLegacyNoneToken(candidate)) {
       continue;
     }
-    /* c8 ignore start -- rank alias canonicalization is exercised in legacy-option compatibility tests. */
-    const canonicalUnset =
-      optionKey === "rank"
-        ? "order"
-        : (CREATE_OPTION_KEY_TO_UNSET_CANONICAL.get(optionKey) ?? optionKey);
-    appendUnsetTarget(canonicalUnset);
+    appendUnsetTarget(legacyNoneUnsetEntry(optionKey));
     normalized[optionKey] = undefined;
-    /* c8 ignore stop */
   }
 
   return transferMutationStdinTokenPolicy(
@@ -400,6 +408,55 @@ function normalizeLegacyNoneCreateOptions(
       CREATE_LEGACY_NONE_COLLECTION_NORMALIZERS,
     ),
   );
+}
+
+/**
+ * Split an SDK client's default author off the create input. That default names who runs the create: it attributes
+ * history, but states no value for the item's author, so a template that clears author still applies (pm-u3f7di).
+ */
+function splitClientDefaultAuthor(
+  source: CreateOperationOptions,
+  global: GlobalOptions,
+): { input: CreateOperationOptions; clientDefaultAuthor: string | undefined } {
+  // CLI-marked input is not cloned later, so it is read once here: every later read of an accessor sees one value.
+  const input = isCliMutationInput(source) ? transferMutationStdinTokenPolicy(source, { ...source }) : source;
+  // An own author the spread does not copy (a non-enumerable one) is stated all the same; an inherited one is not.
+  if (input !== source && !Object.hasOwn(input, "author") && Object.hasOwn(source, "author")) input.author = source.author;
+  if (!hasClientDefaultAuthor(global) || input.author === undefined) return { input, clientDefaultAuthor: undefined };
+  const { author: clientDefaultAuthor, ...rest } = input;
+  // The CLI/literal input markers and stdin-token policy are keyed by the caller's own options object; the copy carries them.
+  return { input: transferMutationStdinTokenPolicy(input, rest), clientDefaultAuthor };
+}
+
+/**
+ * Keep the client's default a stated author where a create schema field reads the `author` option: that option then
+ * feeds the project's own field, whose requirement, deferral and clear all read it, so it stays among the options as any
+ * stated value does. Elsewhere the default only attributes the write (pm-u3f7di).
+ */
+function settleDefaultAuthor(resolvedOptions: CreateCommandOptions, clientDefault: string | undefined, stated: string | undefined, runtimeFields: readonly RuntimeFieldDefinitionResolved[]): { resolvedOptions: CreateCommandOptions; clientDefaultAuthor: string | undefined; keepsBlankAuthor: boolean } {
+  const authorIsShared = runtimeFields.some((field) => field.commands.includes("create") && resolveCandidateOptionKeys(field).includes("author"));
+  const keepsBlankAuthor = authorIsShared || stated !== undefined;
+  if (!authorIsShared || clientDefault === undefined) return { resolvedOptions, clientDefaultAuthor: clientDefault, keepsBlankAuthor };
+  resolvedOptions.author = clientDefault;
+  return { resolvedOptions: normalizeLegacyNoneCreateOptions(resolvedOptions), clientDefaultAuthor: undefined, keepsBlankAuthor };
+}
+
+/**
+ * A blank author the template gives is no value: it is dropped, so a clear of the author does not meet it, and the client's
+ * default or the configured one supplies the item's author as when the template gives none (pm-u3f7di). One the request
+ * states, or one a schema field reads, is kept.
+ */
+function dropBlankTemplateAuthor(resolvedOptions: CreateCommandOptions, kept: boolean): void {
+  if (!kept && resolvedOptions.author?.trim() === "") delete resolvedOptions.author;
+}
+
+/**
+ * The identity a create is attributed to before configured defaults. When the dispatch stated no author, the SDK
+ * client's default is the actor: an author the template supplies is a value for the item, not who wrote it (pm-u3f7di).
+ * Otherwise the resolved author option attributes it, as on the CLI.
+ */
+function attributionAuthorCandidate(resolvedAuthor: string | undefined, clientDefault: string | undefined): string | undefined {
+  return clientDefault ?? resolvedAuthor;
 }
 
 function parseOptionalString(value: string | undefined): string | undefined {
@@ -1005,7 +1062,7 @@ async function assertNoStrictRequiredOptionClears(
   }
   // The refusal names each cleared option as missing, never --unset, and offers only the routes the rest of the create
   // admits: progressive mode and deferral where no type policy, schema field or workflow policy still requires the value.
-  throw strictRequiredScalarClearRefusal({ optionKeys: strictRequiredClears, audience, routes: await routeContext.routes(strictRequiredClears), template: routeContext.template });
+  throw strictRequiredScalarClearRefusal({ optionKeys: strictRequiredClears, audience, routes: await routeContext.routes(strictRequiredClears, { dropsRequestUnsets: true }), template: routeContext.template });
 }
 
 function parseTypeOptions(raw: string[] | undefined): {
@@ -1133,6 +1190,7 @@ async function requireCreateOptionByType(
   options: CreateCommandOptions,
   createMode: CreateMode,
   clearOptionKeys: Set<string>,
+  clearedStoredFields: ReadonlySet<string>,
   resolvedAuthor: string,
   deferredOptionKeys: ReadonlySet<string>,
   audience: MutationInputAudience,
@@ -1160,7 +1218,10 @@ async function requireCreateOptionByType(
     clearOptionKeys,
     typeName,
   );
-  await assertNoStrictRequiredOptionClears(policyState.required, createMode, clearOptionKeys, audience, routeContext);
+  // A clear of a schema field storing the option's field clears the option (pm-u3f7di). A disabled option is judged by the
+  // caller's own input above, so clearing the schema field that replaces it stays allowed.
+  const strictClears = new Set([...clearOptionKeys, ...createCoreOptionKeysStoring(clearedStoredFields)]);
+  await assertNoStrictRequiredOptionClears(policyState.required, createMode, strictClears, audience, routeContext);
 
   // A configured per-type default_status satisfies a required `status` policy:
   // when --status is omitted, runCreate resolves to that default (or degrades to
@@ -1739,12 +1800,24 @@ async function resolveCreateBlockedByDependency(params: {
   if (statusExplicit) {
     return { dependencyValues, status };
   }
-  const blockedStatus = statusRegistry.blocked_statuses.has("blocked")
-    ? "blocked"
+  // The `blocked` name resolves through the registry first, since the role sets hold the persisted ids (pm-bivcrl).
+  const preferredBlocked = normalizeStatusInputWithRegistry("blocked", statusRegistry) ?? "blocked";
+  const blockedStatus = statusRegistry.blocked_statuses.has(preferredBlocked)
+    ? preferredBlocked
     : ([...statusRegistry.blocked_statuses].sort((left, right) =>
         left.localeCompare(right),
       )[0] ?? statusRegistry.open_status);
   return { dependencyValues, status: blockedStatus };
+}
+
+/**
+ * The status the create persists. A schema field may store the status (`intake_state` storing `status`), and the write
+ * spreads its value over the resolved one, so close governance, the closure stamps and the start hint judge it too
+ * (pm-bivcrl).
+ */
+function persistedCreateStatus(status: ItemStatus, runtimeValues: Record<string, unknown> | undefined, statusRegistry: RuntimeStatusRegistry): ItemStatus {
+  // Resolved as the metadata writer resolves it, built-in spellings included, so governance judges the status it stores.
+  return normalizeStatusInput(runtimeValues?.status, statusRegistry) ?? status;
 }
 
 /** Apply the governance default-type fallback when `pm create` was invoked with no `--type`: honor `governance.create_default_type` when it resolves in the active registry, else fall back to the built-in `Task`. Suppressed under explicit `--create-mode strict`, where the strict required-option contract must surface the missing_required_option envelope instead. Mutates `resolvedOptions.type`. */
@@ -1843,15 +1916,26 @@ async function resolveCreateTypeSelection(
       global,
       pmRoot,
     );
-    const merge = mergeCreateOptionsWithTemplate(templateOptions, resolvedOptions, resolveRuntimeFieldRegistry(settings.schema));
+    const fieldRegistry = resolveRuntimeFieldRegistry(settings.schema);
+    const merge = mergeCreateOptionsWithTemplate(templateOptions, resolvedOptions, fieldRegistry);
+    resolvedOptions = normalizeLegacyNoneCreateOptions(prepareNativeMutationOptions("create", merge.options));
+    const tokens = templateTokenClears(templateTokenClearEntries(templateOptions, merge.options, resolvedOptions as Record<string, unknown>), templateOptions, fieldRegistry);
+    const maskedConflicts = [...merge.templateMasked.conflicts];
+    // A masked clear that meets a value once a retry restores it is contested as a live one is; no value settles the author's.
+    const maskedContested = new Map(maskedConflicts.filter(([, storedField]) => storedField !== "author"));
+    const clearedStoredFields = new Map([...merge.templateClearedStoredFields, ...tokens.clearedStored]);
     template = {
       name: templateName,
-      clearedOptionKeys: merge.templateClearedOptionKeys,
-      contestedOptionKeys: merge.templateContestedOptionKeys,
+      // A refusal naming a core option attributes the template's clear of a schema field storing it (pm-u3f7di).
+      clearedOptionKeys: new Set([...merge.templateClearedOptionKeys, ...tokens.cleared, ...createCoreOptionKeysStoring(clearedStoredFields.keys())]),
+      clearedStoredFields,
+      ...(merge.templateMasked.authorClear === undefined ? {} : { maskedAuthorClear: merge.templateMasked.authorClear }),
+      maskedAuthorConflict: maskedConflicts.some(([, storedField]) => storedField === "author"),
+      contestedOptionKeys: new Set([...merge.templateContestedOptionKeys, ...tokens.contested.keys(), ...maskedContested.keys()]),
+      contestedStoredFields: new Map([...merge.templateContestedStoredFields, ...tokens.contested, ...maskedContested]),
       suppliesDeferList: merge.templateSuppliesDeferList,
     };
     overriddenClears = merge.templateOverriddenClears;
-    resolvedOptions = normalizeLegacyNoneCreateOptions(prepareNativeMutationOptions("create", merge.options));
   }
   if (resolvedOptions.type === undefined) {
     applyCreateDefaultType(resolvedOptions, settings, typeRegistry);
@@ -1920,7 +2004,7 @@ async function resolveCreateTypeSelection(
   const restoredClears = restoreTypeOptionOverriddenClears(resolvedOptions.unset, overriddenClears, new Set(matchedTemplateTypeOptions.map((option) => option.key)));
   if (restoredClears !== undefined) {
     resolvedOptions.unset = restoredClears.unset;
-    template = { ...template!, clearedOptionKeys: new Set([...template!.clearedOptionKeys, ...restoredClears.optionKeys]) };
+    template = { ...template!, clearedOptionKeys: new Set([...template!.clearedOptionKeys, ...restoredClears.optionKeys]), clearedStoredFields: new Map([...template!.clearedStoredFields, ...restoredClears.storedFields]) };
   }
   const schedulePreset = resolveScheduleCreatePreset(
     resolvedOptions.schedulePreset,
@@ -2065,11 +2149,14 @@ function collectCreateClearTargets(
  * Reject combining `--unset <field>` with the same field's scalar value flag
  * (for example `--unset goal --goal ...`) — the single-value analog of the
  * collection clear/value conflict enforced by {@link collectCreateClearTargets}.
+ * The clear is judged by the stored field it empties, so an unset of a schema
+ * field storing `author` meets `--author` as `--unset author` does (pm-u3f7di).
  */
 function assertNoCreateScalarUnsetConflicts(
   resolvedOptions: CreateCommandOptions,
-  unsetTargets: { optionKeys: Set<string> },
+  unsetTargets: { metadataKeys: Set<string>; optionKeys: Set<string> },
 ): void {
+  const clearedOptionKeys = new Set([...unsetTargets.optionKeys, ...createCoreOptionKeysStoring(unsetTargets.metadataKeys)]);
   const scalarOptionPresence: Record<string, boolean> = {
     tags: resolvedOptions.tags !== undefined,
     deadline: resolvedOptions.deadline !== undefined,
@@ -2111,7 +2198,7 @@ function assertNoCreateScalarUnsetConflicts(
   };
   /* c8 ignore next -- scalar unset conflict checks are covered by update/create argument contract tests. */
   for (const [optionKey, hasValue] of Object.entries(scalarOptionPresence)) {
-    if (!hasValue || !unsetTargets.optionKeys.has(optionKey)) {
+    if (!hasValue || !clearedOptionKeys.has(optionKey)) {
       continue;
     }
     /* c8 ignore start -- every scalarOptionPresence key is in CREATE_OPTION_KEY_TO_UNSET_CANONICAL, so the `?? optionKey` fallback is unreachable. */
@@ -2272,6 +2359,23 @@ function resolveCreateOrder(
     throw new PmCliError("Order must be an integer", EXIT_CODE.USAGE);
   }
   return order;
+}
+
+/** The text a create schema field stores under a metadata key; a blank or a value of another type is no text. */
+function storedCreateText(runtimeValues: Readonly<Record<string, unknown>>, metadataKey: string): string | undefined {
+  const value = runtimeValues[metadataKey];
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+/**
+ * Judge the close reason the item will hold, which a create schema field may store as it may store the status. A field
+ * storing no text for it never erases the reason judged here.
+ */
+function settleCreateCloseReason(status: ItemStatus, statusRegistry: RuntimeStatusRegistry, settings: PmSettings, resolvedOptions: CreateCommandOptions, resolution: string | undefined, nowValue: string, runtimeValues: Record<string, unknown>): ReturnType<typeof resolveCreateCloseReason> {
+  const stored = storedCreateText(runtimeValues, "close_reason");
+  const judged = resolveCreateCloseReason(status, statusRegistry, settings, stored === undefined ? resolvedOptions : { ...resolvedOptions, closeReason: stored }, storedCreateText(runtimeValues, "resolution") ?? resolution, nowValue);
+  if (stored === undefined && judged.closeReason !== undefined) delete runtimeValues.close_reason;
+  return judged;
 }
 
 /** Resolve an author-controlled reason for an item created directly in the close status. */
@@ -2592,6 +2696,20 @@ function createProbeStatus(
 }
 
 /**
+ * Whether a retry with a template that clears the author needs one: the type requires it, a required create field stores it, or
+ * every stored item must hold it whatever command declares the field. A stated author needs it too once a retry drops the unset
+ * list masking the template's clear, which it then meets; and a type that disables the author option refuses the restored
+ * clear itself (pm-u3f7di).
+ */
+function retryNeedsAuthor(template: CreateTemplateProvenance | undefined, typeDefinition: ResolvedItemTypeDefinition, runtimeFields: readonly RuntimeFieldDefinitionResolved[]): boolean {
+  if (template?.maskedAuthorConflict === true) return true;
+  const policy = resolveCommandOptionPolicyState(typeDefinition, "create", buildRequiredCreateOptions(typeDefinition, "strict"));
+  if (policy.required.includes("author") || policy.disabled.includes("author")) return true;
+  const type = typeDefinition.name;
+  return runtimeFields.some((field) => field.metadata_key === "author" && ((field.commands.includes("create") && shouldRequireFieldOnCreate(field, type)) || missingRequiredSchemaFields({}, [field], type).length > 0));
+}
+
+/**
  * The route context a create hands its strict refusals: they offer only the routes the rest of this create admits,
  * reading workflow policies only when refusing, probed with the request's type and destination status. A create
  * schema field that stores `type` is applied after the selected type, so the stored type, and every requirement it
@@ -2618,7 +2736,10 @@ function buildCreateRouteContext(params: {
   const unsetHeld = (optionKeys: readonly string[]): string[] =>
     DEFERRABLE_ITEM_FIELDS.filter((entry) => keptUnsets.some((field) => field.metadataKey === entry.field && !optionKeys.includes(field.optionKey))).map((entry) => entry.option);
   if (params.runtimeFields.some((field) => field.metadata_key === "type" && field.commands.includes("create"))) {
-    return { routes: async () => ({ progressiveRelaxes: false, deferFields: [] }), template };
+    // The destination type is undecided, so a workflow policy may require the author a template clears (pm-u3f7di).
+    const authorBlock = (retry: StrictCreateRetry | undefined) =>
+      template !== undefined && templateAuthorClear(template, retry) !== undefined ? { templateBlocksRetry: { template: template.name, cause: "author_required" as const } } : {};
+    return { routes: async (_optionKeys, retry) => ({ progressiveRelaxes: false, deferFields: [], ...authorBlock(retry) }), template };
   }
   // A custom type option takes its key before create reads it: one named `defer` or `deferReason` swallows that deferral input,
   // and one a schema field storing a deferrable field also reads is pruned by that field's deferral.
@@ -2641,6 +2762,7 @@ function buildCreateRouteContext(params: {
     deferralAdmitted: (optionKeys) =>
       readCreateDeferralAdmission(params.pmRoot, { type, status: createProbeStatus(typeDefinition, options, params.statusRegistry, optionKeys, params.runtimeFields) }, params.author, params.runtimeFields),
     template,
+    authorNeeded: () => retryNeedsAuthor(template, typeDefinition, params.runtimeFields),
     ...(params.deferredFields.length === 0
       ? {}
       : { existingDeferral: { fields: params.deferredFields, ...(template?.suppliesDeferList === true ? { template: template.name } : {}) } }),
@@ -2668,8 +2790,9 @@ async function refuseMissingCreateOptions(params: {
     missingRequiredRuntimeFields: params.missingRequiredRuntimeFields,
     schedulePresetType: SCHEDULE_CREATE_PRESET_TYPES.has(typeDefinition.name),
     audience: params.audience,
-    // Required type options and schema-field flags stay required in every create mode.
-    routes: params.createMode === "strict" ? await params.routeContext.routes(params.missingRequiredCreateOptions, combinedMissingFlags.length > missingRequiredCreateFlags.length) : undefined,
+    // Required type options and schema-field flags stay required in every create mode. A template's contested clear
+    // meets every retry with the template, so it withholds every route (pm-u3f7di).
+    routes: params.createMode === "strict" ? await params.routeContext.routes(params.missingRequiredCreateOptions, { alsoRequiredInEveryMode: combinedMissingFlags.length > missingRequiredCreateFlags.length }) : undefined,
   });
 }
 
@@ -2678,8 +2801,9 @@ export async function runCreate(
   input: CreateOperationOptions,
   global: GlobalOptions,
 ): Promise<CreateResult> {
+  const { input: statedInput, clientDefaultAuthor: splitAuthor } = splitClientDefaultAuthor(input, global);
   // Typed nulls on clearable fields fold into unset here, and value validation refuses any other null (GH-1655).
-  const options = prepareNativeMutationOptions("create", input) as CreateCommandOptions;
+  const options = prepareNativeMutationOptions("create", statedInput) as CreateCommandOptions;
   // Refusals speak the caller's vocabulary: CLI flags, or SDK option keys (GH-1655).
   const audience = mutationInputAudience(options);
   let resolvedOptions = normalizeLegacyNoneCreateOptions(
@@ -2691,6 +2815,9 @@ export async function runCreate(
   const settings = await readSettings(pmRoot);
   const statusRegistry = resolveRuntimeStatusRegistry(settings.schema);
   const runtimeFieldRegistry = resolveRuntimeFieldRegistry(settings.schema);
+  const settled = settleDefaultAuthor(resolvedOptions, splitAuthor, options.author, runtimeFieldRegistry.definitions);
+  const { clientDefaultAuthor, keepsBlankAuthor } = settled;
+  resolvedOptions = settled.resolvedOptions;
   const typeRegistry = resolveItemTypeRegistry(
     settings,
     getActiveExtensionRegistrations(),
@@ -2708,20 +2835,32 @@ export async function runCreate(
     resolvedOptions.unset,
     runtimeFieldRegistry,
   );
+  dropBlankTemplateAuthor(resolvedOptions, keepsBlankAuthor);
   const { explicitUnsets, clearOptionKeys } = collectCreateClearTargets(
     resolvedOptions,
     unsetTargets,
   );
-  assertNoCreateScalarUnsetConflicts(resolvedOptions, unsetTargets);
+  const templateName = typeSelection.template?.name;
+  withTemplateConflictHint(templateName, () => assertNoCreateScalarUnsetConflicts(resolvedOptions, unsetTargets));
   assertNoLegacyCreateScalarTokens(resolvedOptions);
   const deferrals = resolveCreateDeferrals(resolvedOptions, audience);
-  // Contradictory option input refuses before the strict contract; schema-field values are checked once resolved.
-  assertNoCreateDeferralConflicts(deferrals, resolvedOptions, unsetTargets.metadataKeys, audience);
+  const extensionRegistrations = getActiveExtensionRegistrations();
+  const extensionFieldNames = collectRegisteredItemFieldNames(extensionRegistrations);
+  const registeredItemFieldValues = parseRegisteredItemFieldAssignments(resolvedOptions.field, extensionRegistrations, resolveCoreFieldRecovery, createSchemaFieldRecoveryResolver(runtimeFieldRegistry, "create", resolvedOptions as Record<string, unknown>));
+  const runtimeCreateFieldValues = collectRuntimeCreateFieldValues(resolvedOptions as Record<string, unknown>, runtimeFieldRegistry, type);
+  // Every contradiction in the option input (a template's included) refuses before the strict contract, so no strict
+  // refusal offers a retry that meets one: the retry would carry it unchanged (pm-u3f7di).
+  const { tags, order } = withTemplateConflictHint(templateName, () => {
+    assertNoCreateDeferralConflicts(deferrals, resolvedOptions, unsetTargets.metadataKeys, audience, runtimeCreateFieldValues.values);
+    assertNoCreateFieldUnsetConflicts(registeredItemFieldValues, runtimeCreateFieldValues, unsetTargets);
+    return { tags: resolveCreateTags(unsetTargets.metadataKeys, resolvedOptions), order: resolveCreateOrder(unsetTargets.metadataKeys, resolvedOptions) };
+  });
 
   const author = resolveAuthor(
-    parseOptionalString(resolvedOptions.author),
+    attributionAuthorCandidate(resolvedOptions.author, clientDefaultAuthor),
     settings.author_default,
   );
+  assertCreateCanStoreRequiredFields(runtimeFieldRegistry.definitions, typeDefinition.name, extensionFieldNames, runtimeCreateFieldValues.values);
   const routeContext = buildCreateRouteContext({
     pmRoot,
     typeDefinition,
@@ -2733,7 +2872,7 @@ export async function runCreate(
     author,
     unsetFields: resolveCreateUnsetFields(resolvedOptions.unset, runtimeFieldRegistry),
   });
-  const missingRequiredCreateOptions = await requireCreateOptionByType(typeDefinition, resolvedOptions, createMode, clearOptionKeys, author, deferrals.optionKeys, audience, routeContext);
+  const missingRequiredCreateOptions = await requireCreateOptionByType(typeDefinition, resolvedOptions, createMode, clearOptionKeys, unsetTargets.metadataKeys, author, deferrals.optionKeys, audience, routeContext);
   const missingRequiredCreateFlags = missingCreateOptionFlags(missingRequiredCreateOptions);
   const nowValue = nowIso();
 
@@ -2772,22 +2911,6 @@ export async function runCreate(
     typeOptions.values,
     typeRegistry,
   );
-  const extensionRegistrations = getActiveExtensionRegistrations();
-  const extensionFieldNames = collectRegisteredItemFieldNames(
-    extensionRegistrations,
-  );
-  const registeredItemFieldValues = parseRegisteredItemFieldAssignments(
-    resolvedOptions.field,
-    extensionRegistrations,
-    resolveCoreFieldRecovery,
-    createSchemaFieldRecoveryResolver(runtimeFieldRegistry, "create", resolvedOptions as Record<string, unknown>),
-  );
-  const runtimeCreateFieldValues = collectRuntimeCreateFieldValues(
-    resolvedOptions as Record<string, unknown>,
-    runtimeFieldRegistry,
-    type,
-  );
-  assertNoCreateDeferralConflicts(deferrals, resolvedOptions, unsetTargets.metadataKeys, audience, runtimeCreateFieldValues.values);
   // A deferral satisfies a schema field's create requirement for the key it writes, as it does a type's.
   runtimeCreateFieldValues.missing_required_flags = withoutDeferredRuntimeRequirements(runtimeCreateFieldValues.missing_required_flags, deferrals, runtimeFieldRegistry.definitions, type, resolvedOptions as Record<string, unknown>);
   const missingRequiredRuntimeFlagSet = new Set(
@@ -2795,11 +2918,6 @@ export async function runCreate(
   );
   const missingRequiredRuntimeFields = runtimeFieldRegistry.definitions.filter(
     (field) => missingRequiredRuntimeFlagSet.has(`--${field.cli_flag}`),
-  );
-  assertNoCreateFieldUnsetConflicts(
-    registeredItemFieldValues,
-    runtimeCreateFieldValues,
-    unsetTargets,
   );
   const missingRequiredTypeOptionKeys = collectMissingRequiredTypeOptionKeys(
     validatedTypeOptions.errors,
@@ -2841,7 +2959,6 @@ export async function runCreate(
       ? resolvePriority(resolvedOptions.priority)
       : 2;
   const unsetKeys = unsetTargets.metadataKeys;
-  const tags = resolveCreateTags(unsetKeys, resolvedOptions);
   const deadline = resolveUnsettableTransformed(
     unsetKeys,
     "deadline",
@@ -2864,7 +2981,6 @@ export async function runCreate(
     "definition_of_ready",
     resolvedOptions.definitionOfReady,
   );
-  const order = resolveCreateOrder(unsetKeys, resolvedOptions);
   const goal = resolveUnsettableOptionalString(
     unsetKeys,
     "goal",
@@ -3016,6 +3132,7 @@ export async function runCreate(
     })),
   );
   status = blockedByResolution.status;
+  status = persistedCreateStatus(status, runtimeCreateFieldValues.values, statusRegistry);
   const blockedReason = resolveUnsettableOptionalString(
     unsetKeys,
     "blocked_reason",
@@ -3111,21 +3228,14 @@ export async function runCreate(
   // GH-249: creating an item directly in the close status must honor
   // governance.require_close_reason, just like `pm close` (errors when missing)
   // and `pm update --status closed` (defaults + warns).
-  const closeReasonResolution = resolveCreateCloseReason(
-    status,
-    statusRegistry,
-    settings,
-    resolvedOptions,
-    resolution,
-    nowValue,
-  );
+  const closeReasonResolution = settleCreateCloseReason(status, statusRegistry, settings, resolvedOptions, resolution, nowValue, runtimeCreateFieldValues.values);
   const closeReason = closeReasonResolution.closeReason;
   const closedAt =
     status === statusRegistry.close_status ? nowValue : undefined;
   const completedAt = closeReasonResolution.completedAt;
   validationWarnings.push(...closeReasonResolution.warnings);
 
-  const itemMetadata: ItemMetadata = normalizeItemMetadata({
+  const itemMetadata: ItemMetadata = normalizeItemMetadataWithStatusRegistry({
     id,
     title,
     description,
@@ -3185,12 +3295,14 @@ export async function runCreate(
     events: events.values,
     ...registeredItemFieldValues,
     ...runtimeCreateFieldValues.values,
-  });
+    // The status was resolved through the registry above; normalize it through the same registry, not the built-in alias map.
+  }, {}, statusRegistry);
   assertIdentityFieldsWithoutUrlCredentials(itemMetadata);
   applyRegisteredItemFieldDefaultsForWrite(
     itemMetadata as unknown as Record<string, unknown>,
     extensionRegistrations,
   );
+  assertCreateWritesReadableItem(itemMetadata as unknown as Record<string, unknown>, runtimeFieldRegistry, itemMetadata.type);
 
   stampRequiredItemFormat(itemMetadata, pmRoot);
   const afterDocument: ItemDocument = canonicalDocument(

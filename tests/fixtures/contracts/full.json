@@ -28083,6 +28083,23 @@
     },
     {
       "aliases": [],
+      "canonical_code": "schema_field_metadata_key_pm_owned",
+      "class": "usage",
+      "code": "schema_field_metadata_key_pm_owned",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 2,
+      "meaning": "Schema field metadata key pm owned condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/schema/field-option-collisions.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "schema_field_option_collision",
       "class": "usage",
       "code": "schema_field_option_collision",

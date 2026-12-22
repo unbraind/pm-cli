@@ -1,0 +1,21 @@
+id: pm-tjj008
+title: A schema field that stores status overrides the core status after update and preflight judged it
+description: "An update or create schema field whose metadata key is status (new_state storing status) is applied after the lifecycle logic has judged the core status option. Update releases or keeps a claim, and the unclaimed preflight warns, against the core --status, then the field overwrites the status the write persists. Main has the same order for literal spellings; PR 1881's canonical status resolution makes more spellings reach it (Codex round 9: canceled_status scrapped with newState in_progress released the claim; status doing with newState open warned unclaimed)."
+type: Issue
+status: open
+priority: 2
+tags[5]: fields,lifecycle,schema,status,update
+created_at: "2026-12-21T17:46:41.263Z"
+updated_at: "2026-12-21T17:46:41.263Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "pm update with --status naming the cancel status and a status-storing field naming in_progress keeps the claim, or refuses the conflicting inputs with a typed code.; The unclaimed preflight judges the status the update persists.; Create applies the same rule (it already judges close governance by the persisted status since PR 1881)."
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: medium
+expected_result: "Every lifecycle effect of a create or update (claim release on cancel, close governance and closure stamps, the unclaimed preflight, strict retry guidance) judges the one status the write persists, including a value a schema field storing status supplies; a request whose core status and status-storing field disagree is refused with a typed code instead of applying both."
+actual_result: "Update: claim released by the core status even though the field persists in_progress; preflight warns in_progress_item_unclaimed although the write persists open."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-bivcrl,discovered_from,"2026-12-21T17:46:41.263Z","harness:claude-code","cli:create:dep",detected
+body: ""

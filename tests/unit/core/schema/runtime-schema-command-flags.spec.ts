@@ -319,7 +319,8 @@ describe("runtime schema command flag registration", () => {
     );
 
     const statusRegistry = resolveRuntimeStatusRegistry(normalized);
-    expect(statusRegistry.open_status).toBe("to_do");
+    // The workflow names its open status by the alias "to do"; the registry resolves the role to the canonical id (pm-bivcrl).
+    expect(statusRegistry.open_status).toBe("triage");
     expect(statusRegistry.close_status).toBe("done");
     expect(statusRegistry.active_statuses.has("triage")).toBe(true);
     expect(statusRegistry.blocked_statuses.has("blocked")).toBe(true);

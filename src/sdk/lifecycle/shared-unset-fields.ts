@@ -541,6 +541,20 @@ export function resolveCreateCoreUnsetField(entry: string): RuntimeUnsetFieldDef
   return CREATE_UNSET_ALIAS_MAP.get(entry.trim().toLowerCase());
 }
 
+/**
+ * The core options storing the given stored fields. A clear is judged by the
+ * stored field it empties, so an unset of a schema field storing `author` counts
+ * as a clear of the `author` option too (pm-u3f7di). Matched by exact stored
+ * key: `rank` is an unset alias of `order`, but a schema field storing `rank`
+ * is another field.
+ */
+export function createCoreOptionKeysStoring(metadataKeys: Iterable<string>): string[] {
+  return [...metadataKeys].flatMap((metadataKey) => {
+    const core = resolveCreateCoreUnsetField(metadataKey);
+    return core?.metadataKey === metadataKey ? [core.optionKey] : [];
+  });
+}
+
 const CREATE_UNSET_SUPPORTED_CANONICAL_FIELDS =
   CREATE_UNSET_FIELD_DEFINITIONS.map((definition) => definition.canonical)
     .sort((left, right) => left.localeCompare(right))

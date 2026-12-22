@@ -23,8 +23,11 @@ import {
   resolveAuthor,
   locateItem,
   readLocatedItem,
+  normalizeStatusInput,
+  resolveRuntimeStatusRegistry,
 } from "../sdk/runtime-primitives.js";
 import { emitPreflightWarning, resolvePreflightJsonMode } from "./preflight-warnings.js";
+import { isInProgressWorkStatus } from "../sdk/start-task-status.js";
 /** Documents the mandatory migration blocker payload exchanged by command, SDK, and package integrations. */
 export interface MandatoryMigrationBlocker {
   /** Value that configures or reports layer for this contract. */
@@ -237,11 +240,6 @@ function isMutationInvocation(
   );
 }
 
-/** Normalize configured active-status spellings for preflight comparison. */
-export function normalizedLifecycleStatus(value: string | undefined): string {
-  return (value ?? "in_progress").trim().toLowerCase().replaceAll("-", "_");
-}
-
 /** Convert incomplete schema-evolution CLI invocations into typed usage errors. */
 export function enforceSchemaMigrationInput(
   commandPath: string,
@@ -285,12 +283,14 @@ async function warnForUnclaimedInProgressUpdate(
   pmRoot: string,
   settings: Awaited<ReturnType<typeof readSettingsWithMetadata>>["settings"],
 ): Promise<void> {
-  if (
-    commandPath.trim().toLowerCase() !== "update" ||
-    typeof options.status !== "string" ||
-    normalizedLifecycleStatus(options.status) !==
-      normalizedLifecycleStatus(settings.schema.workflow.in_progress_status)
-  ) {
+  if (commandPath.trim().toLowerCase() !== "update" || typeof options.status !== "string") {
+    return;
+  }
+  // The request resolves exactly as update resolves it, and is judged by the in-progress classification `next` reads
+  // (isInProgressWorkStatus), so any spelling of the status names the same status (pm-bivcrl): the status a start writes,
+  // or the in-progress role the workflow names. A role that only falls back to the open status is not in-progress work.
+  const statusRegistry = resolveRuntimeStatusRegistry(settings.schema);
+  if (!isInProgressWorkStatus(statusRegistry, normalizeStatusInput(options.status, statusRegistry))) {
     return;
   }
   const rawId = commandArgs[0];

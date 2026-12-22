@@ -34,7 +34,8 @@ import type {
   TypeWorkflowDefinition,
 } from "../../types/index.js";
 import { BUILTIN_FIELD_KEYS } from "./fields-file.js";
-import { normalizeStatusToken } from "./status-token.js";
+import { BUILTIN_STATUS_SPELLINGS, normalizeStatusToken, resolveStatusTokenId } from "./status-token.js";
+import { recordWorkflowNamesInProgressStatus } from "./status-registry-provenance.js";
 import { inspectItemTypeDefinition } from "../item/item-type-inspection.js";
 
 export type { RuntimeFieldCommand } from "../../types/index.js";
@@ -557,8 +558,28 @@ export type RuntimeFieldDefinitionDropReason =
   | "not_an_object"
   | "key_empty"
   | "metadata_key_empty"
+  | "metadata_key_pm_owned"
   | "cli_flag_empty"
   | "value_schema_invalid";
+
+/**
+ * Item metadata only pm writes: the item's identity, its own clocks, its format marker, the claim principal, the
+ * recorded test runs and the deferral ledger. Every write and normalize pass coerces a field's metadata key to the
+ * field's type, so a definition storing one of these would replace or reshape what pm computed (a string list over
+ * `deferred_fields` turns each deferral into text; a string over `pm_format_version` loses the numeric marker). The
+ * registry drops a definition stored as one of these, explicitly or by the field key it falls back to, and
+ * `pm validate --check-metadata` names it (pm-oz8dx7).
+ */
+export const PM_OWNED_METADATA_KEYS: ReadonlySet<string> = new Set([
+  "id",
+  "created_at",
+  "updated_at",
+  "closed_at",
+  "pm_format_version",
+  "claim_principal",
+  "test_runs",
+  "deferred_fields",
+]);
 
 /**
  * What the field registry discards from one stored definition (pm-x9r2h3):
@@ -733,6 +754,10 @@ export function inspectRuntimeFieldDefinition(definition: unknown): {
   }
   if (metadataFallbackHitsBuiltinKey(definition, key)) {
     return drop("metadata_key_empty");
+  }
+  // The key the field's values are stored under, explicit or the field key it falls back to.
+  if (PM_OWNED_METADATA_KEYS.has(resolveRuntimeFieldMetadataKey(definition, key))) {
+    return drop("metadata_key_pm_owned");
   }
   const cliFlag = normalizeCliToken(
     definition.cli_flag ?? keyToDefaultCliFlag(key),
@@ -1231,24 +1256,11 @@ function preferredStatusForRole(
   definitions: RuntimeStatusDefinitionResolved[],
   role: RuntimeStatusRole,
   fallbackValues: string[],
-  fallbackFirst = false,
+  /** The statuses a role may select: a definition another status takes over keeps none of its roles. */
+  roleCandidates: RuntimeStatusDefinitionResolved[],
 ): string | undefined {
-  const normalizedFallbacks = fallbackValues
-    .map((value) => normalizeStatusId(value))
-    .filter((value): value is string => typeof value === "string");
-  const fallbackMatch = normalizedFallbacks.find((normalized) =>
-    definitions.some((definition) => definition.id === normalized),
-  );
-  if (fallbackFirst && fallbackMatch !== undefined) {
-    return fallbackMatch;
-  }
-  const withRole = definitions.find((definition) =>
-    definition.roles.includes(role),
-  );
-  if (withRole !== undefined) {
-    return withRole.id;
-  }
-  return fallbackMatch ?? definitions[0]?.id;
+  const withRole = roleCandidates.find((definition) => definition.roles.includes(role));
+  return withRole?.id ?? fallbackValues.find((value) => definitions.some((definition) => definition.id === normalizeStatusId(value))) ?? definitions[0]?.id;
 }
 
 interface RuntimeStatusIndexes {
@@ -1256,10 +1268,29 @@ interface RuntimeStatusIndexes {
   byId: Map<string, RuntimeStatusDefinitionResolved>;
 }
 
+/**
+ * Follow a status id through the index until it names itself. Every id is a key of the index, and a later declaration
+ * takes every name it shares with an earlier one, so the chain ends at such an id; the visited set only bounds it.
+ */
+export { BUILTIN_STATUS_SPELLINGS };
+
+function finalStatusId(id: string, aliasToId: ReadonlyMap<string, string>): string {
+  const visited = new Set<string>();
+  let current = id;
+  while (!visited.has(current)) {
+    visited.add(current);
+    current = aliasToId.get(current)!;
+  }
+  return current;
+}
+
 /** Build normalized identifier and alias indexes for runtime status lookup. */
 function buildRuntimeStatusIndexes(
   definitions: RuntimeStatusDefinitionResolved[],
 ): RuntimeStatusIndexes {
+  // Each spelling names the status that declares it last, as an id or an alias, so a project status can take over a
+  // seeded status's name (`building` with alias `in_progress`). Workflow roles resolve through this same index as
+  // status inputs do, so a role and an input written alike always name one status (pm-bivcrl).
   const aliasToId = new Map<string, string>();
   const byId = new Map<string, RuntimeStatusDefinitionResolved>();
   for (const definition of definitions) {
@@ -1273,6 +1304,10 @@ function buildRuntimeStatusIndexes(
       aliasToId.set(alias.replaceAll("_", " "), definition.id);
     }
   }
+  // A status whose own id another status takes over forwards to that status, so each spelling names the status a
+  // resolution finally reaches, and resolving a resolved id again never moves it: every reader, however many times it
+  // resolves (a role, the request, the stored document), judges the status the write persists.
+  for (const [spelling, id] of aliasToId) aliasToId.set(spelling, finalStatusId(id, aliasToId));
   return { aliasToId, byId };
 }
 
@@ -1332,62 +1367,73 @@ export function resolveRuntimeStatusRegistry(
         definition !== null,
     );
   const { aliasToId, byId } = buildRuntimeStatusIndexes(definitions);
-  const {
-    activeStatuses,
-    blockedStatuses,
-    draftStatuses,
-    terminalCanceledStatuses,
-    terminalDoneStatuses,
-    terminalStatuses,
-  } = buildRuntimeStatusRoleSets(definitions);
+  // Every status id the registry hands out is the one a write persists, so a role, a role set member and a resolved
+  // input always compare alike (pm-bivcrl).
+  // A definition another status takes over is no status of its own: its id is a spelling of the status that took it
+  // over, whose roles do not follow it. The role sets therefore classify each status a write can persist by its own
+  // definition, so an active status that took over `closed` stays active (pm-bivcrl).
+  const ownStatuses = definitions.filter((definition) => aliasToId.get(definition.id) === definition.id);
+  const roleSets = buildRuntimeStatusRoleSets(ownStatuses);
+  // A role filled from a status's role selects among the statuses a write can persist, by their own roles (pm-bivcrl).
+  const preferred = (role: RuntimeStatusRole, fallbackValues: string[]): string | undefined =>
+    preferredStatusForRole(definitions, role, fallbackValues, ownStatuses);
   const workflow = normalizedSchema.workflow;
-  const openStatus = (normalizeStatusId(workflow.open_status) ??
-    preferredStatusForRole(definitions, "default_open", [
+  // A workflow role may name a status by an alias (`open_status: todo` for `queued`). Every writer stores
+  // and compares the role's status, so the registry resolves it to the canonical id once, here; a name
+  // no definition declares stays as written. A role it falls back to resolves the same way.
+  // A role names the status a status input written the same way names. A Map holds no undefined key, so a role an
+  // empty registry cannot fill stays undefined.
+  const persistedStatus = (named: string | undefined): string | undefined => resolveStatusTokenId(aliasToId, named!) ?? named;
+  const roleStatus = (value: unknown, fallback: () => string | undefined): string | undefined => persistedStatus(normalizeStatusId(value) ?? fallback());
+  const openStatus = roleStatus(workflow.open_status, () =>
+    preferred("default_open", [
       "open",
       "in_progress",
       STATUS_VALUES[0],
     ])) as string;
-  const inProgressStatus =
-    normalizeStatusId(workflow.in_progress_status) ??
-    preferredStatusForRole(
-      definitions,
-      "active",
-      ["in_progress", "in-progress", openStatus],
-      true,
-    );
-  const blockedStatus =
-    normalizeStatusId(workflow.blocked_status) ??
-    preferredStatusForRole(definitions, "blocked", ["blocked"]);
-  const closeStatus =
-    normalizeStatusId(workflow.close_status) ??
-    preferredStatusForRole(definitions, "default_close", [
+  // Work in progress is never finished work, so no path to this role reaches a terminal status, and every reader of the role
+  // agrees with a start (pm-bivcrl): the status the workflow names, unless it is the open one; else the registered `in_progress`
+  // id, or an active status the spelling resolves to; else the open status the workflow named, or the first active status;
+  // and only then the open status.
+  const startable = ownStatuses.filter((definition) => !roleSets.terminalStatuses.has(definition.id));
+  const namedStatus = persistedStatus(normalizeStatusId(workflow.in_progress_status));
+  const namedInProgress = namedStatus !== undefined && roleSets.terminalStatuses.has(namedStatus) ? undefined : namedStatus;
+  const spelledId = persistedStatus("in_progress");
+  const spelled = startable.find((definition) => definition.id === spelledId && (definition.id === "in_progress" || definition.roles.includes("active")));
+  const distinctInProgress = namedInProgress === openStatus ? undefined : namedInProgress;
+  const inProgressStatus = distinctInProgress ?? spelled?.id ?? namedInProgress ?? startable.find((definition) => definition.roles.includes("active"))?.id ?? openStatus;
+  const blockedStatus = roleStatus(workflow.blocked_status, () =>
+    preferred("blocked", ["blocked"]));
+  const closeStatus = roleStatus(workflow.close_status, () =>
+    preferred("default_close", [
       "closed",
       "done",
       "complete",
-    ]);
-  const canceledStatus =
-    normalizeStatusId(workflow.canceled_status) ??
-    preferredStatusForRole(definitions, "default_cancel", [
+    ]));
+  const canceledStatus = roleStatus(workflow.canceled_status, () =>
+    preferred("default_cancel", [
       "canceled",
       "cancelled",
-    ]);
+    ]));
 
-  return {
+  const registry: RuntimeStatusRegistry = {
     definitions,
     by_id: byId,
     alias_to_id: aliasToId,
-    terminal_statuses: terminalStatuses,
-    terminal_done_statuses: terminalDoneStatuses,
-    terminal_canceled_statuses: terminalCanceledStatuses,
-    active_statuses: activeStatuses,
-    blocked_statuses: blockedStatuses,
-    draft_statuses: draftStatuses,
+    terminal_statuses: roleSets.terminalStatuses,
+    terminal_done_statuses: roleSets.terminalDoneStatuses,
+    terminal_canceled_statuses: roleSets.terminalCanceledStatuses,
+    active_statuses: roleSets.activeStatuses,
+    blocked_statuses: roleSets.blockedStatuses,
+    draft_statuses: roleSets.draftStatuses,
     open_status: openStatus,
-    in_progress_status: inProgressStatus as string,
+    in_progress_status: inProgressStatus,
     blocked_status: blockedStatus as string,
     close_status: closeStatus as string,
     canceled_status: canceledStatus as string,
   };
+  if (namedInProgress !== undefined) recordWorkflowNamesInProgressStatus(registry);
+  return registry;
 }
 
 /** Implements normalize status input with registry for the public runtime surface of this module. */
@@ -1399,7 +1445,7 @@ export function normalizeStatusInputWithRegistry(
   if (!normalized) {
     return undefined;
   }
-  return registry.alias_to_id.get(normalized);
+  return resolveStatusTokenId(registry.alias_to_id, normalized);
 }
 
 /** Implements resolve runtime field registry for the public runtime surface of this module. */

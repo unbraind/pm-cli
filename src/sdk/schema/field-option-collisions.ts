@@ -17,7 +17,13 @@ import { BUILTIN_FIELD_KEYS, type NormalizedAddFieldInput } from "../../core/sch
 import { EXIT_CODE, ITEM_METADATA_KEY_ORDER } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { commanderOptionAttribute, resolveCandidateOptionKeys } from "../../core/schema/runtime-field-values.js";
-import { normalizeCliToken, resolveRuntimeFieldRegistry, type RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
+import {
+  inspectRuntimeFieldDefinition,
+  normalizeCliToken,
+  PM_OWNED_METADATA_KEYS,
+  resolveRuntimeFieldRegistry,
+  type RuntimeFieldDefinitionResolved,
+} from "../../core/schema/runtime-schema.js";
 import type { RuntimeFieldCommand, RuntimeFieldDefinition, RuntimeSchemaSettings } from "../../types/index.js";
 import { describeFieldFlagSpellingDefect, isShortFieldFlagSpelling as isShortSpelling } from "./field-flag-spelling.js";
 
@@ -262,11 +268,68 @@ function resolveEmptySpellingDefects(fieldKey: string, cliFlag: unknown, aliases
 
 /** The same refusals for a stored definition a migration or settings writer is about to write, such as a rename target. */
 export function assertFieldDefinitionOptionsAvailable(definition: RuntimeFieldDefinition): void {
+  assertFieldMetadataKeyWritable(definition);
   refuseFieldFlagSpellingDefects(definition.key, resolveEmptySpellingDefects(definition.key, definition.cli_flag, definition.cli_aliases));
   // A definition the registry rejects otherwise resolves to nothing and so reports nothing here.
   const resolved = resolveRuntimeFieldRegistry({ fields: [definition] } as RuntimeSchemaSettings).definitions;
   refuseFieldFlagSpellingDefects(definition.key, resolveFieldFlagSpellingDefects(resolved));
   refuseFieldOptionCollisions(definition.key, resolved.flatMap((entry) => entry.commands), resolveFieldOptionCollisions(resolved));
+}
+
+/**
+ * Refuse a definition whose values would be stored under metadata only pm writes. The registry drops such a
+ * definition, so a writer that stored it would report a field that never takes effect, and a rename onto it would
+ * move item values into pm's own metadata (pm-oz8dx7).
+ */
+export function assertFieldMetadataKeyWritable(definition: RuntimeFieldDefinition): void {
+  if (inspectRuntimeFieldDefinition(definition).loss.dropped !== "metadata_key_pm_owned") return;
+  const owned = [...PM_OWNED_METADATA_KEYS].join(", ");
+  throw new PmCliError(
+    `Cannot define custom field "${definition.key}": its values would be stored under item metadata only pm writes (${owned}).`,
+    EXIT_CODE.USAGE,
+    {
+      code: "schema_field_metadata_key_pm_owned",
+      field: definition.key,
+      required: `A custom field stores its values under its own metadata key, never one of ${owned}.`,
+      nextSteps: [
+        `Choose another field key, or remove the stored definition with pm schema remove-field ${definition.key} and add it again under another key.`,
+      ],
+    },
+  );
+}
+
+/**
+ * Refuse a rename from or to item metadata only pm writes. A rename moves each item's value from the source key to
+ * the target key, whatever definition names either, so it would move pm's own metadata (a deferral ledger, a clock)
+ * away from pm, or a custom value into it (pm-oz8dx7). Every rename path runs this: admission, staging, and each
+ * pending item move of a resumed plan.
+ */
+export function assertFieldRenameKeysMovable(from: string, to: string): void {
+  const owned = [...PM_OWNED_METADATA_KEYS].join(", ");
+  if (PM_OWNED_METADATA_KEYS.has(from)) {
+    throw new PmCliError(
+      `Cannot rename custom field "${from}": its values are item metadata only pm writes (${owned}), which a rename would move away from pm.`,
+      EXIT_CODE.USAGE,
+      {
+        code: "schema_field_metadata_key_pm_owned",
+        field: from,
+        required: `A field rename moves values pm does not own; ${owned} stay where pm writes them.`,
+        nextSteps: [`Remove the definition with pm schema remove-field ${from}; pm keeps writing ${from} itself.`],
+      },
+    );
+  }
+  if (PM_OWNED_METADATA_KEYS.has(to)) {
+    throw new PmCliError(
+      `Cannot rename custom field "${from}" to "${to}": "${to}" is item metadata only pm writes (${owned}).`,
+      EXIT_CODE.USAGE,
+      {
+        code: "schema_field_metadata_key_pm_owned",
+        field: to,
+        required: `A renamed field stores its values under its own key, never one of ${owned}.`,
+        nextSteps: [`Choose another target key: pm schema rename-field ${from} --to <key>.`],
+      },
+    );
+  }
 }
 
 /** Throw the typed refusal when a field's flag or alias is not exactly one option spelling. */

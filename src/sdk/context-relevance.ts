@@ -6,13 +6,11 @@
  * with core, extension, or project-specific feature stores.
  */
 import { runActiveServiceOverride } from "../core/extensions/index.js";
-import {
-  normalizeStatusForRegistry,
-  normalizeStatusInput,
-} from "../core/item/status.js";
+import { normalizeStatusForRegistry } from "../core/item/status.js";
 import type { RuntimeStatusRegistry } from "../core/schema/runtime-schema.js";
 import { compareTimestampStrings } from "../core/shared/time.js";
 import type { ItemMetadata } from "../types/index.js";
+import { resolveStartedItemStatus } from "./start-task-status.js";
 import type { HistoryEventClass } from "../core/history/event-classification.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
@@ -261,10 +259,8 @@ export function buildItemContextRelevanceCandidates(
     options.author,
     NO_CONTEXT_AUTHOR,
   );
-  const inProgressStatus = normalizeStatusInput(
-    "in_progress",
-    options.statusRegistry,
-  );
+  // The status a start writes, as `next` counts and explains started work (pm-bivcrl).
+  const inProgressStatus = resolveStartedItemStatus(options.statusRegistry);
   const nowMs = Date.parse(options.now);
   return items.map((item) => {
     const assigned =

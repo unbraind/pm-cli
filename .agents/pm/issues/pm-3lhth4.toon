@@ -6,7 +6,7 @@ status: open
 priority: 1
 tags[6]: "area:observability","area:sdk","area:storage",error-taxonomy,gate,recurrence
 created_at: "2026-08-08T08:00:22.880Z"
-updated_at: "2026-10-04T09:26:00.384Z"
+updated_at: "2026-12-21T09:12:43.783Z"
 author: "harness:claude-code"
 estimated_minutes: 300
 acceptance_criteria: "One shared primitive translates host filesystem and resource errno faults into declared PmCliError refusals with a bounded operation label, recovery guidance, and no path disclosure; Every awaited filesystem call site in core and sdk either routes through that primitive or carries a recorded waiver naming why the raw fault is correct; A CI gate fails when a new unguarded filesystem call site is added, so the family cannot silently regrow; The declared codes resolve in the generated error catalog, and a negative control proves a non-errno fault still propagates as a defect rather than being swallowed as environment noise"
@@ -26,7 +26,7 @@ dependencies[11]{id,kind,created_at,author,source_kind,author_source}:
   pm-y4kovm,verifies,"2026-08-28T17:00:10.791Z","harness:codex","cli:update:dep",detected
   pm-4odf0c,recurs_from,"2026-09-06T04:59:23.511Z","harness:codex","cli:update:dep",detected
   pm-p5u6,related,"2026-10-04T09:25:55.570Z","harness:codex","cli:update:dep",detected
-comments[40]:
+comments[41]:
   - created_at: "2026-08-08T10:32:51.895Z"
     author: "harness:codex"
     text: "Partial tranche evidence 2026-08-08: added the public path-redacted host errno classifier/translator/async boundary for EACCES, EDQUOT, EMFILE, ENFILE, ENOMEM, ENOSPC, EPERM, and EROFS; snapshot create/restore now consume it while preserving published snapshot error codes. Generated catalog, negative controls, 22/22 linked tests, security scan, and exact full coverage pass. Acceptance is not complete: the remaining awaited filesystem sites still need routing or explicit waivers and a CI recurrence gate. Returning this item to open and releasing the claim rather than claiming whole-repo completion."
@@ -148,6 +148,9 @@ comments[40]:
   - created_at: "2026-10-04T09:26:00.384Z"
     author: "harness:codex"
     text: "New confirmed boundary evidence during PR #1387 validation: a delegating observer retained real filesystem behavior and recorded numeric errno -122 (EDQUOT) while writing stale-cleanup owner.json. tryCreateStaleCleanupGate catches the capacity fault and returns null, so the externally reported refusal is lock_conflict after bounded waiting despite no competing owner. The canonical host-fault migration owner is reused; this is a misleading capacity-to-contention classification, not a resolved fault or a lock-force request. Remaining acceptance should require typed path-private capacity/permission failures at acquisition while preserving programmer exceptions, original lock ownership and safe cleanup. The related temp-footprint owner carries the storage-pressure recurrence; no duplicate is created and this umbrella remains unclaimed."
+  - created_at: "2026-12-21T09:12:43.781Z"
+    author: "harness:claude-code"
+    text: "Recurrence evidence 2026-12-21: Sentry PM-CLI-46 (2 events) and PM-CLI-47 (1 event), first seen 07:26Z, are EACCES 'permission denied, mkdir' from pm-cli 2026.5.24 on an external Ubuntu 22.04 / Node 20 pod, one in runInit and one in runExtension. The release gate classes both as legacyPreContract (producer older than 2026.8.7), so they do not block a cut. The init site still reproduces on the current build (2026.12.20 source): pm init in a non-writable directory exits 1 with code unknown_error and the raw EACCES detail, which names the local path. That is an uncaught error Sentry would record against the current release. By contrast, pm package install --global into a non-writable PM_GLOBAL_PATH already refuses with host_environment_permission_fault. The init mkdir is one concrete call site for this item's shared primitive."
 learnings[2]{created_at,author,text}:
   "2026-08-17T02:30:00.618Z","harness:codex","Node can surface Linux quota exhaustion as code='Unknown system error -122' with errno=-122; portable host-boundary classification must normalize declared numeric node:os.constants.errno values rather than guess numeric literals."
   "2026-08-17T05:06:05.230Z","harness:codex","node:os.constants.errno is platform-specific: EDQUOT is declared on Linux but absent on Windows. Numeric errno tests must choose a locally declared equivalent while retaining the Linux EDQUOT path where available, and lookup tables must filter missing runtime constants before constructing numeric maps."
