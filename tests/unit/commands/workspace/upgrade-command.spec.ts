@@ -713,7 +713,7 @@ describe("upgrade command", () => {
       });
     const runExtensionMock = vi
       .fn()
-      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ ok: true, warnings: [] })
       .mockRejectedValueOnce("string-package-failure")
       .mockRejectedValueOnce(new Error("error-package-failure"));
     vi.doMock("../../../../src/sdk/extension.js", () => ({
@@ -893,6 +893,33 @@ describe("upgrade command", () => {
       ).rejects.toThrow(
         'Managed package "missing-ext" was not found in project scope.',
       );
+    });
+  });
+
+  it("reports the dependencies a local package upgrade left out and an upgrade that no longer activates (GH-1883)", async () => {
+    await withTempPmPath(async (context) => {
+      const global = { path: context.pmPath };
+      const packageRoot = path.join(context.tempRoot, "with-dependency");
+      const entry = (source: string) => writeFile(path.join(packageRoot, "index.js"), source, "utf8");
+      const manifest = (bundle: boolean) => writeFile(path.join(packageRoot, "package.json"), JSON.stringify({ name: "@example/with-dependency", version: "1.0.0", type: "module", dependencies: { helper: "1.0.0" }, ...(bundle ? { bundleDependencies: true } : {}), pm: { extensions: ["."] } }), "utf8");
+      await mkdir(path.join(packageRoot, "node_modules", "helper"), { recursive: true });
+      await writeFile(path.join(packageRoot, "node_modules", "helper", "package.json"), JSON.stringify({ name: "helper", version: "1.0.0", type: "module", exports: "./index.js" }), "utf8");
+      await writeFile(path.join(packageRoot, "node_modules", "helper", "index.js"), "export const helper = 1;\n", "utf8");
+      await writeFile(path.join(packageRoot, "manifest.json"), JSON.stringify({ name: "with-dependency", version: "1.0.0", entry: "./index.js", capabilities: ["commands"] }), "utf8");
+      await entry('import "helper";\nexport default { activate() {} };\n');
+      await manifest(true);
+      expect(await runExtension(packageRoot, { install: true, project: true }, global)).toMatchObject({ ok: true });
+
+      await manifest(false);
+      const failed = await runUpgrade("with-dependency", { packagesOnly: true, project: true }, global);
+      expect(failed).toMatchObject({ ok: false, packages: [{ status: "failed" }] });
+      expect(failed.packages[0]!.warnings!.join()).toContain("extension_dependencies_not_copied:helper");
+      expect(failed.packages[0]!.error).toContain("did not activate");
+
+      await entry("export default { activate() {} };\n");
+      const updated = await runUpgrade("with-dependency", { packagesOnly: true, project: true }, global);
+      expect(updated).toMatchObject({ ok: true, packages: [{ status: "updated" }] });
+      expect(updated.packages[0]!.warnings!.join()).toContain("extension_dependencies_not_copied:helper");
     });
   });
 });

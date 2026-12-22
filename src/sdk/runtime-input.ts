@@ -46,8 +46,8 @@ import {
 
 const MCP_MUTATION_TRANSPORT = Symbol("pm.mcp-mutation-transport");
 const LITERAL_MUTATION_ACTIONS = new Set(["create", "update", "append"]);
-/** Actions whose `tags` array states the tags to store, not a filter. */
-const TAG_WRITING_ACTIONS = new Set(["create", "update", "update-many"]);
+/** Actions whose tag arrays state tags to store, not a filter; the plan and scheduling actions create items. */
+const TAG_WRITING_ACTIONS = new Set(["create", "update", "update-many", "plan", "meet", "event", "remind"]);
 
 const MCP_MUTATION_OPTION_CONTRACTS = {
   create: { parameters: TOOL_CREATE_OPTION_CONTRACTS, aliases: CREATE_COMMANDER_OPTION_REGISTRATION_CONTRACTS, strings: CREATE_COMMANDER_STRING_OPTION_CONTRACTS, repeatables: CREATE_COMMANDER_REPEATABLE_OPTION_CONTRACTS },
@@ -562,10 +562,19 @@ const UNIVERSAL_READ_OUTPUT_OPTION_KEYS = [
   "outputRowContract",
 ] as const;
 
-/** Join an array for a CLI list flag; the tags an action stores keep their semicolons (GH-1882). */
-function joinMcpListValue(key: string, value: readonly unknown[], action: string): string {
-  const joined = value.join(",");
-  return key === "tags" && TAG_WRITING_ACTIONS.has(action) ? commaSeparatedTagInput(joined) : joined;
+/**
+ * Restate the tag arrays of an action that stores tags, so a semicolon stays part of its tag (GH-1882). Text a person
+ * typed on the command line splits on it, and filters read plain lists.
+ */
+function keepStructuredTags(options: Record<string, unknown>, action: string): Record<string, unknown> {
+  if (!TAG_WRITING_ACTIONS.has(action) || isCliMutationInput(options)) return options;
+  const result = { ...options };
+  if (Array.isArray(options.tags)) result.tags = commaSeparatedTagInput(options.tags.join(","));
+  for (const key of ["addTags", "add_tags", "removeTags", "remove_tags"]) {
+    const value = options[key];
+    if (Array.isArray(value)) result[key] = value.map((entry: unknown) => typeof entry === "string" ? commaSeparatedTagInput(entry) : entry);
+  }
+  return result;
 }
 
 /** Reconcile MCP array/scalar option spellings with CLI flag expectations. */
@@ -580,9 +589,9 @@ export function normalizeMcpOptionsArrays(
   const scalarToArrayFields = SCALAR_ANNOTATION_SOURCE_ACTIONS.has(action)
     ? ANNOTATION_SCALAR_TO_ARRAY_FIELDS
     : SCALAR_TO_ARRAY_FIELDS;
-  for (const [key, value] of Object.entries(options)) {
+  for (const [key, value] of Object.entries(keepStructuredTags(options, action))) {
     if (Array.isArray(value) && ARRAY_TO_CSV_FIELDS.has(key)) {
-      result[key] = joinMcpListValue(key, value, action);
+      result[key] = value.join(",");
       continue;
     }
     if (key === "note" && preserveStandaloneNote) {

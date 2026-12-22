@@ -18,10 +18,13 @@ install leaves out `node_modules` at every depth, unless `package.json` declares
 then the whole tree is copied. An extension directory's own `package.json` counts
 as well as the package root's. A bundled alias and a backup retained by a failed
 rollback keep their dependencies. `copy.skips_dependencies` reports the choice.
-When the package declares other runtime `dependencies`, the plan names them in
-`skipped_dependencies`, and the install warns with
-`extension_dependencies_not_copied:<names>`: install the packed archive instead,
-because an archive install installs them, or bundle them. Archives, npm packages
+When that leaves out an installed tree and the package declares runtime
+dependencies, the plan names them in `skipped_dependencies`, and the install (or
+the `warnings` of a package upgrade) reports
+`extension_dependencies_not_copied:<names>`. Declaring `bundleDependencies`
+always keeps them. The packed archive is offered as well when
+`archive_restores_dependencies` is true: an archive install installs what the
+root manifest declares, except peer dependencies. Archives, npm packages
 and GitHub repositories are copied as they were published. All copied directory sources exclude
 `.git` entries at every depth, including worktree files and symlinks, and count
 those entries in `excluded_entries`. Nested destinations also exclude `.agents`

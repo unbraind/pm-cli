@@ -106,8 +106,10 @@ describe("bounded extension copy planning", () => {
 
       await manifest({ dependencies: { big: "1", "@unbrained/pm-cli": "1" }, optionalDependencies: { sharp: "1" }, peerDependencies: { big: "1" } });
       const plan = await buildExtensionInstallPlan(local, destination, "project", { maxEntries: 8 });
-      expect(plan).toMatchObject({ copy: { files: 2, skips_dependencies: true, complete: true }, skipped_dependencies: ["big", "sharp"], packed_alternative: { cwd: source } });
+      expect(plan).toMatchObject({ copy: { files: 2, skips_dependencies: true, complete: true }, skipped_dependencies: ["big", "sharp"], archive_restores_dependencies: false });
+      expect(plan).not.toHaveProperty("packed_alternative");
       expect(describeSkippedDependencies(plan)[0]).toContain("extension_dependencies_not_copied:big,sharp:");
+      expect(describeSkippedDependencies(plan)[0]).not.toContain("npm pack");
       await copyExtensionDirectoryForInstall(source, destination, undefined, plan.copy.skips_dependencies);
       await expect(fs.stat(path.join(destination, "node_modules"))).rejects.toMatchObject({ code: "ENOENT" });
       expect((await fs.readdir(destination)).sort()).toEqual(["lib", "package.json"]);
@@ -121,10 +123,24 @@ describe("bounded extension copy planning", () => {
       const backupPlan = await buildExtensionInstallPlan({ source: { kind: "local", input: backup, absolute_path: backup }, directory: backup }, destination, "project");
       expect(backupPlan).toMatchObject({ copy: { files: 14, skips_dependencies: false } });
       expect(backupPlan).not.toHaveProperty("skipped_dependencies");
+      const backupAlias = path.join(root, "backup-alias");
+      await fs.symlink(backup, backupAlias, process.platform === "win32" ? "junction" : "dir");
+      expect((await buildExtensionInstallPlan({ source: { kind: "local", input: backupAlias, absolute_path: backupAlias }, directory: backupAlias }, destination, "project")).copy.skips_dependencies).toBe(false);
       // An extension directory below the package root counts with its own manifest.
       const outer = { ...local, source_root: root };
       await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ dependencies: { outer: "1" } }));
-      expect(await buildExtensionInstallPlan(outer, destination, "project")).toHaveProperty("skipped_dependencies", ["outer", "big", "sharp"]);
+      expect(await buildExtensionInstallPlan(outer, destination, "project")).toMatchObject({ skipped_dependencies: ["outer", "big", "sharp"], archive_restores_dependencies: false });
+      // Without peers and with one manifest the archive restores everything; without an installed tree nothing is left out.
+      await manifest({ dependencies: { big: "1" } });
+      const restorable = await buildExtensionInstallPlan(local, destination, "project");
+      expect(restorable).toMatchObject({ skipped_dependencies: ["big"], archive_restores_dependencies: true, packed_alternative: { cwd: source } });
+      expect(describeSkippedDependencies(restorable)[0]).toContain("npm pack --ignore-scripts");
+      const bare = path.join(root, "bare");
+      await fs.mkdir(bare);
+      await fs.copyFile(path.join(source, "package.json"), path.join(bare, "package.json"));
+      const barePlan = await buildExtensionInstallPlan({ source: { kind: "local", input: bare, absolute_path: bare }, directory: bare }, destination, "project");
+      expect(barePlan).not.toHaveProperty("skipped_dependencies");
+      expect(barePlan).not.toHaveProperty("packed_alternative");
       await manifest({ bundleDependencies: ["big"] });
       expect((await buildExtensionInstallPlan(outer, destination, "project")).copy.skips_dependencies).toBe(false);
 

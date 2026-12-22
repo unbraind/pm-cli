@@ -3839,6 +3839,15 @@
       ],
       "package_version": "2026.12.20",
       "reason": "Additive install-plan members for GH-1883: ExtensionCopyPlan reports skips_dependencies and largest_directories, ExtensionCopyPlanOptions accepts skipDependencies, ExtensionInstallPlan names skipped_dependencies; no member is removed or changed"
+    },
+    {
+      "changes": [
+        "signature ./sdk:ExtensionInstallPlan",
+        "signature ./sdk:UpgradePackageResult",
+        "signature ./sdk/governance:UpgradePackageResult"
+      ],
+      "package_version": "2026.12.20",
+      "reason": "Additive members only: ExtensionInstallPlan adds archive_restores_dependencies and UpgradePackageResult adds warnings (GH-1883)"
     }
   ],
   "entrypoints": {
@@ -9753,7 +9762,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ExtensionInstallPlan",
-          "signature": "export interface ExtensionInstallPlan { source_mode: \"directory\" | \"archive\" | \"npm\" | \"github\"; archive_bytes?: number; copy: ExtensionCopyPlan; skipped_dependencies?: string[]; packed_alternative?: { cwd: string; pack: { command: \"npm\"; args: string[]; }; install: { command: \"pm\"; args: string[]; }; archive_argument: \"pack_result[0].filename\"; }; }"
+          "signature": "export interface ExtensionInstallPlan { source_mode: \"directory\" | \"archive\" | \"npm\" | \"github\"; archive_bytes?: number; copy: ExtensionCopyPlan; skipped_dependencies?: string[]; archive_restores_dependencies?: boolean; packed_alternative?: { cwd: string; pack: { command: \"npm\"; args: string[]; }; install: { command: \"pm\"; args: string[]; }; archive_argument: \"pack_result[0].filename\"; }; }"
         },
         {
           "classification": "advanced_export",
@@ -24351,7 +24360,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "UpgradePackageResult",
-          "signature": "export interface UpgradePackageResult { name: string; directory: string; scope: ExtensionScope; source: ManagedExtensionSource; status: \"planned\" | \"updated\" | \"failed\" | \"skipped\"; command: string[]; previous_version: string; installed_version?: string; reason?: string; error?: string; }"
+          "signature": "export interface UpgradePackageResult { name: string; directory: string; scope: ExtensionScope; source: ManagedExtensionSource; status: \"planned\" | \"updated\" | \"failed\" | \"skipped\"; command: string[]; previous_version: string; installed_version?: string; reason?: string; error?: string; warnings?: string[]; }"
         },
         {
           "classification": "supported",
@@ -33417,7 +33426,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "UpgradePackageResult",
-          "signature": "export interface UpgradePackageResult { name: string; directory: string; scope: ExtensionScope; source: ManagedExtensionSource; status: \"planned\" | \"updated\" | \"failed\" | \"skipped\"; command: string[]; previous_version: string; installed_version?: string; reason?: string; error?: string; }"
+          "signature": "export interface UpgradePackageResult { name: string; directory: string; scope: ExtensionScope; source: ManagedExtensionSource; status: \"planned\" | \"updated\" | \"failed\" | \"skipped\"; command: string[]; previous_version: string; installed_version?: string; reason?: string; error?: string; warnings?: string[]; }"
         },
         {
           "classification": "supported",

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { markCliMutationInput } from "../../../../src/core/item/literal-mutation-input.js";
 import { runCreate } from "../../../../src/sdk/lifecycle/create.js";
 import { runUpdate } from "../../../../src/sdk/lifecycle/update.js";
 import { runList } from "../../../../src/sdk/query/list.js";
@@ -34,7 +35,7 @@ describe("combined tags (GH-1882)", () => {
       expect(details.combined_tags.rows[0]!.fix_command).toContain("--tags=area:a,area:b,keep");
       // The command names the tracker validate judged, and the generic hint edits only the combined tag.
       expect(details.combined_tags.rows[0]!.fix_command).toContain("--pm-path");
-      expect(details.fix_hints).toContain(`pm update <id> --remove-tags '["<combined tag>"]' --add-tags "<tag>,<tag>"`);
+      expect(details.fix_hints).toContain(String.raw`pm update <id> --remove-tags "[\"<combined tag>\"]" --add-tags "<tag>,<tag>"`);
       await runUpdate(item.id, { tags: "area:a,area:b,keep" }, global);
       expect((await runValidate({ checkMetadata: true }, global)).warnings.join()).not.toContain("combined_tags");
     });
@@ -44,6 +45,11 @@ describe("combined tags (GH-1882)", () => {
     expect(normalizeMcpOptionsArrays({ tags: ["a;b", "cd"] }, "create").tags).toBe('["a;b","cd"]');
     expect(normalizeMcpOptionsArrays({ tags: ["a;b", "cd"] }, "list").tags).toBe("a;b,cd");
     expect(normalizeMcpOptionsArrays({ tags: ["a", "b,c"] }, "update").tags).toBe("a,b,c");
+    for (const action of ["plan", "meet", "event", "remind", "update-many"]) expect(normalizeMcpOptionsArrays({ tags: ["a;b"] }, action).tags).toBe('["a;b"]');
+    expect(normalizeMcpOptionsArrays({ addTags: ["a;b", 7], remove_tags: ["c"] }, "update")).toEqual({ addTags: ['["a;b"]', 7], remove_tags: ["c"] });
+    const typed = markCliMutationInput({ addTags: ["a;b"] });
+    expect(normalizeMcpOptionsArrays(typed, "update").addTags).toEqual(["a;b"]);
+    expect(coalesceRepeatedListFlags(["--tags", '["a;b"]', "keep"], new Set(["--tags"]), new Set(), new Set(["--tags"])).argv).toEqual(['--tags=["a;b","keep"]']);
     expect(coalesceRepeatedListFlags(["--tags", '["a;b"]', "--tags", "cd;ef"], new Set(["--tags"])).argv).toEqual(['--tags=["a;b","cd","ef"]']);
     expect(coalesceRepeatedListFlags(["--tags", "a", "--tags", "b"], new Set(["--tags"])).argv).toEqual(["--tags=a,b"]);
     expect(coalesceRepeatedListFlags(["--fields", "[a]", "--fields", "b"], new Set(["--fields"])).argv).toEqual(["--fields=[a],b"]);

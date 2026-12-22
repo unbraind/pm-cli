@@ -137,6 +137,8 @@ export interface UpgradePackageResult {
   reason?: string;
   /** Value that configures or reports error for this contract. */
   error?: string;
+  /** Warnings the package install returned, such as dependencies it did not copy. */
+  warnings?: string[];
 }
 
 /** Documents the upgrade result payload exchanged by command, SDK, and package integrations. */
@@ -422,7 +424,7 @@ async function upgradePackageRecord(
     return planned;
   }
   try {
-    await runExtension(
+    const installed = await runExtension(
       installSource,
       {
         install: true,
@@ -432,9 +434,14 @@ async function upgradePackageRecord(
       },
       global,
     );
+    const warnings = installed.warnings.length > 0 ? { warnings: installed.warnings } : {};
+    if (!installed.ok) {
+      return { ...planned, ...warnings, status: "failed", error: "The replacement did not activate; run the command to see its install report." };
+    }
     const refreshed = await refreshManagedRecord(scope, global, record);
     return {
       ...planned,
+      ...warnings,
       status: "updated",
       installed_version: refreshed?.manifest_version,
     };
