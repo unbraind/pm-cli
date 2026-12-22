@@ -486,10 +486,34 @@ describe("create canonical defaults", () => {
       expect(masked.context.recovery.suggested_flags).toBeUndefined();
       const bylined = (await dated({ template: "unbylined", deadline: null, byline: "Taylor" }).catch((error: unknown) => error)) as { context: { nextSteps: string[] } };
       expect(bylined.context.nextSteps).toEqual([expect.stringContaining("no retry is offered with this template")]);
+      // A missing-option retry keeps the request's own unset list, so the masked clear is no template defect and the routes complete.
+      const kept = (await dated({ template: "unbylined", unset: [], author: "Taylor" }).catch((error: unknown) => error)) as { context: { nextSteps: string[] } };
+      expect(kept.context.nextSteps.join(" ")).not.toContain("no retry is offered");
+      await expect(dated({ template: "unbylined", unset: [], author: "Taylor", deadline: "2027-01-01" })).resolves.toMatchObject({ item: { author: "Taylor" } });
+      // A request clearing `byline` drops the template's own author, and a template's blank author is no value the clear meets.
+      await runTemplatesSave("authored", { author: "Taylor" }, { path: context.pmPath });
+      const cleared = await dated({ template: "authored", unset: ["byline"], deadline: "2027-01-01" });
+      expect(cleared.item).not.toHaveProperty("author");
+      await writeFile(path.join(context.pmPath, "templates", "blank.json"), JSON.stringify({ name: "blank", options: { unset: ["byline"], author: "" } }));
+      const blank = await new PmClient({ pmRoot: context.pmPath, author: "importer" }).create({ title: "Dated", type: "Dated", template: "blank", deadline: "2027-01-01", createMode: "strict" } as never);
+      expect(blank.item).not.toHaveProperty("author");
+      expect(await historyAuthors(context.pmPath, blank.item.id)).toEqual(["importer"]);
+      // The same retry restores a template's other self-conflicts (`sort_hint` stores the order it sets), so none is offered either.
+      const selfConflicting = (await dated({ template: "unsorted", deadline: null }).catch((error: unknown) => error)) as { context: { nextSteps: string[]; recovery: { suggested_flags?: string[] } } };
+      expect(selfConflicting.context.nextSteps).toEqual([expect.stringContaining("the template conflicts with itself")]);
+      expect(selfConflicting.context.recovery.suggested_flags).toBeUndefined();
+      // A masked clear that meets no value keeps the routes, and the value it offers completes.
+      await runTemplatesSave("goalless", { unset: ["goal"] }, { path: context.pmPath });
+      await expect(dated({ template: "goalless", deadline: null })).rejects.toMatchObject({ context: { nextSteps: expect.arrayContaining([expect.stringContaining("Replace the cleared value")]) } });
+      await expect(dated({ template: "goalless", deadline: "2027-01-01" })).resolves.toMatchObject({ item: { title: "Dated" } });
       // A strict requirement judges the stored field too: a template clearing `byline` clears the author the type requires.
       await writeItemTypeDefinitions(context.pmPath, [{ name: "Dated", folder: "dateds", required_create_fields: ["deadline"], required_create_repeatables: [] }, { name: "Signed", folder: "signeds", required_create_fields: ["author"], required_create_repeatables: [] }, { name: "Sorted", folder: "sorteds", required_create_fields: ["order"], required_create_repeatables: [] }]);
       const signed = (await client.create({ title: "Signed", type: "Signed", template: "unbylined", createMode: "strict" } as never).catch((error: unknown) => error)) as { context: { nextSteps: string[] } };
       expect(signed.context).toMatchObject({ code: "invalid_argument_value", nextSteps: [expect.stringContaining("no retry is offered with this template")] });
+      // A type requiring the author and a deadline: restoring the masked clear of the author fails every retry.
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Both", folder: "boths", required_create_fields: ["deadline", "author"], required_create_repeatables: [] }, { name: "Dated", folder: "dateds", required_create_fields: ["deadline"], required_create_repeatables: [] }, { name: "Sorted", folder: "sorteds", required_create_fields: ["order"], required_create_repeatables: [] }]);
+      const both = (await new PmClient({ pmRoot: context.pmPath, author: "importer" }).create({ title: "Both", type: "Both", template: "unbylined", deadline: null, createMode: "strict" } as never).catch((error: unknown) => error)) as { context: { nextSteps: string[] } };
+      expect(both.context.nextSteps).toEqual([expect.stringContaining("no retry is offered with this template")]);
       // A template clearing `sort_hint` clears the required order, and the refusal names the template; the value it offers completes.
       await runTemplatesSave("unhinted", { unset: ["sort_hint"] }, { path: context.pmPath });
       const sorted = (options: Record<string, unknown>) => client.create({ title: "Sorted", type: "Sorted", template: "unhinted", createMode: "strict", ...options } as never);
@@ -570,8 +594,12 @@ describe("create canonical defaults", () => {
     expect(resolveStartTaskInProgressStatus(archiving)).toBe("working");
     // Nor does a configured role reach a terminal status whose alias takes over the one it names.
     const overtaken = resolveRuntimeStatusRegistry({ statuses: [{ id: "open", roles: ["default_open", "active"] }, { id: "in_progress", roles: ["active"] }, { id: "building", aliases: ["doing"], roles: ["active"] }, { id: "archived", aliases: ["building"], roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "open", in_progress_status: "doing", close_status: "archived" } } as never);
-    expect(overtaken.in_progress_status).toBe("archived");
+    expect(overtaken.in_progress_status).toBe("in_progress");
     expect(resolveStartedItemStatus(overtaken)).toBe("in_progress");
+    // Without another active status, the role is the open one, as when the workflow names none: a start stays in it.
+    const finished = resolveRuntimeStatusRegistry({ statuses: [{ id: "queued", roles: ["default_open"] }, { id: "in_progress", roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "queued", in_progress_status: "in_progress", close_status: "in_progress" } } as never);
+    expect(finished.in_progress_status).toBe("queued");
+    expect(resolveStartedItemStatus(finished)).toBeNull();
   });
 
   it("warns when a removal changes a status's lifecycle classes under the same id (pm-bivcrl)", async () => {

@@ -268,24 +268,35 @@ export interface StrictCreateTemplateClears {
   clearedStoredFields: ReadonlyMap<string, string>;
   /** The option key of the template's clear of the author that the caller's own unset list masks; a retry dropping that list restores it. */
   maskedAuthorClear?: string;
+  /** True when that restored clear would meet an author value the request or the template gives. */
+  maskedAuthorConflict?: boolean;
   /** Of those, the keys whose field the template also sets, so no value given with the template overrides the clear. */
   contestedOptionKeys: ReadonlySet<string>;
   /** The stored field each contested key clears; a deferral of that field settles the clear. */
   contestedStoredFields?: ReadonlyMap<string, string>;
 }
 
+/** The retry a strict refusal asks for. */
+export interface StrictCreateRetry {
+  /** Marks other missing inputs no mode relaxes. */
+  alsoRequiredInEveryMode?: boolean;
+  /** The retry replaces a clear the request makes, so it may drop the request's unset list and restore the template's it masks. */
+  dropsRequestUnsets?: boolean;
+}
+
 /**
- * The option through which the template's unset clears the stored author, `author` or a schema field storing it (`byline`), or
- * undefined. Every guard on a template's author clear reads this one judgement of the stored field (pm-u3f7di).
+ * The option through which the template's unset clears the stored author in the retry, `author` or a schema field storing it
+ * (`byline`), or undefined. A retry that keeps the request's own unset list keeps masking the template's. Every guard on a
+ * template's author clear reads this one judgement of the stored field (pm-u3f7di).
  */
-export function templateAuthorClear(template: StrictCreateTemplateClears | undefined): string | undefined {
-  return template?.clearedStoredFields.get("author") ?? template?.maskedAuthorClear;
+export function templateAuthorClear(template: StrictCreateTemplateClears | undefined, retry: StrictCreateRetry | undefined): string | undefined {
+  return template?.clearedStoredFields.get("author") ?? (retry?.dropsRequestUnsets === true ? template?.maskedAuthorClear : undefined);
 }
 
 /** What a create hands its strict refusals: a route decision that reads workflow policies only when called, and the template provenance of its clears. */
 export interface StrictCreateRouteContext {
-  /** Decide the routes for the named options; `alsoRequiredInEveryMode` marks other missing inputs no mode relaxes. */
-  routes: (optionKeys: readonly string[], alsoRequiredInEveryMode?: boolean) => Promise<StrictCreateRoutes>;
+  /** Decide the routes for the named options and the retry the refusal asks for. */
+  routes: (optionKeys: readonly string[], retry?: StrictCreateRetry) => Promise<StrictCreateRoutes>;
   /** The selected template and the cleared options its own unset contributes. */
   template?: StrictCreateTemplateClears;
 }
@@ -301,21 +312,21 @@ export function strictCreateRouteContext(params: {
   template?: StrictCreateTemplateClears;
   /** The deferral list already in effect for the create. */
   existingDeferral?: ExistingCreateDeferral;
-  /** True when the retry needs an author: a schema field the create requires for its type stores it, or the request states one beside a masked template clear. */
+  /** True when a retry needs an author: the type or a required schema field storing it requires one, or a stated one meets a masked template clear the retry restores. */
   authorNeeded?: boolean;
 }): StrictCreateRouteContext {
   return {
-    routes: async (optionKeys, alsoRequiredInEveryMode) => {
+    routes: async (optionKeys, retry) => {
       // No value overrides a template's clear of the author (pm-u3f7di), so while a required schema field storing it, an
       // enforced policy or a stated author needs it, every retry with the template fails: none is offered, and the refusal names
       // the template instead. Every strict refusal reads this one rule. The policy is read for the status the retries
       // would reach, which the options the refusal names may change.
       const template = params.template;
-      if (template !== undefined && templateAuthorClear(template) !== undefined && (params.authorNeeded === true || workflowHoldsOption(await params.workflow([...optionKeys, "author"]), "author"))) {
+      if (template !== undefined && templateAuthorClear(template, retry) !== undefined && (params.authorNeeded === true || workflowHoldsOption(await params.workflow([...optionKeys, "author"]), "author"))) {
         return { progressiveRelaxes: false, deferFields: [], templateBlocksRetry: { template: template.name, cause: "author_required" } };
       }
       const workflow = await params.workflow(optionKeys);
-      const routes = resolveStrictCreateRoutes({ optionKeys, progressiveRequired: params.progressiveRequired(), runtime: params.runtime(optionKeys), workflow, alsoRequiredInEveryMode });
+      const routes = resolveStrictCreateRoutes({ optionKeys, progressiveRequired: params.progressiveRequired(), runtime: params.runtime(optionKeys), workflow, alsoRequiredInEveryMode: retry?.alsoRequiredInEveryMode });
       const existing = params.existingDeferral;
       // A create that may not write a deferral gets no deferral step, and every retry keeping its own deferral list fails too.
       if ((routes.deferFields.length > 0 || existing !== undefined) && params.deferralAdmitted !== undefined && !(await params.deferralAdmitted(optionKeys))) {

@@ -1412,13 +1412,12 @@ export function resolveRuntimeStatusRegistry(
     ])) as string;
   // The registered `in_progress` id first, then a status with the active role, and only then the open status, so a
   // workflow whose open role resolves to a registered id still starts work in its active status (pm-bivcrl).
-  const inProgressStatus = roleStatus(workflow.in_progress_status, () =>
-    preferred(
-      "active",
-      ["in_progress", "in-progress"],
-      true,
-      [openStatus],
-    ));
+  const inProgressFallback = (): string | undefined => preferred("active", ["in_progress", "in-progress"], true, [openStatus]);
+  // Work in progress is never finished work: a role name a terminal status takes over (`doing`, an alias of `building`, which
+  // a terminal `archived` aliases) is filled as an unnamed role is. Every reader of the role then agrees with a start.
+  const nonterminal = (status: string | undefined): string | undefined => (status !== undefined && roleSets.terminalStatuses.has(status) ? undefined : status);
+  const namedInProgress = normalizeStatusId(workflow.in_progress_status) === undefined ? undefined : nonterminal(roleStatus(workflow.in_progress_status, () => undefined));
+  const inProgressStatus = namedInProgress ?? nonterminal(roleStatus(undefined, inProgressFallback)) ?? openStatus;
   const blockedStatus = roleStatus(workflow.blocked_status, () =>
     preferred("blocked", ["blocked"]));
   const closeStatus = roleStatus(workflow.close_status, () =>
@@ -1444,12 +1443,12 @@ export function resolveRuntimeStatusRegistry(
     blocked_statuses: roleSets.blockedStatuses,
     draft_statuses: roleSets.draftStatuses,
     open_status: openStatus,
-    in_progress_status: inProgressStatus as string,
+    in_progress_status: inProgressStatus,
     blocked_status: blockedStatus as string,
     close_status: closeStatus as string,
     canceled_status: canceledStatus as string,
   };
-  if (normalizeStatusId(workflow.in_progress_status) !== undefined) recordWorkflowNamesInProgressStatus(registry);
+  if (namedInProgress !== undefined) recordWorkflowNamesInProgressStatus(registry);
   return registry;
 }
 

@@ -29,6 +29,7 @@ import { deferredStoredFields, deferredTemplateOverrideKeys } from "./create-def
 import {
   expandUnsetFieldTokens,
   parseCreateUnsetTargets,
+  createCoreOptionKeysStoring,
   resolveCreateCoreUnsetField,
   resolveRuntimeUnsetFieldDefinition,
 } from "./shared-unset-fields.js";
@@ -37,6 +38,14 @@ import {
 interface TemplateMergeOptions {
   unset?: string[];
   defer?: string[];
+}
+
+/** The template clears the caller's own unset list masks (pm-u3f7di). */
+export interface MaskedTemplateClears {
+  /** The option key of the template's clear of the author, which no value overrides. */
+  authorClear?: string;
+  /** The restored clears that would meet a value, the template's own or the caller's, each option key to its stored field. */
+  conflicts: ReadonlyMap<string, string>;
 }
 
 /** The merged options, and the cleared option keys the template's own unset contributes. */
@@ -53,11 +62,8 @@ export interface CreateTemplateMerge<T> {
   templateContestedStoredFields: ReadonlyMap<string, string>;
   /** True when the deferral list in effect is the template's: the caller passed none of their own. */
   templateSuppliesDeferList: boolean;
-  /**
-   * The option key of the template's clear of the author while the caller's own unset list masks the template's: a retry
-   * that drops that list restores the clear, which no value overrides (pm-u3f7di).
-   */
-  templateMaskedAuthorClear?: string;
+  /** What a retry that drops the caller's own unset list, which replaces the template's, would restore. */
+  templateMasked: MaskedTemplateClears;
   /** The template clears the caller's values or deferrals overrode. */
   templateOverriddenClears: readonly TemplateOverriddenClear[];
 }
@@ -263,12 +269,16 @@ export function templateTokenClears(
  * exactly as the unset parser resolves them, so a legacy runtime field named
  * with a comma stays one field. `rank` writes `order` and `addTags` extends
  * `tags`, so clearing either also drops that template companion. A value the
- * caller passed is kept. A schema field's other option names are not pruned:
+ * caller passed is kept. An unset of a schema field storing a core option's
+ * field drops the template's core default too (`byline` storing `author`),
+ * which the clear would otherwise meet. A schema field's other option names are not pruned:
  * custom type options read template keys by the same names.
  */
 function dropTemplateDefaultsForExplicitUnsets(merged: Record<string, unknown>, explicitOptions: TemplateMergeOptions, registry: RuntimeFieldRegistry | undefined): void {
+  const unset = parseCreateUnsetTargets(explicitOptions.unset, registry);
   const keys = withWrittenCompanions([
-    ...parseCreateUnsetTargets(explicitOptions.unset, registry).optionKeys,
+    ...unset.optionKeys,
+    ...createCoreOptionKeysStoring(unset.metadataKeys),
     ...deferredTemplateOverrideKeys(explicitOptions.defer, registry?.definitions),
   ]);
   for (const key of keys) {
@@ -309,15 +319,23 @@ export function mergeCreateOptionsWithTemplate<T extends TemplateMergeOptions>(
     templateContestedStoredFields: templateClears.contested,
     templateSuppliesDeferList: explicitOptions.defer === undefined && merged.defer !== undefined,
     templateOverriddenClears: templateClears.overridden,
-    ...maskedAuthorClear(templateOptions, explicitOptions, runtimeFieldRegistry),
+    templateMasked: maskedTemplateClears(templateOptions, explicitOptions, runtimeFieldRegistry),
   };
 }
 
-/** The template's clear of the author that the caller's own unset list masks, if any. */
-function maskedAuthorClear(templateOptions: Readonly<Record<string, unknown>>, explicitOptions: TemplateMergeOptions, registry: RuntimeFieldRegistry | undefined): { templateMaskedAuthorClear?: string } {
-  if (explicitOptions.unset === undefined) return {};
-  const author = (unsetEntries(templateOptions.unset, registry) ?? []).map((entry) => resolveCreateUnsetEntry(entry, registry)).find((field) => field?.metadataKey === "author");
-  return author === undefined ? {} : { templateMaskedAuthorClear: author.optionKey };
+/**
+ * The template's clears as a retry without the caller's own unset list meets them, read from the merge that retry makes. A
+ * restored clear beside a value of the same stored field is a contradiction create refuses.
+ */
+function maskedTemplateClears(templateOptions: Readonly<Record<string, unknown>>, explicitOptions: TemplateMergeOptions, registry: RuntimeFieldRegistry | undefined): MaskedTemplateClears {
+  if (explicitOptions.unset === undefined || templateOptions.unset === undefined) return { conflicts: new Map() };
+  const retry = mergeCreateOptionsWithTemplate(templateOptions, { ...explicitOptions, unset: undefined }, registry).options as Record<string, unknown>;
+  const restored = (unsetEntries(retry.unset, registry) ?? []).flatMap((entry) => resolveCreateUnsetEntry(entry, registry) ?? []);
+  const author = restored.find((field) => field.metadataKey === "author");
+  return {
+    ...(author === undefined ? {} : { authorClear: author.optionKey }),
+    conflicts: new Map(restored.filter((field) => holdsAny(retry, fieldWriters(field, registry), storingFieldKeys(field, registry))).map((field) => [field.optionKey, field.metadataKey])),
+  };
 }
 
 /**

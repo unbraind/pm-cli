@@ -305,6 +305,7 @@ describe("template unset precedence (pm-t4m959)", () => {
       templateContestedOptionKeys: new Set(),
       templateContestedStoredFields: new Map(),
       templateSuppliesDeferList: false,
+      templateMasked: { conflicts: new Map() },
       templateOverriddenClears: [{ entry: "deadline", optionKey: "deadline", metadataKey: "deadline", overriddenBy: ["deadline"] }],
     });
     expect(merge({ unset: ["deadline", "assignee"] }, { defer: ["deadline"] })).toEqual({
@@ -314,6 +315,7 @@ describe("template unset precedence (pm-t4m959)", () => {
       templateContestedOptionKeys: new Set(),
       templateContestedStoredFields: new Map(),
       templateSuppliesDeferList: false,
+      templateMasked: { conflicts: new Map() },
       templateOverriddenClears: [{ entry: "deadline", optionKey: "deadline", metadataKey: "deadline", overriddenBy: [] }],
     });
     // A comma list splits into fields; rank writes order and addTags extends tags, so either settles that field.

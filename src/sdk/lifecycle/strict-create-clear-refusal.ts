@@ -86,7 +86,7 @@ function inheritedClears(cleared: readonly ClearedOption[], input: StrictRequire
   // enforced workflow policy (the routes say so) requires.
   const namedAuthor = cleared.find((option) => option.optionKey === "author");
   const authorRequired = namedAuthor !== undefined || input.routes.templateBlocksRetry?.cause === "author_required";
-  const authorClear = templateAuthorClear(template);
+  const authorClear = templateAuthorClear(template, { dropsRequestUnsets: true });
   const author = authorClear !== undefined && authorRequired ? (namedAuthor ?? describeOption(authorClear, input.audience, undefined)) : undefined;
   if (options.length === 0 && template.contestedOptionKeys.size === 0 && author === undefined) return undefined;
   // A contested clear meets every mode whether or not this refusal names its option: the template's own value conflicts
