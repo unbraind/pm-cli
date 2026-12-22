@@ -54,7 +54,6 @@ import {
   printError,
   buildInvalidTypeError,
   resolveTypeSynonym,
-  collectRuntimeCreateFieldValues,
   type RuntimeFieldRegistry,
   resolveItemTypesFilePath,
   resolveRuntimeFieldRegistry,
@@ -196,7 +195,8 @@ import {
   SCOPE_VALUES,
 } from "../../types/index.js";
 import { normalizeStatusInputWithRegistry, type RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
-import { readRuntimeFieldOptionValue, resolveCandidateOptionKeys, shouldRequireFieldOnCreate } from "../../core/schema/runtime-field-values.js";
+import { isCliMutationInput } from "../../core/item/literal-mutation-input.js";
+import { collectCreateFieldValuesWithFallback, resolveCandidateOptionKeys, shouldRequireFieldOnCreate } from "../../core/schema/runtime-field-values.js";
 import { applyRegisteredItemFieldDefaultsForWrite } from "../../core/extensions/item-fields.js";
 import { assertIdentityFieldsWithoutUrlCredentials, parseIdentityOption } from "../../core/shared/url-credentials.js";
 
@@ -415,9 +415,11 @@ function normalizeLegacyNoneCreateOptions(
  * history, but states no value for the item's author, so a template that clears author still applies (pm-u3f7di).
  */
 function splitClientDefaultAuthor(
-  input: CreateOperationOptions,
+  source: CreateOperationOptions,
   global: GlobalOptions,
 ): { input: CreateOperationOptions; clientDefaultAuthor: string | undefined } {
+  // CLI-marked input is not cloned later, so it is read once here: every later read of an accessor sees one value.
+  const input = isCliMutationInput(source) ? transferMutationStdinTokenPolicy(source, { ...source }) : source;
   if (!hasClientDefaultAuthor(global) || input.author === undefined) return { input, clientDefaultAuthor: undefined };
   const { author: clientDefaultAuthor, ...rest } = input;
   // The CLI/literal input markers and stdin-token policy are keyed by the caller's own options object; the copy carries them.
@@ -427,16 +429,14 @@ function splitClientDefaultAuthor(
 /**
  * A blank author the template gives is no value: it is dropped, so a clear of the author does not meet it, and the client's
  * default or the configured one supplies the item's author as when the template gives none (pm-u3f7di). One the request
- * states is kept, so it meets a clear as any stated author does. Returns the options the schema fields read: one keyed
- * `author` that stores another key still reads the blank, unless another spelling of it gives a value.
+ * states is kept, so it meets a clear as any stated author does. Returns what a schema field reads in its place: one keyed
+ * `author` that stores another key still reads the blank when no other spelling gives it a value.
  */
-function dropBlankTemplateAuthor(resolvedOptions: CreateCommandOptions, stated: string | undefined, runtimeFields: readonly RuntimeFieldDefinitionResolved[]): Record<string, unknown> {
-  const options = resolvedOptions as Record<string, unknown>;
+function dropBlankTemplateAuthor(resolvedOptions: CreateCommandOptions, stated: string | undefined): (field: RuntimeFieldDefinitionResolved) => unknown {
   const { author } = resolvedOptions;
-  if (stated !== undefined || author?.trim() !== "") return options;
+  if (stated !== undefined || author?.trim() !== "") return () => undefined;
   delete resolvedOptions.author;
-  const reader = runtimeFields.find((field) => field.metadata_key !== "author" && field.commands.includes("create") && resolveCandidateOptionKeys(field).includes("author"));
-  return reader === undefined || readRuntimeFieldOptionValue(options, reader) !== undefined ? options : { ...options, author };
+  return (field) => (field.metadata_key !== "author" && resolveCandidateOptionKeys(field).includes("author") ? author : undefined);
 }
 
 /**
@@ -2286,7 +2286,7 @@ function assertNoCreateFieldUnsetConflicts(
       EXIT_CODE.USAGE,
     );
   }
-  /* c8 ignore start -- collectRuntimeCreateFieldValues always returns a `values` object, so the `?? {}` fallback is unreachable. */
+  /* c8 ignore start -- collectCreateFieldValuesWithFallback always returns a `values` object, so the `?? {}` fallback is unreachable. */
   for (const fieldKey of Object.keys(runtimeCreateFieldValues.values ?? {})) {
     /* c8 ignore stop */
     if (!unsetTargets.metadataKeys.has(fieldKey)) {
@@ -2778,8 +2778,6 @@ export async function runCreate(
   const options = prepareNativeMutationOptions("create", statedInput) as CreateCommandOptions;
   // Refusals speak the caller's vocabulary: CLI flags, or SDK option keys (GH-1655).
   const audience = mutationInputAudience(options);
-  // Read before the first await: a caller's own accessor may not outlive the dispatch.
-  const statedAuthor = options.author;
   let resolvedOptions = normalizeLegacyNoneCreateOptions(
     await resolveCreateTransportInputs(options),
   );
@@ -2806,7 +2804,7 @@ export async function runCreate(
     resolvedOptions.unset,
     runtimeFieldRegistry,
   );
-  const fieldOptions = dropBlankTemplateAuthor(resolvedOptions, statedAuthor, runtimeFieldRegistry.definitions);
+  const droppedAuthor = dropBlankTemplateAuthor(resolvedOptions, options.author);
   const { explicitUnsets, clearOptionKeys } = collectCreateClearTargets(
     resolvedOptions,
     unsetTargets,
@@ -2818,7 +2816,7 @@ export async function runCreate(
   const extensionRegistrations = getActiveExtensionRegistrations();
   const extensionFieldNames = collectRegisteredItemFieldNames(extensionRegistrations);
   const registeredItemFieldValues = parseRegisteredItemFieldAssignments(resolvedOptions.field, extensionRegistrations, resolveCoreFieldRecovery, createSchemaFieldRecoveryResolver(runtimeFieldRegistry, "create", resolvedOptions as Record<string, unknown>));
-  const runtimeCreateFieldValues = collectRuntimeCreateFieldValues(fieldOptions, runtimeFieldRegistry, type);
+  const runtimeCreateFieldValues = collectCreateFieldValuesWithFallback(resolvedOptions as Record<string, unknown>, runtimeFieldRegistry, type, droppedAuthor);
   // Every contradiction in the option input (a template's included) refuses before the strict contract, so no strict
   // refusal offers a retry that meets one: the retry would carry it unchanged (pm-u3f7di).
   const { tags, order } = withTemplateConflictHint(templateName, () => {
@@ -3308,7 +3306,7 @@ export async function runCreate(
     explicitUnsetKeys,
     [
       ...Object.keys(registeredItemFieldValues),
-      /* c8 ignore start -- collectRuntimeCreateFieldValues always returns a `values` object, so the `?? {}` fallback is unreachable. */
+      /* c8 ignore start -- collectCreateFieldValuesWithFallback always returns a `values` object, so the `?? {}` fallback is unreachable. */
       ...Object.keys(runtimeCreateFieldValues.values ?? {}),
       /* c8 ignore stop */
     ],

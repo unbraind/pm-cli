@@ -3,7 +3,7 @@
  *
  * Implements the pm list command surface and its agent-facing runtime behavior.
  */
-import { inProgressRoleFallsBackToOpen } from "../start-task-status.js";
+import { inProgressWorkStatus } from "../start-task-status.js";
 import { collectRegisteredItemFieldNames } from "../../core/extensions/item-fields.js";
 import { renderPmCommand } from "../command-line.js";
 import type { PmReadOutputMetadata } from "../read-output-contracts.js";
@@ -1795,8 +1795,7 @@ function resolveListStatusSelection(
     statusRegistry,
   );
   let lifecycleStatus: ItemStatus[] | undefined;
-  // A role that only falls back to the open status holds no started work: its items are open ones (pm-ikb8r8).
-  const inProgress = inProgressRoleFallsBackToOpen(statusRegistry) ? undefined : statusRegistry.in_progress_status;
+  const inProgress = inProgressWorkStatus(statusRegistry);
   if (options.lifecycleBucket === "in_progress") {
     lifecycleStatus = inProgress === undefined ? [] : [inProgress];
   } else if (options.lifecycleBucket === "open") {

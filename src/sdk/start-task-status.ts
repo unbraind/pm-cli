@@ -52,6 +52,14 @@ export function inProgressRoleFallsBackToOpen(statusRegistry: RuntimeStatusRegis
 }
 
 /**
+ * The status whose items are in-progress work: the one a start writes, else the in-progress role unless it only falls back
+ * to the open status, which holds no started work. The list buckets select and exclude it (pm-bivcrl).
+ */
+export function inProgressWorkStatus(statusRegistry: RuntimeStatusRegistry): string | undefined {
+  return resolveStartedItemStatus(statusRegistry) ?? (inProgressRoleFallsBackToOpen(statusRegistry) ? undefined : statusRegistry.in_progress_status);
+}
+
+/**
  * Whether a status is in-progress work: the status a start writes (resolveStartedItemStatus, as `next` counts it), or the
  * in-progress role unless it only falls back to the open status. A terminal status is never in-progress work, even one
  * carrying the `in_progress` alias. The unclaimed-work warning reads it (pm-bivcrl).

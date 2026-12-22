@@ -3300,9 +3300,14 @@ function resolveSdkActionInput(args: PmActionInput): {
   const resolvedArgs: Record<string, unknown> = { ...args, action };
   if (alias?.options !== undefined) {
     const stated = lifecycleAliasOptions(normalizedAction, action, args, asRecordClone(args.options));
-    // A stated status, `all` included, replaces the bucket a list alias selects, as it replaces an alias's status.
     const { lifecycleBucket, ...defaults } = alias.options;
-    resolvedArgs.options = { ...defaults, ...(lifecycleBucket === undefined || stated.status !== undefined ? {} : { lifecycleBucket }), ...stated };
+    resolvedArgs.options = { ...defaults, ...stated };
+    // A bucket selects as an alias's default status does: a nested `status` replaces it, and nothing else, a flat status
+    // or another bucket included, competes with it.
+    if (lifecycleBucket !== undefined && !Object.hasOwn(stated, "status")) {
+      resolvedArgs.options = { ...defaults, ...stated, lifecycleBucket };
+      delete resolvedArgs.status;
+    }
   }
   if (action === "package") {
     resolvedArgs.options = {

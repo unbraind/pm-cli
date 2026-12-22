@@ -21,8 +21,9 @@ import { handleRequest } from "../../../../src/mcp/server.js";
 import { buildItemContextRelevanceCandidates } from "../../../../src/sdk/context-relevance.js";
 import { runNext } from "../../../../src/sdk/query/next.js";
 import { runList } from "../../../../src/sdk/query/list.js";
+import { runCreate } from "../../../../src/sdk/lifecycle/create.js";
 import { runUpdateMany } from "../../../../src/sdk/lifecycle/update-many.js";
-import { resolveStartedItemStatus, resolveStartTaskInProgressStatus } from "../../../../src/sdk/start-task-status.js";
+import { inProgressWorkStatus, resolveStartedItemStatus, resolveStartTaskInProgressStatus } from "../../../../src/sdk/start-task-status.js";
 import { templateTokenClears } from "../../../../src/sdk/lifecycle/create-template-merge.js";
 import { applyNextRankingPolicy, describeRankingPolicyReason } from "../../../../src/sdk/query/next-ranking-policy.js";
 import type { ActionableEntry } from "../../../../src/sdk/actionability.js";
@@ -553,6 +554,13 @@ describe("create canonical defaults", () => {
       expect(await historyAuthors(context.pmPath, blank.item.id)).toEqual(["importer"]);
       // The client default stays attribution: a blank template author does not put it among the stated options.
       await writeFile(path.join(context.pmPath, "templates", "unsigned.json"), JSON.stringify({ name: "unsigned", options: { author: "" } }));
+      // CLI-marked input is read once, so an accessor that answers only its first reads still states its author throughout.
+      let reads = 0;
+      const marked = withCliMutationInput({ title: "Accessor", type: "Task", createMode: "progressive" });
+      Object.defineProperty(marked, "author", { enumerable: true, get: () => { reads += 1; return reads <= 1 ? "Ann" : undefined; } });
+      const accessed = await runCreate(marked as never, { path: context.pmPath });
+      expect(accessed.item).toMatchObject({ author: "Ann" });
+      expect(await historyAuthors(context.pmPath, accessed.item.id)).toEqual(["Ann"]);
       const literal = await new PmClient({ pmRoot: context.pmPath, author: "Null" }).create(withCliMutationInput({ title: "Unsigned", type: "Task", template: "unsigned", createMode: "progressive" }) as never);
       expect(await historyAuthors(context.pmPath, literal.item.id)).toEqual(["Null"]);
       // A schema field keyed `author` that stores another key still reads the template's blank.
@@ -563,6 +571,9 @@ describe("create canonical defaults", () => {
       // Another spelling of that field wins over the blank, and a field storing the author itself never reads it.
       const credited = await new PmClient({ pmRoot: context.pmPath }).create({ title: "Named", type: "Task", template: "unsigned", credit: "Taylor", createMode: "progressive" } as never);
       expect(credited.item).toMatchObject({ credit: "Taylor" });
+      // Each field judges the blank by its own spellings, so a value for one never takes it from another.
+      await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "author", metadata_key: "credit", cli_flag: "credit", type: "string", commands: ["create"] }, { key: "author_", metadata_key: "signature", cli_flag: "signature", type: "string", commands: ["create"], required_on_create: true }] }));
+      await expect(new PmClient({ pmRoot: context.pmPath }).create({ title: "Signed", type: "Task", template: "unsigned", credit: "Taylor", createMode: "progressive" } as never)).resolves.toMatchObject({ item: { credit: "Taylor" } });
       await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "author", type: "string", commands: ["create"] }] }));
       const fallback = await new PmClient({ pmRoot: context.pmPath, author: "importer" }).create({ title: "Fallback", type: "Task", template: "unsigned", createMode: "progressive" } as never);
       expect(fallback.item).toMatchObject({ author: "importer" });
@@ -688,6 +699,10 @@ describe("create canonical defaults", () => {
     // Nor when the active status found first is the open one: a start stays in it.
     const queuedFirst = resolveRuntimeStatusRegistry({ statuses: [{ id: "queued", aliases: ["todo"], roles: ["default_open", "active"] }, { id: "working", roles: ["active"] }, { id: "waiting", aliases: ["in_progress"], roles: ["blocked"] }, { id: "closed", roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "todo", close_status: "closed" } } as never);
     expect(resolveStartTaskInProgressStatus(queuedFirst)).toBe("queued");
+    // A role naming a status no definition registers still selects the items an update stored in it.
+    const unregistered = resolveRuntimeStatusRegistry({ statuses: [{ id: "queued", roles: ["default_open", "active"] }, { id: "closed", roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "queued", in_progress_status: "in_progress", close_status: "closed" } } as never);
+    expect(resolveStartedItemStatus(unregistered)).toBeNull();
+    expect(inProgressWorkStatus(unregistered)).toBe("in_progress");
     // An open role left naming a removed status stays the start status when no active one remains.
     const removedOpen = resolveRuntimeStatusRegistry({ statuses: [{ id: "draft", roles: ["draft"] }, { id: "in_progress", roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "open", close_status: "in_progress" } } as never);
     expect(resolveStartTaskInProgressStatus(removedOpen)).toBe("open");
@@ -744,6 +759,13 @@ describe("create canonical defaults", () => {
       const untouched = await client.create({ title: "Untouched", type: "Task", createMode: "progressive" });
       expect(JSON.stringify(await client.run("list-in-progress"))).not.toContain(untouched.item.id);
       expect(JSON.stringify(await client.run("list-in-progress", { options: { status: "all" } }))).toContain(untouched.item.id);
+      // As the alias's literal status did: a flat status never competes with the selection, and an undefined bucket keeps it.
+      for (const input of [{ status: "all" }, { status: "closed" }, { options: { lifecycleBucket: undefined } }, { options: { lifecycleBucket: "open" } }]) {
+        const listed = JSON.stringify(await client.run("list-in-progress", input));
+        expect(listed).toContain(created.item.id);
+        expect(listed).not.toContain(untouched.item.id);
+      }
+      expect(JSON.stringify(await client.run("list-in-progress", { status: "open", options: { status: undefined } }))).toContain(untouched.item.id);
       const statusRegistry = resolveRuntimeStatusRegistry((await readSettings(context.pmPath)).schema);
       const started = (await client.get(created.item.id)).item as never;
       const [candidate] = buildItemContextRelevanceCandidates([started], { now: new Date().toISOString(), statusRegistry } as never);
@@ -763,6 +785,22 @@ describe("create canonical defaults", () => {
       const open = JSON.stringify(await runList(undefined, { lifecycleBucket: "open" }, { path: context.pmPath }));
       expect(open).toContain(waiting.item.id);
       expect(open).not.toContain(moved.item.id);
+    });
+    await withTempPmPath(async (context) => {
+      // The open status itself carries the `in_progress` spelling, so a start writes it though no workflow names the role.
+      const settingsPath = path.join(context.pmPath, "settings.json");
+      const inline = JSON.parse(await readFile(settingsPath, "utf8")) as { schema: { statuses?: unknown[]; workflow?: unknown } };
+      inline.schema.statuses = [{ id: "queued", roles: ["active"] }, { id: "working", aliases: ["in_progress"], roles: ["default_open", "active"] }, { id: "closed", roles: ["terminal", "terminal_done", "default_close"] }];
+      inline.schema.workflow = { open_status: "working", close_status: "closed" };
+      await writeFile(settingsPath, JSON.stringify(inline));
+      await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [] }));
+      await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({}));
+      const client = new PmClient({ pmRoot: context.pmPath });
+      await client.create({ title: "Working", type: "Task", createMode: "progressive" });
+      await client.create({ title: "Queued", type: "Task", status: "queued", createMode: "progressive" } as never);
+      const bucket = async (lifecycleBucket: "open" | "in_progress") => (await runList(undefined, { lifecycleBucket }, { path: context.pmPath })).items.map((item) => item.title);
+      expect(await bucket("in_progress")).toEqual(["Working"]);
+      expect(await bucket("open")).toEqual(["Queued"]);
     });
     await withTempPmPath(async (context) => {
       // A workflow whose in-progress status is also its open status still has one: its items count as started.
