@@ -21,7 +21,7 @@
  */
 import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
 import { mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
-import { strictCreateDeferralStep, strictCreateProgressiveStep, type StrictCreateRoutes, type StrictCreateTemplateClears } from "./strict-create-routes.js";
+import { strictCreateDeferralStep, strictCreateProgressiveStep, templateAuthorClear, type StrictCreateRoutes, type StrictCreateTemplateClears } from "./strict-create-routes.js";
 import { commandOptionFlagLabel } from "../../core/item/type-registry.js";
 // Core error primitives, not the runtime-primitives seam, which re-exports this module.
 import { EXIT_CODE } from "../../core/shared/constants.js";
@@ -86,7 +86,8 @@ function inheritedClears(cleared: readonly ClearedOption[], input: StrictRequire
   // enforced workflow policy (the routes say so) requires.
   const namedAuthor = cleared.find((option) => option.optionKey === "author");
   const authorRequired = namedAuthor !== undefined || input.routes.templateBlocksRetry?.cause === "author_required";
-  const author = template.clearedOptionKeys.has("author") && authorRequired ? (namedAuthor ?? describeOption("author", input.audience, undefined)) : undefined;
+  const authorClear = templateAuthorClear(template);
+  const author = authorClear !== undefined && authorRequired ? (namedAuthor ?? describeOption(authorClear, input.audience, undefined)) : undefined;
   if (options.length === 0 && template.contestedOptionKeys.size === 0 && author === undefined) return undefined;
   // A contested clear meets every mode whether or not this refusal names its option: the template's own value conflicts
   // with it. One it does not name is settled by an offered deferral of the field it stores (`due_on` storing `deadline`),
@@ -149,10 +150,17 @@ interface ClearRoutes {
 function clearRefusalRoutes(cleared: readonly ClearedOption[], input: StrictRequiredScalarClearInput, inherited: InheritedClears | undefined): ClearRoutes {
   const contested = inherited?.contested ?? [];
   const authorBlocksStrict = clearsAuthor(inherited);
+  const value = contested.length === 0 && !authorBlocksStrict;
   return {
-    value: contested.length === 0 && !authorBlocksStrict,
+    value,
     // A deferral overrides every option that writes the field, the template's own included, so it still settles a contested clear it covers.
-    deferral: cleared.some((option) => option.deferField !== undefined) && !authorBlocksStrict && contested.every((option) => option.deferField !== undefined),
+    // With the value step it covers the options whose values are not known yet; without one it is the only route, so it is
+    // offered only when it covers every cleared option: a clear it leaves (`goal`) would refuse the retry again.
+    deferral:
+      cleared.some((option) => option.deferField !== undefined) &&
+      !authorBlocksStrict &&
+      contested.every((option) => option.deferField !== undefined) &&
+      (value || cleared.every((option) => option.deferField !== undefined)),
     // Progressive mode relaxes the requirement but meets every contested clear of the template. A template's clear
     // of the author is offered no retry at all, as before the clear stopped counting as contested (pm-u3f7di).
     progressive: input.routes.progressiveRelaxes && contested.length === 0 && !authorBlocksStrict,

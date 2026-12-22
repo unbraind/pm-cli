@@ -266,10 +266,20 @@ export interface StrictCreateTemplateClears {
   name: string;
   /** Option keys the template's unset still clears. */
   clearedOptionKeys: ReadonlySet<string>;
+  /** The stored field each of those keys clears; guards judge the field (a clear of `byline` storing `author` clears the author). */
+  clearedStoredFields: ReadonlyMap<string, string>;
   /** Of those, the keys whose field the template also sets, so no value given with the template overrides the clear. */
   contestedOptionKeys: ReadonlySet<string>;
   /** The stored field each contested key clears; a deferral of that field settles the clear. */
   contestedStoredFields?: ReadonlyMap<string, string>;
+}
+
+/**
+ * The option through which the template's unset clears the stored author, `author` or a schema field storing it (`byline`), or
+ * undefined. Every guard on a template's author clear reads this one judgement of the stored field (pm-u3f7di).
+ */
+export function templateAuthorClear(template: StrictCreateTemplateClears | undefined): string | undefined {
+  return [...(template?.clearedStoredFields ?? [])].find(([, stored]) => stored === "author")?.[0];
 }
 
 /** What a create hands its strict refusals: a route decision that reads workflow policies only when called, and the template provenance of its clears. */
@@ -301,7 +311,7 @@ export function strictCreateRouteContext(params: {
       // the template instead. Every strict refusal reads this one rule. The policy is read for the status the retries
       // would reach, which the options the refusal names may change.
       const template = params.template;
-      if (template?.clearedOptionKeys.has("author") === true && (params.authorFieldRequired === true || workflowHoldsOption(await params.workflow([...optionKeys, "author"]), "author"))) {
+      if (template !== undefined && templateAuthorClear(template) !== undefined && (params.authorFieldRequired === true || workflowHoldsOption(await params.workflow([...optionKeys, "author"]), "author"))) {
         return { progressiveRelaxes: false, deferFields: [], templateBlocksRetry: { template: template.name, cause: "author_required" } };
       }
       const workflow = await params.workflow(optionKeys);

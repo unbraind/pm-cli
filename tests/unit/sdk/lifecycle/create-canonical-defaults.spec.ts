@@ -295,7 +295,78 @@ describe("create canonical defaults", () => {
       await expect(client.get(created.item.id)).resolves.toMatchObject({ item: { author: "importer" } });
       // A required field no create writes is refused too, naming the field to give a value or relax.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "team", metadata_key: "team", type: "string", commands: ["update"], required: true }] }));
-      await expect(client.create({ title: "Teamless", type: "Task", createMode: "progressive" } as never)).rejects.toMatchObject({ context: { code: "missing_required_option", field: "team", nextSteps: [expect.stringContaining("Give team a value"), expect.stringContaining("relax the required flag of schema field team")] } });
+      await expect(client.create({ title: "Teamless", type: "Task", createMode: "progressive" } as never)).rejects.toMatchObject({ context: { code: "missing_required_option", field: "team", nextSteps: [expect.stringContaining('Add "create" to the commands of schema field team'), expect.stringContaining("relax the required flag of schema field team")] } });
+      // Nothing in create writes `team`, so a strict refusal never offers a retry that leaves it empty: the create is refused first.
+      const strictTeamless: unknown = await client.create({ title: "Dated", type: "Dated", createMode: "strict" } as never).catch((error: unknown) => error);
+      expect(strictTeamless).toMatchObject({ message: expect.stringContaining("without team"), context: { code: "missing_required_option", field: "team" } });
+      expect((strictTeamless as { context: { recovery?: unknown } }).context.recovery).toBeUndefined();
+      // A create field storing `team` writes it, so the create is judged by the value it writes.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "team", metadata_key: "team", type: "string", commands: ["update"], required: true }, { key: "squad", metadata_key: "team", type: "string", commands: ["create"] }] }));
+      await expect(client.create({ title: "Squad", type: "Task", squad: "core", createMode: "progressive" } as never)).resolves.toMatchObject({ item: { team: "core" } });
+      await expect(client.create({ title: "Squadless", type: "Task", createMode: "progressive" } as never)).rejects.toMatchObject({ context: { field: "team", nextSteps: [expect.stringContaining("Give team a value through a create option"), expect.any(String)] } });
+    });
+  });
+
+  it("judges a template's clear through a schema field by the stored field it empties, for companions and the author (pm-u3f7di)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Dated", folder: "dateds", required_create_fields: ["deadline"], required_create_repeatables: [] }]);
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "labels", metadata_key: "tags", type: "string_array", commands: ["create"] }] }));
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      // `labels` stores `tags`, so the template's own `addTags` meets its clear in every mode, as it would meet a clear of `tags`.
+      await runTemplatesSave("relabel", { unset: ["author", "labels"], addTags: ["blue"] }, { path: context.pmPath });
+      const missing: unknown = await client.create({ title: "Dated", type: "Dated", template: "relabel", createMode: "strict" } as never).catch((error: unknown) => error);
+      expect(missing).toMatchObject({ context: { code: "missing_required_option", nextSteps: expect.arrayContaining([expect.stringContaining("no retry is offered with this template")]), recovery: { suggested_flags: [] } } });
+      await expect(client.create({ title: "Dated", type: "Dated", template: "relabel", deadline: "2027-01-01", createMode: "progressive" } as never)).rejects.toThrow(/Cannot combine --unset tags/u);
+      await runTemplatesSave("relabel-undated", { unset: ["author", "labels", "deadline"], addTags: ["blue"] }, { path: context.pmPath });
+      const cleared = (await client.create({ title: "Dated", type: "Dated", template: "relabel-undated", createMode: "strict" } as never).catch((error: unknown) => error)) as { context?: { reason?: string; nextSteps?: string[]; recovery?: unknown } };
+      expect(cleared.context?.reason).toBe("strict_required_scalar_cleared");
+      expect(cleared.context?.nextSteps).toEqual([expect.stringContaining("sets labels through another of its options, so the template conflicts with itself")]);
+      expect(cleared.context?.recovery).toEqual({ recovery_mode: "compact", missing: ["deadline"] });
+      // A clear of `byline`, which stores the author a required create field holds, is a clear of the author: no value overrides it.
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Bylined", folder: "bylineds", required_create_fields: [], required_create_repeatables: [], command_option_policies: [{ command: "create", option: "author", enabled: false }] }]);
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "byline", metadata_key: "author", type: "string", commands: ["create"], required_on_create: true }] }));
+      await runTemplatesSave("unbylined", { unset: ["byline"] }, { path: context.pmPath });
+      const unbylined: unknown = await client.create({ title: "Bylined", type: "Bylined", template: "unbylined", createMode: "strict" } as never).catch((error: unknown) => error);
+      expect(unbylined).toMatchObject({ context: { code: "missing_required_option", nextSteps: expect.arrayContaining([expect.stringContaining("no retry is offered with this template")]), recovery: { suggested_flags: [] } } });
+      await expect(client.create({ title: "Bylined", type: "Bylined", template: "unbylined", byline: "Alice", createMode: "strict" } as never)).rejects.toThrow(/Cannot combine --unset author/u);
+      // Without the template, the same request completes.
+      await expect(client.create({ title: "Bylined", type: "Bylined", byline: "Alice", createMode: "strict" } as never)).resolves.toMatchObject({ item: { author: "Alice" } });
+    });
+  });
+
+  it("offers a deferral as the only route past a template's clears only when it covers every cleared option (pm-u3f7di)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Planned", folder: "planneds", required_create_fields: ["deadline", "goal"], required_create_repeatables: [] }]);
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "due_on", metadata_key: "deadline", type: "string", commands: ["create"] }] }));
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      // The template sets `dueOn` (field `due_on`), which stores the deadline it clears, so no value overrides that clear: a deferral is the
+      // only route, and one of the deadline leaves the goal clear, which refuses the retry again.
+      await runTemplatesSave("self-dated", { unset: ["author", "deadline", "goal"], dueOn: "2027-01-01" }, { path: context.pmPath });
+      const both = (await client.create({ title: "Planned", type: "Planned", template: "self-dated", createMode: "strict" } as never).catch((error: unknown) => error)) as { context: { reason?: string; nextSteps: string[] } };
+      expect(both.context.reason).toBe("strict_required_scalar_cleared");
+      expect(both.context.nextSteps.join(" ")).not.toMatch(/defer it instead/iu);
+      await expect(client.create({ title: "Planned", type: "Planned", template: "self-dated", defer: ["deadline"], deferReason: "Unknown", createMode: "strict" } as never)).rejects.toMatchObject({ context: { reason: "strict_required_scalar_cleared" } });
+    });
+  });
+
+  it("republishes the derived index when a schema restored after another was indexed reads its retained cache (pm-bivcrl)", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath });
+      await client.create({ title: "Waiting", type: "Task", createMode: "progressive" } as never);
+      const settings = await readSettings(context.pmPath);
+      const typeToFolder = resolveItemTypeRegistry(settings).type_to_folder;
+      const other = { ...settings.schema, statuses: [{ id: "queued", aliases: ["open"], roles: ["default_open"] }] } as never;
+      const publish = (schema: typeof settings.schema) => listAllDocumentCandidatesCached(context.pmPath, settings.item_format, typeToFolder, [], schema, { includeBody: false, includeCollections: false, derivedIndexMinimumItems: 1 });
+      const admitted = (schema: typeof settings.schema) => readItemMetadataDerivedIndexStateUnder(context.pmPath, undefined, { preferredFormat: settings.item_format, typeToFolder, schema });
+      await publish(settings.schema);
+      await publish(other);
+      expect(await admitted(settings.schema)).toBeNull();
+      // Restoring the first schema reads its retained cache, which is current; the index it serves is republished with it.
+      await publish(settings.schema);
+      expect(await admitted(settings.schema)).toMatchObject({ entry_count: 1 });
+      expect(await admitted(other)).toBeNull();
     });
   });
 
@@ -559,6 +630,26 @@ describe("create canonical defaults", () => {
         await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "in-progress" }, { author: "agent" }, context.pmPath);
         expect(stderr).toHaveBeenCalledWith(expect.stringContaining("warning:in_progress_item_unclaimed:"));
         stderr.mockClear();
+        // A workflow naming no in-progress status fills the role with its open status, which holds the active role: an
+        // item moved to it is no in-progress work, as `next` reads it, so nothing warns.
+        // Declared inline, so the loader seeds no built-in in-progress status.
+        const settingsPath = path.join(context.pmPath, "settings.json");
+        const inline = JSON.parse(await readFile(settingsPath, "utf8")) as { schema: { statuses?: unknown[]; workflow?: unknown } };
+        const before = JSON.stringify(inline);
+        inline.schema.statuses = [{ id: "working", roles: ["default_open", "active"] }, { id: "closed", roles: ["terminal", "terminal_done", "default_close"] }];
+        inline.schema.workflow = { open_status: "working", close_status: "closed" };
+        await writeFile(settingsPath, JSON.stringify(inline));
+        await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [] }));
+        await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({}));
+        await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "working" }, { author: "agent" }, context.pmPath);
+        expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("in_progress_item_unclaimed"));
+        // Naming that status as the in-progress one makes it in-progress work again.
+        inline.schema.workflow = { open_status: "working", in_progress_status: "working", close_status: "closed" };
+        await writeFile(settingsPath, JSON.stringify(inline));
+        await enforceMutationGuardPreflight("update", [created.json.id as string], { status: "working" }, { author: "agent" }, context.pmPath);
+        expect(stderr).toHaveBeenCalledWith(expect.stringContaining("warning:in_progress_item_unclaimed:"));
+        stderr.mockClear();
+        await writeFile(settingsPath, before);
         // A workflow whose statuses do not register its in-progress role keeps that role as written, so updating to the
         // open status is no in-progress work to warn about.
         await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [{ id: "queued", roles: ["default_open"] }, { id: "closed", roles: ["terminal_done", "default_close"] }] }));

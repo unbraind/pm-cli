@@ -884,7 +884,11 @@ including one a create schema field stores. `pm schema remove-status` warns for
 every workflow role and stored item whose status the removal changes, leaves
 unregistered, or moves to other lifecycle classes under the same id (a
 resurfaced definition that is terminal where the removed one was active),
-judged against the registry the next command loads. A lifecycle bucket the
+judged against the registry the next command loads. Stored items are judged
+by the status their read resolves, so an item still holding an older spelling
+that a chain of takeovers carries through the removed status is not counted;
+no warning is not proof that no stored item changes
+([pm-dslv7h](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-dslv7h.toon)). A lifecycle bucket the
 workflow leaves empty (`pm list-open` when the only active status is the
 in-progress one) matches no item, in `pm list` and in bulk-update selections
 alike
@@ -932,7 +936,7 @@ Fields live in `.agents/pm/schema/fields.json` with the shape `{ "fields": [Runt
 - `cli_flag` — the long flag name (rendered as `--<cli_flag>`). Defaults to a normalized form of `key`.
 - `cli_aliases` — additional flag spellings; duplicates of `cli_flag` are ignored.
 - `commands` — which commands expose the flag. Defaults to `["create", "update"]`.
-- `required` — value must be present on every accepted mutation, and on every read: an item that lacks it is refused by the item reader. `pm schema add-field --required` is therefore refused while an existing item lacks the value (with `required_types`, an item of one of those types); register the field without `--required` and with `update` among its commands, set the values, then run it again with the options the field is to keep and `--required`. Because the reader requires the value whatever `commands` declares, `pm create` refuses (`missing_required_option`, naming the stored key in `field`) to write an item without it, even when the field is not a create flag or a template clears the author it stores; the refusal offers no retry with such a template.
+- `required` — value must be present on every accepted mutation, and on every read: an item that lacks it is refused by the item reader. `pm schema add-field --required` is therefore refused while an existing item lacks the value (with `required_types`, an item of one of those types); register the field without `--required` and with `update` among its commands, set the values, then run it again with the options the field is to keep and `--required`. Because the reader requires the value whatever `commands` declares, `pm create` refuses (`missing_required_option`, naming the stored key in `field`) to write an item without it, even when a template clears the author it stores; the refusal offers no retry with such a template. A required field storing a custom key that nothing in create writes (no create schema field or extension field stores it) is refused before any strict refusal, so no retry is offered for a create that cannot complete: add `create` to its `commands`, or relax `required`.
 - `required_on_create` — value must be present on `pm create` (but not on later updates).
 - `allow_unset` — when `true` (default), the field can be cleared; when `false`, an explicit unset is rejected.
 - `required_types` — narrows `required`/`required_on_create` to only the listed item types.

@@ -17,6 +17,7 @@ import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { missingRequiredSchemaFields } from "../../core/item/item-format.js";
 import type { RuntimeFieldRegistry } from "../../core/schema/runtime-schema.js";
+import { ITEM_METADATA_KEY_ORDER } from "../../core/shared/constants.js";
 import { strictCreateDeferralStep, strictCreateProgressiveStep, type StrictCreateRoutes } from "./strict-create-routes.js";
 
 /** Truthful empty-collection alternatives for strict required create fields. */
@@ -150,23 +151,43 @@ export function assertNoMissingRequiredCreateOptions(input: MissingCreateOptions
 
 /**
  * Refuse a create whose item its own read would reject: a schema field every stored item of the type must hold has no
- * value. Such a field may not be a create field at all (it declares only `update`), or the template may clear the
- * author it stores, so no retry of this create supplies it. Persisting the item would leave it unreadable (pm-u3f7di).
+ * value. The template may clear the author it stores, so no retry of this create supplies it. Persisting the item would
+ * leave it unreadable (pm-u3f7di).
  */
 export function assertCreateWritesReadableItem(record: Readonly<Record<string, unknown>>, fieldRegistry: RuntimeFieldRegistry, type: string): void {
   const missing = missingRequiredSchemaFields(record, fieldRegistry.definitions, type);
-  if (missing.length === 0) return;
+  if (missing.length > 0) throw unreadableItemRefusal(missing, type, false);
+}
+
+/**
+ * Refuse, before any strict refusal offers a route, a create no request completes: a schema field every stored item of
+ * the type must hold stores a custom field nothing in create writes (no create schema field or extension field stores
+ * it). Every value, deferral and progressive retry would leave it empty, which the write check refuses (pm-u3f7di). A
+ * built-in field is left to that check, which knows whether this create wrote it.
+ */
+export function assertCreateCanStoreRequiredFields(definitions: readonly RuntimeFieldDefinitionResolved[], type: string, extensionFieldNames: readonly string[]): void {
+  const builtIn = new Set<string>(ITEM_METADATA_KEY_ORDER);
+  const unwritable = missingRequiredSchemaFields({}, definitions, type).filter(
+    (definition) =>
+      !builtIn.has(definition.metadata_key) &&
+      !extensionFieldNames.includes(definition.metadata_key) &&
+      !definitions.some((writer) => writer.metadata_key === definition.metadata_key && writer.commands.includes("create")),
+  );
+  if (unwritable.length > 0) throw unreadableItemRefusal(unwritable, type, true);
+}
+
+function unreadableItemRefusal(missing: readonly RuntimeFieldDefinitionResolved[], type: string, unwritable: boolean): PmCliError {
   const stored = missing.map((definition) => definition.metadata_key).join(", ");
   const fields = missing.map((definition) => definition.key).join(", ");
-  throw new PmCliError(`Create would write a "${type}" item without ${stored}, which every stored "${type}" item must hold (schema field ${fields})`, EXIT_CODE.USAGE, {
+  const supply = unwritable
+    ? `Add "create" to the commands of schema field ${fields}, so create can write ${stored}.`
+    : missing.some((definition) => definition.metadata_key === "author")
+      ? "State the item's author, and create without a template that clears it."
+      : `Give ${stored} a value through a create option that writes it.`;
+  return new PmCliError(`Create would write a "${type}" item without ${stored}, which every stored "${type}" item must hold (schema field ${fields})`, EXIT_CODE.USAGE, {
     code: "missing_required_option",
     field: missing[0]!.metadata_key,
     required: `Every stored "${type}" item must hold ${stored}; an item without it cannot be read.`,
-    nextSteps: [
-      missing.some((definition) => definition.metadata_key === "author")
-        ? "State the item's author, and create without a template that clears it."
-        : `Give ${stored} a value through a create option that writes it.`,
-      `Or relax the required flag of schema field ${fields} before creating such items.`,
-    ],
+    nextSteps: [supply, `Or relax the required flag of schema field ${fields} before creating such items.`],
   });
 }

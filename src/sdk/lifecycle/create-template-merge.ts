@@ -44,6 +44,8 @@ export interface CreateTemplateMerge<T> {
   options: T;
   /** Option keys the template's own unset list still clears after the caller's overrides. */
   templateClearedOptionKeys: ReadonlySet<string>;
+  /** The stored field each of those keys clears: a schema field's clear (`byline`) empties the field it stores (`author`). */
+  templateClearedStoredFields: ReadonlyMap<string, string>;
   /** Of those, the keys no value given with the template overrides: the author, and fields the template also sets through a companion option or a schema field that stores them. */
   templateContestedOptionKeys: ReadonlySet<string>;
   /** The stored field each contested key clears, so a deferral of that field is known to settle it. */
@@ -60,6 +62,8 @@ export interface TemplateOverriddenClear {
   entry: string;
   /** The option key of the field it clears. */
   optionKey: string;
+  /** The stored field it clears. */
+  metadataKey: string;
   /** The caller's option keys whose values overrode it; empty when a deferral did. */
   overriddenBy: readonly string[];
 }
@@ -74,10 +78,14 @@ export function restoreTypeOptionOverriddenClears(
   unset: string[] | undefined,
   overridden: readonly TemplateOverriddenClear[],
   consumed: ReadonlySet<string>,
-): { unset: string[]; optionKeys: string[] } | undefined {
+): { unset: string[]; optionKeys: string[]; storedFields: Map<string, string> } | undefined {
   const restored = overridden.filter((clear) => clear.overriddenBy.length > 0 && clear.overriddenBy.every((key) => consumed.has(key)));
   if (restored.length === 0) return undefined;
-  return { unset: [...(unset ?? []), ...restored.map((clear) => clear.entry)], optionKeys: restored.map((clear) => clear.optionKey) };
+  return {
+    unset: [...(unset ?? []), ...restored.map((clear) => clear.entry)],
+    optionKeys: restored.map((clear) => clear.optionKey),
+    storedFields: new Map(restored.map((clear) => [clear.optionKey, clear.metadataKey])),
+  };
 }
 
 /** An option the caller set also settles the field another option writes: `rank` writes `order`, `addTags` extends `tags`. */
@@ -151,9 +159,9 @@ function overrideTemplateUnsets(
   templateOptions: Readonly<Record<string, unknown>>,
   explicitOptions: TemplateMergeOptions,
   registry: RuntimeFieldRegistry | undefined,
-): { cleared: Set<string>; contested: Map<string, string>; overridden: TemplateOverriddenClear[] } {
+): { cleared: Set<string>; clearedStored: Map<string, string>; contested: Map<string, string>; overridden: TemplateOverriddenClear[] } {
   const entries = explicitOptions.unset === undefined ? unsetEntries(merged.unset, registry) : undefined;
-  if (entries === undefined) return { cleared: new Set(), contested: new Map(), overridden: [] };
+  if (entries === undefined) return { cleared: new Set(), clearedStored: new Map(), contested: new Map(), overridden: [] };
   const valued = new Set(Object.entries(explicitOptions).flatMap(([key, value]) => (value === undefined ? [] : [key])));
   // Keys whose merged value is the caller's own, or which the caller's deferral removes from the template's defaults.
   const settled = new Set([...valued, ...deferredTemplateOverrideKeys(explicitOptions.defer, registry?.definitions)]);
@@ -176,13 +184,24 @@ function overrideTemplateUnsets(
   const overridden = resolved.filter((candidate) => !kept.includes(candidate)).map(({ entry, field }) => ({
     entry,
     optionKey: field!.optionKey,
+    metadataKey: field!.metadataKey,
     overriddenBy: deferred.has(field!.metadataKey) ? [] : [...new Set(fieldWriters(field!, registry).filter((key) => valued.has(key)))],
   }));
   return {
     overridden,
     cleared: new Set(fields.map((field) => field.optionKey)),
+    clearedStored: new Map(fields.map((field) => [field.optionKey, field.metadataKey])),
     contested: contestedClears(fields, merged, templateOptions, registry),
   };
+}
+
+/**
+ * The companion options (`addTags`, `rank`) that write the stored field an entry clears, found by that stored field: a schema
+ * field storing `tags` is met by `addTags` exactly as `tags` is, so a template's `addTags` contests its clear too (pm-u3f7di).
+ */
+function writtenCompanionKeys(field: ResolvedUnsetEntry): string[] {
+  const core = resolveCreateCoreUnsetField(field.metadataKey);
+  return withWrittenCompanions([core?.metadataKey === field.metadataKey ? core.optionKey : field.optionKey]).slice(1);
 }
 
 /**
@@ -198,7 +217,7 @@ function contestedClears(fields: readonly ResolvedUnsetEntry[], options: Readonl
     fields
       .filter((field) => (field.metadataKey === "author"
         ? holdsAny(options, fieldWriters(field, registry))
-        : holdsAny(templateOptions, [...withWrittenCompanions([field.optionKey]).slice(1), ...storingFieldKeys(field, registry)])))
+        : holdsAny(templateOptions, [...writtenCompanionKeys(field), ...storingFieldKeys(field, registry)])))
       .map((field) => [field.optionKey, field.metadataKey]),
   );
 }
@@ -213,9 +232,13 @@ export function templateTokenClears(
   normalized: Readonly<Record<string, unknown>>,
   templateOptions: Readonly<Record<string, unknown>>,
   registry: RuntimeFieldRegistry | undefined,
-): { cleared: ReadonlySet<string>; contested: ReadonlyMap<string, string> } {
+): { cleared: ReadonlySet<string>; clearedStored: ReadonlyMap<string, string>; contested: ReadonlyMap<string, string> } {
   const fields = tokenEntries.flatMap((entry) => resolveCreateUnsetEntry(entry, registry) ?? []);
-  return { cleared: new Set(fields.map((field) => field.optionKey)), contested: contestedClears(fields, normalized, templateOptions, registry) };
+  return {
+    cleared: new Set(fields.map((field) => field.optionKey)),
+    clearedStored: new Map(fields.map((field) => [field.optionKey, field.metadataKey])),
+    contested: contestedClears(fields, normalized, templateOptions, registry),
+  };
 }
 
 /**
@@ -265,6 +288,7 @@ export function mergeCreateOptionsWithTemplate<T extends TemplateMergeOptions>(
   return {
     options: transferMutationStdinTokenPolicy(explicitOptions, merged as T),
     templateClearedOptionKeys: templateClears.cleared,
+    templateClearedStoredFields: templateClears.clearedStored,
     templateContestedOptionKeys: new Set(templateClears.contested.keys()),
     templateContestedStoredFields: templateClears.contested,
     templateSuppliesDeferList: explicitOptions.defer === undefined && merged.defer !== undefined,

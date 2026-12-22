@@ -27,6 +27,7 @@ import {
   resolveRuntimeStatusRegistry,
 } from "../sdk/runtime-primitives.js";
 import { emitPreflightWarning, resolvePreflightJsonMode } from "./preflight-warnings.js";
+import { inProgressRoleFallsBackToOpen } from "../sdk/start-task-status.js";
 /** Documents the mandatory migration blocker payload exchanged by command, SDK, and package integrations. */
 export interface MandatoryMigrationBlocker {
   /** Value that configures or reports layer for this contract. */
@@ -287,9 +288,10 @@ async function warnForUnclaimedInProgressUpdate(
   }
   // The request resolves exactly as update resolves it, and the registry's in-progress role is already canonical, so
   // any spelling of the status, its id or an alias, names the same status (pm-bivcrl). A status the workflow names
-  // for both its open and in-progress roles is in-progress work too, as pm health reads it.
+  // for both its open and in-progress roles is in-progress work too, as pm health reads it; a role that only falls back
+  // to the open status is not, as `next` reads it, so moving an item to that open status is no unclaimed work.
   const statusRegistry = resolveRuntimeStatusRegistry(settings.schema);
-  if (normalizeStatusInput(options.status, statusRegistry) !== statusRegistry.in_progress_status) {
+  if (inProgressRoleFallsBackToOpen(statusRegistry) || normalizeStatusInput(options.status, statusRegistry) !== statusRegistry.in_progress_status) {
     return;
   }
   const rawId = commandArgs[0];

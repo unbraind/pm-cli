@@ -34,7 +34,16 @@ export function resolveStartedItemStatus(statusRegistry: RuntimeStatusRegistry):
   const literal = normalizeStatusInputWithRegistry("in_progress", statusRegistry);
   if (literal !== undefined) return literal;
   // A start stays in the open status: it is work in progress only when the workflow names that status as such.
-  return workflowNamesInProgressStatus(statusRegistry) && statusRegistry.in_progress_status === statusRegistry.open_status
+  return statusRegistry.in_progress_status === statusRegistry.open_status && !inProgressRoleFallsBackToOpen(statusRegistry)
     ? statusRegistry.open_status
     : null;
+}
+
+/**
+ * Whether the in-progress role only falls back to the open status: the workflow names no in-progress status and the
+ * registry filled the role with the open one. An item in that status is not in-progress work, for `next` (see
+ * resolveStartedItemStatus) and for the unclaimed-work warning alike (pm-bivcrl).
+ */
+export function inProgressRoleFallsBackToOpen(statusRegistry: RuntimeStatusRegistry): boolean {
+  return statusRegistry.in_progress_status === statusRegistry.open_status && !workflowNamesInProgressStatus(statusRegistry);
 }

@@ -1482,7 +1482,10 @@ value under any of its option names included, unless the template also holds
 its own value for that field, under another name or through a schema field
 that stores it. A template that sets the cleared field through a schema field
 storing it, or through a companion (`addTags`, `rank`), conflicts with itself, so the refusal offers only a deferral that
-covers the field and says to correct the template (pm-t4m959).
+covers the field and says to correct the template (pm-t4m959). A clear is judged by the stored field it empties, whichever
+name it uses (pm-u3f7di): a clear of a schema field storing `tags` meets the template's own `addTags`, and a clear of a
+schema field storing the author (`unset: ["byline"]`) is a clear of the author, which no value overrides, so while the
+type or an enforced policy requires the author no retry is offered with that template.
 `PmCreateActionOptions`,
 `PmUpdateActionOptions`, `CreateOperationOptions` and `UpdateOperationOptions`
 type the clearable fields as nullable, so `runCreate`/`runUpdate` accept the
@@ -3177,9 +3180,11 @@ trees, custom runtime fields, dependency-aware filtering, unsupported filters,
 and stale/missing indexes take the canonical fallback path with identical
 result contracts. An index published under another read context (another
 schema, type-folder map or item format) is stale too, because its rows hold
-statuses resolved through that schema. Given the read's context,
-`readItemMetadataDerivedIndexState` admits the index only when it was published
-under that same context. Custom hosts may call `queryItemMetadataIndex` directly, but
+statuses resolved through that schema: pm's own readers of index rows (`list`,
+schema migrations, similarity, `files lookup`) admit the index only when it
+was published under their own context. `readItemMetadataDerivedIndexState`
+returns the cursor without that check, so a custom host that reads rows after
+changing the schema must rebuild the index or read authoritative storage. Custom hosts may call `queryItemMetadataIndex` directly, but
 must treat `null` as an instruction to rebuild or use authoritative storage.
 The separate history-event index is also optional. Recognized native SQLite
 failures while starting its write transaction invalidate that projection before

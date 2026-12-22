@@ -1122,7 +1122,10 @@ async function persistMetadataCacheIfNeeded(params: {
   if (
     !metadataDirty &&
     params.existingCache !== null &&
-    params.existingCache.context_fingerprint === params.contextFingerprint
+    params.existingCache.context_fingerprint === params.contextFingerprint &&
+    // A retained context's cache (a schema restored after another was indexed) is current, but the published index
+    // may still be the other context's, which this context's readers refuse: republish it (pm-bivcrl).
+    (await publishedUnderContext(params.pmRoot, params.contextFingerprint))
   ) {
     return;
   }
@@ -1591,6 +1594,15 @@ function candidatesFromDerivedIndex(params: {
     .map((entry) => entry.candidate);
 }
 
+/**
+ * Whether the published index is this read context's. A retained context's cache serves a read only while it is;
+ * otherwise the read scans once and republishes it (see persistMetadataCacheIfNeeded), so bounded reads use the index
+ * again after a schema is restored (pm-bivcrl).
+ */
+async function publishedUnderContext(pmRoot: string, contextFingerprint: string): Promise<boolean> {
+  return (await loadDerivedIndexManifest(pmRoot))?.context_fingerprint === contextFingerprint;
+}
+
 function canUseDerivedIndex(params: {
   forceSourceScan: boolean;
   contextFingerprint: string;
@@ -1729,7 +1741,8 @@ export async function listAllDocumentCandidatesCached(
       includeCollections,
       previousBodies,
       previousCollections,
-    })
+    }) &&
+    (await publishedUnderContext(pmRoot, contextFingerprint))
   ) {
     return candidatesFromDerivedIndex({
       pmRoot,

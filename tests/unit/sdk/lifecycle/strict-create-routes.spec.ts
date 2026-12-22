@@ -81,6 +81,11 @@ const policy = (overrides: Partial<WorkflowPolicy> = {}): WorkflowPolicy => ({
 const documentOf = (policies: WorkflowPolicy[], enforcement: "advise" | "refuse" = "refuse") => ({ version: 1 as const, enforcement, policies });
 const NO_RUNTIME = { requiredInEveryMode: new Set<string>(), undeferrable: new Set<string>() };
 
+
+/** A fixture's cleared options, each clearing the stored field of its own name. */
+function storedAsNamed(keys: string[]): Map<string, string> {
+  return new Map(keys.map((key) => [key, key]));
+}
 describe("strict create route admission", () => {
   it("reads the enforced require_fields declarations a create may face", () => {
     const probe = { type: "Issue", status: "open" };
@@ -171,12 +176,12 @@ describe("strict create route admission", () => {
 
   it("restores a template clear that only values consumed as custom type options overrode", async () => {
     const overridden = [
-      { entry: "parent", optionKey: "parent", overriddenBy: ["ref"] },
-      { entry: "deadline", optionKey: "deadline", overriddenBy: ["ref", "deadline"] },
-      { entry: "estimate", optionKey: "estimatedMinutes", overriddenBy: [] },
+      { entry: "parent", optionKey: "parent", metadataKey: "parent", overriddenBy: ["ref"] },
+      { entry: "deadline", optionKey: "deadline", metadataKey: "deadline", overriddenBy: ["ref", "deadline"] },
+      { entry: "estimate", optionKey: "estimatedMinutes", metadataKey: "estimated_minutes", overriddenBy: [] },
     ];
-    expect(restoreTypeOptionOverriddenClears(undefined, overridden, new Set(["ref"]))).toEqual({ unset: ["parent"], optionKeys: ["parent"] });
-    expect(restoreTypeOptionOverriddenClears(["goal"], overridden, new Set(["ref", "deadline"]))).toEqual({ unset: ["goal", "parent", "deadline"], optionKeys: ["parent", "deadline"] });
+    expect(restoreTypeOptionOverriddenClears(undefined, overridden, new Set(["ref"]))).toEqual({ unset: ["parent"], optionKeys: ["parent"], storedFields: new Map([["parent", "parent"]]) });
+    expect(restoreTypeOptionOverriddenClears(["goal"], overridden, new Set(["ref", "deadline"]))).toEqual({ unset: ["goal", "parent", "deadline"], optionKeys: ["parent", "deadline"], storedFields: new Map([["parent", "parent"], ["deadline", "deadline"]]) });
     expect(restoreTypeOptionOverriddenClears(["goal"], overridden, new Set())).toBeUndefined();
     await withTempPmPath(async (context) => {
       expect(context.runCli(["install", "templates", "--project", "--json"]).code).toBe(0);
@@ -296,18 +301,20 @@ describe("template unset precedence (pm-t4m959)", () => {
     expect(merge({ unset: ["deadline"], priority: "1" }, { deadline: "2026-12-31" })).toEqual({
       options: { priority: "1", deadline: "2026-12-31" },
       templateClearedOptionKeys: new Set(),
+      templateClearedStoredFields: new Map(),
       templateContestedOptionKeys: new Set(),
       templateContestedStoredFields: new Map(),
       templateSuppliesDeferList: false,
-      templateOverriddenClears: [{ entry: "deadline", optionKey: "deadline", overriddenBy: ["deadline"] }],
+      templateOverriddenClears: [{ entry: "deadline", optionKey: "deadline", metadataKey: "deadline", overriddenBy: ["deadline"] }],
     });
     expect(merge({ unset: ["deadline", "assignee"] }, { defer: ["deadline"] })).toEqual({
       options: { defer: ["deadline"], unset: ["assignee"] },
       templateClearedOptionKeys: new Set(["assignee"]),
+      templateClearedStoredFields: new Map([["assignee", "assignee"]]),
       templateContestedOptionKeys: new Set(),
       templateContestedStoredFields: new Map(),
       templateSuppliesDeferList: false,
-      templateOverriddenClears: [{ entry: "deadline", optionKey: "deadline", overriddenBy: [] }],
+      templateOverriddenClears: [{ entry: "deadline", optionKey: "deadline", metadataKey: "deadline", overriddenBy: [] }],
     });
     // A comma list splits into fields; rank writes order and addTags extends tags, so either settles that field.
     expect(merge({ unset: "deadline,order,tags" }, { rank: "2", addTags: ["x"] })).toMatchObject({ options: { rank: "2", addTags: ["x"], unset: ["deadline"] }, templateClearedOptionKeys: new Set(["deadline"]) });
@@ -396,8 +403,8 @@ describe("template unset precedence (pm-t4m959)", () => {
     // The merge reports each clear it dropped with the values that dropped it; a deferral's override names none.
     expect(mergeWith({ unset: ["deadline"] }, {}).templateOverriddenClears).toEqual([]);
     expect(mergeWith({ unset: ["deadline", "estimate"] }, { dueOn: "2026-12-31", defer: ["estimate"], deferReason: "Unknown" } as never).templateOverriddenClears).toEqual([
-      { entry: "deadline", optionKey: "deadline", overriddenBy: ["dueOn"] },
-      { entry: "estimate", optionKey: "estimatedMinutes", overriddenBy: [] },
+      { entry: "deadline", optionKey: "deadline", metadataKey: "deadline", overriddenBy: ["dueOn"] },
+      { entry: "estimate", optionKey: "estimatedMinutes", metadataKey: "estimated_minutes", overriddenBy: [] },
     ]);
     // A deferral settles only the clear of the field it defers: a schema field reading --deadline but storing parent gets no value from it.
     const handoff = resolveRuntimeFieldRegistry({ fields: [{ key: "handoff", cli_flag: "deadline", metadata_key: "parent", type: "string", commands: ["create"] }] } as never);
@@ -451,7 +458,7 @@ describe("template unset precedence (pm-t4m959)", () => {
 
   it("names the template's clears in the refusal, in the caller's vocabulary", () => {
     const routes = { progressiveRelaxes: false, deferFields: ["deadline"] };
-    const template = { name: "no-deadline", clearedOptionKeys: new Set(["deadline", "goal"]), contestedOptionKeys: new Set<string>() };
+    const template = { name: "no-deadline", clearedOptionKeys: new Set(["deadline", "goal"]), clearedStoredFields: storedAsNamed(["deadline", "goal"]), contestedOptionKeys: new Set<string>() };
     const cli = strictRequiredScalarClearRefusal({ optionKeys: ["deadline", "assignee"], audience: "cli", routes, template });
     expect(cli.message).toMatch(/; template "no-deadline" clears --deadline$/u);
     expect(cli.context?.recovery).toHaveProperty("suggested_flags");
@@ -467,7 +474,7 @@ describe("template unset precedence (pm-t4m959)", () => {
   });
 
   it("withholds the value and progressive routes when the template also sets a field it clears", () => {
-    const template = { name: "self-conflict", clearedOptionKeys: new Set(["deadline", "goal"]), contestedOptionKeys: new Set(["deadline"]) };
+    const template = { name: "self-conflict", clearedOptionKeys: new Set(["deadline", "goal"]), clearedStoredFields: storedAsNamed(["deadline", "goal"]), contestedOptionKeys: new Set(["deadline"]) };
     const conflict = 'Template "self-conflict" clears --deadline through its --unset list. It also sets --deadline through another of its options, so the template conflicts with itself: a value given on this command, or progressive mode, still meets that conflict. Correct the template, or create without it.';
     const cli = strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "cli", routes: { progressiveRelaxes: true, deferFields: ["deadline"] }, template });
     // A deferral overrides the template's own value too, so it stays offered; no flag is suggested.
@@ -480,7 +487,7 @@ describe("template unset precedence (pm-t4m959)", () => {
       'Template "self-conflict" clears deadline, goal through its unset list. It also sets goal through another of its options, so the template conflicts with itself: a value given in this request, or progressive mode, still meets that conflict. Correct the template, or create without it.',
     ]);
     // No value overrides a template's clear of the author, alone or beside a field the template also sets.
-    const author = { name: "anonymous", clearedOptionKeys: new Set(["author", "goal"]), contestedOptionKeys: new Set(["author"]) };
+    const author = { name: "anonymous", clearedOptionKeys: new Set(["author", "goal"]), clearedStoredFields: storedAsNamed(["author", "goal"]), contestedOptionKeys: new Set(["author"]) };
     expect(strictRequiredScalarClearRefusal({ optionKeys: ["author"], audience: "sdk", routes: { progressiveRelaxes: true, deferFields: [] }, template: author }).context?.nextSteps).toEqual([
       'Template "anonymous" clears author through its unset list. The author identifies who runs the command, so no value overrides the template\'s clear of it: a value given in this request, or progressive mode, still meets that conflict. Correct the template, or create without it.',
     ]);
@@ -494,7 +501,7 @@ describe("template unset precedence (pm-t4m959)", () => {
     // An uncontested clear of the required author (no author value reached the request): no value overrides it, so no
     // strict route completes with the template, a value or deferral for another cleared option included; progressive mode
     // creates the item without an author.
-    const uncontested = { name: "anonymous", clearedOptionKeys: new Set(["author", "goal", "deadline"]), contestedOptionKeys: new Set<string>() };
+    const uncontested = { name: "anonymous", clearedOptionKeys: new Set(["author", "goal", "deadline"]), clearedStoredFields: storedAsNamed(["author", "goal", "deadline"]), contestedOptionKeys: new Set<string>() };
     const authorStep = 'Template "anonymous" clears --author through its --unset list. The author identifies who runs the command, so no value overrides the template\'s clear of it, and no retry is offered with this template. Correct the template, or create without it.';
     const authorOnly = strictRequiredScalarClearRefusal({ optionKeys: ["author"], audience: "cli", routes: { progressiveRelaxes: true, deferFields: [] }, template: uncontested });
     // The refusal runs before the create gathers its other requirements, so it offers no progressive retry it cannot prove.
@@ -507,7 +514,7 @@ describe("template unset precedence (pm-t4m959)", () => {
     ]);
     // A template's clear of an author an enforced workflow policy requires withholds every route even when the refusal
     // names another field, because the author stays cleared in every retry.
-    const alsoAuthor = { name: "anonymous", clearedOptionKeys: new Set(["author", "deadline"]), contestedOptionKeys: new Set<string>() };
+    const alsoAuthor = { name: "anonymous", clearedOptionKeys: new Set(["author", "deadline"]), clearedStoredFields: storedAsNamed(["author", "deadline"]), contestedOptionKeys: new Set<string>() };
     const deadlineOnly = strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "cli", routes: { progressiveRelaxes: false, deferFields: [], templateBlocksRetry: { template: "anonymous", cause: "author_required" } }, template: alsoAuthor });
     expect(deadlineOnly.context?.nextSteps).toEqual([
       'Template "anonymous" clears --author, --deadline through its --unset list. The author identifies who runs the command, so no value overrides the template\'s clear of it, and no retry is offered with this template. Correct the template, or create without it.',
@@ -524,9 +531,9 @@ describe("template unset precedence (pm-t4m959)", () => {
   });
 
   it("names a self-conflicting template's clears in order, by flag on the CLI, and offers no retry with it (pm-u3f7di)", () => {
-    const block = contestedTemplateBlock({ name: "doubly", clearedOptionKeys: new Set(["tags", "goal"]), contestedOptionKeys: new Set(["tags", "goal"]) });
+    const block = contestedTemplateBlock({ name: "doubly", clearedOptionKeys: new Set(["tags", "goal"]), clearedStoredFields: storedAsNamed(["tags", "goal"]), contestedOptionKeys: new Set(["tags", "goal"]) });
     expect(block).toEqual({ template: "doubly", cause: "contested", optionKeys: ["goal", "tags"] });
-    expect(contestedTemplateBlock({ name: "plain", clearedOptionKeys: new Set(["goal"]), contestedOptionKeys: new Set<string>() })).toBeUndefined();
+    expect(contestedTemplateBlock({ name: "plain", clearedOptionKeys: new Set(["goal"]), clearedStoredFields: storedAsNamed(["goal"]), contestedOptionKeys: new Set<string>() })).toBeUndefined();
     const refusal = (() => {
       try {
         assertNoMissingRequiredCreateOptions({ combinedMissingFlags: ["--deadline"], type: "Task", typeExample: "pm create --type Task", missingRequiredRuntimeFields: [], schedulePresetType: false, audience: "cli", routes: { progressiveRelaxes: false, deferFields: [], templateBlocksRetry: block } });
@@ -540,7 +547,7 @@ describe("template unset precedence (pm-t4m959)", () => {
   });
 
   it("reads the author policy for the status the options a refusal names may give the create (pm-u3f7di)", async () => {
-    const template = { name: "anonymous", clearedOptionKeys: new Set(["author"]), contestedOptionKeys: new Set<string>() };
+    const template = { name: "anonymous", clearedOptionKeys: new Set(["author"]), clearedStoredFields: storedAsNamed(["author"]), contestedOptionKeys: new Set<string>() };
     // A policy that requires the author only for a blocked create: a missing `blockedBy` decides that destination.
     const context = strictCreateRouteContext({
       progressiveRequired: () => new Set(),
@@ -555,7 +562,7 @@ describe("template unset precedence (pm-t4m959)", () => {
   it("withholds routes for a contested clear the refusal does not name, unless an offered deferral settles its stored field (pm-u3f7di)", () => {
     // A contested clear withholds every route even when no option the refusal names came from the template's unset
     // list, such as a deadline cleared by the template's legacy `none` token beside a contested author clear.
-    const tokenCleared = { name: "imported", clearedOptionKeys: new Set(["author"]), contestedOptionKeys: new Set(["author"]) };
+    const tokenCleared = { name: "imported", clearedOptionKeys: new Set(["author"]), clearedStoredFields: storedAsNamed(["author"]), contestedOptionKeys: new Set(["author"]) };
     const viaToken = strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "cli", routes: { progressiveRelaxes: true, deferFields: ["deadline"] }, template: tokenCleared });
     expect(viaToken.context?.nextSteps).toEqual([
       'Template "imported" clears --author through its --unset list. The author identifies who runs the command, so no value overrides the template\'s clear of it: a value given on this command, or progressive mode, still meets that conflict. Correct the template, or create without it.',
@@ -563,7 +570,7 @@ describe("template unset precedence (pm-t4m959)", () => {
     expect(viaToken.context?.recovery).not.toHaveProperty("suggested_flags");
     // A deferral of the stored field settles a contested clear the refusal does not name: deferring `deadline` overrides
     // the template's `dueOn` and both its clears, so it stays offered while the value and progressive routes are withheld.
-    const storedAlike = { name: "dated", clearedOptionKeys: new Set(["deadline", "due_on"]), contestedOptionKeys: new Set(["deadline", "due_on"]), contestedStoredFields: new Map([["deadline", "deadline"], ["due_on", "deadline"]]) };
+    const storedAlike = { name: "dated", clearedOptionKeys: new Set(["deadline", "due_on"]), clearedStoredFields: storedAsNamed(["deadline", "due_on"]), contestedOptionKeys: new Set(["deadline", "due_on"]), contestedStoredFields: new Map([["deadline", "deadline"], ["due_on", "deadline"]]) };
     const deferOffered = strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "cli", routes: { progressiveRelaxes: true, deferFields: ["deadline"] }, template: storedAlike });
     expect(deferOffered.context?.nextSteps).toEqual([expect.stringContaining('Template "dated" clears'), expect.stringContaining('--defer deadline --defer-reason "<why>"')]);
     expect(deferOffered.context?.recovery).not.toHaveProperty("suggested_flags");
@@ -576,17 +583,23 @@ describe("template unset precedence (pm-t4m959)", () => {
     const untouched = strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "cli", routes: { progressiveRelaxes: true, deferFields: [] }, template: { name: "plain", clearedOptionKeys: new Set(), contestedOptionKeys: new Set() } });
     expect(untouched.context?.nextSteps?.join(" ")).not.toContain("Template");
     // A contested clear the refusal does not name still meets every mode: the template sets goal through another option.
-    const elsewhere = { name: "anonymous", clearedOptionKeys: new Set(["author", "goal"]), contestedOptionKeys: new Set(["goal"]) };
+    const elsewhere = { name: "anonymous", clearedOptionKeys: new Set(["author", "goal"]), clearedStoredFields: storedAsNamed(["author", "goal"]), contestedOptionKeys: new Set(["goal"]) };
     const blocked = strictRequiredScalarClearRefusal({ optionKeys: ["author"], audience: "cli", routes: { progressiveRelaxes: true, deferFields: [] }, template: elsewhere });
     expect(blocked.context?.nextSteps).toEqual([
       'Template "anonymous" clears --author, --goal through its --unset list. It also sets --goal through another of its options, so the template conflicts with itself: a value given on this command, or progressive mode, still meets that conflict. Correct the template, or create without it.',
     ]);
     expect(blocked.context?.recovery).not.toHaveProperty("suggested_flags");
     // The same holds beside a deferrable cleared option: the unnamed contested clear is no deferral this refusal offers.
-    const deadlineElsewhere = { name: "self-conflict", clearedOptionKeys: new Set(["deadline", "goal"]), contestedOptionKeys: new Set(["goal"]) };
+    const deadlineElsewhere = { name: "self-conflict", clearedOptionKeys: new Set(["deadline", "goal"]), clearedStoredFields: storedAsNamed(["deadline", "goal"]), contestedOptionKeys: new Set(["goal"]) };
     expect(strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "sdk", routes: { progressiveRelaxes: true, deferFields: ["deadline"] }, template: deadlineElsewhere }).context?.nextSteps).toEqual([
       'Template "self-conflict" clears deadline, goal through its unset list. It also sets goal through another of its options, so the template conflicts with itself: a value given in this request, or progressive mode, still meets that conflict. Correct the template, or create without it.',
     ]);
+    // With no value route, a deferral is the only route, so it is offered only when it covers every cleared option: one of
+    // the contested deadline leaves the goal clear, which refuses the retry again (pm-u3f7di).
+    const selfDated = { name: "self-dated", clearedOptionKeys: new Set(["deadline", "goal"]), clearedStoredFields: storedAsNamed(["deadline", "goal"]), contestedOptionKeys: new Set(["deadline"]), contestedStoredFields: new Map([["deadline", "deadline"]]) };
+    const deferRoutes = { progressiveRelaxes: true, deferFields: ["deadline"] };
+    expect(strictRequiredScalarClearRefusal({ optionKeys: ["deadline", "goal"], audience: "sdk", routes: deferRoutes, template: selfDated }).context?.nextSteps?.join(" ")).not.toContain("defer it instead");
+    expect(strictRequiredScalarClearRefusal({ optionKeys: ["deadline"], audience: "sdk", routes: deferRoutes, template: { ...selfDated, clearedOptionKeys: new Set(["deadline"]), clearedStoredFields: storedAsNamed(["deadline"]) } }).context?.nextSteps?.join(" ")).toContain("defer it instead");
   });
 });
 

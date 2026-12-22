@@ -114,8 +114,8 @@ import {
   isLegacyNoneToken,
 } from "./legacy-none-tokens.js";
 import { strictRequiredScalarClearRefusal } from "./strict-create-clear-refusal.js";
-import { contestedTemplateBlock, readCreateDeferralAdmission, readCreateWorkflowFieldRequirement, strictCreateRouteContext, withSchemaFieldReaders, type StrictCreateRouteContext, type StrictCreateRoutes, type StrictCreateTemplateClears, type TemplateRetryBlock } from "./strict-create-routes.js";
-import { assertCreateWritesReadableItem, assertNoMissingRequiredCreateOptions, CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG, missingCreateOptionFlags } from "./create-missing-option-refusal.js";
+import { contestedTemplateBlock, readCreateDeferralAdmission, templateAuthorClear, readCreateWorkflowFieldRequirement, strictCreateRouteContext, withSchemaFieldReaders, type StrictCreateRouteContext, type StrictCreateRoutes, type StrictCreateTemplateClears, type TemplateRetryBlock } from "./strict-create-routes.js";
+import { assertCreateCanStoreRequiredFields, assertCreateWritesReadableItem, assertNoMissingRequiredCreateOptions, CLEAR_FLAG_BY_REQUIRED_CREATE_FLAG, missingCreateOptionFlags } from "./create-missing-option-refusal.js";
 import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
 import { mergeCreateOptionsWithTemplate, resolveCreateUnsetFields, restoreTypeOptionOverriddenClears, templateTokenClears, type TemplateOverriddenClear } from "./create-template-merge.js";
 import {
@@ -1899,6 +1899,7 @@ async function resolveCreateTypeSelection(
     template = {
       name: templateName,
       clearedOptionKeys: new Set([...merge.templateClearedOptionKeys, ...tokens.cleared]),
+      clearedStoredFields: new Map([...merge.templateClearedStoredFields, ...tokens.clearedStored]),
       contestedOptionKeys: new Set([...merge.templateContestedOptionKeys, ...tokens.contested.keys()]),
       contestedStoredFields: new Map([...merge.templateContestedStoredFields, ...tokens.contested]),
       suppliesDeferList: merge.templateSuppliesDeferList,
@@ -1972,7 +1973,7 @@ async function resolveCreateTypeSelection(
   const restoredClears = restoreTypeOptionOverriddenClears(resolvedOptions.unset, overriddenClears, new Set(matchedTemplateTypeOptions.map((option) => option.key)));
   if (restoredClears !== undefined) {
     resolvedOptions.unset = restoredClears.unset;
-    template = { ...template!, clearedOptionKeys: new Set([...template!.clearedOptionKeys, ...restoredClears.optionKeys]) };
+    template = { ...template!, clearedOptionKeys: new Set([...template!.clearedOptionKeys, ...restoredClears.optionKeys]), clearedStoredFields: new Map([...template!.clearedStoredFields, ...restoredClears.storedFields]) };
   }
   const schedulePreset = resolveScheduleCreatePreset(
     resolvedOptions.schedulePreset,
@@ -2671,7 +2672,7 @@ function buildCreateRouteContext(params: {
     DEFERRABLE_ITEM_FIELDS.filter((entry) => keptUnsets.some((field) => field.metadataKey === entry.field && !optionKeys.includes(field.optionKey))).map((entry) => entry.option);
   if (params.runtimeFields.some((field) => field.metadata_key === "type" && field.commands.includes("create"))) {
     // The destination type is undecided, so a workflow policy may require the author a template clears (pm-u3f7di).
-    const authorBlock = template?.clearedOptionKeys.has("author") === true ? { templateBlocksRetry: { template: template.name, cause: "author_required" as const } } : {};
+    const authorBlock = template !== undefined && templateAuthorClear(template) !== undefined ? { templateBlocksRetry: { template: template.name, cause: "author_required" as const } } : {};
     return { routes: async () => ({ progressiveRelaxes: false, deferFields: [], ...authorBlock }), template };
   }
   // A custom type option takes its key before create reads it: one named `defer` or `deferReason` swallows that deferral input,
@@ -2787,6 +2788,7 @@ export async function runCreate(
     attributionAuthorCandidate(resolvedOptions.author, clientDefaultAuthor),
     settings.author_default,
   );
+  assertCreateCanStoreRequiredFields(runtimeFieldRegistry.definitions, typeDefinition.name, collectRegisteredItemFieldNames(getActiveExtensionRegistrations()));
   const routeContext = buildCreateRouteContext({
     pmRoot,
     typeDefinition,
