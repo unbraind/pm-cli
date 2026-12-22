@@ -47,12 +47,17 @@ export interface CreateTemplateMerge<T> {
   templateClearedOptionKeys: ReadonlySet<string>;
   /** The stored fields those clears empty, each to the option key clearing it: a clear of `byline` empties `author`. */
   templateClearedStoredFields: ReadonlyMap<string, string>;
-  /** Of those, the keys no value given with the template overrides: the author, and fields the template also sets through a companion option or a schema field that stores them. */
+  /** Of those, the keys no value given with the template overrides: fields the template also sets through a companion option or a schema field that stores them. */
   templateContestedOptionKeys: ReadonlySet<string>;
   /** The stored field each contested key clears, so a deferral of that field is known to settle it. */
   templateContestedStoredFields: ReadonlyMap<string, string>;
   /** True when the deferral list in effect is the template's: the caller passed none of their own. */
   templateSuppliesDeferList: boolean;
+  /**
+   * The option key of the template's clear of the author while the caller's own unset list masks the template's: a retry
+   * that drops that list restores the clear, which no value overrides (pm-u3f7di).
+   */
+  templateMaskedAuthorClear?: string;
   /** The template clears the caller's values or deferrals overrode. */
   templateOverriddenClears: readonly TemplateOverriddenClear[];
 }
@@ -127,14 +132,6 @@ function unsetEntries(value: unknown, registry: RuntimeFieldRegistry | undefined
   return expandUnsetFieldTokens(raw, (entry) => resolveCreateUnsetEntry(entry, registry) !== undefined);
 }
 
-/**
- * Drop the template's own unset entries for fields the caller settled with a
- * value or a deferral. Applies only when the caller passed no unset list of
- * their own, which replaces the template's whole list. Returns the cleared
- * option keys the template still contributes. An entry no field resolves is
- * kept, and an untouched list keeps its exact form, so create's own parse
- * judges it as before.
- */
 /** The option keys of every create schema field that stores the field an unset entry names: create refuses any of their values beside that unset, in every mode. */
 function storingFieldKeys(field: ResolvedUnsetEntry, registry: RuntimeFieldRegistry | undefined): string[] {
   return (registry?.command_to_fields?.get("create") ?? []).filter((definition) => definition.metadata_key === field.metadataKey).flatMap((definition) => resolveCandidateOptionKeys(definition));
@@ -151,14 +148,25 @@ function fieldWriters(field: ResolvedUnsetEntry, registry: RuntimeFieldRegistry 
   return [...field.settlingKeys, ...(core?.metadataKey === field.metadataKey ? withWrittenCompanions([core.optionKey]) : []), ...storingFieldKeys(field, registry)];
 }
 
-/** Whether the options hold a value under any of the keys. An empty `addTags` adds nothing, so it writes no tags (pm-u3f7di). */
-function holdsAny(options: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean {
-  return keys.some((key) => {
+/**
+ * Whether the options hold a value for the field under any of the keys. An empty `addTags` adds nothing, so it writes no
+ * tags (pm-u3f7di), unless a schema field storing the field reads that option: the field stores the empty list.
+ */
+function holdsAny(options: Readonly<Record<string, unknown>>, keys: readonly string[], schemaKeys: readonly string[]): boolean {
+  return [...keys, ...schemaKeys].some((key) => {
     const value = Object.hasOwn(options, key) ? options[key] : undefined;
-    return value !== undefined && !(key === "addTags" && Array.isArray(value) && value.length === 0);
+    return value !== undefined && (schemaKeys.includes(key) || !(key === "addTags" && Array.isArray(value) && value.length === 0));
   });
 }
 
+/**
+ * Drop the template's own unset entries for fields the caller settled with a
+ * value or a deferral. Applies only when the caller passed no unset list of
+ * their own, which replaces the template's whole list. Returns the cleared
+ * option keys the template still contributes. An entry no field resolves is
+ * kept, and an untouched list keeps its exact form, so create's own parse
+ * judges it as before.
+ */
 function overrideTemplateUnsets(
   merged: Record<string, unknown>,
   templateOptions: Readonly<Record<string, unknown>>,
@@ -176,7 +184,11 @@ function overrideTemplateUnsets(
   const resolved = entries.map((entry) => ({ entry, field: resolveCreateUnsetEntry(entry, registry) }));
   // A template value that writes the same stored field under another name (another name of the field, or a schema field storing it)
   // could replace the caller's, so such a clear stays and create refuses the conflict.
-  const templateRival = (field: ResolvedUnsetEntry): boolean => holdsAny(merged, fieldWriters(field, registry).filter((key) => !settled.has(key)));
+  const templateRival = (field: ResolvedUnsetEntry): boolean => holdsAny(
+    merged,
+    fieldWriters(field, registry).filter((key) => !settled.has(key)),
+    storingFieldKeys(field, registry).filter((key) => !settled.has(key)),
+  );
   // A value the caller gives through any option that writes the field, a schema field storing it included, overrides the clear.
   // The author is the caller's identity, not a template field the request chose: no value, under `author` or a schema field
   // storing it, overrides a template's clear of it, so create keeps refusing that combination.
@@ -221,7 +233,7 @@ function writtenCompanionKeys(field: ResolvedUnsetEntry): string[] {
 function contestedClears(fields: readonly ResolvedUnsetEntry[], templateOptions: Readonly<Record<string, unknown>>, registry: RuntimeFieldRegistry | undefined): Map<string, string> {
   return new Map(
     fields
-      .filter((field) => field.metadataKey !== "author" && holdsAny(templateOptions, [...writtenCompanionKeys(field), ...storingFieldKeys(field, registry)]))
+      .filter((field) => field.metadataKey !== "author" && holdsAny(templateOptions, writtenCompanionKeys(field), storingFieldKeys(field, registry)))
       .map((field) => [field.optionKey, field.metadataKey]),
   );
 }
@@ -297,7 +309,15 @@ export function mergeCreateOptionsWithTemplate<T extends TemplateMergeOptions>(
     templateContestedStoredFields: templateClears.contested,
     templateSuppliesDeferList: explicitOptions.defer === undefined && merged.defer !== undefined,
     templateOverriddenClears: templateClears.overridden,
+    ...maskedAuthorClear(templateOptions, explicitOptions, runtimeFieldRegistry),
   };
+}
+
+/** The template's clear of the author that the caller's own unset list masks, if any. */
+function maskedAuthorClear(templateOptions: Readonly<Record<string, unknown>>, explicitOptions: TemplateMergeOptions, registry: RuntimeFieldRegistry | undefined): { templateMaskedAuthorClear?: string } {
+  if (explicitOptions.unset === undefined) return {};
+  const author = (unsetEntries(templateOptions.unset, registry) ?? []).map((entry) => resolveCreateUnsetEntry(entry, registry)).find((field) => field?.metadataKey === "author");
+  return author === undefined ? {} : { templateMaskedAuthorClear: author.optionKey };
 }
 
 /**

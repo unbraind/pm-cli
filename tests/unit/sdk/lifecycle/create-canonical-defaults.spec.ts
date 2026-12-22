@@ -27,6 +27,8 @@ import type { ActionableEntry } from "../../../../src/sdk/actionability.js";
 import { evaluateTransition, resolveTypeWorkflows } from "../../../../src/core/schema/type-workflows.js";
 import { assertFieldDefinitionOptionsAvailable } from "../../../../src/sdk/schema/field-option-collisions.js";
 import { listAllDocumentCandidatesCached, readItemMetadataDerivedIndexStateUnder } from "../../../../src/core/store/item-metadata-cache.js";
+import { queryLinkedFileMetadataIndex } from "../../../../src/core/store/item-metadata-query-index.js";
+import { runFilesLookup } from "../../../../src/sdk/files.js";
 import { SETTINGS_DEFAULTS } from "../../../../src/core/shared/constants.js";
 import { readSettings } from "../../../../src/core/store/settings.js";
 import { resolveItemTypeRegistry } from "../../../../src/core/item/type-registry.js";
@@ -353,6 +355,40 @@ describe("create canonical defaults", () => {
     });
   });
 
+  it("keeps a template's author clear the request's own unset list masks, and refuses an order beside a different rank first (pm-u3f7di)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Signed", folder: "signeds", required_create_fields: ["author"], required_create_repeatables: [] }, { name: "Dated", folder: "dateds", required_create_fields: ["deadline"], required_create_repeatables: [] }]);
+      await runTemplatesSave("anonymous", { unset: ["author"] }, { path: context.pmPath });
+      const client = new PmClient({ pmRoot: context.pmPath, author: "importer" });
+      // A retry dropping the request's unset list restores the template's clear of the author, which no value overrides.
+      const masked = (await client.create({ title: "Signed", type: "Signed", template: "anonymous", unset: ["author"], createMode: "strict" } as never).catch((error: unknown) => error)) as { context: { nextSteps: string[] } };
+      expect(masked.context.nextSteps).toEqual([expect.stringContaining("no retry is offered with this template")]);
+      await expect(client.create({ title: "Signed", type: "Signed", template: "anonymous", author: "alice", createMode: "strict" } as never)).rejects.toThrow(/Cannot combine --unset author/u);
+      // A template's rank beside the request's different order contradicts it: refused before the strict contract.
+      await runTemplatesSave("ranked", { unset: ["author"], rank: "2" }, { path: context.pmPath });
+      await expect(client.create({ title: "Dated", type: "Dated", template: "ranked", order: "1", createMode: "strict" } as never)).rejects.toMatchObject(templateConflict("ranked", /^--order and --rank must match/u));
+    });
+  });
+
+  it("judges a status a create field stores as the writer resolves it, built-in spellings included (pm-bivcrl)", async () => {
+    await withTempPmPath(async (context) => {
+      const settingsPath = path.join(context.pmPath, "settings.json");
+      const inline = JSON.parse(await readFile(settingsPath, "utf8")) as { schema: { statuses?: unknown[]; workflow?: unknown } };
+      inline.schema.statuses = [{ id: "queued", roles: ["default_open", "active"] }, { id: "shipped", aliases: ["done"], roles: ["terminal", "terminal_done", "default_close"] }];
+      inline.schema.workflow = { open_status: "queued", close_status: "done" };
+      await writeFile(settingsPath, JSON.stringify(inline));
+      await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [] }));
+      await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({}));
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "intake_state", metadata_key: "status", type: "string", commands: ["create"] }] }));
+      // The write stores the built-in `open` the field gives, so no closure governance or stamps apply.
+      const created = await new PmClient({ pmRoot: context.pmPath }).create({ title: "Intake", type: "Task", status: "shipped", intakeState: "open", createMode: "progressive" } as never);
+      expect(created.item.status).toBe("open");
+      expect(created.item).not.toHaveProperty("closed_at");
+      expect(created.item).not.toHaveProperty("close_reason");
+    });
+  });
+
   it("offers the routes past a template's legacy author clear, which normalization leaves holding no author (pm-u3f7di)", async () => {
     await withTempPmPath(async (context) => {
       expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
@@ -404,6 +440,50 @@ describe("create canonical defaults", () => {
       await publish(settings.schema);
       expect(await admitted(settings.schema)).toMatchObject({ entry_count: 1 });
       expect(await admitted(other)).toBeNull();
+    });
+  });
+
+  it("never answers a linked-file query from an index a light read published without linked files (pm-bivcrl)", async () => {
+    await withTempPmPath(async (context) => {
+      const created = await new PmClient({ pmRoot: context.pmPath }).create({ title: "Linked", type: "Task", createMode: "progressive", file: ["path=src/linked.ts,scope=project"] } as never);
+      const settings = await readSettings(context.pmPath);
+      const typeToFolder = resolveItemTypeRegistry(settings).type_to_folder;
+      const other = { ...settings.schema, statuses: [{ id: "queued", aliases: ["open"], roles: ["default_open"] }] } as never;
+      const publish = (schema: typeof settings.schema, includeCollections: boolean) => listAllDocumentCandidatesCached(context.pmPath, settings.item_format, typeToFolder, [], schema, { includeBody: false, includeCollections, derivedIndexMinimumItems: 1 });
+      const linked = async () => queryLinkedFileMetadataIndex({ pmRoot: context.pmPath, expectedSourceCursor: (await readItemMetadataDerivedIndexStateUnder(context.pmPath, undefined, { preferredFormat: settings.item_format, typeToFolder, schema: settings.schema }))!.source_cursor, paths: ["src/linked.ts"] });
+      await publish(settings.schema, true);
+      expect(await linked()).toMatchObject({ total: 1, matches: [{ item: { id: created.item.id } }] });
+      // A schema restored after another was indexed is republished by a light read, which loaded no linked files.
+      await publish(other, true);
+      await publish(settings.schema, false);
+      expect(await linked()).toBeNull();
+      const looked = await runFilesLookup({ paths: ["src/linked.ts"] }, { path: context.pmPath });
+      expect(looked).toMatchObject({ total: 1, completeness: { source: "source_scan" } });
+      // The next read that loads the collections republishes the index with them, and a light read then keeps it.
+      await publish(settings.schema, true);
+      await publish(settings.schema, false);
+      expect(await linked()).toMatchObject({ total: 1, matches: [{ item: { id: created.item.id } }] });
+    });
+  });
+
+  it("judges a value beside a clear by the stored field the clear empties (pm-u3f7di)", async () => {
+    await withTempPmPath(async (context) => {
+      expect(context.runCli(["package", "install", "templates", "--project", "--json"]).code).toBe(0);
+      await writeItemTypeDefinitions(context.pmPath, [{ name: "Dated", folder: "dateds", required_create_fields: ["deadline"], required_create_repeatables: [] }]);
+      const fields = (definitions: unknown[]) => writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: definitions }));
+      const client = new PmClient({ pmRoot: context.pmPath });
+      const dated = (options: Record<string, unknown>) => client.create({ title: "Dated", type: "Dated", createMode: "strict", ...options } as never);
+      await fields([{ key: "byline", metadata_key: "author", type: "string", commands: ["create"] }, { key: "sort_hint", metadata_key: "order", type: "number", commands: ["create"] }]);
+      // `byline` stores the author, so a stated author meets its clear instead of being dropped.
+      await runTemplatesSave("unbylined", { unset: ["byline"] }, { path: context.pmPath });
+      await expect(dated({ template: "unbylined", author: "Taylor" })).rejects.toMatchObject(templateConflict("unbylined", /^Cannot combine --unset author with --author$/u));
+      // `sort_hint` stores the order, so the template's own order meets its clear.
+      await runTemplatesSave("unsorted", { unset: ["sort_hint"], order: "1" }, { path: context.pmPath });
+      await expect(dated({ template: "unsorted" })).rejects.toMatchObject(templateConflict("unsorted", /^Cannot combine --unset order with /u));
+      // A schema field storing tags reads `addTags`: its empty list replaces the tags, so it is a value beside the clear.
+      await fields([{ key: "add_tags", cli_flag: "replace-tags", metadata_key: "tags", type: "string_array", commands: ["create"] }]);
+      await writeFile(path.join(context.pmPath, "templates", "retagged.json"), JSON.stringify({ name: "retagged", options: { unset: ["tags"], addTags: [] } }));
+      await expect(dated({ template: "retagged", tags: "blue", deadline: "2027-01-01" })).rejects.toMatchObject(templateConflict("retagged", /^Cannot combine --unset tags with --tags$/u));
     });
   });
 
@@ -469,6 +549,10 @@ describe("create canonical defaults", () => {
     expect(fallback.in_progress_status).toBe("working");
     expect(resolveStartedItemStatus(fallback)).toBeNull();
     expect(resolveStartTaskInProgressStatus(fallback)).toBe("working");
+    // A terminal status carrying the `in_progress` alias is never where a start goes: the named shared status stays it.
+    const archiving = resolveRuntimeStatusRegistry({ statuses: [{ id: "working", aliases: ["todo"], roles: ["default_open", "active"] }, { id: "archived", aliases: ["in_progress"], roles: ["terminal", "terminal_done", "default_close"] }], workflow: { open_status: "todo", in_progress_status: "working", close_status: "archived" } } as never);
+    expect(resolveStartedItemStatus(archiving)).toBe("working");
+    expect(resolveStartTaskInProgressStatus(archiving)).toBe("working");
   });
 
   it("warns when a removal changes a status's lifecycle classes under the same id (pm-bivcrl)", async () => {

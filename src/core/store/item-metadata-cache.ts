@@ -131,6 +131,8 @@ interface DerivedIndexManifest {
   source_cursor: string;
   entry_count: number;
   directory_signatures: DirectorySignatures;
+  /** Whether the published query index holds every item's linked files: a light read, which never loads them, publishes false. */
+  linked_files_indexed?: boolean;
 }
 
 /** Split parsed item-metadata into the light scalar/small fields (everything except the heavy collection arrays) and the heavy collection fields. Only keys that are actually present are moved, so an item without comments stays without comments in both tiers. */
@@ -1110,6 +1112,7 @@ async function persistMetadataCacheIfNeeded(params: {
   directorySignatures: DirectorySignatures;
   state: DocumentCacheMutableState;
   minimumIndexedItems: number;
+  includeCollections: boolean;
 }): Promise<void> {
   const metadataDirty =
     params.state.misses.metadata ||
@@ -1125,7 +1128,7 @@ async function persistMetadataCacheIfNeeded(params: {
     params.existingCache.context_fingerprint === params.contextFingerprint &&
     // A retained context's cache (a schema restored after another was indexed) is current, but the published index
     // may still be the other context's, which this context's readers refuse: republish it (pm-bivcrl).
-    (await publishedUnderContext(params.pmRoot, params.contextFingerprint))
+    (await publishedUnderContext(params.pmRoot, params.contextFingerprint, params))
   ) {
     return;
   }
@@ -1143,12 +1146,14 @@ async function persistMetadataCacheIfNeeded(params: {
       source_cursor: params.sourceCursor,
       entry_count: Object.keys(params.state.newEntries).length,
       directory_signatures: params.directorySignatures,
+      linked_files_indexed: params.includeCollections,
     });
     const rows = [...params.state.documentsById.values()].map(
       ({ candidate }) => ({
         relativePath: path.relative(params.pmRoot, candidate.item_path),
         metadata: splitHeavyMetadata(candidate.metadata).light,
-        linkedFiles: candidate.metadata.files ?? [],
+        // A light read never loaded the files, so it must not publish an item as linking none (pm-bivcrl).
+        ...(params.includeCollections ? { linkedFiles: candidate.metadata.files ?? [] } : {}),
       }),
     );
     if (rows.length >= params.minimumIndexedItems) {
@@ -1597,10 +1602,17 @@ function candidatesFromDerivedIndex(params: {
 /**
  * Whether the published index is this read context's. A retained context's cache serves a read only while it is;
  * otherwise the read scans once and republishes it (see persistMetadataCacheIfNeeded), so bounded reads use the index
- * again after a schema is restored (pm-bivcrl).
+ * again after a schema is restored (pm-bivcrl). A read that loads the collections also republishes an index a light
+ * read published without linked files, so `files lookup` scans once and is served by the index again.
  */
-async function publishedUnderContext(pmRoot: string, contextFingerprint: string): Promise<boolean> {
-  return (await loadDerivedIndexManifest(pmRoot))?.context_fingerprint === contextFingerprint;
+async function publishedUnderContext(
+  pmRoot: string,
+  contextFingerprint: string,
+  read: { includeCollections: boolean; minimumIndexedItems: number },
+): Promise<boolean> {
+  const manifest = await loadDerivedIndexManifest(pmRoot);
+  if (manifest?.context_fingerprint !== contextFingerprint) return false;
+  return !read.includeCollections || manifest.entry_count < read.minimumIndexedItems || manifest.linked_files_indexed === true;
 }
 
 function canUseDerivedIndex(params: {
@@ -1742,7 +1754,7 @@ export async function listAllDocumentCandidatesCached(
       previousBodies,
       previousCollections,
     }) &&
-    (await publishedUnderContext(pmRoot, contextFingerprint))
+    (await publishedUnderContext(pmRoot, contextFingerprint, { includeCollections, minimumIndexedItems }))
   ) {
     return candidatesFromDerivedIndex({
       pmRoot,
@@ -1813,6 +1825,7 @@ export async function listAllDocumentCandidatesCached(
     directorySignatures: stableDirectorySignatures,
     state,
     minimumIndexedItems,
+    includeCollections,
   });
 
   if (includeBody) {

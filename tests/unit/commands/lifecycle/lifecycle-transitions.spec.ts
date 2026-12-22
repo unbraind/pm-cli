@@ -8,6 +8,7 @@ function buildRegistry(openStatus: string, aliases: Record<string, string>, inPr
     in_progress_status: inProgressRole,
     alias_to_id: new Map(Object.entries(aliases)),
     by_id: new Map(Object.values(aliases).map((id) => [id, { id }])),
+    terminal_statuses: new Set<string>(),
   } as unknown as RuntimeStatusRegistry;
 }
 

@@ -147,6 +147,7 @@ import {
   CREATE_UNSET_FIELD_DEFINITIONS,
   literalSentinelAdvisories,
   parseCreateUnsetTargets,
+  resolveCreateCoreUnsetField,
   type CreateNullClearableOptionKey,
   type WithNullClears,
   resolveRuntimeUnsetFieldDefinition,
@@ -1793,7 +1794,8 @@ async function resolveCreateBlockedByDependency(params: {
  * (pm-bivcrl).
  */
 function persistedCreateStatus(status: ItemStatus, runtimeValues: Record<string, unknown> | undefined, statusRegistry: RuntimeStatusRegistry): ItemStatus {
-  return (normalizeStatusInputWithRegistry(runtimeValues?.status, statusRegistry) ?? status) as ItemStatus;
+  // Resolved as the metadata writer resolves it, built-in spellings included, so governance judges the status it stores.
+  return normalizeStatusInput(runtimeValues?.status, statusRegistry) ?? status;
 }
 
 /** Apply the governance default-type fallback when `pm create` was invoked with no `--type`: honor `governance.create_default_type` when it resolves in the active registry, else fall back to the built-in `Task`. Suppressed under explicit `--create-mode strict`, where the strict required-option contract must surface the missing_required_option envelope instead. Mutates `resolvedOptions.type`. */
@@ -1900,6 +1902,7 @@ async function resolveCreateTypeSelection(
       name: templateName,
       clearedOptionKeys: new Set([...merge.templateClearedOptionKeys, ...tokens.cleared]),
       clearedStoredFields: new Map([...merge.templateClearedStoredFields, ...tokens.clearedStored]),
+      ...(merge.templateMaskedAuthorClear === undefined ? {} : { maskedAuthorClear: merge.templateMaskedAuthorClear }),
       contestedOptionKeys: new Set([...merge.templateContestedOptionKeys, ...tokens.contested.keys()]),
       contestedStoredFields: new Map([...merge.templateContestedStoredFields, ...tokens.contested]),
       suppliesDeferList: merge.templateSuppliesDeferList,
@@ -2118,11 +2121,19 @@ function collectCreateClearTargets(
  * Reject combining `--unset <field>` with the same field's scalar value flag
  * (for example `--unset goal --goal ...`) — the single-value analog of the
  * collection clear/value conflict enforced by {@link collectCreateClearTargets}.
+ * The clear is judged by the stored field it empties, so an unset of a schema
+ * field storing `author` meets `--author` as `--unset author` does (pm-u3f7di).
  */
 function assertNoCreateScalarUnsetConflicts(
   resolvedOptions: CreateCommandOptions,
-  unsetTargets: { optionKeys: Set<string> },
+  unsetTargets: { metadataKeys: Set<string>; optionKeys: Set<string> },
 ): void {
+  const clearedOptionKeys = new Set(unsetTargets.optionKeys);
+  for (const metadataKey of unsetTargets.metadataKeys) {
+    // Matched by its exact stored key: `rank` is an unset alias of `order`, but a schema field storing `rank` is another field.
+    const core = resolveCreateCoreUnsetField(metadataKey);
+    if (core?.metadataKey === metadataKey) clearedOptionKeys.add(core.optionKey);
+  }
   const scalarOptionPresence: Record<string, boolean> = {
     tags: resolvedOptions.tags !== undefined,
     deadline: resolvedOptions.deadline !== undefined,
@@ -2164,7 +2175,7 @@ function assertNoCreateScalarUnsetConflicts(
   };
   /* c8 ignore next -- scalar unset conflict checks are covered by update/create argument contract tests. */
   for (const [optionKey, hasValue] of Object.entries(scalarOptionPresence)) {
-    if (!hasValue || !unsetTargets.optionKeys.has(optionKey)) {
+    if (!hasValue || !clearedOptionKeys.has(optionKey)) {
       continue;
     }
     /* c8 ignore start -- every scalarOptionPresence key is in CREATE_OPTION_KEY_TO_UNSET_CANONICAL, so the `?? optionKey` fallback is unreachable. */
@@ -2782,10 +2793,10 @@ export async function runCreate(
   const runtimeCreateFieldValues = collectRuntimeCreateFieldValues(resolvedOptions as Record<string, unknown>, runtimeFieldRegistry, type);
   // Every contradiction in the option input (a template's included) refuses before the strict contract, so no strict
   // refusal offers a retry that meets one: the retry would carry it unchanged (pm-u3f7di).
-  const tags = withTemplateConflictHint(templateName, () => {
+  const { tags, order } = withTemplateConflictHint(templateName, () => {
     assertNoCreateDeferralConflicts(deferrals, resolvedOptions, unsetTargets.metadataKeys, audience, runtimeCreateFieldValues.values);
     assertNoCreateFieldUnsetConflicts(registeredItemFieldValues, runtimeCreateFieldValues, unsetTargets);
-    return resolveCreateTags(unsetTargets.metadataKeys, resolvedOptions);
+    return { tags: resolveCreateTags(unsetTargets.metadataKeys, resolvedOptions), order: resolveCreateOrder(unsetTargets.metadataKeys, resolvedOptions) };
   });
 
   const author = resolveAuthor(
@@ -2913,7 +2924,6 @@ export async function runCreate(
     "definition_of_ready",
     resolvedOptions.definitionOfReady,
   );
-  const order = resolveCreateOrder(unsetKeys, resolvedOptions);
   const goal = resolveUnsettableOptionalString(
     unsetKeys,
     "goal",

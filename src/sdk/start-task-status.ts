@@ -31,8 +31,9 @@ export function resolveStartedItemStatus(statusRegistry: RuntimeStatusRegistry):
   ) {
     return statusRegistry.in_progress_status;
   }
+  // A terminal status carrying the `in_progress` alias is never where a start goes: work started is not work finished.
   const literal = normalizeStatusInputWithRegistry("in_progress", statusRegistry);
-  if (literal !== undefined) return literal;
+  if (literal !== undefined && !statusRegistry.terminal_statuses.has(literal)) return literal;
   // A start stays in the open status: it is work in progress only when the workflow names that status as such.
   return statusRegistry.in_progress_status === statusRegistry.open_status && !inProgressRoleFallsBackToOpen(statusRegistry)
     ? statusRegistry.open_status
