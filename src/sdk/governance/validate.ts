@@ -21,6 +21,7 @@ import { getActiveExtensionRegistrations } from "../../core/extensions/index.js"
 import { collectRegisteredItemFieldNames } from "../../core/extensions/item-fields.js";
 import { isFileMissingError } from "../../core/fs/fs-utils.js";
 import { normalizeStatusInput } from "../../core/item/status.js";
+import { collectRuntimeUpdateFieldValues } from "../../core/schema/runtime-field-values.js";
 import { resolveItemTypeRegistry } from "../../core/item/type-registry.js";
 import {
   resolveRuntimeFieldRegistry,
@@ -1406,9 +1407,10 @@ function buildEstimateBackfillRows(
   }));
 }
 
-/** Scope of the metadata repair commands; null when a schema field writes tags itself and a tag edit could replace the list. */
-function resolveMetadataRepairScope(settings: PmSettings, global: GlobalOptions, pmRoot: string): string[] | null {
-  return resolveRuntimeFieldRegistry(settings.schema).definitions.some((field) => field.metadata_key === "tags") ? null : resolveFindingCommandScopeArgs(global, pmRoot);
+/** Scope of the combined-tag repair commands; null when a schema field would read their tag edits as its own value. */
+function resolveCombinedTagRepairScope(settings: PmSettings, global: GlobalOptions, pmRoot: string): string[] | null {
+  const read = collectRuntimeUpdateFieldValues({ addTags: ["tag"], removeTags: ["tag"] }, resolveRuntimeFieldRegistry(settings.schema));
+  return Object.keys(read).length > 0 ? null : resolveFindingCommandScopeArgs(global, pmRoot);
 }
 
 /* c8 ignore start -- metadata diagnostics/backfill planning permutations are covered by validate integration suites */
@@ -3370,7 +3372,7 @@ async function executeRequestedValidateChecks(params: {
       params.statusRegistry,
       fullDiagnostics,
       [params.settings.id_prefix],
-      resolveMetadataRepairScope(params.settings, params.global, params.pmRoot),
+      resolveCombinedTagRepairScope(params.settings, params.global, params.pmRoot),
     );
     state.closeReasonBackfillRows = built.closeReasonBackfillRows;
     state.estimateBackfillRows = built.estimateBackfillRows;

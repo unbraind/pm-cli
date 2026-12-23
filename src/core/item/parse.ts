@@ -5,7 +5,7 @@
  */
 import { PmCliError } from "../shared/errors.js";
 import { EXIT_CODE } from "../shared/constants.js";
-import { isCliMutationInput, isStructuredTagEdit, preserveLiteralMutationInput, transferLiteralMutationInput } from "./literal-mutation-input.js";
+import { isCliMutationInput, preserveLiteralMutationInput, transferLiteralMutationInput } from "./literal-mutation-input.js";
 
 const STDIN_TOKEN = "-";
 /** Token shape that may open a key inside a comma-separated key=value entry. */
@@ -77,20 +77,27 @@ export function joinTagFlagValues(values: readonly string[]): string {
   return values.some((value) => coerceJsonTagArray(value.trim()) !== null) ? JSON.stringify(values.flatMap(parseTags)) : values.join(",");
 }
 
-/** Merge repeated `--add-tags` / `--remove-tags` values into a single normalized tag list. Each entry can itself be a separated list or a JSON array, mirroring the format accepted by `--tags`. Returns a deterministically sorted, deduped list. */
+/**
+ * Read an `addTags` or `removeTags` option. Values an adapter took from a command line are text, so semicolons separate
+ * them too; the arrays of SDK, MCP and batch callers state separated tags already.
+ */
+export function tagEditValues(options: object, values: readonly string[] | undefined): readonly string[] | undefined {
+  return isCliMutationInput(options) && Array.isArray(values) ? values.map((value: string) => JSON.stringify(parseTags(value))) : values;
+}
+
+/** Merge repeated `--add-tags` / `--remove-tags` values into a single normalized tag list. Each entry can itself be a separated list or a JSON array, mirroring the format accepted by `--tags`. A semicolon stays part of its tag: {@link tagEditValues} splits text from a command line first. Returns a deterministically sorted, deduped list. */
 export function collectTagFlagValues(
   values: readonly string[] | undefined,
 ): string[] {
   if (!Array.isArray(values) || values.length === 0) {
     return [];
   }
-  const structured = isStructuredTagEdit(values);
   const collected: string[] = [];
   for (const raw of values) {
     if (typeof raw !== "string") {
       continue;
     }
-    for (const tag of parseTags(structured ? commaSeparatedTagInput(raw) : raw)) {
+    for (const tag of parseTags(commaSeparatedTagInput(raw))) {
       collected.push(tag);
     }
   }

@@ -10,7 +10,7 @@ import { PmCliError } from "../core/shared/errors.js";
 import { asRecordClone } from "../core/shared/primitives.js";
 import { resolveCheckpointRollbackId } from "../core/checkpoint/mutation-checkpoint.js";
 import { withLiteralMutationInput } from "./lifecycle/cli-input.js";
-import { isCliMutationInput, markStructuredTagEdits } from "../core/item/literal-mutation-input.js";
+import { isCliMutationInput } from "../core/item/literal-mutation-input.js";
 import { assertMutationItemOperand, assertNativeMutationValueTypes } from "./runtime/mutation-value-validation.js";
 import { foldNullClearsIntoUnset } from "./lifecycle/shared-unset-fields.js";
 import {
@@ -566,19 +566,6 @@ const UNIVERSAL_READ_OUTPUT_OPTION_KEYS = [
 function joinListValue(key: string, value: readonly unknown[], action: string): string {
   const joined = value.join(",");
   return key === "tags" && TAG_WRITING_ACTIONS.has(action) ? commaSeparatedTagInput(joined) : joined;
-}
-
-/**
- * Mark the `addTags` and `removeTags` arrays of an MCP request, flat or nested, so a semicolon stays part of its tag.
- * Only the transport knows they were JSON: the same fields hold repeatable flag text for command line and SDK callers.
- */
-export function markMcpTagEdits<T extends Record<string, unknown>>(record: T): T {
-  markStructuredTagEdits(record);
-  for (const key of ["options", "update"]) {
-    const nested = record[key];
-    if (isRuntimeRecord(nested)) markMcpTagEdits(nested);
-  }
-  return record;
 }
 
 /** Reconcile MCP array/scalar option spellings with CLI flag expectations. */

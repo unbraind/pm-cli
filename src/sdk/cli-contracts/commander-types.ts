@@ -3,7 +3,6 @@
  *
  * Maps Commander option aliases to SDK fields and preserves precedence when normalizing CLI input.
  */
-import { carryStructuredTagEdit } from "../../core/item/literal-mutation-input.js";
 /** Describes aliases accepted by Commander option registration contracts. */
 export interface CommanderOptionAliasContract {
   /** Canonical SDK option key receiving the selected alias value. */
@@ -204,7 +203,6 @@ export function readStringArrayFromCommanderOptions(
   for (const key of contract.keys) {
     const candidate = options[key];
     if (Array.isArray(candidate)) {
-      carryStructuredTagEdit(candidate, values);
       values.push(
         ...candidate.filter((value): value is string => typeof value === "string"),
       );

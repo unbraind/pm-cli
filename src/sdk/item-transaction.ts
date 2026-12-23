@@ -25,7 +25,6 @@ import { activeCoordinatorStep } from "../core/store/transaction-coordinator-sco
 import { hashDocument, hashHistoryStream } from "../core/history/history.js";
 import { historyVersionOffset } from "../core/history/version-address.js";
 import { EXPLICIT_ITEM_ID_PATTERN, normalizeItemId, normalizePrefix, normalizeRawItemId } from "../core/item/id.js";
-import { markStructuredTagEdits } from "../core/item/literal-mutation-input.js";
 import { isPlaceholderReferenceToken } from "../core/item/parent-reference-policy.js";
 import { isConfigurationOnlySettingsRead, readSettings } from "../core/store/settings.js";
 import { DEFAULT_RUNTIME_SCHEMA_FILE_PATHS, filePathForSchemaSection, loadRuntimeSchemaFromOptionalFiles, normalizeRuntimeSchemaSettings } from "../core/schema/runtime-schema.js";
@@ -472,8 +471,6 @@ function mergeTransactionMutationOptions(
   additions: PmClientFullMutationOptions,
 ): PmClientFullMutationOptions {
   const merged = { ...source, ...additions };
-  // A row is part of a JSON document, so its tag arrays are exact.
-  markStructuredTagEdits(merged);
   return source === undefined
     ? merged
     : transferMutationStdinTokenPolicy(source, merged);

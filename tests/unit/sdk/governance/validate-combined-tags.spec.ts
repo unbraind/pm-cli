@@ -6,6 +6,8 @@ import { deriveMutationTransactionId } from "../../../../src/sdk/structured-muta
 import { runWithActiveExtensions } from "../../../../src/sdk/index.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
 import { runCreate } from "../../../../src/sdk/lifecycle/create.js";
+import { withCliMutationInput } from "../../../../src/sdk/lifecycle/cli-input.js";
+import { runUpdateMany } from "../../../../src/sdk/lifecycle/update-many.js";
 import { runUpdate } from "../../../../src/sdk/lifecycle/update.js";
 import { runList } from "../../../../src/sdk/query/list.js";
 import { runValidate } from "../../../../src/sdk/governance/validate.js";
@@ -13,7 +15,7 @@ import { summarizeCombinedTags } from "../../../../src/sdk/governance/validate-c
 import { coalesceRepeatedListFlags } from "../../../../src/sdk/cli-bootstrap.js";
 import { renderPmCommand } from "../../../../src/sdk/command-line.js";
 import { toImportTags } from "../../../../src/sdk/package-import-adapters.js";
-import { markMcpTagEdits, normalizeMcpOptionsArrays } from "../../../../src/sdk/runtime-input.js";
+import { normalizeMcpOptionsArrays } from "../../../../src/sdk/runtime-input.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 describe("combined tags (GH-1882)", () => {
@@ -23,7 +25,7 @@ describe("combined tags (GH-1882)", () => {
       const created = await runCreate({ title: "Copied tags", type: "Task", createMode: "progressive", tags: "area:a;area:b" }, global);
       expect(created.item.tags).toEqual(["area:a", "area:b"]);
       expect((await runList(undefined, { tag: "area:a" }, global)).items.map((item) => item.id)).toEqual([created.item.id]);
-      const updated = await runUpdate(created.item.id, { addTags: ["area:c;area:d"], removeTags: ["area:a;area:b"] }, global);
+      const updated = await runUpdate(created.item.id, withCliMutationInput({ addTags: ["area:c;area:d"], removeTags: ["area:a;area:b"] }), global);
       expect(updated.item.tags).toEqual(["area:c", "area:d"]);
     });
   });
@@ -51,11 +53,6 @@ describe("combined tags (GH-1882)", () => {
     expect(normalizeMcpOptionsArrays({ tags: ["a;b", "cd"] }, "list").tags).toBe("a;b,cd");
     expect(normalizeMcpOptionsArrays({ tags: ["a", "b,c"] }, "update").tags).toBe("a,b,c");
     for (const action of ["plan", "meet", "event", "remind", "update-many"]) expect(normalizeMcpOptionsArrays({ tags: ["a;b"] }, action).tags).toBe('["a;b"]');
-    // Marking a request changes none of its values.
-    const request = { action: "update-many", addTags: ["a;b", 7], options: { remove_tags: ["c;d"], update: { removeTags: "e;f" } } };
-    const stated = structuredClone(request);
-    expect(markMcpTagEdits(request)).toBe(request);
-    expect(request).toEqual(stated);
     expect(coalesceRepeatedListFlags(["--tags", '["a;b"]', "keep"], new Set(["--tags"]), new Set(), new Set(["--tags"])).argv).toEqual(['--tags=["a;b","keep"]']);
     expect(coalesceRepeatedListFlags(["--tags", '["a;b"]', "--tags", "cd;ef"], new Set(["--tags"])).argv).toEqual(['--tags=["a;b","cd","ef"]']);
     expect(coalesceRepeatedListFlags(["--tags", "a", "--tags", "b"], new Set(["--tags"])).argv).toEqual(["--tags=a,b"]);
@@ -64,7 +61,7 @@ describe("combined tags (GH-1882)", () => {
     expect(toImportTags('["x;y"]')).toEqual(["x;y"]);
   });
 
-  it("edits exact tags over MCP and text lists through the SDK client", async () => {
+  it("keeps the tags of MCP, batch and SDK arrays exact and splits command-line text", async () => {
     await withTempPmPath(async (context) => {
       const global = { path: context.pmPath };
       const { item } = await runCreate({ title: "Edited", type: "Task", createMode: "progressive", tags: '["qa;prod","qa","prod"]' }, global);
@@ -83,22 +80,27 @@ describe("combined tags (GH-1882)", () => {
       await mcp.runAction({ action: "start-task", path: context.pmPath, id: item.id, options: { addTags: ["s;t"] } });
       expect(await stored()).toEqual(["prod", "qa", "s;t"]);
       await mcp.runAction({ action: "release", path: context.pmPath, id: item.id, options: { pause: true, removeTags: ["s;t"] } });
-      // Scalars stay text wherever a bulk edit states them.
-      await mcp.runAction({ action: "update-many", path: context.pmPath, options: { list: { ids: item.id }, addTags: "x;y", removeTags: "qa;prod" } });
-      expect(await stored()).toEqual(["x", "y"]);
-      await new PmClient({ pmRoot: context.pmPath }).update(item.id, { addTags: ["c;d"], removeTags: ["x;y"] });
-      expect(await stored()).toEqual(["c", "d"]);
+      // An SDK caller's array is exact as well, unless an adapter marks it as command-line text.
+      const client = new PmClient({ pmRoot: context.pmPath });
+      await client.update(item.id, { addTags: ["c;d"], removeTags: ["qa", "prod"] });
+      expect(await stored()).toEqual(["c;d"]);
+      await client.update(item.id, withCliMutationInput({ addTags: ["e;f"], removeTags: ['["c;d"]'] }));
+      expect(await stored()).toEqual(["e", "f"]);
+      await runUpdateMany({ list: { ids: item.id }, update: withCliMutationInput({ addTags: ["g;h"], removeTags: ["e;f"] }) }, global);
+      expect(await stored()).toEqual(["g", "h"]);
     });
   });
 
-  it("leaves a schema field that takes the tag edits its stated value and offers no repair there", async () => {
+  it("offers the repair unless a schema field would read its tag edits on update", async () => {
     await withTempPmPath(async (context) => {
-      await fs.writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "add_tags", cli_flag: "replace-tags", metadata_key: "tags", type: "string_array", commands: ["create", "update"] }] }));
-      // The field's own value replaces the parsed tags, so it must arrive as the caller stated it.
+      const field = (definition: Record<string, unknown>) => fs.writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ cli_flag: "set-labels", type: "string_array", ...definition }] }));
+      const report = async () => JSON.stringify((await runValidate({ checkMetadata: true }, { path: context.pmPath })).checks);
+      await field({ key: "add_tags", metadata_key: "tags", commands: ["create"] });
       await mcp.runAction({ action: "create", path: context.pmPath, title: "Mapped", type: "Task", options: { createMode: "progressive", addTags: ["alpha;beta"] } });
-      const { checks } = await runValidate({ checkMetadata: true }, { path: context.pmPath });
-      expect(checks.find((check) => check.name === "metadata")!.details!.combined_tags).toMatchObject({ rows: [{ id: expect.any(String), tags: ["alpha;beta"] }] });
-      expect(JSON.stringify(checks)).not.toContain("--remove-tags");
+      expect(await report()).toContain("--remove-tags");
+      await field({ key: "add_tags", metadata_key: "labels", commands: ["update"] });
+      expect(await report()).toContain('"tags":["alpha;beta"]');
+      expect(await report()).not.toContain("--remove-tags");
     });
   });
 
