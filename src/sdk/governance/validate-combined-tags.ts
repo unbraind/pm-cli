@@ -45,13 +45,11 @@ function splitTagArguments(combined: readonly string[]): string[] {
 }
 
 /**
- * Whether a printed repair is certain to reach this item with these tags. An id outside pm's own form, or one another
- * item shares or prefixes, can resolve to that other item; a tag with shell metacharacters does not survive every launcher.
+ * Whether a printed repair reaches this item with these tags. An id outside pm's own form can resolve to another item,
+ * and a tag with shell metacharacters does not survive every launcher.
  */
-function isRepairCertain(id: string, combined: readonly string[], items: readonly { id: string }[]): boolean {
-  return EXPLICIT_ITEM_ID_PATTERN.test(id)
-    && combined.every((tag) => /^[\w:./#@+;, -]+$/u.test(tag))
-    && items.filter((other) => other.id.toLowerCase() === id || other.id.toLowerCase().endsWith(`-${id}`)).length === 1;
+function isRepairCopyable(id: string, combined: readonly string[]): boolean {
+  return EXPLICIT_ITEM_ID_PATTERN.test(id) && combined.every((tag) => /^[\p{L}\p{N}_:./#@+;, -]+$/u.test(tag));
 }
 
 /** Summarize every item that stores a combined tag, or return undefined when none does. */
@@ -69,7 +67,7 @@ export function summarizeCombinedTags(
     rows.push({
       id: item.id,
       tags: combined,
-      ...(scopeArgs === null || !isRepairCertain(item.id, combined, items) ? {} : { fix_command: renderPmCommand([...scopeArgs, "update", item.id === "many" ? "#many" : item.id, ...splitTagArguments(combined)]) }),
+      ...(scopeArgs === null || !isRepairCopyable(item.id, combined) ? {} : { fix_command: renderPmCommand([...scopeArgs, "update", item.id === "many" ? "#many" : item.id, ...splitTagArguments(combined)]) }),
     });
   }
   if (rows.length === 0) return undefined;

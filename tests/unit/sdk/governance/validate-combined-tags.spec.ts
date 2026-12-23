@@ -140,9 +140,9 @@ describe("combined tags (GH-1882)", () => {
   });
 
   it("lists an item without a command when the command might reach another item or lose a character", () => {
-    const row = (id: string, tag: string, ...others: string[]) => summarizeCombinedTags([{ id, tags: [tag] }, ...others.map((other) => ({ id: other }))], true)!.details.rows[0]!;
-    expect(row("beta", "a;b", "pm-gamma")).toHaveProperty("fix_command");
-    for (const uncertain of [row("#Beta", "a;b"), row("beta", "a;b", "pm-beta"), row("pm-1", "a;b", "pm-1"), row("pm-1", "qa&ops;prod")]) {
+    const row = (id: string, tag: string) => summarizeCombinedTags([{ id, tags: [tag] }], true)!.details.rows[0]!;
+    expect(row("beta", "café;release")).toHaveProperty("fix_command");
+    for (const uncertain of [row("#Beta", "a;b"), row("pm-1", "qa&ops;prod")]) {
       expect(uncertain).toEqual({ id: uncertain.id, tags: uncertain.tags });
     }
   });
