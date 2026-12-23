@@ -87,7 +87,7 @@ describe("verified package replacement", () => {
       });
       let result: Awaited<ReturnType<typeof runExtension>> | PmCliError;
       try {
-        result = await runExtension(replacement, { install: true, project: true }, { path: context.pmPath }).catch((error: unknown) => {
+        result = await runExtension(replacement, { install: true, project: true }, { path: context.pmPath, noExtensions: true }).catch((error: unknown) => {
           expect(error).toBeInstanceOf(PmCliError);
           return error as PmCliError;
         });

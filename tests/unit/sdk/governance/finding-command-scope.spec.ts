@@ -66,7 +66,8 @@ describe("commands printed for an explicitly selected tracker", () => {
       const implicit = context.runCli(["validate", "--fix-hints", "--json"], { expectJson: true, cwd: context.tempRoot });
       expect(pmCommands((implicit.json as { checks: unknown }).checks).length).toBeGreaterThan(2);
       expect(implicit.stdout).not.toContain("--pm-path");
-      const upgrade = await runUpgrade(undefined, { packagesOnly: true, dryRun: true }, selected);
+      // An install must load the package to verify it, so extension isolation is not carried over.
+      const upgrade = await runUpgrade(undefined, { packagesOnly: true, dryRun: true }, { ...selected, noExtensions: true });
       expect(upgrade.packages[0]!.command.slice(0, 5)).toEqual(["pm", "--pm-path", context.pmPath, "package", "install"]);
     });
   });

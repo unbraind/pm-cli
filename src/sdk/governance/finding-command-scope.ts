@@ -18,7 +18,15 @@ export function markHostExtensionIsolation(global: GlobalOptions): void {
  */
 export function resolveFindingCommandScopeArgs(global: GlobalOptions, pmRoot: string): string[] {
   const isolation = global.noExtensions === true && Reflect.get(global, HOST_EXTENSION_ISOLATION) !== true ? ["--no-extensions"] : [];
-  return [...(resolvePmCommandScopeArgs(global)[0] === "--pm-path" ? ["--pm-path", replayablePmRoot(pmRoot)] : []), ...isolation];
+  return [...resolveTrackerScopeArgs(global, pmRoot), ...isolation];
+}
+
+/**
+ * The tracker part of the scope alone, for printed package installs: an install
+ * verifies that the package activates, which `--no-extensions` would prevent.
+ */
+export function resolveTrackerScopeArgs(global: GlobalOptions, pmRoot: string): string[] {
+  return resolvePmCommandScopeArgs(global)[0] === "--pm-path" ? ["--pm-path", replayablePmRoot(pmRoot)] : [];
 }
 
 /** Put scope arguments into a printed pm command, whose placeholders stay as written; other programs' commands are returned unchanged. */
