@@ -119,7 +119,7 @@ export const restoreExtensionInstallSnapshot = async (
 
 /** Retain the previous installation until both persistence and runtime verification settle. */
 export async function withVerifiedExtensionInstall<T extends { ok: boolean; details: Record<string, unknown> }>(
-  options: { selectedRoot: string; settingsRoot: string; destinationDirectory: string; sourceDirectory: string; scope: "project" | "global" },
+  options: { selectedRoot: string; settingsRoot: string; destinationDirectory: string; sourceDirectory: string; scope: "project" | "global"; commandScopeArgs: readonly string[] },
   install: () => Promise<T>,
 ): Promise<T> {
   const destinationExists = await pathExists(options.destinationDirectory);
@@ -129,7 +129,7 @@ export async function withVerifiedExtensionInstall<T extends { ok: boolean; deta
   await fs.mkdir(backupParent, { recursive: true });
   const backupRoot = await fs.mkdtemp(path.join(backupParent, ".pm-extension-install-backup-"));
   const backupDirectory = path.join(backupRoot, "destination");
-  const recoveryArgs = ["package", "install", backupDirectory, `--${options.scope}`];
+  const recoveryArgs = [...options.commandScopeArgs, "package", "install", backupDirectory, `--${options.scope}`];
   const recoveryCommand = renderPmCommand(recoveryArgs);
   let retainBackup = false;
   try {

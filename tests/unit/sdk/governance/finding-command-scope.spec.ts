@@ -1,0 +1,92 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { runExtension } from "../../../../src/sdk/extension.js";
+import { runHealth } from "../../../../src/sdk/governance/health.js";
+import { scopeFindingCommand } from "../../../../src/sdk/governance/finding-command-scope.js";
+import { runUpgrade } from "../../../../src/sdk/governance/upgrade.js";
+import { runValidate } from "../../../../src/sdk/governance/validate.js";
+import { writeTestExtension } from "../../../helpers/extensions.js";
+import { scopedCommand } from "../../../helpers/scoped-command.js";
+import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
+
+const CLI = path.resolve("dist/cli.js");
+
+/** Collect every string below a value that is a pm command. */
+function pmCommands(value: unknown): string[] {
+  if (typeof value === "string") return value.startsWith("pm ") ? [value] : [];
+  return typeof value === "object" && value !== null ? Object.values(value).flatMap(pmCommands) : [];
+}
+
+/** Read every item and history file of a tracker. */
+async function trackerContents(root: string): Promise<Record<string, string>> {
+  const files = (await Promise.all(["tasks", "history"].map(async (folder) => (await fs.readdir(path.join(root, folder))).map((file) => path.join(folder, file))))).flat().sort();
+  return Object.fromEntries(await Promise.all(files.map(async (file) => [file, await fs.readFile(path.join(root, file), "utf8")] as const)));
+}
+
+/** Seed a tracker with a dangling parent and a closed item without resolution fields, and copy it to a second workspace. */
+async function seedWithDecoy(context: TempPmContext): Promise<{ child: string; decoy: string }> {
+  const create = (title: string, ...args: string[]) =>
+    (context.runCli(["create", "--title", title, "--type", "Task", "--create-mode", "progressive", ...args, "--json"], { expectJson: true }).json as { item: { id: string } }).item.id;
+  const parent = create("Parent");
+  const child = create("Child", "--parent", parent);
+  const closed = create("Closed");
+  expect(context.runCli(["close", closed, "done", "--json"], { expectJson: true }).code).toBe(0);
+  const source = path.join(context.tempRoot, "package");
+  await writeTestExtension({ root: source, name: "scope-package" });
+  await runExtension(source, { install: true, project: true }, { path: context.pmPath });
+  await fs.rm(path.join(context.pmPath, "tasks", `${parent}.toon`));
+  const decoy = path.join(context.tempRoot, "decoy", ".agents", "pm");
+  await fs.cp(context.pmPath, decoy, { recursive: true });
+  return { child, decoy };
+}
+
+describe("commands printed for an explicitly selected tracker", () => {
+  it("leaves placeholders and other programs' commands as written", () => {
+    expect(scopeFindingCommand("pm get <id>", ["--pm-path", "/a b"])).toMatch(/^pm --pm-path ['"]\/a b['"] get <id>$/u);
+    expect(scopeFindingCommand("npm install -g x", ["--pm-path", "/a"])).toBe("npm install -g x");
+    expect(scopeFindingCommand("pm get <id>", [])).toBe("pm get <id>");
+  });
+
+  it("names the tracker in health, validate and upgrade output, and only when it was selected", async () => {
+    await withTempPmPath(async (context) => {
+      const { child } = await seedWithDecoy(context);
+      await fs.rm(path.join(context.pmPath, "history", `${child}.jsonl`));
+      const selected = { path: context.pmPath };
+      const collect = async (global: { path?: string }) => ({
+        validate: pmCommands((await runValidate({ fixHints: true }, { ...global, json: true })).checks),
+        health: pmCommands((await runHealth({ ...global, json: true })).findings.map((finding) => finding.remediation)),
+      });
+      const scoped = await collect(selected);
+      expect(scoped.validate.length).toBeGreaterThan(2);
+      expect(scoped.health.length).toBeGreaterThan(0);
+      for (const command of [...scoped.validate, ...scoped.health]) expect(command.startsWith(`${scopedCommand(context.pmPath, "pm")} `), command).toBe(true);
+      // The tracker found from the working directory stays unnamed.
+      const implicit = context.runCli(["validate", "--fix-hints", "--json"], { expectJson: true, cwd: context.tempRoot });
+      expect(pmCommands((implicit.json as { checks: unknown }).checks).length).toBeGreaterThan(2);
+      expect(implicit.stdout).not.toContain("--pm-path");
+      const upgrade = await runUpgrade(undefined, { packagesOnly: true, dryRun: true }, selected);
+      expect(upgrade.packages[0]!.command.slice(0, 5)).toEqual(["pm", "--pm-path", context.pmPath, "package", "install"]);
+    });
+  });
+
+  it.skipIf(process.platform === "win32")("repairs the selected tracker from another workspace and leaves that one alone", async () => {
+    await withTempPmPath(async (context) => {
+      const { child, decoy } = await seedWithDecoy(context);
+      const before = await trackerContents(decoy);
+      const result = await runValidate({ checkLifecycle: true, checkResolution: true, fixHints: true }, { path: context.pmPath, json: true });
+      const repairs = [...new Set(pmCommands(result.checks))].filter((command) => / update \S+ --/u.test(command) && !command.includes("'<"));
+      expect(repairs.length).toBeGreaterThan(1);
+      for (const command of repairs) {
+        const run = spawnSync("sh", ["-c", `pm() { "$PM_NODE" "$PM_CLI" "$@"; }; ${command}`], {
+          cwd: path.join(context.tempRoot, "decoy"), encoding: "utf8", timeout: 6000,
+          env: { ...context.env, PM_PATH: decoy, PM_NODE: process.execPath, PM_CLI: CLI },
+        });
+        expect(run.status, `${command}\n${run.stdout}\n${run.stderr}\n${String(run.error)}`).toBe(0);
+      }
+      expect(await trackerContents(decoy)).toEqual(before);
+      expect((context.runCli(["get", child, "--json"], { expectJson: true }).json as { item: { parent?: string } }).item.parent).toBeUndefined();
+    });
+  });
+});

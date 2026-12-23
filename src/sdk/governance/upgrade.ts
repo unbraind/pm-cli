@@ -7,6 +7,7 @@ import { isLocalNpmSpec, isRegistryNpmSource } from "../extension/npm-spec.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { renderPmCommand } from "../command-line.js";
+import { resolveFindingCommandScopeArgs } from "./finding-command-scope.js";
 import {
   readManagedExtensionState,
   runExtension,
@@ -355,9 +356,11 @@ function packageCommandFor(
   installSource: string,
   scope: ExtensionScope,
   ref?: string,
+  scopeArgs: readonly string[] = [],
 ): string[] {
   const command = [
     "pm",
+    ...scopeArgs,
     "package",
     "install",
     installSource,
@@ -416,6 +419,7 @@ async function upgradePackageRecord(
     installSource,
     scope,
     record.source.ref,
+    resolveFindingCommandScopeArgs(global, resolvePmRoot(process.cwd(), global.path)),
   );
   const planned: UpgradePackageResult = {
     name: record.name,

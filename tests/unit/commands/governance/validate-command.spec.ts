@@ -1,3 +1,4 @@
+import { scopedCommand } from "../../../helpers/scoped-command.js";
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import {
@@ -3596,7 +3597,7 @@ describe("runValidate", () => {
       expect(fixHints?.every((hint) => typeof hint === "string")).toBe(true);
       expect(
         fixHints?.some((hint) =>
-          hint.startsWith("pm update <id> --acceptance-criteria"),
+          hint.startsWith(scopedCommand(context.pmPath, "pm update <id> --acceptance-criteria")),
         ),
       ).toBe(true);
     });
@@ -4126,7 +4127,7 @@ describe("runValidate", () => {
             status: "open",
             confidence: "same_directory",
           },
-          remediation_hint: `pm docs ${id} --add path=docs/ops/orphan.md,scope=project,note="<why this artifact belongs to the item>"`,
+          remediation_hint: scopedCommand(context.pmPath, `pm docs ${id} --add path=docs/ops/orphan.md,scope=project,note="<why this artifact belongs to the item>"`),
         },
       ]);
     });

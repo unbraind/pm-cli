@@ -1,7 +1,7 @@
 /** @module sdk/governance/finding-command-scope Scopes the commands health and validate print to the tracker they judged. */
 import path from "node:path";
 import type { GlobalOptions } from "../../core/shared/command-types.js";
-import { resolvePmCommandScopeArgs } from "../command-line.js";
+import { renderPmCommand, resolvePmCommandScopeArgs } from "../command-line.js";
 
 const HOST_EXTENSION_ISOLATION = Symbol("pm.host-extension-isolation");
 
@@ -19,6 +19,11 @@ export function markHostExtensionIsolation(global: GlobalOptions): void {
 export function resolveFindingCommandScopeArgs(global: GlobalOptions, pmRoot: string): string[] {
   const isolation = global.noExtensions === true && Reflect.get(global, HOST_EXTENSION_ISOLATION) !== true ? ["--no-extensions"] : [];
   return [...(resolvePmCommandScopeArgs(global)[0] === "--pm-path" ? ["--pm-path", replayablePmRoot(pmRoot)] : []), ...isolation];
+}
+
+/** Put scope arguments into a printed pm command, whose placeholders stay as written; other programs' commands are returned unchanged. */
+export function scopeFindingCommand(command: string, scopeArgs: readonly string[]): string {
+  return scopeArgs.length > 0 && command.startsWith("pm ") ? `${renderPmCommand([...scopeArgs])}${command.slice("pm".length)}` : command;
 }
 
 /**

@@ -127,7 +127,7 @@ import {
 } from "./in-progress-work-health.js";
 import { HEALTH_BOUNDED_PROVENANCE_SCAN } from "./health-scan-scope.js";
 import { renderPmCommand } from "../command-line.js";
-import { resolveFindingCommandScopeArgs } from "./finding-command-scope.js";
+import { resolveFindingCommandScopeArgs, scopeFindingCommand } from "./finding-command-scope.js";
 import { scanTrackedRuntimeCache } from "./tracked-runtime-cache.js";
 import {
   buildMergeReceiptEvidenceWarnings,
@@ -1267,6 +1267,7 @@ async function buildExtensionCheck(
   pmRoot: string,
   settings: PmSettings,
   noExtensionsFlag: boolean,
+  commandScopeArgs: readonly string[],
 ): Promise<{ check: HealthCheck; warnings: string[] }> {
   const authorManifest = await inspectExtensionAuthorManifest(
     resolveWorkspaceRoot(pmRoot),
@@ -1423,7 +1424,7 @@ async function buildExtensionCheck(
         ...(migrationStatus.summary.pending_count > 0
           ? {
               remediation_map: {
-                extension_migration_pending: "pm extension migrate --project",
+                extension_migration_pending: scopeFindingCommand("pm extension migrate --project", commandScopeArgs),
               },
             }
           : {}),
@@ -1913,6 +1914,7 @@ async function buildTelemetryCheck(
 /** Read-only locks check (pm-xo1n): surfaces active/stale/unreadable/unparseable lock counts using the exact classification `pm gc --scope locks` acts on, so agents can gate on stale item-claim locks before running gc speculatively. */
 async function buildLocksCheck(
   pmRoot: string,
+  commandScopeArgs: readonly string[],
 ): Promise<{ check: HealthCheck; warnings: string[] }> {
   /* c8 ignore start -- scan failure branches require filesystem-level fault injection */
   let scan: Awaited<ReturnType<typeof scanLockHealth>>;
@@ -1954,7 +1956,7 @@ async function buildLocksCheck(
       details: {
         active_lock_count: scan.active_lock_count,
         stale_lock_count: scan.stale_lock_count,
-        ...(scan.owner_dead_lock_samples ? { owner_dead_lock_samples: scan.owner_dead_lock_samples, recovery_command: "pm gc --scope locks" } : {}),
+        ...(scan.owner_dead_lock_samples ? { owner_dead_lock_samples: scan.owner_dead_lock_samples, recovery_command: scopeFindingCommand("pm gc --scope locks", commandScopeArgs) } : {}),
         unreadable_lock_count: scan.unreadable_lock_count,
         unparseable_lock_count: scan.unparseable_lock_count,
       },
@@ -2824,6 +2826,7 @@ function buildHealthFindings(params: {
   checks: HealthCheck[];
   remediationSources: Record<HealthCheck["name"], string[]>;
   requireMergeDrivers: boolean;
+  commandScopeArgs: readonly string[];
 }): HealthFinding[] {
   const owners = new Map<string, HealthCheck["name"]>();
   for (const [check, warnings] of Object.entries(
@@ -2845,7 +2848,7 @@ function buildHealthFindings(params: {
       details.remediation_map !== null
         ? (details.remediation_map as Record<string, unknown>)
         : {};
-    const remediation = extensionVersionRemediation(warning) ?? (code === "agent_guidance_outdated" ? "pm init --agent-guidance add"
+    const remediation = extensionVersionRemediation(warning) ?? (code === "agent_guidance_outdated" ? scopeFindingCommand("pm init --agent-guidance add", params.commandScopeArgs)
       : code === "agent_guidance_unreadable" ? "Check AGENTS.md and CLAUDE.md read permissions and file types, then retry pm health."
         : remediationMap[code]);
     const severity = isAdvisoryHealthWarning(
@@ -2890,11 +2893,17 @@ function rewriteBulkHealthRemediation(params: {
   }
 }
 
+/** Name the selected tracker in the registry's commands. */
+function scopeRemediationMap(remediationMap: Record<string, string>, scopeArgs: readonly string[]): void {
+  for (const [code, command] of Object.entries(remediationMap)) remediationMap[code] = scopeFindingCommand(command, scopeArgs);
+}
+
 function attachHealthRemediationMaps(params: {
   checks: HealthCheck[];
   remediationSources: Record<HealthCheck["name"], string[]>;
   historyDriftedCount: number;
   overThresholdCount: number;
+  commandScopeArgs: readonly string[];
   /** Workspace-specific storage remedies that replace registry defaults for codes present; `null` withholds the default. */
   storageRemediation: Record<string, string | null>;
 }): void {
@@ -2908,6 +2917,7 @@ function attachHealthRemediationMaps(params: {
       historyDriftedCount: params.historyDriftedCount,
       overThresholdCount: params.overThresholdCount,
     });
+    scopeRemediationMap(remediationMap, params.commandScopeArgs);
     for (const [code, command] of Object.entries(check.name === "storage" ? params.storageRemediation : {})) {
       if (!Object.hasOwn(remediationMap, code)) continue;
       if (command === null) delete remediationMap[code];
@@ -3078,10 +3088,12 @@ export async function runHealth(
   const telemetryCheck = await buildTelemetryCheck({
     checkTelemetry: options.checkTelemetry === true,
   });
+  const commandScopeArgs = resolveFindingCommandScopeArgs(global, pmRoot);
   const extensionCheck = await buildExtensionCheck(
     pmRoot,
     settings,
     Boolean(global.noExtensions),
+    commandScopeArgs,
   );
   const skipPolicy = resolveHealthSkipPolicy(options);
   const itemReadWarnings: string[] = [];
@@ -3136,7 +3148,6 @@ export async function runHealth(
     threshold_hours: settings.mutation_guard.stale_in_progress_hours,
   });
   const staleInProgress = buildStaleInProgressHealthSummary(inProgressWork.stale);
-  const commandScopeArgs = resolveFindingCommandScopeArgs(global, pmRoot);
   const inProgressWorkHealth = buildInProgressWorkHealthSummary(inProgressWork, {
     in_progress: workStatuses.in_progress_status,
     open: workStatuses.open_status,
@@ -3150,7 +3161,7 @@ export async function runHealth(
   const completeScanUnvouched = await resolveCompleteScanUnvouched({
     pmRoot, items, skipDrift: skipPolicy.skipDrift, sampleComplete: provenanceResolverHealth.sample.complete,
   });
-  const locksCheck = await buildLocksCheck(pmRoot);
+  const locksCheck = await buildLocksCheck(pmRoot, commandScopeArgs);
   const integrityCheck = skipPolicy.skipIntegrity && !requireMergeDrivers
     ? {
         ...buildSkippedHealthCheck("integrity"),
@@ -3264,6 +3275,7 @@ export async function runHealth(
     remediationSources,
     historyDriftedCount: extractHistoryDriftedCount(historyDriftCheck),
     overThresholdCount: historySummary.over_threshold.length,
+    commandScopeArgs,
     storageRemediation: buildHealthStorageRemediation({
       inProgressRemediation: inProgressWorkHealth.remediation,
       commandScopeArgs,
@@ -3284,6 +3296,7 @@ export async function runHealth(
     checks,
     remediationSources,
     requireMergeDrivers,
+    commandScopeArgs,
   });
   const failingChecks = new Set(
     findings.filter((finding) => finding.severity === "gate_failing").map((finding) => finding.check),

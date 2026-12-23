@@ -1,3 +1,4 @@
+import { scopedCommand } from "../../helpers/scoped-command.js";
 import { execFileSync } from "node:child_process";
 import { symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -29,7 +30,7 @@ describe("health merge-driver policy", () => {
       expect(result.warnings).toContain("merge_artifacts_ignored:1");
       expect(result.checks.find((check) => check.name === "integrity")?.details).toMatchObject({
         ignored_merge_artifacts: [{ source, line: 1, pattern: ".agents/pm/merge-receipts/", path: ".agents/pm/merge-receipts/00000000-0000-4000-8000-000000000000.json" }],
-        remediation_map: { merge_artifacts_ignored: "pm health --check-only --full" },
+        remediation_map: { merge_artifacts_ignored: scopedCommand(context.pmPath, "pm health --check-only --full") },
       });
     });
   });
@@ -110,7 +111,7 @@ describe("health merge-driver policy", () => {
       expect(result.ok).toBe(false);
       expect(result.warnings).toContain("merge_driver_configuration_drift:1");
       expect(result.checks.find((check) => check.name === "integrity")?.details)
-        .toMatchObject({ remediation_map: { merge_driver_configuration_drift: "pm merge install" } });
+        .toMatchObject({ remediation_map: { merge_driver_configuration_drift: scopedCommand(context.pmPath, "pm merge install") } });
     });
   });
 });

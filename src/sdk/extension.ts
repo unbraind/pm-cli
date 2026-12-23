@@ -113,6 +113,7 @@ import {
   resolveExtensionInstallSourceIdentity,
   type ExtensionInstallSourceResolution,
 } from "./extension/source-resolution.js";
+import { resolveFindingCommandScopeArgs } from "./governance/finding-command-scope.js";
 import {
   readOptionalMetadataFile,
   withVerifiedExtensionInstall,
@@ -2326,6 +2327,7 @@ const performExtensionInstallUnderLock = async (
     destinationDirectory: path.join(resolvedRoots.selected_root, destinationDirectoryName),
     sourceDirectory: validated.directory,
     scope,
+    commandScopeArgs: resolveFindingCommandScopeArgs(global, resolvePmRoot(process.cwd(), global.path)),
   }, async () => {
     const persisted = await persistExtensionInstall(ctx, input);
     const refreshedInstalled = await listInstalledExtensions(

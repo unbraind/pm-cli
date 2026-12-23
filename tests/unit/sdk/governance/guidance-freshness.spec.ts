@@ -1,3 +1,4 @@
+import { scopedCommand } from "../../../helpers/scoped-command.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -27,7 +28,7 @@ describe("managed guidance freshness", () => {
       expect(await readFile(path.join(root, "AGENTS.md"), "utf8")).toBe(original);
       const health = await runHealth({ path: pmPath, noExtensions: true }, { summary: true, skipVectors: true });
       expect(health.findings).toContainEqual(expect.objectContaining({
-        code: "agent_guidance_outdated", severity: "advisory", remediation: "pm init --agent-guidance add",
+        code: "agent_guidance_outdated", severity: "advisory", remediation: scopedCommand(pmPath, "pm --no-extensions init --agent-guidance add"),
       }));
       const applied = await runInitAgentGuidance({ ...options, mode: "add" });
       expect(applied.summary.applied).toBe(true);

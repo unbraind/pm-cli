@@ -1,3 +1,4 @@
+import { scopedCommand } from "../../helpers/scoped-command.js";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -172,8 +173,8 @@ describe("tracked runtime cache governance", () => {
           },
           fix_hints: [
             "git rm --cached -r -- <tracked-runtime-directories>",
-            "pm merge install",
-            "pm merge reconcile --dry-run",
+            scopedCommand(context.pmPath, "pm merge install"),
+            scopedCommand(context.pmPath, "pm merge reconcile --dry-run"),
           ],
         },
       });
