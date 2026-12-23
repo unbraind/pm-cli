@@ -3,6 +3,34 @@ const literalInputs = new WeakSet<object>();
 const literalFields = new WeakMap<object, ReadonlySet<PropertyKey>>();
 const cliInputs = new WeakSet<object>();
 
+const structuredTagEdits = new WeakSet<object>();
+const TAG_EDIT_KEYS = new Set(["addTags", "add_tags", "removeTags", "remove_tags"]);
+
+/** Mark the `addTags` and `removeTags` arrays of a JSON request, whose semicolons are part of a tag; no value changes. */
+export function markStructuredTagEdits(options: object): void {
+  for (const [key, value] of Object.entries(options)) {
+    if (TAG_EDIT_KEYS.has(key) && Array.isArray(value)) structuredTagEdits.add(value);
+  }
+}
+
+/** Identify a tag edit array whose entries only commas separate. */
+export function isStructuredTagEdit(value: object): boolean {
+  return structuredTagEdits.has(value);
+}
+
+/** Keep the mark of a tag edit array on the array an option reader copies it into. */
+export function carryStructuredTagEdit<T extends object>(source: object, target: T): T {
+  if (structuredTagEdits.has(source)) structuredTagEdits.add(target);
+  return target;
+}
+
+/** Copy an array of literal data together with what is known about its source. */
+function copyOwnedArray(value: readonly unknown[]): unknown[] {
+  const owned = carryStructuredTagEdit(value, [...value]);
+  literalInputs.add(owned);
+  return owned;
+}
+
 /** Opt a CLI adapter into its explicit stdin and legacy clear-token grammar. */
 export function markCliMutationInput<T extends object>(input: T): T {
   cliInputs.add(input);
@@ -19,9 +47,8 @@ export function preserveLiteralMutationInput<T extends object>(input: T): T {
   literalInputs.add(input);
   for (const [key, value] of Object.entries(input)) {
     if (!Array.isArray(value)) continue;
-    const owned = [...value];
+    const owned = copyOwnedArray(value);
     Reflect.set(input, key, owned);
-    literalInputs.add(owned);
   }
   return input;
 }
@@ -38,9 +65,8 @@ export function preserveLiteralMutationInputFields<T extends object>(input: T, f
   for (const field of selected) {
     const value: unknown = Reflect.get(input, field);
     if (!Array.isArray(value)) continue;
-    const owned = [...value];
+    const owned = copyOwnedArray(value);
     Reflect.set(input, field, owned);
-    literalInputs.add(owned);
   }
   return input;
 }

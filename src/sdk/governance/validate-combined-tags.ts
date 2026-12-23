@@ -18,7 +18,7 @@ export interface CombinedTagRow {
   /** Stored tags that hold a semicolon. */
   tags: string[];
   /** Command that replaces the combined tags with their parts and leaves the other tags alone. */
-  fix_command: string;
+  fix_command?: string;
 }
 
 /** The combined-tag summary attached to the metadata check. */
@@ -47,7 +47,7 @@ function splitTagArguments(combined: readonly string[]): string[] {
 export function summarizeCombinedTags(
   items: readonly { id: string; tags?: unknown }[],
   verboseDiagnostics: boolean,
-  scopeArgs: readonly string[] = [],
+  scopeArgs: readonly string[] | null = [],
 ): CombinedTagSummary | undefined {
   const rows: CombinedTagRow[] = [];
   for (const item of items) {
@@ -58,7 +58,7 @@ export function summarizeCombinedTags(
     rows.push({
       id: item.id,
       tags: combined,
-      fix_command: renderPmCommand([...scopeArgs, "update", item.id === "many" ? "#many" : item.id, ...splitTagArguments(combined)]),
+      ...(scopeArgs === null ? {} : { fix_command: renderPmCommand([...scopeArgs, "update", item.id === "many" ? "#many" : item.id, ...splitTagArguments(combined)]) }),
     });
   }
   if (rows.length === 0) return undefined;

@@ -23,6 +23,7 @@ import { isFileMissingError } from "../../core/fs/fs-utils.js";
 import { normalizeStatusInput } from "../../core/item/status.js";
 import { resolveItemTypeRegistry } from "../../core/item/type-registry.js";
 import {
+  resolveRuntimeFieldRegistry,
   resolveRuntimeStatusRegistry,
   type RuntimeStatusRegistry,
 } from "../../core/schema/runtime-schema.js";
@@ -83,6 +84,7 @@ import type {
   RuntimeSchemaSettings,
   ValidateMetadataProfile,
   ValidateMetadataRequiredField,
+  PmSettings,
 } from "../../types/index.js";
 import {
   assertProjectionModeChoice,
@@ -1404,6 +1406,11 @@ function buildEstimateBackfillRows(
   }));
 }
 
+/** Scope of the metadata repair commands; null when a schema field writes tags itself and a tag edit could replace the list. */
+function resolveMetadataRepairScope(settings: PmSettings, global: GlobalOptions, pmRoot: string): string[] | null {
+  return resolveRuntimeFieldRegistry(settings.schema).definitions.some((field) => field.metadata_key === "tags") ? null : resolveFindingCommandScopeArgs(global, pmRoot);
+}
+
 /* c8 ignore start -- metadata diagnostics/backfill planning permutations are covered by validate integration suites */
 function buildMetadataCheck(
   items: ItemWithBody[],
@@ -1411,7 +1418,7 @@ function buildMetadataCheck(
   statusRegistry: RuntimeStatusRegistry,
   verboseDiagnostics: boolean,
   configuredIssueCodePrefixes: readonly string[],
-  scopeArgs: readonly string[],
+  scopeArgs: readonly string[] | null,
 ): {
   check: ValidateCheck;
   warnings: string[];
@@ -3363,7 +3370,7 @@ async function executeRequestedValidateChecks(params: {
       params.statusRegistry,
       fullDiagnostics,
       [params.settings.id_prefix],
-      resolveFindingCommandScopeArgs(params.global, params.pmRoot),
+      resolveMetadataRepairScope(params.settings, params.global, params.pmRoot),
     );
     state.closeReasonBackfillRows = built.closeReasonBackfillRows;
     state.estimateBackfillRows = built.estimateBackfillRows;

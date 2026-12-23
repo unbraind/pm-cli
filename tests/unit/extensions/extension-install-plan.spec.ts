@@ -132,7 +132,7 @@ describe("bounded extension copy planning", () => {
       const outer = { ...local, source_root: root };
       await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ dependencies: { outer: "1" } }));
       expect(await buildExtensionInstallPlan(outer, destination, "project")).toMatchObject({ skipped_dependencies: ["outer", "big", "sharp"] });
-      // A bundled alias below its own source keeps the default its real copy uses.
+      // A bundled alias below its own source plans the copy its install makes.
       expect((await buildExtensionInstallPlan(local, path.join(source, ".agents", "nested"), "project", { skipDependencies: false })).copy).toMatchObject({ copy_scope: "nested_filtered_snapshot", skips_dependencies: true });
       // An ordinary file with the name is copied like any other.
       const asset = path.join(root, "asset");
@@ -144,6 +144,7 @@ describe("bounded extension copy planning", () => {
       const nested = await buildExtensionInstallPlan(local, path.join(source, ".agents", "nested"), "project");
       expect(nested).toMatchObject({ copy: { files: 2, skips_dependencies: true, excluded_dependency_trees: 1 }, skipped_dependencies: ["big"] });
       expect(describeSkippedDependencies(nested)[0]).toContain("never copies node_modules");
+      expect(await buildExtensionInstallPlan(local, path.join(source, ".agents", "nested"), "project", { skipDependencies: false })).toHaveProperty("skipped_dependencies", ["big"]);
       await copyExtensionDirectoryForInstall(source, path.join(source, ".agents", "nested"), undefined, false);
       await expect(fs.stat(path.join(source, ".agents", "nested", "node_modules"))).rejects.toMatchObject({ code: "ENOENT" });
       await fs.rm(path.join(source, ".agents"), { recursive: true });

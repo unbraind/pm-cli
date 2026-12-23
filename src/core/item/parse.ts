@@ -5,7 +5,7 @@
  */
 import { PmCliError } from "../shared/errors.js";
 import { EXIT_CODE } from "../shared/constants.js";
-import { isCliMutationInput, preserveLiteralMutationInput, transferLiteralMutationInput } from "./literal-mutation-input.js";
+import { isCliMutationInput, isStructuredTagEdit, preserveLiteralMutationInput, transferLiteralMutationInput } from "./literal-mutation-input.js";
 
 const STDIN_TOKEN = "-";
 /** Token shape that may open a key inside a comma-separated key=value entry. */
@@ -72,15 +72,6 @@ export function commaSeparatedTagInput(raw: string): string {
   return !raw.includes(";") || coerceJsonTagArray(raw.trim()) !== null ? raw : JSON.stringify(raw.split(","));
 }
 
-const TAG_EDIT_KEYS = new Set(["addTags", "add_tags", "removeTags", "remove_tags"]);
-
-/** Restate the `addTags` and `removeTags` arrays of a JSON request so that a semicolon stays part of its tag. */
-export function keepStructuredTagEdits<T extends object>(options: T): T {
-  return { ...options, ...Object.fromEntries(Object.entries(options)
-    .filter(([key, value]) => TAG_EDIT_KEYS.has(key) && Array.isArray(value))
-    .map(([key, value]) => [key, (value as unknown[]).map((entry) => typeof entry === "string" ? commaSeparatedTagInput(entry) : entry)])) };
-}
-
 /** Join repeated `--tags` values. Once one is a JSON array, the whole list is restated as JSON so its exact tags survive. */
 export function joinTagFlagValues(values: readonly string[]): string {
   return values.some((value) => coerceJsonTagArray(value.trim()) !== null) ? JSON.stringify(values.flatMap(parseTags)) : values.join(",");
@@ -93,12 +84,13 @@ export function collectTagFlagValues(
   if (!Array.isArray(values) || values.length === 0) {
     return [];
   }
+  const structured = isStructuredTagEdit(values);
   const collected: string[] = [];
   for (const raw of values) {
     if (typeof raw !== "string") {
       continue;
     }
-    for (const tag of parseTags(raw)) {
+    for (const tag of parseTags(structured ? commaSeparatedTagInput(raw) : raw)) {
       collected.push(tag);
     }
   }

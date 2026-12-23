@@ -1,6 +1,9 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { _testOnly as mcp, handleRequest } from "../../../../src/mcp/server.js";
 import { deriveMutationTransactionId } from "../../../../src/sdk/structured-mutations.js";
+import { runWithActiveExtensions } from "../../../../src/sdk/index.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
 import { runCreate } from "../../../../src/sdk/lifecycle/create.js";
 import { runUpdate } from "../../../../src/sdk/lifecycle/update.js";
@@ -10,7 +13,7 @@ import { summarizeCombinedTags } from "../../../../src/sdk/governance/validate-c
 import { coalesceRepeatedListFlags } from "../../../../src/sdk/cli-bootstrap.js";
 import { renderPmCommand } from "../../../../src/sdk/command-line.js";
 import { toImportTags } from "../../../../src/sdk/package-import-adapters.js";
-import { keepMcpTagEdits, normalizeMcpOptionsArrays } from "../../../../src/sdk/runtime-input.js";
+import { markMcpTagEdits, normalizeMcpOptionsArrays } from "../../../../src/sdk/runtime-input.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 describe("combined tags (GH-1882)", () => {
@@ -48,11 +51,11 @@ describe("combined tags (GH-1882)", () => {
     expect(normalizeMcpOptionsArrays({ tags: ["a;b", "cd"] }, "list").tags).toBe("a;b,cd");
     expect(normalizeMcpOptionsArrays({ tags: ["a", "b,c"] }, "update").tags).toBe("a,b,c");
     for (const action of ["plan", "meet", "event", "remind", "update-many"]) expect(normalizeMcpOptionsArrays({ tags: ["a;b"] }, action).tags).toBe('["a;b"]');
-    const edits = { addTags: ["a;b", 7], remove_tags: ["c"] };
-    const kept = { addTags: ['["a;b"]', 7], remove_tags: ["c"] };
-    expect(keepMcpTagEdits({ action: "update-many", ...edits, options: { ...edits, update: edits, list: { ids: "pm-1" } } })).toEqual({ action: "update-many", ...kept, options: { ...kept, update: kept, list: { ids: "pm-1" } } });
-    expect(keepMcpTagEdits({ action: "list", ...edits })).toEqual({ action: "list", ...edits });
-    expect(keepMcpTagEdits({ ...edits })).toEqual(edits);
+    // Marking a request changes none of its values.
+    const request = { action: "update-many", addTags: ["a;b", 7], options: { remove_tags: ["c;d"], update: { removeTags: "e;f" } } };
+    const stated = structuredClone(request);
+    expect(markMcpTagEdits(request)).toBe(request);
+    expect(request).toEqual(stated);
     expect(coalesceRepeatedListFlags(["--tags", '["a;b"]', "keep"], new Set(["--tags"]), new Set(), new Set(["--tags"])).argv).toEqual(['--tags=["a;b","keep"]']);
     expect(coalesceRepeatedListFlags(["--tags", '["a;b"]', "--tags", "cd;ef"], new Set(["--tags"])).argv).toEqual(['--tags=["a;b","cd","ef"]']);
     expect(coalesceRepeatedListFlags(["--tags", "a", "--tags", "b"], new Set(["--tags"])).argv).toEqual(["--tags=a,b"]);
@@ -85,6 +88,29 @@ describe("combined tags (GH-1882)", () => {
       expect(await stored()).toEqual(["x", "y"]);
       await new PmClient({ pmRoot: context.pmPath }).update(item.id, { addTags: ["c;d"], removeTags: ["x;y"] });
       expect(await stored()).toEqual(["c", "d"]);
+    });
+  });
+
+  it("leaves a schema field that takes the tag edits its stated value and offers no repair there", async () => {
+    await withTempPmPath(async (context) => {
+      await fs.writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "add_tags", cli_flag: "replace-tags", metadata_key: "tags", type: "string_array", commands: ["create", "update"] }] }));
+      // The field's own value replaces the parsed tags, so it must arrive as the caller stated it.
+      await mcp.runAction({ action: "create", path: context.pmPath, title: "Mapped", type: "Task", options: { createMode: "progressive", addTags: ["alpha;beta"] } });
+      const { checks } = await runValidate({ checkMetadata: true }, { path: context.pmPath });
+      expect(checks.find((check) => check.name === "metadata")!.details!.combined_tags).toMatchObject({ rows: [{ id: expect.any(String), tags: ["alpha;beta"] }] });
+      expect(JSON.stringify(checks)).not.toContain("--remove-tags");
+    });
+  });
+
+  it("keeps extensions on in the repair a host's client reports", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      await runCreate({ title: "Hosted", type: "Task", createMode: "progressive", tags: '["a;b"]' }, { path: pmPath });
+      await runWithActiveExtensions({ path: pmPath, noExtensions: true }, async () => {
+        const report = JSON.stringify(await PmClient.forActiveExtensionHost({ pmRoot: pmPath }).validate({ checkMetadata: true }));
+        expect(report).toContain("--remove-tags");
+        expect(report).not.toContain("--no-extensions");
+      });
+      expect(JSON.stringify(await new PmClient({ pmRoot: pmPath, noExtensions: true }).validate({ checkMetadata: true }))).toContain("--no-extensions");
     });
   });
 
