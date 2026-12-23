@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { runExtension } from "../../../../src/sdk/extension.js";
+import { runRuntimeMergeAction } from "../../../../src/sdk/runtime-extended-actions.js";
 import { runHealth } from "../../../../src/sdk/governance/health.js";
 import { scopeFindingCommand } from "../../../../src/sdk/governance/finding-command-scope.js";
 import { runUpgrade } from "../../../../src/sdk/governance/upgrade.js";
@@ -72,13 +73,26 @@ describe("commands printed for an explicitly selected tracker", () => {
       // A local source recorded relative to the installing directory is printed as an absolute path.
       const statePath = path.join(context.pmPath, "extensions", ".managed-extensions.json");
       const source = path.join(context.tempRoot, "package");
-      const relative = path.relative(process.cwd(), source);
+      const relative = "."; // exists in every directory, so only the recorded location is right
       const state = JSON.parse(await fs.readFile(statePath, "utf8")) as { entries: { source: { input: string } }[] };
       state.entries[0]!.source.input = relative;
       await fs.writeFile(statePath, JSON.stringify(state));
       const command = (await runUpgrade(undefined, { packagesOnly: true, dryRun: true }, selected)).packages[0]!.command;
       expect(command).toContain(source);
       expect(command).not.toContain(relative);
+    });
+  });
+
+  it("reports the receipts of the selected tracker, also outside the default layout and through the SDK", async () => {
+    await withTempPmPath(async (context) => {
+      const custom = path.join(context.tempRoot, "custom-tracker");
+      await fs.cp(context.pmPath, custom, { recursive: true });
+      await fs.mkdir(path.join(custom, "merge-receipts"));
+      await fs.writeFile(path.join(custom, "merge-receipts", "00000000-0000-4000-8000-000000000000.json"), "{}");
+      const report = (root: string) => (context.runCli(["--pm-path", root, "merge", "report", "--json"], { expectJson: true }).json as { invalid_evidence_count: number }).invalid_evidence_count;
+      expect([report(custom), report(context.pmPath)]).toEqual([1, 0]);
+      const viaSdk = (global: { path?: string }) => runRuntimeMergeAction({ action: "merge", options: { subcommand: "report" }, params: {}, global } as unknown as Parameters<typeof runRuntimeMergeAction>[0]);
+      expect(await viaSdk({ path: custom })).toMatchObject({ invalid_evidence_count: 1 });
     });
   });
 

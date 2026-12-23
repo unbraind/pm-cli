@@ -1163,6 +1163,8 @@ async function runMergeAction(
       }
       const result = await runMergeReceiptEvidenceReport({
         includeReconciled: options.includeReconciled === true,
+        // An explicitly selected tracker is inspected in its own repository.
+        ...(resolvePmCommandScopeArgs(globalOptions)[0] === "--pm-path" ? { cwd: resolvePmRoot(process.cwd(), globalOptions.path) } : {}),
       });
       printResult(result, globalOptions);
       if (!result.ok) process.exitCode = EXIT_CODE.GENERIC_FAILURE;

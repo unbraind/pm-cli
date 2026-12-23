@@ -26,7 +26,7 @@ export function resolveFindingCommandScopeArgs(global: GlobalOptions, pmRoot: st
  * verifies that the package activates, which `--no-extensions` would prevent.
  */
 export function resolveTrackerScopeArgs(global: GlobalOptions, pmRoot: string): string[] {
-  return resolvePmCommandScopeArgs(global)[0] === "--pm-path" ? ["--pm-path", replayablePmRoot(pmRoot)] : [];
+  return resolvePmCommandScopeArgs(global)[0] === "--pm-path" ? ["--pm-path", replayablePath(pmRoot)] : [];
 }
 
 /** Put scope arguments into a printed pm command, whose placeholders stay as written; other programs' commands are returned unchanged. */
@@ -35,11 +35,11 @@ export function scopeFindingCommand(command: string, scopeArgs: readonly string[
 }
 
 /**
- * A resolved root as a `--pm-path` value that selects the same directory on
- * replay. The resolver trims its argument, so a root ending in whitespace
- * keeps a trailing `/.`, which trimming leaves alone and resolution folds
- * away (Codex review of PR #1869).
+ * A resolved directory as an argument that selects the same directory on
+ * replay. The command line trims its path arguments, so a directory ending in
+ * whitespace keeps a trailing `/.`, which trimming leaves alone and resolution
+ * folds away (Codex review of PR #1869).
  */
-function replayablePmRoot(pmRoot: string): string {
-  return pmRoot === pmRoot.trimEnd() ? pmRoot : `${pmRoot}${path.sep}.`;
+export function replayablePath(directory: string): string {
+  return directory === directory.trimEnd() ? directory : `${directory}${path.sep}.`;
 }

@@ -8,7 +8,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
 import { renderPmCommand } from "../command-line.js";
-import { resolveTrackerScopeArgs } from "./finding-command-scope.js";
+import { replayablePath, resolveTrackerScopeArgs } from "./finding-command-scope.js";
 import {
   readManagedExtensionState,
   runExtension,
@@ -343,18 +343,14 @@ async function resolveRunnablePackageSource(
   if (source.kind !== "local") {
     return installSource;
   }
-  if (await pathExists(installSource)) {
+  // A relative spelling names the source only from the directory that installed it, so the recorded location goes first.
+  if (path.isAbsolute(installSource) && await pathExists(installSource)) {
     return installSource;
   }
   if (await pathExists(source.location)) {
-    return source.location;
+    return replayablePath(source.location);
   }
   return installSource;
-}
-
-/** The source as a command that names its tracker prints it: a local directory is absolute, so the command runs from any directory. */
-async function printedPackageSource(source: ManagedExtensionSource, installSource: string, scopeArgs: readonly string[]): Promise<string> {
-  return source.kind === "local" && scopeArgs.length > 0 && await pathExists(installSource) ? path.resolve(installSource) : installSource;
 }
 
 function packageCommandFor(
@@ -423,7 +419,7 @@ async function upgradePackageRecord(
   const scopeArgs = resolveTrackerScopeArgs(global, resolvePmRoot(process.cwd(), global.path));
   const command = packageCommandFor(
     record.source,
-    await printedPackageSource(record.source, installSource, scopeArgs),
+    installSource,
     scope,
     record.source.ref,
     scopeArgs,

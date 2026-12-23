@@ -9,6 +9,7 @@ import { PmCliError } from "../core/shared/errors.js";
 import { transferMutationStdinTokenPolicy } from "./runtime-primitives.js";
 import { createUnknownSubcommandError } from "./agent/subcommand-recovery.js";
 import { resolvePmRoot } from "../core/store/paths.js";
+import { resolvePmCommandScopeArgs } from "./command-line.js";
 import { runEval, type EvalOptions } from "./eval.js";
 import { runMergeDriver } from "./merge/driver.js";
 import { runMergeInstall } from "./merge/install.js";
@@ -147,7 +148,8 @@ export function runRuntimeMergeAction(
   if (subcommand === "report") {
     return runMergeReceiptEvidenceReport({
       includeReconciled: input.includeReconciled === true,
-      cwd: readRuntimeString(input, "cwd"),
+      cwd: readRuntimeString(input, "cwd") ??
+        (resolvePmCommandScopeArgs(context.global)[0] === "--pm-path" ? resolvePmRoot(process.cwd(), context.global.path) : undefined),
     });
   }
   if (subcommand === "driver") {

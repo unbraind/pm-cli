@@ -172,6 +172,11 @@ describe("runtime extended action adapters", () => {
       includeReconciled: true,
       cwd: "/tmp/project",
     });
+    // Without a selected tracker the report keeps the process working directory.
+    vi.stubEnv("PM_PATH", "");
+    await runRuntimeMergeAction({ ...context("merge", {}, { subcommand: "report" }), global: {} });
+    expect(mocks.runMergeReceiptEvidenceReport).toHaveBeenLastCalledWith({ includeReconciled: false, cwd: undefined });
+    vi.unstubAllEnvs();
 
     await runRuntimeMergeAction(
       context(

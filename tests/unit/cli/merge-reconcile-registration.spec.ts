@@ -78,6 +78,7 @@ describe("merge reconcile registration", () => {
   });
 
   it("reports clone-local decisions and rejects positional report arguments", async () => {
+    vi.stubEnv("PM_PATH", "");
     vi.spyOn(process.stdout, "write").mockImplementation(() => true);
     mocks.runMergeReceiptEvidenceReport.mockResolvedValueOnce({
       ok: true,
@@ -100,6 +101,7 @@ describe("merge reconcile registration", () => {
     expect(mocks.runMergeReceiptEvidenceReport).toHaveBeenCalledWith({
       includeReconciled: true,
     });
+    vi.unstubAllEnvs();
     await expect(
       createProgram().parseAsync([
         "node",
