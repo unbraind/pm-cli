@@ -5,6 +5,7 @@
  */
 import { isLocalNpmSpec, isRegistryNpmSource } from "../extension/npm-spec.js";
 import { execFile } from "node:child_process";
+import path from "node:path";
 import { promisify } from "node:util";
 import { renderPmCommand } from "../command-line.js";
 import { resolveTrackerScopeArgs } from "./finding-command-scope.js";
@@ -351,6 +352,11 @@ async function resolveRunnablePackageSource(
   return installSource;
 }
 
+/** The source as a command that names its tracker prints it: a local directory is absolute, so the command runs from any directory. */
+async function printedPackageSource(source: ManagedExtensionSource, installSource: string, scopeArgs: readonly string[]): Promise<string> {
+  return source.kind === "local" && scopeArgs.length > 0 && await pathExists(installSource) ? path.resolve(installSource) : installSource;
+}
+
 function packageCommandFor(
   source: ManagedExtensionSource,
   installSource: string,
@@ -414,12 +420,13 @@ async function upgradePackageRecord(
 ): Promise<UpgradePackageResult> {
   const tag = resolveTag(options);
   const installSource = await resolveRunnablePackageSource(record.source, tag);
+  const scopeArgs = resolveTrackerScopeArgs(global, resolvePmRoot(process.cwd(), global.path));
   const command = packageCommandFor(
     record.source,
-    installSource,
+    await printedPackageSource(record.source, installSource, scopeArgs),
     scope,
     record.source.ref,
-    resolveTrackerScopeArgs(global, resolvePmRoot(process.cwd(), global.path)),
+    scopeArgs,
   );
   const planned: UpgradePackageResult = {
     name: record.name,

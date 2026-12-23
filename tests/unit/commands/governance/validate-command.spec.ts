@@ -2530,7 +2530,7 @@ describe("runValidate", () => {
       expect(details.missing_resolution_items).toBe(1);
       expect(details.missing_resolution_remediation_hints).toHaveLength(1);
       expect(details.missing_resolution_remediation_hints[0]).toContain(
-        `pm update ${id}`,
+        scopedCommand(context.pmPath, `pm update ${id} `),
       );
       expect(details.missing_resolution_remediation_hints[0]).toContain(
         "--resolution",
@@ -3628,7 +3628,7 @@ describe("runValidate", () => {
       const firstHint = details.fix_hints?.[0] ?? "";
       expect(firstHint).toContain(id);
       expect(firstHint).toContain("--resolution");
-      expect(firstHint).toContain(`pm update ${id}`);
+      expect(firstHint).toContain(scopedCommand(context.pmPath, `pm update ${id} `));
     });
   });
 

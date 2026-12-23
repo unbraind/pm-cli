@@ -69,6 +69,16 @@ describe("commands printed for an explicitly selected tracker", () => {
       // An install must load the package to verify it, so extension isolation is not carried over.
       const upgrade = await runUpgrade(undefined, { packagesOnly: true, dryRun: true }, { ...selected, noExtensions: true });
       expect(upgrade.packages[0]!.command.slice(0, 5)).toEqual(["pm", "--pm-path", context.pmPath, "package", "install"]);
+      // A local source recorded relative to the installing directory is printed as an absolute path.
+      const statePath = path.join(context.pmPath, "extensions", ".managed-extensions.json");
+      const source = path.join(context.tempRoot, "package");
+      const relative = path.relative(process.cwd(), source);
+      const state = JSON.parse(await fs.readFile(statePath, "utf8")) as { entries: { source: { input: string } }[] };
+      state.entries[0]!.source.input = relative;
+      await fs.writeFile(statePath, JSON.stringify(state));
+      const command = (await runUpgrade(undefined, { packagesOnly: true, dryRun: true }, selected)).packages[0]!.command;
+      expect(command).toContain(source);
+      expect(command).not.toContain(relative);
     });
   });
 

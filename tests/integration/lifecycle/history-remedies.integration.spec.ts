@@ -45,8 +45,9 @@ async function driftCheck(context: TempPmContext) {
 
 /** Run an advised remedy for one item, substituting its id for the placeholder. */
 function runRemedy(context: TempPmContext, remedy: string, id: string) {
-  const args = remedy.replace(/^pm /u, "").replace("<id>", id).split(" ");
-  return run(context, args);
+  const scope = `${scopedCommand(context.pmPath, "pm")} `;
+  expect(remedy.startsWith(scope), remedy).toBe(true);
+  return run(context, ["--pm-path", context.pmPath, ...remedy.slice(scope.length).replace("<id>", id).split(" ")]);
 }
 
 /** Change a recorded field outside pm, then record a change that only applies on top of it. */
