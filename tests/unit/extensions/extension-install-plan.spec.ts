@@ -152,6 +152,7 @@ describe("bounded extension copy planning", () => {
       const controls = new (class { get maxEntries() { return 1; } })();
       await expect(buildExtensionInstallPlan(local, destination, "project", controls)).rejects.toThrow("stopped at 1 entries");
       await expect(buildExtensionInstallPlan(local, destination, "project", Object.create(new AbortController(), { signal: { value: AbortSignal.abort() } }) as { signal: AbortSignal })).rejects.toMatchObject({ name: "AbortError" });
+      await expect(buildExtensionInstallPlan({ ...local, directory: path.join(source, "gone") }, destination, "project", { signal: AbortSignal.abort() })).rejects.toMatchObject({ name: "AbortError" });
       // A tree below another directory is left out too, and named; without an installed tree nothing is.
       const deep = path.join(root, "deep");
       await fs.mkdir(path.join(deep, "dist", "node_modules", "helper"), { recursive: true });

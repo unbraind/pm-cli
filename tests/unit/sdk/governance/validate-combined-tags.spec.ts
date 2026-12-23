@@ -139,6 +139,14 @@ describe("combined tags (GH-1882)", () => {
     expect(command([";"])).toBe(renderPmCommand(["update", "pm-1", '--remove-tags=[";"]']));
   });
 
+  it("lists an item without a command when the command might reach another item or lose a character", () => {
+    const row = (id: string, tag: string, ...others: string[]) => summarizeCombinedTags([{ id, tags: [tag] }, ...others.map((other) => ({ id: other }))], true)!.details.rows[0]!;
+    expect(row("beta", "a;b", "pm-gamma")).toHaveProperty("fix_command");
+    for (const uncertain of [row("#Beta", "a;b"), row("beta", "a;b", "pm-beta"), row("pm-1", "a;b", "pm-1"), row("pm-1", "qa&ops;prod")]) {
+      expect(uncertain).toEqual({ id: uncertain.id, tags: uncertain.tags });
+    }
+  });
+
   it("bounds the rows unless diagnostics are verbose and ignores items without tag lists", () => {
     const items = [{ id: "pm-none" }, { id: "pm-odd", tags: [7, "plain"] }, ...Array.from({ length: 6 }, (_, index) => ({ id: `pm-${index}`, tags: ["a;b"] }))];
     expect(summarizeCombinedTags(items.slice(0, 2), false)).toBeUndefined();

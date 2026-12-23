@@ -6,6 +6,7 @@
  * stored as one tag, which no exact tag filter matches. Each row carries the
  * command that splits it.
  */
+import { EXPLICIT_ITEM_ID_PATTERN } from "../../core/item/id.js";
 import { renderPmCommand } from "../../core/shared/command-line.js";
 
 /** Bounded number of item rows reported without `--verbose`. */
@@ -17,7 +18,7 @@ export interface CombinedTagRow {
   id: string;
   /** Stored tags that hold a semicolon. */
   tags: string[];
-  /** Command that replaces the combined tags with their parts and leaves the other tags alone. */
+  /** Command that replaces the combined tags with their parts and leaves the other tags alone; absent when it might miss. */
   fix_command?: string;
 }
 
@@ -43,6 +44,16 @@ function splitTagArguments(combined: readonly string[]): string[] {
   return [`--remove-tags=${JSON.stringify(combined)}`, ...(parts.length === 0 ? [] : [`--add-tags=${list}`])];
 }
 
+/**
+ * Whether a printed repair is certain to reach this item with these tags. An id outside pm's own form, or one another
+ * item shares or prefixes, can resolve to that other item; a tag with shell metacharacters does not survive every launcher.
+ */
+function isRepairCertain(id: string, combined: readonly string[], items: readonly { id: string }[]): boolean {
+  return EXPLICIT_ITEM_ID_PATTERN.test(id)
+    && combined.every((tag) => /^[\w:./#@+;, -]+$/u.test(tag))
+    && items.filter((other) => other.id.toLowerCase() === id || other.id.toLowerCase().endsWith(`-${id}`)).length === 1;
+}
+
 /** Summarize every item that stores a combined tag, or return undefined when none does. */
 export function summarizeCombinedTags(
   items: readonly { id: string; tags?: unknown }[],
@@ -58,7 +69,7 @@ export function summarizeCombinedTags(
     rows.push({
       id: item.id,
       tags: combined,
-      ...(scopeArgs === null ? {} : { fix_command: renderPmCommand([...scopeArgs, "update", item.id === "many" ? "#many" : item.id, ...splitTagArguments(combined)]) }),
+      ...(scopeArgs === null || !isRepairCertain(item.id, combined, items) ? {} : { fix_command: renderPmCommand([...scopeArgs, "update", item.id === "many" ? "#many" : item.id, ...splitTagArguments(combined)]) }),
     });
   }
   if (rows.length === 0) return undefined;

@@ -132,6 +132,7 @@ function prefersPackedArchive(plan: ExtensionInstallPlan): boolean {
  * archive holds what npm packed, a repository what it tracks, and a retained rollback backup the dependencies that worked.
  */
 async function resolveDirectoryDependencyScope(packageRoot: string, directory: string, options: ExtensionCopyPlanOptions | undefined): Promise<DependencyScope> {
+  options?.signal?.throwIfAborted();
   const declared = await readPackageDependencyScope(packageRoot, directory);
   return options?.skipDependencies === false || isInstallBackup(await fs.realpath(directory)) ? { ...declared, bundled: true } : declared;
 }
