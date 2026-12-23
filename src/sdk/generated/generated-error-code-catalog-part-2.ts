@@ -8,11 +8,6 @@ import type { PmErrorCodeCatalogRow } from "./error-code-catalog-rows.js";
 /** Generated partition 2 of the exhaustive error-code catalog, as compact rows. */
 export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
   {
-    code: "merge_receipt_evidence_invalid",
-    exit_code: 4,
-    sources: ["core/diagnostics/remediation.ts", "sdk/merge/reconcile.ts"],
-  },
-  {
     code: "merge_receipt_history_reference_missing",
     exit_code: 1,
     sources: ["core/diagnostics/remediation.ts"],
@@ -502,6 +497,17 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
     code: "schema_field_option_collision",
     exit_code: 2,
     sources: ["sdk/schema/field-option-collisions.ts"],
+  },
+  {
+    code: "schema_field_option_pm_owned",
+    exit_code: 2,
+    sources: ["sdk/schema/field-document-option.ts"],
+  },
+  {
+    code: "schema_field_status_conflict",
+    exit_code: 2,
+    sources: ["sdk/lifecycle/requested-status.ts"],
+    emitting_commands: ["requested-status"],
   },
   {
     code: "schema_field_unchecked_items",

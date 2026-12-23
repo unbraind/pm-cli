@@ -25,6 +25,10 @@ import {
   readLocatedItem,
   normalizeStatusInput,
   resolveRuntimeStatusRegistry,
+  resolveRuntimeFieldRegistry,
+  collectRuntimeUpdateFieldValues,
+  isLegacyNoneToken,
+  settleRequestedStatus,
 } from "../sdk/runtime-primitives.js";
 import { emitPreflightWarning, resolvePreflightJsonMode } from "./preflight-warnings.js";
 import { isInProgressWorkStatus } from "../sdk/start-task-status.js";
@@ -276,6 +280,17 @@ export function enforceSchemaMigrationInput(
   );
 }
 
+/**
+ * The assignee an update leaves. A schema field storing it is written last and literally, so its value stands even when
+ * it spells a word that clears the assignee option.
+ */
+function assigneeAfterUpdate(option: unknown, fieldValue: unknown, current: string | undefined): string | undefined {
+  if (fieldValue !== undefined) return String(fieldValue).trim();
+  if (typeof option !== "string") return current?.trim();
+  const requested = option.trim();
+  return requested === "" || isLegacyNoneToken(requested) ? undefined : requested;
+}
+
 async function warnForUnclaimedInProgressUpdate(
   commandPath: string,
   commandArgs: string[],
@@ -283,14 +298,17 @@ async function warnForUnclaimedInProgressUpdate(
   pmRoot: string,
   settings: Awaited<ReturnType<typeof readSettingsWithMetadata>>["settings"],
 ): Promise<void> {
-  if (commandPath.trim().toLowerCase() !== "update" || typeof options.status !== "string") {
+  if (commandPath.trim().toLowerCase() !== "update") {
     return;
   }
   // The request resolves exactly as update resolves it, and is judged by the in-progress classification `next` reads
   // (isInProgressWorkStatus), so any spelling of the status names the same status (pm-bivcrl): the status a start writes,
   // or the in-progress role the workflow names. A role that only falls back to the open status is not in-progress work.
   const statusRegistry = resolveRuntimeStatusRegistry(settings.schema);
-  if (!isInProgressWorkStatus(statusRegistry, normalizeStatusInput(options.status, statusRegistry))) {
+  // A schema field may store the status, so the judged status is the one update settles from both inputs (pm-tjj008).
+  const fieldValues = collectRuntimeUpdateFieldValues(options, resolveRuntimeFieldRegistry(settings.schema));
+  const status = settleRequestedStatus(typeof options.status === "string" ? options.status : undefined, fieldValues, statusRegistry);
+  if (status === undefined || !isInProgressWorkStatus(statusRegistry, normalizeStatusInput(status, statusRegistry))) {
     return;
   }
   const rawId = commandArgs[0];
@@ -312,16 +330,7 @@ async function warnForUnclaimedInProgressUpdate(
     return;
   }
   const current = await readLocatedItem(located, { schema: settings.schema });
-  const requestedAssignee =
-    typeof options.assignee === "string" ? options.assignee.trim() : undefined;
-  const prospectiveAssignee =
-    requestedAssignee === undefined
-      ? current.document.metadata.assignee?.trim()
-      : ["", "none", "null", "undefined"].includes(
-            requestedAssignee.toLowerCase(),
-          )
-        ? undefined
-        : requestedAssignee;
+  const prospectiveAssignee = assigneeAfterUpdate(options.assignee, fieldValues.assignee, current.document.metadata.assignee);
   if (prospectiveAssignee) {
     return;
   }

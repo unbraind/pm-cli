@@ -2,11 +2,13 @@ id: pm-tjj008
 title: A schema field that stores status overrides the core status after update and preflight judged it
 description: "An update or create schema field whose metadata key is status (new_state storing status) is applied after the lifecycle logic has judged the core status option. Update releases or keeps a claim, and the unclaimed preflight warns, against the core --status, then the field overwrites the status the write persists. Main has the same order for literal spellings; PR 1881's canonical status resolution makes more spellings reach it (Codex round 9: canceled_status scrapped with newState in_progress released the claim; status doing with newState open warned unclaimed)."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[5]: fields,lifecycle,schema,status,update
 created_at: "2026-12-21T17:46:41.263Z"
-updated_at: "2026-12-22T14:48:32.855Z"
+updated_at: "2026-12-23T11:54:50.302Z"
+closed_at: "2026-12-23T10:40:15.002Z"
+completed_at: "2026-12-23T10:40:15.002Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "pm update with --status naming the cancel status and a status-storing field naming in_progress keeps the claim, or refuses the conflicting inputs with a typed code.; The unclaimed preflight judges the status the update persists.; Create applies the same rule (it already judges close governance by the persisted status since PR 1881)."
@@ -14,10 +16,52 @@ parent: pm-doxj
 risk: medium
 confidence: high
 severity: medium
-expected_result: "Every lifecycle effect of a create or update (claim release on cancel, close governance and closure stamps, the unclaimed preflight, strict retry guidance) judges the one status the write persists, including a value a schema field storing status supplies; a request whose core status and status-storing field disagree is refused with a typed code instead of applying both."
-actual_result: "Update: claim released by the core status even though the field persists in_progress; preflight warns in_progress_item_unclaimed although the write persists open."
+resolution: "Create, update and update-many settle the status option and the field value into one status before any lifecycle check; two different statuses, an unknown status, or an unset of the field are refused before any write; a routed close checks its reason and completion time before writing companion edits"
+expected_result: "Claim release, close governance, closure stamps, transitions and the unclaimed warning follow the status the item stores"
+actual_result: "They do, for update, create, bulk update and stdin documents; covered by status-storing-field.spec.ts"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-bivcrl,discovered_from,"2026-12-21T17:46:41.263Z","harness:claude-code","cli:create:dep",detected
 comments[1]{created_at,author,text}:
   "2026-12-22T14:48:32.854Z","harness:claude-code","Two more instances from the last review of PR 1881, declined there: a schema field that declares the built-in text field close_reason as a number has its value replaced by the judged reason on a closed create, which the write then refuses; and one that declares it as a list stores a list the validator reads as missing. A field definition whose type contradicts a built-in field it stores should be refused when it is defined."
+notes[4]{created_at,author,text}:
+  "2026-12-23T09:36:22.720Z","harness:claude-code","Reproduced on the released build before the fix: a field-only close skipped close governance and stored no closed_at, a field-only cancel kept the claim, and a contradictory status option dropped the claim of an item that stayed in progress. The field value now becomes the status option before update reads any status, so one input feeds every lifecycle check instead of each check being patched."
+  "2026-12-23T11:09:15.699Z","harness:claude-code","An update routed to close performs two writes, and a close refused by governance, ownership, a workflow policy, a guard or document validation left the first one stored. The closure is now previewed on the item the first write would leave, through the same admission stage the store runs before every locked write, so such a refusal stores nothing. Only a change by another writer between the two writes can still separate them."
+  "2026-12-23T11:20:54.353Z","harness:claude-code","Correction to the previous note: the store admission preview was withdrawn before release. Before the first write of a routed close, only its evidence, open children and current status are judged, on a copy of the item that write would leave. A refusal the store alone makes on the closing write still leaves the other edits stored, as with the plain status option on 2026.12.23."
+  "2026-12-23T11:54:50.301Z","harness:claude-code","Final form after review: a routed close that lacks evidence, has open children or is already terminal is refused before its other edits are written, and the refusal asks for the same update again instead of offering a command, because a generated command cannot carry edits that were never stored."
+learnings[1]{created_at,author,text}:
+  "2026-12-23T10:40:14.128Z","harness:claude-code","Settle two inputs for one stored value into the option every check already reads, before anything reads it. A fallback route for a colliding option kept producing new collisions through five review rounds; refusing the collision by the option the field reads ended them."
+files[9]:
+  - path: src/cli/migration-gates.ts
+    scope: project
+  - path: src/sdk/lifecycle/close.ts
+    scope: project
+    note: judges a routed close before its other edits are written
+  - path: src/sdk/lifecycle/create.ts
+    scope: project
+  - path: src/sdk/lifecycle/repeated-terminal-state.ts
+    scope: project
+    note: close reason supplied by a field
+  - path: src/sdk/lifecycle/requested-status.ts
+    scope: project
+  - path: src/sdk/lifecycle/update-many.ts
+    scope: project
+  - path: src/sdk/lifecycle/update.ts
+    scope: project
+  - path: tests/unit/sdk/lifecycle/create-canonical-defaults.spec.ts
+    scope: project
+  - path: tests/unit/sdk/lifecycle/status-storing-field.spec.ts
+    scope: project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/status-storing-field.spec.ts,project,300,"harness:claude-code","2026-12-23T09:36:20.879Z",local_mutation,fix/schema-field-owned-options
+docs[1]{path,scope}:
+  docs/CONFIGURATION.md,project
+close_reason: "A schema field that stores status now drives every lifecycle effect of create, update and update-many, and a contradictory request is refused"
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-tjj008
+  gate_id: status-storing-field
+  negative_control: "With settleUpdateStatus returning its input unchanged, tests/unit/sdk/lifecycle/status-storing-field.spec.ts fails: contradictory statuses are accepted and a canceled item keeps its claim"
+  local_checks[2]: status-storing-field.spec.ts passed,3548 related tests passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

@@ -22973,6 +22973,12 @@
           "signature": "export interface SettingsSectionWriteResult { section: string; changed: boolean; previous_revision: string | null; revision: string | null; }"
         },
         {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "settleRequestedStatus",
+          "signature": "(coreStatus: string | undefined, fieldValues: Readonly<Record<string, unknown>>, registry: RuntimeStatusRegistry) => string | undefined | calls: (coreStatus: string | undefined, fieldValues: Readonly<Record<string, unknown>>, registry: RuntimeStatusRegistry) => string | undefined"
+        },
+        {
           "classification": "supported",
           "kind": "interface",
           "name": "SharedContentFieldFilterOptions",
@@ -42487,6 +42493,8 @@
     "schema_field_flag_invalid",
     "schema_field_metadata_key_pm_owned",
     "schema_field_option_collision",
+    "schema_field_option_pm_owned",
+    "schema_field_status_conflict",
     "schema_field_unchecked_items",
     "schema_field_unreadable_items",
     "schema_migration_input_required",
@@ -42661,7 +42669,7 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1385,
+      "checked_functions": 1386,
       "checked_values": 416,
       "exempt_test_seams": 15,
       "referenced_types": 1081

@@ -1,0 +1,22 @@
+id: pm-6gb5ea
+title: Closing an item whose required schema field stores the assignee leaves an item no read accepts
+description: "A close clears claim ownership. When an active schema field with required true stores its value under assignee, the write commits without it, and every later read of the item fails with a missing required schema field. A plain pm close does this on 2026.12.23; an update routed to close and a cancel clear ownership the same way."
+type: Issue
+status: open
+priority: 1
+tags[5]: close,data-integrity,fields,lifecycle,schema
+created_at: "2026-12-23T11:09:14.489Z"
+updated_at: "2026-12-23T11:09:14.489Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "Closing or canceling an item never stores a document the active schema refuses to read; the write is refused before anything is stored, with a typed code naming the field and a repair that works, or the required-field rule exempts metadata the lifecycle itself clears; an item already stored this way has a documented recovery"
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: high
+repro_steps: "Declare a field owner_name with metadata_key assignee, type string, required true; pm create Task Held --owner-name holder; pm --author holder close <id> done; pm get <id>"
+expected_result: "The item stays readable, or the close is refused before writing"
+actual_result: The close succeeds and pm get refuses the item as not satisfying the active runtime schema
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-tjj008,discovered_from,"2026-12-23T11:09:14.489Z","harness:claude-code","cli:create:dep",detected
+body: ""

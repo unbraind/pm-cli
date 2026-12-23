@@ -1024,6 +1024,7 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
       "sdk/governance/assurance-mutation-error.ts",
       "sdk/history-redact.ts",
       "sdk/lifecycle/create.ts",
+      "sdk/lifecycle/requested-status.ts",
       "sdk/lifecycle/strict-create-clear-refusal.ts",
       "sdk/lifecycle/task-composition.ts",
       "sdk/lifecycle/update-many.ts",
@@ -1038,7 +1039,15 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
       "sdk/test/run-phases.ts",
       "sdk/workspace.ts",
     ],
-    emitting_commands: ["*", "create", "next", "task-composition", "update", "update-many"],
+    emitting_commands: [
+      "*",
+      "create",
+      "next",
+      "requested-status",
+      "task-composition",
+      "update",
+      "update-many",
+    ],
   },
   {
     code: "invalid_command_usage",
@@ -1451,5 +1460,10 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     exit_code: 5,
     stable: true,
     sources: ["sdk/merge/install.ts"],
+  },
+  {
+    code: "merge_receipt_evidence_invalid",
+    exit_code: 4,
+    sources: ["core/diagnostics/remediation.ts", "sdk/merge/reconcile.ts"],
   },
 ];

@@ -302,7 +302,7 @@
     "gpt-tokenizer": "4.1.2",
     "greptile": "^3.7.0",
     "jscpd": "^5.4.3",
-    "knip": "6.56.0",
+    "knip": "6.56.2",
     "marked": "18.4.2",
     "parse5": "8.1.1",
     "tinyglobby": "^0.2.17",

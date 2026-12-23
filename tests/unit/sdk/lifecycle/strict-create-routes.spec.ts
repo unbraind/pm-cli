@@ -754,7 +754,7 @@ describe("strict create refusal routes end to end", () => {
       // A create schema field that stores the status is applied after it, so a stated status no longer decides the destination.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "intake_state", metadata_key: "status", type: "string", commands: ["create"] }] }));
       expect(await nextSteps({ title: "Status field", status: "open" })).not.toMatch(/defer|progressive/u);
-      await expect(client.create({ ...strict, title: "Status field deferral", status: "open", intakeState: "blocked", defer: ["deadline"], deferReason: "Unknown" } as never)).rejects.toMatchObject({ code: "workflow_policy_refused" });
+      await expect(client.create({ ...strict, title: "Status field deferral", intakeState: "blocked", defer: ["deadline"], deferReason: "Unknown" } as never)).rejects.toMatchObject({ code: "workflow_policy_refused" });
 
       // A create schema field that stores the type leaves the stored type, and so every requirement it carries, unknown.
       const taskOnly = { effect: "refuse", subject: { types: ["Task"] }, rule: { kind: "require_fields", fields: ["deadline"] } };

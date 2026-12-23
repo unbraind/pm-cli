@@ -208,6 +208,8 @@ export { resolvePriority } from "../core/item/priority.js";
 export { withCliMutationInput, withLiteralMutationInput } from "./lifecycle/cli-input.js";
 /** The legacy clear-token test and the strict-create cleared-scalar refusal reason the CLI retry owner reads (GH-1838). */
 export { isLegacyNoneToken } from "./lifecycle/legacy-none-tokens.js";
+/** The one status an update persists, which the unclaimed-work preflight judges too (pm-tjj008). */
+export { settleRequestedStatus } from "./lifecycle/requested-status.js";
 export { STRICT_REQUIRED_SCALAR_CLEARED_REASON } from "./lifecycle/strict-create-clear-refusal.js";
 export { validateSprintOrReleaseValue } from "../core/item/sprint-release-format.js";
 export { parseStatusFilterCsv } from "../core/item/status-filter.js";

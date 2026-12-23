@@ -105,6 +105,16 @@ export function describesCurrentTerminalState(
   );
 }
 
+/**
+ * A field storing the close reason is closure evidence too. Fields are written last, so its value is the one the item
+ * keeps, before the reason option (pm-tjj008).
+ */
+export function withFieldCloseReason(context: CloseRouteContext): CloseRouteContext {
+  const { fieldCloseReason: closeReason, options } = context;
+  if (typeof closeReason !== "string" || closeReason.trim().length === 0) return context;
+  return { ...context, options: transferMutationStdinTokenPolicy(options, { ...options, closeReason }) };
+}
+
 /** Read the stored metadata of the item an update is routing, refusing with the shared not-found guidance. */
 export async function readRoutedItemMetadata(
   context: CloseRouteContext,

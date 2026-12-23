@@ -29,6 +29,7 @@ import { runtimeFieldOptionTarget, type RuntimeFieldDefinitionResolved, type Run
 import { CORE_ITEM_FIELD_KEYS as ITEM_FIELD_KEYS, resolveCoreUpsertMetadataKey } from "./lifecycle/core-item-fields.js";
 import { DEFERRABLE_ITEM_FIELDS } from "../core/item/deferred-fields.js";
 import { parseCreateUnsetTargets } from "./lifecycle/shared-unset-fields.js";
+import { assertDocumentOptionsUnshared, requireDocumentFieldOption } from "./schema/field-document-option.js";
 import { readRuntimeFieldOptionValue } from "../core/schema/runtime-field-values.js";
 import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-validation.js";
 
@@ -1300,6 +1301,23 @@ function resolveItemDocument(parsed: Record<string, unknown>): {
   };
 }
 
+/** Write a document value to the option that carries its schema field; an explicit value for the same metadata replaces it. */
+function carryDocumentField(
+  documentOptions: Record<string, unknown>,
+  definition: RuntimeFieldDefinitionResolved,
+  value: unknown,
+  mode: "create" | "update",
+  explicitOptions: Record<string, unknown>,
+): void {
+  const option = requireDocumentFieldOption(definition, mode);
+  // The status option names the lifecycle change, so it overrides the document's status, through the field that stores it (pm-tjj008).
+  const explicitStatus = definition.metadata_key === "status" ? explicitOptions.status : undefined;
+  const explicitValue = readRuntimeFieldOptionValue(explicitOptions, definition) ?? explicitStatus;
+  const documentValue = definition.type === "array" || definition.type === "object" ? JSON.stringify(value) : value;
+  documentOptions[option] = explicitValue === undefined ? documentValue : explicitValue;
+}
+
+/** Add one document entry to the options. */
 function appendItemDocumentEntry(
   documentOptions: Record<string, unknown>,
   key: string,
@@ -1312,15 +1330,7 @@ function appendItemDocumentEntry(
     mode === "update" ? UPDATE_READ_ONLY_ITEM_KEYS : READ_ONLY_ITEM_KEYS;
   if (readOnlyKeys.has(key)) return;
   const definition = runtimeFields.find((field) => field.metadata_key === key && field.commands.includes(mode));
-  if (definition !== undefined) {
-    const explicitValue = readRuntimeFieldOptionValue(explicitOptions, definition);
-    documentOptions[runtimeFieldOptionTarget(definition)] = explicitValue !== undefined
-      ? explicitValue
-      : definition.type === "array" || definition.type === "object"
-        ? JSON.stringify(value)
-        : value;
-    return;
-  }
+  if (definition !== undefined) return carryDocumentField(documentOptions, definition, value, mode, explicitOptions);
   if (!ITEM_FIELD_KEYS.has(key)) {
     const suggestion = nearestKey(key, [...ITEM_FIELD_KEYS]);
     if (suggestion !== undefined)
@@ -1475,6 +1485,7 @@ export function itemDocumentToMutationOptions(
       : {}),
     stdinJson: undefined,
   };
+  assertDocumentOptionsUnshared({ merged, document: documentOptions, explicit: explicitOptions }, runtimeFields, mode);
   const literalKeys = Object.keys(documentOptions).filter((key) => !explicitKeys.has(key));
   return preserveMutationStdinTokenFields(preserveLiteralMutationInputFields(merged, literalKeys), literalKeys);
 }

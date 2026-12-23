@@ -3,6 +3,7 @@
  *
  * Implements the pm create command surface and its agent-facing runtime behavior.
  */
+import { settleCallerCreateStatus } from "./requested-status.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { createExtensionCommandError } from "../error-runtime.js";
 import { isLiteralMutationInput, mutationInputAudience, mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
@@ -2829,6 +2830,7 @@ export async function runCreate(
     settings,
     getActiveExtensionRegistrations(),
   );
+  const callerOptions = { ...resolvedOptions } as Record<string, unknown>;
   const typeSelection = await resolveCreateTypeSelection(
     resolvedOptions,
     global,
@@ -2837,6 +2839,7 @@ export async function runCreate(
     typeRegistry,
   );
   resolvedOptions = typeSelection.resolvedOptions;
+  settleCallerCreateStatus(callerOptions, resolvedOptions as Record<string, unknown>, runtimeFieldRegistry.definitions, statusRegistry);
   const { typeDefinition, type, createMode } = typeSelection;
   const unsetTargets = parseCreateUnsetTargets(
     resolvedOptions.unset,

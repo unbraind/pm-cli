@@ -1,0 +1,22 @@
+id: pm-9u18ud
+title: "An update routed to close writes twice, so a close the store refuses leaves the other edits stored"
+description: "pm update <id> --status closed with any other field writes those fields first and closes in a second locked write. Evidence, open children and an already terminal status are judged before the first write, but what the store judges on the closing write is not: ownership, workflow policies, before-mutation guards, document validation and history limits. Previewing those checks from outside was tried and withdrawn: guards read the stored item rather than the prospective one, and a previewed policy refusal is not recorded."
+type: Issue
+status: open
+priority: 1
+tags[4]: atomicity,close,data-integrity,lifecycle
+created_at: "2026-12-23T11:20:53.189Z"
+updated_at: "2026-12-23T11:20:53.189Z"
+author: "harness:claude-code"
+estimated_minutes: 480
+acceptance_criteria: "An update that closes an item commits its fields and the closure in one locked write with one before and after document; when ownership, a workflow policy, a guard, document validation or a history limit refuses, neither the item nor its history changes; a policy refusal is recorded once; guards see the item with the fields applied; released claims, warnings and auto-unblocked dependents are reported as today; transactions replay and compensate histories written by either form"
+parent: pm-doxj
+risk: high
+confidence: high
+severity: high
+repro_steps: Add a workflow policy refusing closed items without a goal; on an open item with a goal run pm update <id> --status closed --close-reason done --unset goal; read the item
+expected_result: The refused update changes nothing
+actual_result: The item stays open and has lost its goal
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-tjj008,discovered_from,"2026-12-23T11:20:53.189Z","harness:claude-code","cli:create:dep",detected
+body: ""

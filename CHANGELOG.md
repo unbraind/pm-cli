@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- A schema field that stores status overrides the core status after update and preflight judged it ([pm-tjj008](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-tjj008.toon))
+
 ### Fixed
 
+- A schema field keyed id or \_id routes item-document values into the create id option ([pm-ee77pc](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-ee77pc.toon))
 - Remediation hints, upgrade commands and the backup recovery command omit the selected tracker ([pm-fnj5ah](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-fnj5ah.toon))
 
 ## 2026.12.23 - 2026-12-23
