@@ -148,8 +148,9 @@ export function runRuntimeMergeAction(
   if (subcommand === "report") {
     const includeReconciled = input.includeReconciled === true;
     const cwd = readRuntimeString(input, "cwd");
-    // A directory without a tracker path keeps naming the repository to report; a tracker path selects the tracker.
-    return cwd !== undefined && readRuntimeString(input, "path") === undefined
+    // A directory without a tracker path keeps naming the repository to report. The request's own `path` is the one
+    // the dispatcher selects the tracker from; a nested option selects none.
+    return cwd !== undefined && readRuntimeString(context.args, "path") === undefined
       ? runMergeReceiptEvidenceReport({ includeReconciled, cwd })
       : runScopedMergeReceiptReport({ includeReconciled }, context.global);
   }

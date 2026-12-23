@@ -182,6 +182,8 @@ describe("runtime extended action adapters", () => {
       expect(mocks.runScopedMergeReceiptReport).toHaveBeenLastCalledWith({ includeReconciled: false }, expect.any(Object));
     }
     expect(mocks.runMergeReceiptEvidenceReport).toHaveBeenCalledTimes(1);
+    await runRuntimeMergeAction(context("merge", {}, { subcommand: "report", cwd: "/tmp/project", path: "/tmp/tracker" }));
+    expect(mocks.runMergeReceiptEvidenceReport).toHaveBeenLastCalledWith({ includeReconciled: false, cwd: "/tmp/project" });
 
     await runRuntimeMergeAction(
       context(

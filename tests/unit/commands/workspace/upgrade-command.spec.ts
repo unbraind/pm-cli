@@ -180,6 +180,8 @@ describe("upgrade command", () => {
           "latest",
         ),
       ).toBe(path.join(context.tempRoot, "missing-input"));
+      const gone = path.join(context.tempRoot, "gone");
+      expect(await upgradeInternals.resolveRunnablePackageSource({ ...localSource, input: ".", location: gone }, "latest")).toBe(gone);
       expect(
         upgradeInternals.packageCommandFor(
           githubSource,

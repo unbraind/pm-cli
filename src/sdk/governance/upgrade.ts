@@ -343,14 +343,12 @@ async function resolveRunnablePackageSource(
   if (source.kind !== "local") {
     return installSource;
   }
-  // A relative spelling names the source only where it resolves to the recorded location.
-  if ((path.isAbsolute(installSource) || path.resolve(installSource) === source.location) && await pathExists(installSource)) {
-    return installSource;
-  }
-  if (await pathExists(source.location)) {
+  // A relative spelling names the source only where it resolves to the recorded location; elsewhere the location stands in,
+  // also when it is gone, so that the install fails instead of taking another directory.
+  if (!path.isAbsolute(installSource) && path.resolve(installSource) !== source.location) {
     return replayablePath(source.location);
   }
-  return installSource;
+  return !(await pathExists(installSource)) && await pathExists(source.location) ? source.location : installSource;
 }
 
 /** The source as a command that names its tracker prints it: the recorded location stands in for a relative spelling of it. */
