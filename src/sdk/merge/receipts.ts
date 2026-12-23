@@ -971,6 +971,11 @@ export async function runMergeReceiptEvidenceReport(options: {
       includeLossless: true,
     },
   );
+  return describeMergeReceiptEvidence(evidence);
+}
+
+/** Present scanned receipt evidence as a report whose verdict requires complete, valid evidence. */
+export function describeMergeReceiptEvidence(evidence: MergeReceiptEvidenceScan): MergeReceiptEvidenceReport {
   const complete =
     evidence.clone_local_evidence_resolved === true &&
     evidence.invalid_evidence_count === 0;

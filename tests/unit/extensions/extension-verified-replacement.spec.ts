@@ -87,7 +87,7 @@ describe("verified package replacement", () => {
       });
       let result: Awaited<ReturnType<typeof runExtension>> | PmCliError;
       try {
-        result = await runExtension(replacement, { install: true, project: true }, { path: context.pmPath }).catch((error: unknown) => {
+        result = await runExtension(replacement, { install: true, project: true }, { path: context.pmPath, noExtensions: true }).catch((error: unknown) => {
           expect(error).toBeInstanceOf(PmCliError);
           return error as PmCliError;
         });
@@ -97,14 +97,14 @@ describe("verified package replacement", () => {
       }
       let rollback: { backup_directory: string; recovery_args: string[] };
       if (result! instanceof PmCliError) {
-        expect(result).toMatchObject({ code: "extension_install_rollback_failed", context: { required: expect.stringContaining("not preserved"), recovery: { suggested_retry: expect.stringContaining("pm package install") } } });
+        expect(result).toMatchObject({ code: "extension_install_rollback_failed", context: { required: expect.stringContaining("not preserved"), recovery: { suggested_retry: expect.stringMatching(/^pm --pm-path .* package install /u) } } });
         expect(result.exitCode).toBe(EXIT_CODE.GENERIC_FAILURE);
         expect(result.cause).toBe(original);
         expect(result.context.original_code).toBe(phase === "persistence-typed" ? "original_install_refusal" : undefined);
         const args = result.context.recovery!.suggested_retry_args!;
-        rollback = { backup_directory: args[2], recovery_args: args };
+        rollback = { backup_directory: args.at(-2)!, recovery_args: args };
       } else {
-        expect(result!).toMatchObject({ ok: false, details: { previous_state_preserved: false, rollback: { status: "failed", recovery_command: expect.stringContaining("pm package install") } } });
+        expect(result!).toMatchObject({ ok: false, details: { previous_state_preserved: false, rollback: { status: "failed", recovery_command: expect.stringMatching(/^pm --pm-path .* package install /u) } } });
         rollback = result!.details.rollback as typeof rollback;
       }
       expect(JSON.parse(await fs.readFile(path.join(rollback.backup_directory, "manifest.json"), "utf8"))).toMatchObject({ version: "1.0.0" });

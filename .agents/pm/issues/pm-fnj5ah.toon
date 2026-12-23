@@ -2,11 +2,13 @@ id: pm-fnj5ah
 title: "Remediation hints, upgrade commands and the backup recovery command omit the selected tracker"
 description: "With --pm-path /other/.pm, three emitted commands omit that tracker, so running them from another workspace reads or changes the default one: the fix_hints of pm validate and pm health (static table in src/core/diagnostics/remediation.ts), the command of a pm package upgrade row (packageCommandFor in src/sdk/governance/upgrade.ts), and rollback.recovery_command (src/sdk/extension/install-snapshot.ts). Per-item fix_command values already carry the tracker. Found by review of PR 1889; the behaviour predates it."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: packages,recovery,tracker-scope,validate
 created_at: "2026-12-22T21:53:14.063Z"
-updated_at: "2026-12-22T22:06:46.278Z"
+updated_at: "2026-12-23T07:57:53.914Z"
+closed_at: "2026-12-23T05:40:22.745Z"
+completed_at: "2026-12-23T05:40:22.745Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "Each of the three carries the selected tracker when it was chosen explicitly, and stays unchanged for the default tracker. A test runs each emitted command from a decoy workspace and proves the decoy is untouched."
@@ -15,9 +17,34 @@ risk: low
 confidence: high
 severity: medium
 repro_steps: "1. Create trackers A and B. 2. From A run pm --pm-path B/.agents/pm validate --check-metadata --fix-hints with a combined tag in B. 3. Run the emitted hint from A: it reads A. The upgrade command and rollback.recovery_command behave the same way."
-expected_result: Each emitted command names the explicitly selected tracker.
-actual_result: Each emitted command omits it and acts on the default tracker of the current directory.
+resolution: One helper puts the scope of the judged tracker into every printed pm command; the default tracker's commands are unchanged
+expected_result: Each emitted command names the explicitly selected tracker
+actual_result: "A test runs validate's repairs from a decoy workspace: the selected tracker is repaired and the decoy's items and history are byte-identical"
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-5fb5jz,related,"2026-12-22T21:53:14.063Z","harness:claude-code","cli:create:dep",detected
   pm-gh1882,discovered_from,"2026-12-22T21:53:14.063Z","harness:claude-code","cli:create:dep",detected
+comments[2]{created_at,author,text}:
+  "2026-12-23T05:40:22.062Z","harness:claude-code","Scope of the change: validate fix_hints, resolution, dependency and orphan-path row hints; every health remediation_map, the lock recovery command and the agent-guidance finding; the upgrade row command; the backup recovery command and its argv. Commands of other programs (npm, git) and prose hints in the extension triage text are unchanged. A tracker found from the working directory stays unnamed, as before."
+  "2026-12-23T07:25:21.621Z","harness:claude-code","Review found two commands that still acted on the wrong place once scoped, on main as well: pm merge report ignored --pm-path, and an upgrade of a package recorded with a relative source used the current directory. The report now reads the selected tracker's repository, and an upgrade uses the recorded absolute location. Printed installs leave out --no-extensions, because an install verifies that the package activates."
+files[11]{path,scope,note}:
+  src/cli/register-mutation.ts,project,passes the selected tracker to merge report
+  src/sdk/extension/install-snapshot.ts,project,backup recovery command
+  src/sdk/governance/finding-command-scope.ts,project,scopeFindingCommand
+  src/sdk/governance/health.ts,project,remediation maps and lock recovery
+  src/sdk/governance/upgrade.ts,project,upgrade command
+  src/sdk/governance/validate.ts,project,fix_hints and row hints
+  src/sdk/merge/receipts.ts,project,merge report reads the selected tracker
+  src/sdk/merge/tracker-report.ts,project,merge report of the selected tracker
+  src/sdk/runtime-extended-actions.ts,project,same for the SDK action
+  tests/helpers/scoped-command.ts,project,expected form of a scoped command in tests
+  tests/unit/sdk/governance/finding-command-scope.spec.ts,project,decoy workspace test
+close_reason: "Printed repair, upgrade and recovery commands name the explicitly selected tracker"
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-fnj5ah
+  gate_id: finding-command-scope
+  negative_control: "With scopeFindingCommand returning the command unchanged, tests/unit/sdk/governance/finding-command-scope.spec.ts fails: the printed commands name no tracker and the repairs change the decoy workspace"
+  local_checks[2]: finding-command-scope.spec.ts passed,8533 related tests passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

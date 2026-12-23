@@ -35,7 +35,7 @@ import {
   runMergeDriver,
   runMergeInstall,
   runMergeReconcile,
-  runMergeReceiptEvidenceReport,
+  runScopedMergeReceiptReport,
 } from "./commands/workspace/merge.js";
 import { runAppend } from "./commands/lifecycle/append.js";
 import { runClose } from "./commands/lifecycle/close.js";
@@ -1161,9 +1161,10 @@ async function runMergeAction(
           EXIT_CODE.USAGE,
         );
       }
-      const result = await runMergeReceiptEvidenceReport({
-        includeReconciled: options.includeReconciled === true,
-      });
+      const result = await runScopedMergeReceiptReport(
+        { includeReconciled: options.includeReconciled === true },
+        globalOptions,
+      );
       printResult(result, globalOptions);
       if (!result.ok) process.exitCode = EXIT_CODE.GENERIC_FAILURE;
       break;

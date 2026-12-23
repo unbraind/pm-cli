@@ -16,10 +16,14 @@ const mocks = vi.hoisted(() => ({
   runMergeDriver: vi.fn(),
   runMergeInstall: vi.fn(),
   runMergeReceiptEvidenceReport: vi.fn(),
+  runScopedMergeReceiptReport: vi.fn(),
   runMergeReconcile: vi.fn(),
   runRemind: vi.fn(),
 }));
 
+vi.mock("../../../src/sdk/merge/tracker-report.js", () => ({
+  runScopedMergeReceiptReport: mocks.runScopedMergeReceiptReport,
+}));
 vi.mock("../../../src/sdk/eval.js", () => ({ runEval: mocks.runEval }));
 vi.mock("../../../src/sdk/mutation-events.js", () => ({
   listMutationEvents: mocks.listMutationEvents,
@@ -172,6 +176,14 @@ describe("runtime extended action adapters", () => {
       includeReconciled: true,
       cwd: "/tmp/project",
     });
+    // A tracker path selects the tracker, with or without a working directory.
+    for (const cwd of [{}, { cwd: "/tmp/project" }]) {
+      await runRuntimeMergeAction(context("merge", { path: "/tmp/tracker" }, { subcommand: "report", ...cwd }));
+      expect(mocks.runScopedMergeReceiptReport).toHaveBeenLastCalledWith({ includeReconciled: false }, expect.any(Object));
+    }
+    expect(mocks.runMergeReceiptEvidenceReport).toHaveBeenCalledTimes(1);
+    await runRuntimeMergeAction(context("merge", {}, { subcommand: "report", cwd: "/tmp/project", path: "/tmp/tracker" }));
+    expect(mocks.runMergeReceiptEvidenceReport).toHaveBeenLastCalledWith({ includeReconciled: false, cwd: "/tmp/project" });
 
     await runRuntimeMergeAction(
       context(

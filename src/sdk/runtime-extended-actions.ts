@@ -14,6 +14,7 @@ import { runMergeDriver } from "./merge/driver.js";
 import { runMergeInstall } from "./merge/install.js";
 import { runMergeReconcile } from "./merge/reconcile.js";
 import { runMergeReceiptEvidenceReport } from "./merge/receipts.js";
+import { runScopedMergeReceiptReport } from "./merge/tracker-report.js";
 import { listMutationEvents } from "./mutation-events.js";
 import {
   parseRuntimeInteger,
@@ -145,10 +146,13 @@ export function runRuntimeMergeAction(
     );
   }
   if (subcommand === "report") {
-    return runMergeReceiptEvidenceReport({
-      includeReconciled: input.includeReconciled === true,
-      cwd: readRuntimeString(input, "cwd"),
-    });
+    const includeReconciled = input.includeReconciled === true;
+    const cwd = readRuntimeString(input, "cwd");
+    // A directory without a tracker path keeps naming the repository to report. The request's own `path` is the one
+    // the dispatcher selects the tracker from; a nested option selects none.
+    return cwd !== undefined && readRuntimeString(context.args, "path") === undefined
+      ? runMergeReceiptEvidenceReport({ includeReconciled, cwd })
+      : runScopedMergeReceiptReport({ includeReconciled }, context.global);
   }
   if (subcommand === "driver") {
     return runMergeDriver(

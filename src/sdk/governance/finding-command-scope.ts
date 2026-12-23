@@ -1,7 +1,7 @@
 /** @module sdk/governance/finding-command-scope Scopes the commands health and validate print to the tracker they judged. */
 import path from "node:path";
 import type { GlobalOptions } from "../../core/shared/command-types.js";
-import { resolvePmCommandScopeArgs } from "../command-line.js";
+import { renderPmCommand, resolvePmCommandScopeArgs } from "../command-line.js";
 
 const HOST_EXTENSION_ISOLATION = Symbol("pm.host-extension-isolation");
 
@@ -18,15 +18,28 @@ export function markHostExtensionIsolation(global: GlobalOptions): void {
  */
 export function resolveFindingCommandScopeArgs(global: GlobalOptions, pmRoot: string): string[] {
   const isolation = global.noExtensions === true && Reflect.get(global, HOST_EXTENSION_ISOLATION) !== true ? ["--no-extensions"] : [];
-  return [...(resolvePmCommandScopeArgs(global)[0] === "--pm-path" ? ["--pm-path", replayablePmRoot(pmRoot)] : []), ...isolation];
+  return [...resolveTrackerScopeArgs(global, pmRoot), ...isolation];
 }
 
 /**
- * A resolved root as a `--pm-path` value that selects the same directory on
- * replay. The resolver trims its argument, so a root ending in whitespace
- * keeps a trailing `/.`, which trimming leaves alone and resolution folds
- * away (Codex review of PR #1869).
+ * The tracker part of the scope alone, for printed package installs: an install
+ * verifies that the package activates, which `--no-extensions` would prevent.
  */
-function replayablePmRoot(pmRoot: string): string {
-  return pmRoot === pmRoot.trimEnd() ? pmRoot : `${pmRoot}${path.sep}.`;
+export function resolveTrackerScopeArgs(global: GlobalOptions, pmRoot: string): string[] {
+  return resolvePmCommandScopeArgs(global)[0] === "--pm-path" ? ["--pm-path", replayablePath(pmRoot)] : [];
+}
+
+/** Put scope arguments into a printed pm command, whose placeholders stay as written; other programs' commands are returned unchanged. */
+export function scopeFindingCommand(command: string, scopeArgs: readonly string[]): string {
+  return scopeArgs.length > 0 && command.startsWith("pm ") ? `${renderPmCommand([...scopeArgs])}${command.slice("pm".length)}` : command;
+}
+
+/**
+ * A resolved directory as an argument that selects the same directory on
+ * replay. The command line trims its path arguments, so a directory ending in
+ * whitespace keeps a trailing `/.`, which trimming leaves alone and resolution
+ * folds away (Codex review of PR #1869).
+ */
+export function replayablePath(directory: string): string {
+  return directory === directory.trimEnd() ? directory : `${directory}${path.sep}.`;
 }

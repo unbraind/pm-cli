@@ -57,6 +57,7 @@ describe("self-indexing health findings", () => {
           extensions: [skew],
         }),
         requireMergeDrivers: false,
+        commandScopeArgs: [],
       }),
     ).toEqual([
       {
@@ -84,6 +85,7 @@ describe("self-indexing health findings", () => {
         checks: checks(),
         remediationSources: sources({}),
         requireMergeDrivers: false,
+        commandScopeArgs: [],
       }),
     ).toEqual([
       {

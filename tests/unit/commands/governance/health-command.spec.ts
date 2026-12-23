@@ -1,3 +1,4 @@
+import { scopedCommand } from "../../../helpers/scoped-command.js";
 import {
   access,
   cp,
@@ -1137,7 +1138,7 @@ describe("runHealth", () => {
           over_threshold: [itemId],
         },
         remediation_map: {
-          history_stream_over_compact_threshold: "pm history-compact <id>",
+          history_stream_over_compact_threshold: scopedCommand(context.pmPath, "pm history-compact <id>"),
         },
       });
     });
@@ -1176,7 +1177,7 @@ describe("runHealth", () => {
       expect(storageCheck?.details).toMatchObject({
         remediation_map: {
           history_stream_over_compact_threshold:
-            "pm history-compact --all-streams",
+            scopedCommand(context.pmPath, "pm history-compact --all-streams"),
         },
       });
     });
@@ -1228,7 +1229,7 @@ describe("runHealth", () => {
       expect(storageCheck?.details).toMatchObject({
         remediation_map: {
           history_stream_over_compact_threshold:
-            "pm history-compact --all-streams",
+            scopedCommand(context.pmPath, "pm history-compact --all-streams"),
           provenance_scan_truncated: fullScan,
           history_unknown_author_events: authorPreview,
         },
@@ -1395,7 +1396,7 @@ describe("runHealth", () => {
         | { remediation_map?: Record<string, string> }
         | undefined;
       expect(telemetryDetails?.remediation_map).toMatchObject({
-        telemetry_queue_high_retries: "pm telemetry flush",
+        telemetry_queue_high_retries: scopedCommand(context.pmPath, "pm telemetry flush"),
       });
     });
   });
@@ -2378,8 +2379,8 @@ describe("runHealth", () => {
           "settings:locks_ttl_non_positive",
         ],
         remediation_map: {
-          "settings:id_prefix_empty": "pm config list --json",
-          "settings:locks_ttl_non_positive": "pm config list --json",
+          "settings:id_prefix_empty": scopedCommand(context.pmPath, "pm config list --json"),
+          "settings:locks_ttl_non_positive": scopedCommand(context.pmPath, "pm config list --json"),
         },
       });
 
@@ -2694,7 +2695,7 @@ describe("runHealth", () => {
         | undefined;
       expect(extensionDetails?.remediation_map).toEqual({
         extension_update_health_partial_coverage:
-          "pm extension --adopt-all --project",
+          scopedCommand(context.pmPath, "pm extension --adopt-all --project"),
       });
 
       const loaded = extensionDetails?.loaded ?? [];
@@ -3759,7 +3760,7 @@ describe("runHealth", () => {
         | undefined;
       const remediationMap = historyDriftDetails?.remediation_map;
       expect(remediationMap).toEqual({
-        history_drift_missing_stream: "pm history-repair <id>",
+        history_drift_missing_stream: scopedCommand(context.pmPath, "pm history-repair <id>"),
       });
     });
   });
@@ -3832,7 +3833,7 @@ describe("runHealth", () => {
       // --all would also run on the version-skewed stream and fail its row, so the remedies stay per item (pm-3os5p6).
       // The skewed stream's chain verdict is this runtime's misreading, so only its upgrade remedy remains.
       expect(remediationMap).toEqual({
-        history_drift_missing_stream: "pm history-repair <id>",
+        history_drift_missing_stream: scopedCommand(context.pmPath, "pm history-repair <id>"),
         history_drift_version_skew: "npm install -g @unbrained/pm-cli@latest",
       });
       expect(health.warnings).not.toContain(`history_drift_chain_mismatch:${versionSkewId}`);
@@ -3893,8 +3894,8 @@ describe("runHealth", () => {
         | undefined;
       const remediationMap = lockDetails?.remediation_map;
       expect(remediationMap).toEqual({
-        locks_stale_count: "pm gc --scope locks",
-        locks_unreadable: "pm gc --scope locks --dry-run",
+        locks_stale_count: scopedCommand(context.pmPath, "pm gc --scope locks"),
+        locks_unreadable: scopedCommand(context.pmPath, "pm gc --scope locks --dry-run"),
       });
 
       // Read-only contract: the scan never removes or mutates lock files.

@@ -1,3 +1,4 @@
+import { scopedCommand } from "../../helpers/scoped-command.js";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs/promises";
@@ -103,7 +104,7 @@ it.skipIf(process.platform !== "linux").each(recoveryCases)(
               reason: "owner_dead",
             },
           ],
-          recovery_command: "pm gc --scope locks",
+          recovery_command: scopedCommand(pmPath, "pm gc --scope locks"),
         });
         const preview = runCli(
           ["gc", "--scope", "locks", "--dry-run", "--json"],

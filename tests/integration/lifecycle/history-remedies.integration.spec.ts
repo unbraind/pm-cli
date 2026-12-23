@@ -3,6 +3,7 @@
  * (pm-3os5p6), and a stream with both a non-record line and a chain break
  * recovers through salvage followed by an append-only repair (pm-rpucvb).
  */
+import { scopedCommand } from "../../helpers/scoped-command.js";
 import { readFile, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -44,8 +45,9 @@ async function driftCheck(context: TempPmContext) {
 
 /** Run an advised remedy for one item, substituting its id for the placeholder. */
 function runRemedy(context: TempPmContext, remedy: string, id: string) {
-  const args = remedy.replace(/^pm /u, "").replace("<id>", id).split(" ");
-  return run(context, args);
+  const scope = `${scopedCommand(context.pmPath, "pm")} `;
+  expect(remedy.startsWith(scope), remedy).toBe(true);
+  return run(context, ["--pm-path", context.pmPath, ...remedy.slice(scope.length).replace("<id>", id).split(" ")]);
 }
 
 /** Change a recorded field outside pm, then record a change that only applies on top of it. */
@@ -73,7 +75,7 @@ describe("history-drift remedies converge (pm-3os5p6)", () => {
       await rm(historyFile(context, id));
       const before = await driftCheck(context);
       expect(before.warnings).toEqual([`history_drift_missing_stream:${id}`]);
-      expect(before.remedies).toEqual({ history_drift_missing_stream: "pm history-repair <id>" });
+      expect(before.remedies).toEqual({ history_drift_missing_stream: scopedCommand(context.pmPath, "pm history-repair <id>") });
       const repaired = runRemedy(context, before.remedies.history_drift_missing_stream!, id);
       // The default missing-stream policy recreates the file empty on read, so health saw an empty stream.
       expect(repaired.json).toMatchObject({
@@ -135,7 +137,7 @@ describe("history-drift remedies converge (pm-3os5p6)", () => {
         await rm(historyFile(context, id));
       }
       const missingOnly = await driftCheck(context);
-      expect(missingOnly.remedies).toEqual({ history_drift_missing_stream: "pm history-repair --all --append-only" });
+      expect(missingOnly.remedies).toEqual({ history_drift_missing_stream: scopedCommand(context.pmPath, "pm history-repair --all --append-only") });
       run(context, ["history-repair", "--all", "--append-only"]);
       expect((await driftCheck(context)).status).toBe("ok");
 
@@ -143,8 +145,8 @@ describe("history-drift remedies converge (pm-3os5p6)", () => {
       await breakChainBridgeably(context, "pm-bulk-bridge");
       await rm(historyFile(context, "pm-bulk-a"));
       expect((await driftCheck(context)).remedies).toEqual({
-        history_drift_chain_mismatch: "pm history-repair --all --append-only",
-        history_drift_missing_stream: "pm history-repair --all --append-only",
+        history_drift_chain_mismatch: scopedCommand(context.pmPath, "pm history-repair --all --append-only"),
+        history_drift_missing_stream: scopedCommand(context.pmPath, "pm history-repair --all --append-only"),
       });
       run(context, ["history-repair", "--all", "--append-only"]);
       expect((await driftCheck(context)).status).toBe("ok");
@@ -154,8 +156,8 @@ describe("history-drift remedies converge (pm-3os5p6)", () => {
       await rm(historyFile(context, "pm-bulk-b"));
       const mixed = await driftCheck(context);
       expect(mixed.remedies).toEqual({
-        history_drift_chain_unbridgeable: "pm history-repair --all",
-        history_drift_missing_stream: "pm history-repair --all",
+        history_drift_chain_unbridgeable: scopedCommand(context.pmPath, "pm history-repair --all"),
+        history_drift_missing_stream: scopedCommand(context.pmPath, "pm history-repair --all"),
       });
       run(context, ["history-repair", "--all"]);
       expect((await driftCheck(context)).status).toBe("ok");
@@ -171,7 +173,7 @@ describe("history-drift remedies converge (pm-3os5p6)", () => {
         chain_mismatches: ["pm-unbridgeable"],
         repair_refusals: [{ id: "pm-unbridgeable", reason: "patch_does_not_replay" }],
       });
-      expect(unbridgeable.remedies).toEqual({ history_drift_chain_unbridgeable: "pm history-repair <id>" });
+      expect(unbridgeable.remedies).toEqual({ history_drift_chain_unbridgeable: scopedCommand(context.pmPath, "pm history-repair <id>") });
       // The append-only remedy health no longer advises would refuse.
       expect(context.runCli(["history-repair", "pm-unbridgeable", "--append-only", "--json"]).code).not.toBe(0);
       runRemedy(context, unbridgeable.remedies.history_drift_chain_unbridgeable!, "pm-unbridgeable");
@@ -179,7 +181,7 @@ describe("history-drift remedies converge (pm-3os5p6)", () => {
 
       await breakChainBridgeably(context, "pm-bridgeable");
       const bridgeable = await driftCheck(context);
-      expect(bridgeable.remedies).toEqual({ history_drift_chain_mismatch: "pm history-repair <id> --append-only" });
+      expect(bridgeable.remedies).toEqual({ history_drift_chain_mismatch: scopedCommand(context.pmPath, "pm history-repair <id> --append-only") });
       expect(bridgeable.details).not.toHaveProperty("repair_refusals");
       runRemedy(context, bridgeable.remedies.history_drift_chain_mismatch!, "pm-bridgeable");
       expect((await driftCheck(context)).status).toBe("ok");
@@ -208,8 +210,8 @@ describe("history-drift remedies converge (pm-3os5p6)", () => {
         repair_refusals: [{ id, reason: "chain_failure_not_a_break", rewrite_refusal: "record_hash_mismatch" }],
       });
       expect(drift.remedies).toEqual({
-        history_drift_unrepairable_stream: "pm history <id> --verify --full",
-        history_drift_missing_stream: "pm history-repair <id>",
+        history_drift_unrepairable_stream: scopedCommand(context.pmPath, "pm history <id> --verify --full"),
+        history_drift_missing_stream: scopedCommand(context.pmPath, "pm history-repair <id>"),
       });
       runRemedy(context, drift.remedies.history_drift_unrepairable_stream!, id);
       runRemedy(context, drift.remedies.history_drift_missing_stream!, "pm-sealed-missing");
@@ -236,8 +238,8 @@ describe("history-drift remedies converge (pm-3os5p6)", () => {
       await rm(historyFile(context, "pm-unreadable-missing"));
       const drift = await driftCheck(context);
       expect(drift.remedies).toEqual({
-        history_drift_missing_stream: "pm history-repair <id>",
-        history_drift_unreadable_stream: "pm history-repair <id> --salvage-tail --dry-run",
+        history_drift_missing_stream: scopedCommand(context.pmPath, "pm history-repair <id>"),
+        history_drift_unreadable_stream: scopedCommand(context.pmPath, "pm history-repair <id> --salvage-tail --dry-run"),
       });
       const preview = runRemedy(context, drift.remedies.history_drift_unreadable_stream!, id);
       expect(preview.json).toMatchObject({ dry_run: true, salvage: { non_record_lines: 1 } });
@@ -254,7 +256,7 @@ describe("history-drift remedies converge (pm-3os5p6)", () => {
       await writeFile(historyFile(context, id), "null\n7\n");
       const unreadable = await driftCheck(context);
       expect(unreadable.remedies).toEqual({
-        history_drift_unreadable_stream: "pm history-repair <id> --salvage-tail --dry-run",
+        history_drift_unreadable_stream: scopedCommand(context.pmPath, "pm history-repair <id> --salvage-tail --dry-run"),
       });
       runRemedy(context, unreadable.remedies.history_drift_unreadable_stream!, id);
       await expect(runHistoryRepair(id, { salvageTail: true, dryRun: true }, { path: context.pmPath })).resolves.toMatchObject({
@@ -269,7 +271,7 @@ describe("history-drift remedies converge (pm-3os5p6)", () => {
       });
       expect(await readFile(historyFile(context, id), "utf8")).toBe("");
       const empty = await driftCheck(context);
-      expect(empty.remedies).toEqual({ history_drift_missing_stream: "pm history-repair <id>" });
+      expect(empty.remedies).toEqual({ history_drift_missing_stream: scopedCommand(context.pmPath, "pm history-repair <id>") });
       runRemedy(context, empty.remedies.history_drift_missing_stream!, id);
       expect((await driftCheck(context)).status).toBe("ok");
       // A deleted item's stream has nothing to rebuild, so salvage names no follow-up.
@@ -495,7 +497,7 @@ describe("salvage of a stream that also has a chain break (pm-rpucvb)", () => {
       const salvaged = await readFile(file, "utf8");
       expect(salvaged.startsWith(broken)).toBe(true);
       const drift = await driftCheck(context);
-      expect(drift.remedies).toEqual({ history_drift_chain_mismatch: "pm history-repair <id> --append-only" });
+      expect(drift.remedies).toEqual({ history_drift_chain_mismatch: scopedCommand(context.pmPath, "pm history-repair <id> --append-only") });
       run(context, ["history-repair", id, "--append-only"]);
       expect((await readFile(file, "utf8")).startsWith(salvaged)).toBe(true);
       expect((await driftCheck(context)).status).toBe("ok");

@@ -41,6 +41,7 @@ export {
   type MergeReceiptInvalidEvidence,
   type MergeReceiptReport,
 } from "./receipts.js";
+export { runScopedMergeReceiptReport } from "./tracker-report.js";
 export {
   MERGE_DRIVER_ARTIFACT_VALUES,
   runMergeDriver,

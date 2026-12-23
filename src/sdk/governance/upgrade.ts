@@ -5,8 +5,10 @@
  */
 import { isLocalNpmSpec, isRegistryNpmSource } from "../extension/npm-spec.js";
 import { execFile } from "node:child_process";
+import path from "node:path";
 import { promisify } from "node:util";
 import { renderPmCommand } from "../command-line.js";
+import { replayablePath, resolveTrackerScopeArgs } from "./finding-command-scope.js";
 import {
   readManagedExtensionState,
   runExtension,
@@ -341,13 +343,17 @@ async function resolveRunnablePackageSource(
   if (source.kind !== "local") {
     return installSource;
   }
-  if (await pathExists(installSource)) {
-    return installSource;
+  // A relative spelling names the source only where it resolves to the recorded location; elsewhere the location stands in,
+  // also when it is gone, so that the install fails instead of taking another directory.
+  if (!path.isAbsolute(installSource) && path.resolve(installSource) !== source.location) {
+    return replayablePath(source.location);
   }
-  if (await pathExists(source.location)) {
-    return source.location;
-  }
-  return installSource;
+  return !(await pathExists(installSource)) && await pathExists(source.location) ? source.location : installSource;
+}
+
+/** The source as a command that names its tracker prints it: the recorded location stands in for a relative spelling of it. */
+function printedPackageSource(source: ManagedExtensionSource, installSource: string, scopeArgs: readonly string[]): string {
+  return source.kind === "local" && scopeArgs.length > 0 && path.resolve(installSource) === source.location ? replayablePath(source.location) : installSource;
 }
 
 function packageCommandFor(
@@ -355,9 +361,11 @@ function packageCommandFor(
   installSource: string,
   scope: ExtensionScope,
   ref?: string,
+  scopeArgs: readonly string[] = [],
 ): string[] {
   const command = [
     "pm",
+    ...scopeArgs,
     "package",
     "install",
     installSource,
@@ -411,11 +419,13 @@ async function upgradePackageRecord(
 ): Promise<UpgradePackageResult> {
   const tag = resolveTag(options);
   const installSource = await resolveRunnablePackageSource(record.source, tag);
+  const scopeArgs = resolveTrackerScopeArgs(global, resolvePmRoot(process.cwd(), global.path));
   const command = packageCommandFor(
     record.source,
-    installSource,
+    printedPackageSource(record.source, installSource, scopeArgs),
     scope,
     record.source.ref,
+    scopeArgs,
   );
   const planned: UpgradePackageResult = {
     name: record.name,

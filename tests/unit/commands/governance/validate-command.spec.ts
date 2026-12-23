@@ -1,3 +1,4 @@
+import { scopedCommand } from "../../../helpers/scoped-command.js";
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import {
@@ -2529,7 +2530,7 @@ describe("runValidate", () => {
       expect(details.missing_resolution_items).toBe(1);
       expect(details.missing_resolution_remediation_hints).toHaveLength(1);
       expect(details.missing_resolution_remediation_hints[0]).toContain(
-        `pm update ${id}`,
+        scopedCommand(context.pmPath, `pm update ${id} `),
       );
       expect(details.missing_resolution_remediation_hints[0]).toContain(
         "--resolution",
@@ -3596,7 +3597,7 @@ describe("runValidate", () => {
       expect(fixHints?.every((hint) => typeof hint === "string")).toBe(true);
       expect(
         fixHints?.some((hint) =>
-          hint.startsWith("pm update <id> --acceptance-criteria"),
+          hint.startsWith(scopedCommand(context.pmPath, "pm update <id> --acceptance-criteria")),
         ),
       ).toBe(true);
     });
@@ -3627,7 +3628,7 @@ describe("runValidate", () => {
       const firstHint = details.fix_hints?.[0] ?? "";
       expect(firstHint).toContain(id);
       expect(firstHint).toContain("--resolution");
-      expect(firstHint).toContain(`pm update ${id}`);
+      expect(firstHint).toContain(scopedCommand(context.pmPath, `pm update ${id} `));
     });
   });
 
@@ -4126,7 +4127,7 @@ describe("runValidate", () => {
             status: "open",
             confidence: "same_directory",
           },
-          remediation_hint: `pm docs ${id} --add path=docs/ops/orphan.md,scope=project,note="<why this artifact belongs to the item>"`,
+          remediation_hint: scopedCommand(context.pmPath, `pm docs ${id} --add path=docs/ops/orphan.md,scope=project,note="<why this artifact belongs to the item>"`),
         },
       ]);
     });

@@ -180,6 +180,8 @@ describe("upgrade command", () => {
           "latest",
         ),
       ).toBe(path.join(context.tempRoot, "missing-input"));
+      const gone = path.join(context.tempRoot, "gone");
+      expect(await upgradeInternals.resolveRunnablePackageSource({ ...localSource, input: ".", location: gone }, "latest")).toBe(gone);
       expect(
         upgradeInternals.packageCommandFor(
           githubSource,
@@ -296,7 +298,7 @@ describe("upgrade command", () => {
       expect(result.packages[0]).toMatchObject({
         name: "upgrade-plan-ext",
         status: "planned",
-        command: ["pm", "package", "install", packageRoot, "--project"],
+        command: ["pm", "--pm-path", context.pmPath, "package", "install", packageRoot, "--project"],
       });
       expect(result.summary).toMatchObject({
         requested_cli: true,
@@ -349,6 +351,8 @@ describe("upgrade command", () => {
         status: "planned",
         command: [
           "pm",
+          "--pm-path",
+          context.pmPath,
           "package",
           "install",
           "npm:@example/registry-ext@next",
@@ -500,6 +504,8 @@ describe("upgrade command", () => {
         status: "planned",
         command: [
           "pm",
+          "--pm-path",
+          context.pmPath,
           "package",
           "install",
           "owner/repo",
@@ -553,6 +559,8 @@ describe("upgrade command", () => {
 
       expect(result.packages[0]?.command).toEqual([
         "pm",
+        "--pm-path",
+        context.pmPath,
         "package",
         "install",
         "npm:file:../local-npm-ext",

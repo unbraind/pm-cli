@@ -1,3 +1,4 @@
+import { scopedCommand } from "../../../helpers/scoped-command.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Command } from "commander";
@@ -41,7 +42,7 @@ describe("combined tags (GH-1882)", () => {
       expect(details.combined_tags.rows[0]!.fix_command).toContain("--add-tags=area:a,area:b");
       // The command names the tracker validate judged, and the generic hint leads to these commands.
       expect(details.combined_tags.rows[0]!.fix_command).toContain("--pm-path");
-      expect(details.fix_hints).toContain("pm validate --check-metadata --json");
+      expect(details.fix_hints).toContain(scopedCommand(context.pmPath, "pm validate --check-metadata --json"));
       await runUpdate(item.id, { removeTags: ['["area:a;area:b"]'], addTags: ["area:a,area:b"] }, global);
       expect((await runValidate({ checkMetadata: true }, global)).warnings.join()).not.toContain("combined_tags");
     });

@@ -2,6 +2,7 @@
  * Append-only history repair (GH-1715, pm-gh1715) and typed refusal of
  * non-record history lines (pm-jbplbq).
  */
+import { scopedCommand } from "../../helpers/scoped-command.js";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -787,9 +788,9 @@ describe("rewrites that dissolve a bridge keep its versions unreconstructable (G
         | { remediation_map?: Record<string, string> }
         | undefined;
       // With other drift present, --all --append-only would also run on streams a bridge does not repair, so the per-item remedy stays.
-      expect(drift?.remediation_map).toMatchObject({ history_drift_chain_mismatch: "pm history-repair <id> --append-only" });
+      expect(drift?.remediation_map).toMatchObject({ history_drift_chain_mismatch: scopedCommand(context.pmPath, "pm history-repair <id> --append-only") });
       expect(Object.entries(drift?.remediation_map ?? {}).filter(([code]) => code !== "history_drift_chain_mismatch").map(([, remedy]) => remedy)).toEqual([
-        "pm history-repair --all",
+        scopedCommand(context.pmPath, "pm history-repair --all"),
       ]);
       // Running the advised remedies leaves health clean and the bridged stream's earlier bytes intact.
       await runHistoryRepair(ID, { appendOnly: true }, { path: context.pmPath });
@@ -809,7 +810,7 @@ describe("rewrites that dissolve a bridge keep its versions unreconstructable (G
       const chainDrift = chainOnly.checks.find((check) => check.name === "history_drift")?.details as
         | { remediation_map?: Record<string, string> }
         | undefined;
-      expect(chainDrift?.remediation_map).toEqual({ history_drift_chain_mismatch: "pm history-repair --all --append-only" });
+      expect(chainDrift?.remediation_map).toEqual({ history_drift_chain_mismatch: scopedCommand(context.pmPath, "pm history-repair --all --append-only") });
       const bridged = context.runCli(["history-repair", "--all", "--append-only", "--json"], { expectJson: true });
       expect(bridged.code, bridged.stderr).toBe(0);
       const clean = await runHealth({ path: context.pmPath });

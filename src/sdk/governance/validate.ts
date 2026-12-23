@@ -125,7 +125,7 @@ import {
 } from "./validate-item-reader.js";
 import { buildValidateHistoryDriftCheck } from "./validate-history-drift.js";
 import { findLifecycleDependencyCycleComponents } from "./lifecycle-dependency-cycles.js";
-import { resolveFindingCommandScopeArgs } from "./finding-command-scope.js";
+import { resolveFindingCommandScopeArgs, scopeFindingCommand } from "./finding-command-scope.js";
 import { summarizeCombinedTags } from "./validate-combined-tags.js";
 import { summarizeDeferredFieldCuration } from "./validate-deferred-fields.js";
 import {
@@ -1143,6 +1143,7 @@ function buildResolutionRemediationCommand(row: {
 function attachValidateFixHints(
   check: ValidateCheck,
   checkWarnings: string[],
+  scopeArgs: readonly string[] = [],
 ): void {
   const existingResolutionHints =
     check.details?.missing_resolution_remediation_hints;
@@ -1153,7 +1154,7 @@ function attachValidateFixHints(
     ? (existingResolutionHints as unknown[]).filter(
         (hint): hint is string => typeof hint === "string",
       )
-    : buildRemediationCommands(checkWarnings);
+    : buildRemediationCommands(checkWarnings).map((command) => scopeFindingCommand(command, scopeArgs));
   if (fixHints.length === 0) {
     return;
   }
@@ -1929,6 +1930,7 @@ function findOrphanOwnerCandidate(
 function buildOrphanedPathRows(
   orphanedFiles: readonly string[],
   items: readonly ItemWithBody[],
+  scopeArgs: readonly string[] = [],
 ): OrphanedPathRow[] {
   return orphanedFiles.map((pathValue) => {
     const classification = classifyOrphanedPath(pathValue);
@@ -1943,7 +1945,7 @@ function buildOrphanedPathRows(
       path: pathValue,
       classification,
       owner_candidate: ownerCandidate,
-      remediation_hint: `pm ${linkCommand} ${target} --add path=${pathValue},scope=project,note="<why this artifact belongs to the item>"`,
+      remediation_hint: scopeFindingCommand(`pm ${linkCommand} ${target} --add path=${pathValue},scope=project,note="<why this artifact belongs to the item>"`, scopeArgs),
     };
   });
 }
@@ -2622,6 +2624,7 @@ async function buildFilesCheck(
   includePmInternals: boolean,
   verboseFileLists: boolean,
   statusRegistry: RuntimeStatusRegistry = resolveRuntimeStatusRegistry(SETTINGS_DEFAULTS.schema),
+  scopeArgs: readonly string[] = [],
 ): Promise<{
   check: ValidateCheck;
   warnings: string[];
@@ -2650,7 +2653,7 @@ async function buildFilesCheck(
   const orphanedFiles = partition.candidateFiles.filter(
     (candidate) => !linkedPathState.linkedProjectPaths.has(candidate),
   );
-  const orphanedPathRows = buildOrphanedPathRows(orphanedFiles, items);
+  const orphanedPathRows = buildOrphanedPathRows(orphanedFiles, items, scopeArgs);
   // Stale-path classification (pm-0v2m / GH-184): a missing linked path whose
   // basename still exists in the candidate scan is reported as `moved` (with
   // relink candidates); otherwise it is `deleted` and safe to prune.
@@ -3289,6 +3292,7 @@ async function buildStorageIntegrityCheck(
 }
 
 interface ValidateCheckExecutionState {
+  commandScopeArgs: readonly string[];
   closureTimestampFixes: ValidateFixRecord[];
   checks: ValidateCheck[];
   warnings: string[];
@@ -3317,13 +3321,22 @@ async function appendSchemaDefinitionScans(
   }
 }
 
+/** Name the selected tracker in the per-row commands a check lists. */
+function scopeValidateRowHints(details: Record<string, unknown> | undefined, scopeArgs: readonly string[]): void {
+  for (const key of ["missing_resolution_remediation_hints", "remediation_hints"]) {
+    const hints = details?.[key];
+    if (Array.isArray(hints)) details![key] = hints.map((hint) => scopeFindingCommand(String(hint), scopeArgs));
+  }
+}
+
 function recordValidateCheck(
   state: ValidateCheckExecutionState,
   built: { check: ValidateCheck; warnings: string[] },
   fixHintsEnabled: boolean,
 ): void {
+  scopeValidateRowHints(built.check.details, state.commandScopeArgs);
   if (fixHintsEnabled) {
-    attachValidateFixHints(built.check, built.warnings);
+    attachValidateFixHints(built.check, built.warnings, state.commandScopeArgs);
   }
   state.checks.push(built.check);
   state.warnings.push(...built.warnings);
@@ -3348,6 +3361,7 @@ async function executeRequestedValidateChecks(params: {
   sourceIncomplete: boolean;
 }): Promise<ValidateCheckExecutionState> {
   const state: ValidateCheckExecutionState = {
+    commandScopeArgs: resolveFindingCommandScopeArgs(params.global, params.pmRoot),
     closureTimestampFixes: [],
     checks: [],
     warnings: [...params.initialWarnings],
@@ -3432,6 +3446,7 @@ async function executeRequestedValidateChecks(params: {
       Boolean(params.options.includePmInternals),
       Boolean(params.options.verboseFileLists),
       params.statusRegistry,
+      state.commandScopeArgs,
     );
     state.staleLinkPruneRows = built.staleLinkPruneRows;
     recordValidateCheck(state, built, fixHintsEnabled);

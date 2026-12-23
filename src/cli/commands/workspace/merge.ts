@@ -9,6 +9,6 @@ export {
   MERGE_DRIVER_ARTIFACT_VALUES,
   runMergeDriver,
   runMergeInstall,
-  runMergeReceiptEvidenceReport,
   runMergeReconcile,
+  runScopedMergeReceiptReport,
 } from "../../../sdk/merge/index.js";

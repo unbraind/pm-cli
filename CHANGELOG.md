@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Remediation hints, upgrade commands and the backup recovery command omit the selected tracker ([pm-fnj5ah](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-fnj5ah.toon))
+
 ## 2026.12.23 - 2026-12-23
 
 ### Fixed
