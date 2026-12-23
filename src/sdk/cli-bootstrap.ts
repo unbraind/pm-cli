@@ -27,6 +27,7 @@ export {
   type PmCommandAliasRegistration,
 };
 import { joinTagFlagValues } from "../core/item/parse.js";
+export { normalizeTagFlagText } from "../core/item/parse.js";
 import { levenshteinDistanceWithinLimit } from "../core/shared/levenshtein.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";

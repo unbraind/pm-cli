@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: agent-ux,"area:tags","area:toon","gh:1882"
 created_at: "2026-12-22T17:07:03.821Z"
-updated_at: "2026-12-23T01:44:26.566Z"
+updated_at: "2026-12-23T02:08:30.507Z"
 closed_at: "2026-12-22T19:41:31.875Z"
 completed_at: "2026-12-22T19:41:31.875Z"
 author: "harness:claude-code"
@@ -22,7 +22,7 @@ expected_result: "Tags copied from compact output round-trip as separate tags, o
 actual_result: One combined tag was stored without a warning
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-fnj5ah,related,"2026-12-22T21:57:49.851Z","harness:claude-code","cli:update:dep",detected
-comments[10]{created_at,author,text}:
+comments[11]{created_at,author,text}:
   "2026-12-22T20:35:31.200Z","harness:claude-code","Review round 1, fixed: only text splits on semicolons; MCP arrays, repeated JSON values and imported metadata keep their exact tags. The validate fix command splits only the combined tag and names the tracker it judged."
   "2026-12-22T21:00:13.126Z","harness:claude-code","Review round 2, fixed: MCP addTags and removeTags arrays, and tags on the plan and scheduling actions, keep exact tags; a JSON array among variadic --tags values does too."
   "2026-12-22T21:28:35.746Z","harness:claude-code","Review round 3, fixed: MCP addTags and removeTags arrays are kept exact once, at the MCP boundary; command line and SDK client values stay text."
@@ -33,6 +33,7 @@ comments[10]{created_at,author,text}:
   "2026-12-22T23:59:53.645Z","harness:claude-code","Review round 8, fixed: exact tag edit arrays are marked instead of rewritten, and every place that copies options carries the mark, so a schema field reading the same option sees the stated value. The repair command is withheld when a schema field writes tags itself, and keeps extensions on for a client of a running extension host."
   "2026-12-23T00:40:44.070Z","harness:claude-code","Review round 9 simplified the rule: a text list splits, an array is exact. Only options an adapter marks as command-line input split addTags and removeTags, so MCP, batch and SDK arrays need no special handling and the marking of round 8 is gone. The repair is withheld only when a schema field would read its tag edits on update."
   "2026-12-23T01:44:26.566Z","harness:claude-code","Review round 10: command-line tag edits are now split once, in the adapter every command-line write passes, so create, update and update-many are unchanged from main and a template's own arrays stay exact. The repair check compares option keys only, so a number field no longer fails validation."
+  "2026-12-23T02:08:30.506Z","harness:claude-code","Review round 11 settled the place of the rule: typed --add-tags and --remove-tags values are read where the flags are registered, one entry per value, with semicolons as commas. No SDK write path changes for them, so arrays, templates, batches and schema fields of other commands see what main saw."
 files[5]:
   - path: src/core/item/parse.ts
     scope: project

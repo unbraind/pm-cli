@@ -1,13 +1,13 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { Command } from "commander";
 import { describe, expect, it } from "vitest";
+import { registerMutationCommands } from "../../../../src/cli/register-mutation.js";
 import { _testOnly as mcp, handleRequest } from "../../../../src/mcp/server.js";
 import { deriveMutationTransactionId } from "../../../../src/sdk/structured-mutations.js";
 import { runWithActiveExtensions } from "../../../../src/sdk/index.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
 import { runCreate } from "../../../../src/sdk/lifecycle/create.js";
-import { withCliMutationInput } from "../../../../src/sdk/lifecycle/cli-input.js";
-import { runUpdateMany } from "../../../../src/sdk/lifecycle/update-many.js";
 import { runUpdate } from "../../../../src/sdk/lifecycle/update.js";
 import { runList } from "../../../../src/sdk/query/list.js";
 import { runValidate } from "../../../../src/sdk/governance/validate.js";
@@ -25,8 +25,7 @@ describe("combined tags (GH-1882)", () => {
       const created = await runCreate({ title: "Copied tags", type: "Task", createMode: "progressive", tags: "area:a;area:b" }, global);
       expect(created.item.tags).toEqual(["area:a", "area:b"]);
       expect((await runList(undefined, { tag: "area:a" }, global)).items.map((item) => item.id)).toEqual([created.item.id]);
-      const updated = await runUpdate(created.item.id, withCliMutationInput({ addTags: ["area:c;area:d"], removeTags: ["area:a;area:b"] }), global);
-      expect(updated.item.tags).toEqual(["area:c", "area:d"]);
+      expect((await runUpdate(created.item.id, { tags: "area:c;area:d" }, global)).item.tags).toEqual(["area:c", "area:d"]);
     });
   });
 
@@ -61,7 +60,7 @@ describe("combined tags (GH-1882)", () => {
     expect(toImportTags('["x;y"]')).toEqual(["x;y"]);
   });
 
-  it("keeps the tags of MCP, batch and SDK arrays exact and splits command-line text", async () => {
+  it("keeps the tags of MCP, batch and SDK arrays exact and splits typed flags", async () => {
     await withTempPmPath(async (context) => {
       const global = { path: context.pmPath };
       const { item } = await runCreate({ title: "Edited", type: "Task", createMode: "progressive", tags: '["qa;prod","qa","prod"]' }, global);
@@ -80,18 +79,28 @@ describe("combined tags (GH-1882)", () => {
       await mcp.runAction({ action: "start-task", path: context.pmPath, id: item.id, options: { addTags: ["s;t"] } });
       expect(await stored()).toEqual(["prod", "qa", "s;t"]);
       await mcp.runAction({ action: "release", path: context.pmPath, id: item.id, options: { pause: true, removeTags: ["s;t"] } });
-      // An SDK caller's array is exact as well, unless an adapter marks it as command-line text.
-      const client = new PmClient({ pmRoot: context.pmPath });
-      await client.update(item.id, { addTags: ["c;d"], removeTags: ["qa", "prod"] });
+      // An SDK caller's array is exact as well.
+      await new PmClient({ pmRoot: context.pmPath }).update(item.id, { addTags: ["c;d"], removeTags: ["qa", "prod"] });
       expect(await stored()).toEqual(["c;d"]);
-      await client.update(item.id, withCliMutationInput({ addTags: ["e;f"], removeTags: ['["c;d"]'] }));
+      // Typed flags are text on every command and spelling, and one value stays one entry.
+      const cli = (...args: string[]) => expect(context.runCli([...args, "--json"], { expectJson: true }).code).toBe(0);
+      cli("update", item.id, "--add-tags", "e;f", "--remove_tags", '["c;d"]');
       expect(await stored()).toEqual(["e", "f"]);
-      await client.run("update-many", { options: { list: { ids: item.id }, update: withCliMutationInput({ addTags: ["i;j"], removeTags: ["e;f"] }) } });
-      expect(await stored()).toEqual(["i", "j"]);
-      await client.update(item.id, { addTags: ["e", "f"], removeTags: ["i", "j"] });
-      await runUpdateMany({ list: { ids: item.id }, update: withCliMutationInput({ addTags: ["g;h"], removeTags: ["e;f"] }) }, global);
-      expect(await stored()).toEqual(["g", "h"]);
+      cli("update-many", "--ids", item.id, "--add-tags", "[1];g", "--add_tags", "h;i", "--remove-tags", "e;f");
+      expect(await stored()).toEqual(["[1]", "g", "h", "i"]);
+      cli("update", item.id, "--remove-tags", "[1];g");
+      expect(await stored()).toEqual(["h", "i"]);
     });
+  });
+
+  it("reads typed tag edit flags as one entry per value with commas for semicolons", () => {
+    const program = new Command();
+    registerMutationCommands(program);
+    for (const name of ["update", "update-many"]) {
+      const command = program.commands.find((entry) => entry.name() === name)!;
+      command.parseOptions(["--add-tags", "a;b", "--add-tags", '["c;d"]', "--remove-tags", "[1];e"]);
+      expect(command.opts()).toMatchObject({ addTags: ["a,b", '["c;d"]'], removeTags: ["[1],e"] });
+    }
   });
 
   it("offers the repair unless a schema field would read its tag edits on update", async () => {
