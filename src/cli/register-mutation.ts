@@ -3,6 +3,7 @@
  *
  * Provides CLI runtime support for Register Mutation.
  */
+import { normalizeTagFlagText } from "./bootstrap-args.js";
 import { renderPmCommand, resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { currentInvocationPromotions } from "./runtime/invocation-rewrites.js";
 import { declareCliHandlerOptionView, readCliHandlerOptions } from "./runtime/invocation-options.js";
@@ -387,12 +388,18 @@ function mapBulkContentAndGovernanceFilters(
   };
 }
 
+/** Collect a repeated tag edit flag, whose text separates tags with commas or semicolons (GH-1882). */
+function collectTagEdits(value: string, previous?: string[]): string[] {
+  return collect(normalizeTagFlagText(value), previous);
+}
+
 /** Implements register commander option contracts for the public runtime surface of this module. */
 export function registerCommanderOptionContracts(
   command: Command,
   contracts: CommanderOptionRegistrationContract[],
 ): void {
   for (const contract of contracts) {
+    const tagEdit = contract.target === "addTags" || contract.target === "removeTags";
     const sharedValues: string[] = [];
     let activeParseArgs = command.args;
     const repeatableParser = (value: string): string[] => {
@@ -400,7 +407,7 @@ export function registerCommanderOptionContracts(
         sharedValues.length = 0;
         activeParseArgs = command.args;
       }
-      sharedValues.push(value);
+      sharedValues.push(tagEdit ? normalizeTagFlagText(value) : value);
       return sharedValues;
     };
     if (contract.required) {
@@ -1835,12 +1842,12 @@ export function registerMutationCommands(
     .option(
       "--add-tags <value>",
       "Add tags additively without replacing existing (repeatable; CSV accepted)",
-      collect,
+      collectTagEdits,
     )
     .option(
       "--remove-tags <value>",
       "Remove tags from the existing list (repeatable; CSV accepted)",
-      collect,
+      collectTagEdits,
     )
     .option("--deadline <value>", "Set deadline (ISO/date string or relative)")
     .option("--estimate, --estimated-minutes <value>", "Set estimated minutes")
@@ -2017,13 +2024,13 @@ export function registerMutationCommands(
     [
       ["--dep_remove <value>", "Alias for --dep-remove"],
       ["--type_option <value>", "Alias for --type-option"],
-      ["--add_tags <value>", "Alias for --add-tags"],
-      ["--remove_tags <value>", "Alias for --remove-tags"],
       ["--add_ac <value>", "Alias for --add-ac"],
       ["--remove_ac <value>", "Alias for --remove-ac"],
     ],
     true,
   );
+  addHiddenOption(updateManyCommand, "--add_tags <value>", "Alias for --add-tags", true, collectTagEdits);
+  addHiddenOption(updateManyCommand, "--remove_tags <value>", "Alias for --remove-tags", true, collectTagEdits);
   updateManyCommand.action(runUpdateManyAction);
 
   const closeCommand = program

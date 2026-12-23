@@ -135,6 +135,7 @@ import {
 import { runHistoryAttest,type HistoryAttestCommandOptions } from "./history/attestation-command.js";
 import type { InitCommandOptions,InitResult } from "./init.js";
 import { INIT_INVOCATION_CWD } from "./init.js";
+import { markHostExtensionIsolation } from "./governance/finding-command-scope.js";
 import { CLIENT_DEFAULT_AUTHOR, hasClientDefaultAuthor } from "./invocation-author.js";
 import type { LearningsCommandOptions,LearningsResult } from "./learnings.js";
 import type { AppendCommandOptions,AppendResult } from "./lifecycle/append.js";
@@ -3334,11 +3335,17 @@ function revisionRecoveryScopeArgs(args: PmActionInput, global: GlobalOptions, e
   return [...(global.noExtensions === true ? scoped.slice(0, -1) : scoped), ...isolation];
 }
 
+/** Carry what a client noted on its request to the options every command reads. */
+function carryClientContext(args: PmActionInput, global: GlobalOptions): void {
+  if (hasClientDefaultAuthor(args)) Reflect.set(global, CLIENT_DEFAULT_AUTHOR, true);
+  if ((args as PmActionInput & { [ACTIVE_EXTENSION_HOST_CONTEXT]?: true })[ACTIVE_EXTENSION_HOST_CONTEXT] === true) markHostExtensionIsolation(global);
+}
+
 /** Execute one native or extension-contributed pm action in-process. */
 export async function runAction(args: PmActionInput): Promise<unknown> {
   const resolved = resolveSdkActionInput(args);
   const global = globalOptions(resolved.args);
-  if (hasClientDefaultAuthor(args)) Reflect.set(global, CLIENT_DEFAULT_AUTHOR, true);
+  carryClientContext(args, global);
   capturePmCommandScope(global);
   const invalidateWorkspaceContractsCache =
     shouldInvalidateWorkspaceContractsCacheAfterAction(resolved.action);

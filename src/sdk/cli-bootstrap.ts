@@ -26,6 +26,8 @@ export {
   type PmCommandAliasLifecycle,
   type PmCommandAliasRegistration,
 };
+import { joinTagFlagValues } from "../core/item/parse.js";
+export { normalizeTagFlagText } from "../core/item/parse.js";
 import { levenshteinDistanceWithinLimit } from "../core/shared/levenshtein.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
@@ -818,6 +820,11 @@ function copyValueConsumingFlag(
   return index + 1;
 }
 
+/** Join the values of one list flag; a JSON tag array among them keeps its exact tags. */
+function joinListFlagValues(flag: string, values: readonly string[]): string {
+  return flag === "--tags" ? joinTagFlagValues(values) : values.join(",");
+}
+
 function readListFlagOccurrence(
   argv: string[],
   index: number,
@@ -847,7 +854,7 @@ function readListFlagOccurrence(
   const consumed = values.length === 0 ? 1 : 1 + values.length;
   return {
     originalTokens: argv.slice(index, index + consumed),
-    value: values.length === 0 ? undefined : values.join(","),
+    value: values.length === 0 ? undefined : joinListFlagValues(parsed.flag, values),
     consumed,
   };
 }
@@ -896,7 +903,7 @@ function buildListFlagCoalescingSplices(
       });
       continue;
     }
-    const mergedToken = `${flag}=${slot.values.join(",")}`;
+    const mergedToken = `${flag}=${joinListFlagValues(flag, slot.values)}`;
     splices.push({ outputIndex: slot.outputIndex, tokens: [mergedToken] });
     events.push({
       from: `${flag} (x${slot.occurrences})`,

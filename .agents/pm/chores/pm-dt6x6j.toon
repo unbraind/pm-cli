@@ -1,0 +1,22 @@
+id: pm-dt6x6j
+title: Move the benchmark toolchain to Axios 1.22.0 for GHSA-6746-99mh-37fc
+description: The advisory published on 2026-12-22 covers axios 1.7.6 to 1.20.0. The CodSpeed benchmark plugin resolves axios through a workspace override; it is a development dependency and never ships in the npm package. Raise the override floor to the fixed 1.21.0 and lock the matured 1.22.0.
+type: Chore
+status: closed
+priority: 1
+tags[2]: "area:security",dependencies
+created_at: "2026-12-22T19:50:47.778Z"
+updated_at: "2026-12-22T19:50:58.065Z"
+closed_at: "2026-12-22T19:50:58.043Z"
+completed_at: "2026-12-22T19:50:58.043Z"
+author: "harness:claude-code"
+estimated_minutes: 30
+acceptance_criteria: The lockfile resolves axios at or above 1.21.0; the dependency advisory gate and pnpm audit report no vulnerabilities; the CodSpeed runtime test passes
+parent: pm-doxj
+risk: low
+confidence: high
+resolution: Raised the axios override and refreshed the lockfile
+expected_result: No known vulnerable dependency is locked
+actual_result: The advisory gate refused every branch because axios 1.20.0 was locked
+close_reason: "The axios override floor is 1.21.0 and the lockfile resolves 1.22.0, so GHSA-6746-99mh-37fc no longer applies; the patched CodSpeed bundle is unchanged"
+body: ""

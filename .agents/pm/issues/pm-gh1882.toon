@@ -2,13 +2,13 @@ id: pm-gh1882
 title: "GH-1882: --tags \"a;b\" silently stores one combined tag although compact output prints tags joined with ;"
 description: "Compact output joins tags with a semicolon, but --tags, --add-tags and --remove-tags split only on a comma. An agent that copies the displayed form stores one combined tag with exit 0 and no warning; later --tag filters miss the item, and one such tag switches the whole tags column to JSON strings for every reader."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: agent-ux,"area:tags","area:toon","gh:1882"
 created_at: "2026-12-22T17:07:03.821Z"
-updated_at: "2026-12-22T17:17:02.265Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#3fcdd25f59c0fa803a0195d3"
+updated_at: "2026-12-23T03:20:18.761Z"
+closed_at: "2026-12-22T19:41:31.875Z"
+completed_at: "2026-12-22T19:41:31.875Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: "--tags a;b never silently stores one combined tag; create, update and the SDK mutation path behave the same; pm validate lists existing combined tags with a copyable fix; tests cover a tag list copied verbatim from compact output"
@@ -17,6 +17,43 @@ risk: medium
 confidence: high
 severity: medium
 repro_steps: "1) pm create --title probe --type Task --tags \"area:a;area:b\". 2) pm get <id> --json shows one tag. 3) pm list --tag area:a does not return the item."
+resolution: "Text tag lists separate on commas and semicolons; an array, or JSON text on the command line, states each tag exactly"
 expected_result: "Tags copied from compact output round-trip as separate tags, or are refused with a corrected command"
-actual_result: One combined tag is stored without a warning
+actual_result: One combined tag was stored without a warning
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-fnj5ah,related,"2026-12-22T21:57:49.851Z","harness:claude-code","cli:update:dep",detected
+comments[12]{created_at,author,text}:
+  "2026-12-22T20:35:31.200Z","harness:claude-code","Review round 1, fixed: only text splits on semicolons; MCP arrays, repeated JSON values and imported metadata keep their exact tags. The validate fix command splits only the combined tag and names the tracker it judged."
+  "2026-12-22T21:00:13.126Z","harness:claude-code","Review round 2, fixed: MCP addTags and removeTags arrays, and tags on the plan and scheduling actions, keep exact tags; a JSON array among variadic --tags values does too."
+  "2026-12-22T21:28:35.746Z","harness:claude-code","Review round 3, fixed: MCP addTags and removeTags arrays are kept exact once, at the MCP boundary; command line and SDK client values stay text."
+  "2026-12-22T21:57:49.048Z","harness:claude-code","Review round 4, fixed: pm_mutate rows and any accepted action spelling keep exact MCP tag edits, checked by comparing 14 structured write paths with main (no differences); the per-item repair edits only the combined tags, so a concurrent tag edit survives. Unscoped hint commands are tracked in pm-fnj5ah."
+  "2026-12-22T22:26:51.125Z","harness:claude-code","Review round 5, fixed: tag edits of a pm_mutate row are kept exact where the row is applied, so transaction ids, step ids and journals stay as they were; re-encoding the document would have changed the derived id and let a retry create items again."
+  "2026-12-22T22:53:46.745Z","harness:claude-code","Review round 6, fixed: start and pause compositions keep exact MCP tag edits as well. The full list of actions that reach the tag parser is create, update, update-many, plan, the three scheduling shortcuts and the four start and pause forms; 19 write paths match main."
+  "2026-12-22T23:20:21.038Z","harness:claude-code","Review round 7, fixed: the repair command addresses an imported item with the id many as #many, because pm update many is the bulk command."
+  "2026-12-22T23:59:53.645Z","harness:claude-code","Review round 8, fixed: exact tag edit arrays are marked instead of rewritten, and every place that copies options carries the mark, so a schema field reading the same option sees the stated value. The repair command is withheld when a schema field writes tags itself, and keeps extensions on for a client of a running extension host."
+  "2026-12-23T00:40:44.070Z","harness:claude-code","Review round 9 simplified the rule: a text list splits, an array is exact. Only options an adapter marks as command-line input split addTags and removeTags, so MCP, batch and SDK arrays need no special handling and the marking of round 8 is gone. The repair is withheld only when a schema field would read its tag edits on update."
+  "2026-12-23T01:44:26.566Z","harness:claude-code","Review round 10: command-line tag edits are now split once, in the adapter every command-line write passes, so create, update and update-many are unchanged from main and a template's own arrays stay exact. The repair check compares option keys only, so a number field no longer fails validation."
+  "2026-12-23T02:08:30.506Z","harness:claude-code","Review round 11 settled the place of the rule: typed --add-tags and --remove-tags values are read where the flags are registered, one entry per value, with semicolons as commas. No SDK write path changes for them, so arrays, templates, batches and schema fields of other commands see what main saw."
+  "2026-12-23T03:20:18.761Z","harness:claude-code","Review round 13: the repair command is printed only when it is certain to reach the item and survive copying; otherwise the item and its tags are listed without one."
+files[5]:
+  - path: src/core/item/parse.ts
+    scope: project
+  - path: src/sdk/governance/finding-command-scope.ts
+    scope: project
+  - path: src/sdk/governance/validate-combined-tags.ts
+    scope: project
+  - path: tests/unit/core/item/parse-utils.spec.ts
+    scope: project
+  - path: tests/unit/sdk/governance/validate-combined-tags.spec.ts
+    scope: project
+    note: regression tests for the tag round trip and the validate finding
+close_reason: "A tag list copied from compact output now splits on semicolons as on commas in create, update, update-many and the SDK; validate lists stored combined tags with the command that splits each"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1882
+  gate_id: validate-combined-tags
+  negative_control: "With tags split on commas only, tests/unit/sdk/governance/validate-combined-tags.spec.ts and the tag case of tests/unit/core/item/parse-utils.spec.ts fail: create stores area:a;area:b as one tag"
+  local_checks[2]: validate-combined-tags.spec.ts and parse-utils.spec.ts passed,changed lines fully covered by targeted coverage
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

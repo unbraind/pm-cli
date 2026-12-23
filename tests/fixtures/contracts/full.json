@@ -30208,6 +30208,23 @@
     },
     {
       "aliases": [],
+      "canonical_code": "validate_metadata_combined_tags",
+      "class": "generic_failure",
+      "code": "validate_metadata_combined_tags",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "Validate metadata combined tags condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "core/diagnostics/remediation.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "validate_metadata_custom_profile_missing_required_fields",
       "class": "usage",
       "code": "validate_metadata_custom_profile_missing_required_fields",

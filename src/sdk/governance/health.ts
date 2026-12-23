@@ -126,7 +126,8 @@ import {
   type InProgressWorkHealthDetails,
 } from "./in-progress-work-health.js";
 import { HEALTH_BOUNDED_PROVENANCE_SCAN } from "./health-scan-scope.js";
-import { renderPmCommand, resolvePmCommandScopeArgs } from "../command-line.js";
+import { renderPmCommand } from "../command-line.js";
+import { resolveFindingCommandScopeArgs } from "./finding-command-scope.js";
 import { scanTrackedRuntimeCache } from "./tracked-runtime-cache.js";
 import {
   buildMergeReceiptEvidenceWarnings,
@@ -2868,27 +2869,6 @@ function buildHealthFindings(params: {
   return findings;
 }
 
-/**
- * Scope arguments for health's remedies. An explicitly selected tracker is
- * named by its resolved root, which no working directory re-resolves; an
- * implicit one stays unscoped, relative to the directory that selected it, as
- * every other guidance command is (pm-gh1611).
- */
-function resolveHealthCommandScopeArgs(global: GlobalOptions, pmRoot: string): string[] {
-  const scope = resolvePmCommandScopeArgs(global);
-  return scope[0] === "--pm-path" ? ["--pm-path", replayablePmRoot(pmRoot), ...scope.slice(2)] : scope;
-}
-
-/**
- * A resolved root as a `--pm-path` value that selects the same directory on
- * replay. The resolver trims its argument, so a root ending in whitespace
- * keeps a trailing `/.`, which trimming leaves alone and resolution folds
- * away (Codex review of PR #1869).
- */
-function replayablePmRoot(pmRoot: string): string {
-  return pmRoot === pmRoot.trimEnd() ? pmRoot : `${pmRoot}${path.sep}.`;
-}
-
 /** Storage finding whose remedy becomes the bulk sweep when several streams exceed the compaction threshold. */
 const HISTORY_COMPACTION_REMEDIATION_CODE = "history_stream_over_compact_threshold";
 
@@ -3156,7 +3136,7 @@ export async function runHealth(
     threshold_hours: settings.mutation_guard.stale_in_progress_hours,
   });
   const staleInProgress = buildStaleInProgressHealthSummary(inProgressWork.stale);
-  const commandScopeArgs = resolveHealthCommandScopeArgs(global, pmRoot);
+  const commandScopeArgs = resolveFindingCommandScopeArgs(global, pmRoot);
   const inProgressWorkHealth = buildInProgressWorkHealthSummary(inProgressWork, {
     in_progress: workStatuses.in_progress_status,
     open: workStatuses.open_status,

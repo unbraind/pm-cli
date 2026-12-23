@@ -142,6 +142,9 @@ describe("core/item/parse", () => {
     expect(parseTags("BETA, alpha, alpha")).toEqual(["alpha", "beta"]);
     expect(parseTags(" none ")).toEqual(["none"]);
     expect(parseTags("   ")).toEqual([]);
+    // Compact output joins tags with a semicolon, so a copied list splits as a comma list does; JSON states a tag exactly.
+    expect(parseTags("area:b;area:a, beta;")).toEqual(["area:a", "area:b", "beta"]);
+    expect(parseTags('["area:a;area:b"]')).toEqual(["area:a;area:b"]);
   });
 
   it("accepts JSON-array shaped tag input so MCP/agent paste-through stays lossless", () => {

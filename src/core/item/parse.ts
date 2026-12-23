@@ -47,13 +47,16 @@ export function looksLikeStructuredKeyValueEntry(
   return new RegExp(`^(?:[-*+]\\s+)?(?:${keyPattern})\\s*[:=]`, "i").test(raw);
 }
 
-/** Implements parse tags for the public runtime surface of this module. */
+/**
+ * Parse a tag list into sorted, unique, lowercase tags. Commas and semicolons both separate tags, because pm's compact
+ * output joins them with a semicolon and a copied list must round-trip (GH-1882). A JSON array states each tag exactly.
+ */
 export function parseTags(raw: string): string[] {
   const trimmed = raw.trim();
   if (trimmed === "") {
     return [];
   }
-  const source = coerceJsonTagArray(trimmed) ?? trimmed.split(",");
+  const source = coerceJsonTagArray(trimmed) ?? trimmed.split(/[,;]/u);
   const tags = source
     .map((tag) => tag.trim())
     .filter(Boolean)
@@ -61,7 +64,29 @@ export function parseTags(raw: string): string[] {
   return Array.from(new Set(tags)).sort((a, b) => a.localeCompare(b));
 }
 
-/** Merge repeated `--add-tags` / `--remove-tags` values into a single normalized tag list. Each entry can itself be CSV or a JSON array, mirroring the format accepted by `--tags`. Returns a deterministically sorted, deduped list. */
+/**
+ * Restate a comma-joined tag list for {@link parseTags} so that a semicolon stays part of its tag. Arrays and imported
+ * metadata were never copied from compact output, so only commas separate them.
+ */
+export function commaSeparatedTagInput(raw: string): string {
+  return !raw.includes(";") || coerceJsonTagArray(raw.trim()) !== null ? raw : JSON.stringify(raw.split(","));
+}
+
+/** Join repeated `--tags` values. Once one is a JSON array, the whole list is restated as JSON so its exact tags survive. */
+export function joinTagFlagValues(values: readonly string[]): string {
+  return values.some((value) => coerceJsonTagArray(value.trim()) !== null) ? JSON.stringify(values.flatMap(parseTags)) : values.join(",");
+}
+
+/**
+ * Read the semicolons of a tag edit flag typed on a command line as commas; a JSON array keeps its exact tags. A leading
+ * comma, which adds no tag, keeps text such as `[1;2]` from turning into a JSON array.
+ */
+export function normalizeTagFlagText(value: string): string {
+  if (!value.includes(";") || coerceJsonTagArray(value.trim()) !== null) return value;
+  return `${value.trimStart().startsWith("[") ? "," : ""}${value.replaceAll(";", ",")}`;
+}
+
+/** Merge repeated `--add-tags` / `--remove-tags` values into a single normalized tag list. Each entry can itself be a separated list or a JSON array, mirroring the format accepted by `--tags`. A semicolon stays part of its tag; the command line reads its text through {@link normalizeTagFlagText} first. Returns a deterministically sorted, deduped list. */
 export function collectTagFlagValues(
   values: readonly string[] | undefined,
 ): string[] {
@@ -73,7 +98,7 @@ export function collectTagFlagValues(
     if (typeof raw !== "string") {
       continue;
     }
-    for (const tag of parseTags(raw)) {
+    for (const tag of parseTags(commaSeparatedTagInput(raw))) {
       collected.push(tag);
     }
   }

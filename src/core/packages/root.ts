@@ -7,7 +7,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const PM_CLI_PACKAGE_NAME = "@unbrained/pm-cli";
+/** Package name of the pm host itself, which every install links rather than copies. */
+export const PM_CLI_PACKAGE_NAME = "@unbrained/pm-cli";
 
 function packageJsonNamesPmCli(packageJsonPath: string): boolean {
   try {

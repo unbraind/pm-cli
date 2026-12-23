@@ -21,8 +21,10 @@ import { getActiveExtensionRegistrations } from "../../core/extensions/index.js"
 import { collectRegisteredItemFieldNames } from "../../core/extensions/item-fields.js";
 import { isFileMissingError } from "../../core/fs/fs-utils.js";
 import { normalizeStatusInput } from "../../core/item/status.js";
+import { readRuntimeFieldOptionValue } from "../../core/schema/runtime-field-values.js";
 import { resolveItemTypeRegistry } from "../../core/item/type-registry.js";
 import {
+  resolveRuntimeFieldRegistry,
   resolveRuntimeStatusRegistry,
   type RuntimeStatusRegistry,
 } from "../../core/schema/runtime-schema.js";
@@ -83,6 +85,7 @@ import type {
   RuntimeSchemaSettings,
   ValidateMetadataProfile,
   ValidateMetadataRequiredField,
+  PmSettings,
 } from "../../types/index.js";
 import {
   assertProjectionModeChoice,
@@ -122,6 +125,8 @@ import {
 } from "./validate-item-reader.js";
 import { buildValidateHistoryDriftCheck } from "./validate-history-drift.js";
 import { findLifecycleDependencyCycleComponents } from "./lifecycle-dependency-cycles.js";
+import { resolveFindingCommandScopeArgs } from "./finding-command-scope.js";
+import { summarizeCombinedTags } from "./validate-combined-tags.js";
 import { summarizeDeferredFieldCuration } from "./validate-deferred-fields.js";
 import {
   buildLifecycleParentGraph,
@@ -1402,6 +1407,13 @@ function buildEstimateBackfillRows(
   }));
 }
 
+/** Scope of the combined-tag repair commands; null when a schema field would read their tag edits as its own value. */
+function resolveCombinedTagRepairScope(settings: PmSettings, global: GlobalOptions, pmRoot: string): string[] | null {
+  const edits = { addTags: [], removeTags: [] };
+  const fields = resolveRuntimeFieldRegistry(settings.schema).command_to_fields.get("update") ?? [];
+  return fields.some((field) => readRuntimeFieldOptionValue(edits, field) !== undefined) ? null : resolveFindingCommandScopeArgs(global, pmRoot);
+}
+
 /* c8 ignore start -- metadata diagnostics/backfill planning permutations are covered by validate integration suites */
 function buildMetadataCheck(
   items: ItemWithBody[],
@@ -1409,6 +1421,7 @@ function buildMetadataCheck(
   statusRegistry: RuntimeStatusRegistry,
   verboseDiagnostics: boolean,
   configuredIssueCodePrefixes: readonly string[],
+  scopeArgs: readonly string[] | null,
 ): {
   check: ValidateCheck;
   warnings: string[];
@@ -1484,6 +1497,11 @@ function buildMetadataCheck(
   if (deferredCuration !== undefined) {
     details.deferred_fields = deferredCuration.details;
     warningTokens.push(deferredCuration.warning);
+  }
+  const combinedTags = summarizeCombinedTags(items, verboseDiagnostics, scopeArgs);
+  if (combinedTags !== undefined) {
+    details.combined_tags = combinedTags.details;
+    warningTokens.push(combinedTags.warning);
   }
 
   // Only emit per-field item_ids/truncated keys for the ACTIVE required fields of
@@ -3355,6 +3373,7 @@ async function executeRequestedValidateChecks(params: {
       params.statusRegistry,
       fullDiagnostics,
       [params.settings.id_prefix],
+      resolveCombinedTagRepairScope(params.settings, params.global, params.pmRoot),
     );
     state.closeReasonBackfillRows = built.closeReasonBackfillRows;
     state.estimateBackfillRows = built.estimateBackfillRows;

@@ -19,7 +19,7 @@ import {
 } from "../core/history/history.js";
 import { acquireLockLease, type LockLease } from "../core/lock/lock.js";
 import { enforceWorkflowMutation } from "../core/policy/workflow-policy-store.js";
-import { parseTags } from "../core/item/parse.js";
+import { commaSeparatedTagInput, parseTags } from "../core/item/parse.js";
 import { normalizeStatusInput } from "../core/item/status.js";
 import { canonicalDocument, serializeItemDocument } from "../core/item/item-format.js";
 import { deferrableItemFieldByKey, normalizeDeferredFields, pruneResolvedDeferredFields } from "../core/item/deferred-fields.js";
@@ -156,7 +156,7 @@ export function toImportTags(value: unknown): string[] {
     );
   }
   if (typeof value === "string") {
-    return parseTags(value);
+    return parseTags(commaSeparatedTagInput(value));
   }
   return [];
 }

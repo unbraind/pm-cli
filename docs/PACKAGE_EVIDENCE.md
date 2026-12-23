@@ -12,17 +12,32 @@ Preview an install with `pm package install ./local-package --project --dry-run`
 The `details.install_plan` receipt distinguishes directory, archive, npm, and
 GitHub sources and reports logical file bytes, file/directory/link counts, and
 the copy policy. External local directories are directory snapshots, including
-development artifacts other than `.git`. All copied directory sources exclude
+development artifacts other than `.git` and `node_modules`. A local directory
+install leaves out `node_modules` at every depth, unless `package.json` declares
+`bundleDependencies` (or `bundledDependencies`) as `true` or a non-empty list;
+then the whole tree is copied. An extension directory's own `package.json` counts
+as well as the package root's. A bundled alias and a backup retained by a failed
+rollback keep their dependencies. `copy.skips_dependencies` reports the choice.
+When that leaves out an installed tree and the package declares runtime
+dependencies, the plan names them in `skipped_dependencies`, and the install (or
+the `warnings` of a package upgrade) reports
+`extension_dependencies_not_copied:<names>`. Declaring `bundleDependencies`
+keeps them, except in an install into the package's own directory, which never
+copies `node_modules`. Archives, npm packages and GitHub repositories are copied
+whole, and so is a local directory named through npm (`npm:./local-package`).
+An archive install also runs npm for the root manifest's own dependencies,
+except peers. All copied directory sources exclude
 `.git` entries at every depth, including worktree files and symlinks, and count
-those entries in `excluded_entries`. Nested destinations also exclude `.agents`,
-`node_modules`, and installer backup directories at every depth using the
+those entries in `excluded_entries`. Nested destinations also exclude `.agents`
+and installer backup directories at every depth using the
 installer's filter.
 The bounded planner can return lower-bound counts with `complete: false` and a
 `stop_reason` when called directly. Installing a local directory now refuses
 that incomplete scan in both dry-run and real modes before writing or
 activating. SDK callers receive
 `extension_install_incomplete_source_scan`; the CLI exits nonzero with the
-entry or depth limit and a packed-archive recovery step. That recovery keeps
+entry or depth limit, the largest counted top-level directories
+(`copy.largest_directories`) and a packed-archive recovery step. That recovery keeps
 the requested `--project` or `--global` installation scope. A source-directory
 alias resolves to its
 directory before copying; symlink entries inside the source remain links and
