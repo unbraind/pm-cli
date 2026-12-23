@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: packages,recovery,tracker-scope,validate
 created_at: "2026-12-22T21:53:14.063Z"
-updated_at: "2026-12-23T07:25:21.622Z"
+updated_at: "2026-12-23T07:57:53.914Z"
 closed_at: "2026-12-23T05:40:22.745Z"
 completed_at: "2026-12-23T05:40:22.745Z"
 author: "harness:claude-code"
@@ -26,7 +26,7 @@ dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
 comments[2]{created_at,author,text}:
   "2026-12-23T05:40:22.062Z","harness:claude-code","Scope of the change: validate fix_hints, resolution, dependency and orphan-path row hints; every health remediation_map, the lock recovery command and the agent-guidance finding; the upgrade row command; the backup recovery command and its argv. Commands of other programs (npm, git) and prose hints in the extension triage text are unchanged. A tracker found from the working directory stays unnamed, as before."
   "2026-12-23T07:25:21.621Z","harness:claude-code","Review found two commands that still acted on the wrong place once scoped, on main as well: pm merge report ignored --pm-path, and an upgrade of a package recorded with a relative source used the current directory. The report now reads the selected tracker's repository, and an upgrade uses the recorded absolute location. Printed installs leave out --no-extensions, because an install verifies that the package activates."
-files[10]{path,scope,note}:
+files[11]{path,scope,note}:
   src/cli/register-mutation.ts,project,passes the selected tracker to merge report
   src/sdk/extension/install-snapshot.ts,project,backup recovery command
   src/sdk/governance/finding-command-scope.ts,project,scopeFindingCommand
@@ -34,6 +34,7 @@ files[10]{path,scope,note}:
   src/sdk/governance/upgrade.ts,project,upgrade command
   src/sdk/governance/validate.ts,project,fix_hints and row hints
   src/sdk/merge/receipts.ts,project,merge report reads the selected tracker
+  src/sdk/merge/tracker-report.ts,project,merge report of the selected tracker
   src/sdk/runtime-extended-actions.ts,project,same for the SDK action
   tests/helpers/scoped-command.ts,project,expected form of a scoped command in tests
   tests/unit/sdk/governance/finding-command-scope.spec.ts,project,decoy workspace test

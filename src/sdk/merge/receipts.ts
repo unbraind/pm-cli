@@ -21,7 +21,6 @@ import {
   pathExists,
   writeFileAtomic,
 } from "../../core/fs/fs-utils.js";
-import { resolveImplicitPmRoot } from "../../core/store/paths.js";
 import { sha256Hex, stableStringify } from "../../core/shared/serialization.js";
 import { nowIso } from "../../core/shared/time.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
@@ -962,18 +961,21 @@ export async function runMergeReceiptReport(options: {
 export async function runMergeReceiptEvidenceReport(options: {
   /** Include receipts already represented by merge history events. */
   includeReconciled?: boolean;
-  /** Directory in the repository to inspect, or its tracker root; defaults to the process working directory. */
+  /** Repository directory to inspect; defaults to the process working directory. */
   cwd?: string;
 }): Promise<MergeReceiptEvidenceReport> {
-  const cwd = options.cwd ?? process.cwd();
   const evidence = await inspectMergeReceiptEvidence(
-    cwd,
+    options.cwd ?? process.cwd(),
     {
       ...options,
-      pmRoot: resolveImplicitPmRoot(cwd),
       includeLossless: true,
     },
   );
+  return describeMergeReceiptEvidence(evidence);
+}
+
+/** Present scanned receipt evidence as a report whose verdict requires complete, valid evidence. */
+export function describeMergeReceiptEvidence(evidence: MergeReceiptEvidenceScan): MergeReceiptEvidenceReport {
   const complete =
     evidence.clone_local_evidence_resolved === true &&
     evidence.invalid_evidence_count === 0;

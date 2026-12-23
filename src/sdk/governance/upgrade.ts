@@ -343,14 +343,19 @@ async function resolveRunnablePackageSource(
   if (source.kind !== "local") {
     return installSource;
   }
-  // A relative spelling names the source only from the directory that installed it, so the recorded location goes first.
-  if (path.isAbsolute(installSource) && await pathExists(installSource)) {
+  // A relative spelling names the source only where it resolves to the recorded location.
+  if ((path.isAbsolute(installSource) || path.resolve(installSource) === source.location) && await pathExists(installSource)) {
     return installSource;
   }
   if (await pathExists(source.location)) {
     return replayablePath(source.location);
   }
   return installSource;
+}
+
+/** The source as a command that names its tracker prints it: the recorded location stands in for a relative spelling of it. */
+function printedPackageSource(source: ManagedExtensionSource, installSource: string, scopeArgs: readonly string[]): string {
+  return source.kind === "local" && scopeArgs.length > 0 && path.resolve(installSource) === source.location ? replayablePath(source.location) : installSource;
 }
 
 function packageCommandFor(
@@ -419,7 +424,7 @@ async function upgradePackageRecord(
   const scopeArgs = resolveTrackerScopeArgs(global, resolvePmRoot(process.cwd(), global.path));
   const command = packageCommandFor(
     record.source,
-    installSource,
+    printedPackageSource(record.source, installSource, scopeArgs),
     scope,
     record.source.ref,
     scopeArgs,

@@ -9,12 +9,12 @@ import { PmCliError } from "../core/shared/errors.js";
 import { transferMutationStdinTokenPolicy } from "./runtime-primitives.js";
 import { createUnknownSubcommandError } from "./agent/subcommand-recovery.js";
 import { resolvePmRoot } from "../core/store/paths.js";
-import { resolvePmCommandScopeArgs } from "./command-line.js";
 import { runEval, type EvalOptions } from "./eval.js";
 import { runMergeDriver } from "./merge/driver.js";
 import { runMergeInstall } from "./merge/install.js";
 import { runMergeReconcile } from "./merge/reconcile.js";
 import { runMergeReceiptEvidenceReport } from "./merge/receipts.js";
+import { runScopedMergeReceiptReport } from "./merge/tracker-report.js";
 import { listMutationEvents } from "./mutation-events.js";
 import {
   parseRuntimeInteger,
@@ -146,11 +146,12 @@ export function runRuntimeMergeAction(
     );
   }
   if (subcommand === "report") {
-    return runMergeReceiptEvidenceReport({
-      includeReconciled: input.includeReconciled === true,
-      cwd: readRuntimeString(input, "cwd") ??
-        (resolvePmCommandScopeArgs(context.global)[0] === "--pm-path" ? resolvePmRoot(process.cwd(), context.global.path) : undefined),
-    });
+    const includeReconciled = input.includeReconciled === true;
+    const cwd = readRuntimeString(input, "cwd");
+    // A directory without a tracker path keeps naming the repository to report; a tracker path selects the tracker.
+    return cwd !== undefined && readRuntimeString(input, "path") === undefined
+      ? runMergeReceiptEvidenceReport({ includeReconciled, cwd })
+      : runScopedMergeReceiptReport({ includeReconciled }, context.global);
   }
   if (subcommand === "driver") {
     return runMergeDriver(

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   runMergeDriver: vi.fn(),
   runMergeInstall: vi.fn(),
-  runMergeReceiptEvidenceReport: vi.fn(),
+  runScopedMergeReceiptReport: vi.fn(),
   runMergeReconcile: vi.fn(),
 }));
 
@@ -12,7 +12,7 @@ vi.mock("../../../src/cli/commands/workspace/merge.js", () => ({
   MERGE_DRIVER_ARTIFACT_VALUES: ["history"],
   runMergeDriver: mocks.runMergeDriver,
   runMergeInstall: mocks.runMergeInstall,
-  runMergeReceiptEvidenceReport: mocks.runMergeReceiptEvidenceReport,
+  runScopedMergeReceiptReport: mocks.runScopedMergeReceiptReport,
   runMergeReconcile: mocks.runMergeReconcile,
 }));
 
@@ -30,7 +30,7 @@ describe("merge reconcile registration", () => {
   afterEach(() => {
     process.exitCode = undefined;
     vi.restoreAllMocks();
-    mocks.runMergeReceiptEvidenceReport.mockReset();
+    mocks.runScopedMergeReceiptReport.mockReset();
     mocks.runMergeReconcile.mockReset();
   });
 
@@ -78,9 +78,8 @@ describe("merge reconcile registration", () => {
   });
 
   it("reports clone-local decisions and rejects positional report arguments", async () => {
-    vi.stubEnv("PM_PATH", "");
     vi.spyOn(process.stdout, "write").mockImplementation(() => true);
-    mocks.runMergeReceiptEvidenceReport.mockResolvedValueOnce({
+    mocks.runScopedMergeReceiptReport.mockResolvedValueOnce({
       ok: true,
       complete: true,
       count: 0,
@@ -98,10 +97,9 @@ describe("merge reconcile registration", () => {
       "--include-reconciled",
     ]);
 
-    expect(mocks.runMergeReceiptEvidenceReport).toHaveBeenCalledWith({
+    expect(mocks.runScopedMergeReceiptReport).toHaveBeenCalledWith({
       includeReconciled: true,
-    });
-    vi.unstubAllEnvs();
+    }, expect.any(Object));
     await expect(
       createProgram().parseAsync([
         "node",
@@ -115,7 +113,7 @@ describe("merge reconcile registration", () => {
 
   it("fails the report command when receipt evidence is incomplete", async () => {
     vi.spyOn(process.stdout, "write").mockImplementation(() => true);
-    mocks.runMergeReceiptEvidenceReport.mockResolvedValueOnce({
+    mocks.runScopedMergeReceiptReport.mockResolvedValueOnce({
       ok: false,
       complete: false,
       count: 0,

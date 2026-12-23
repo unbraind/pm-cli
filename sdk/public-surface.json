@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2223,
+    "covered_symbols": 2224,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2224
+    "required_symbols": 2225
   },
   "breaking_acknowledgements": [
     {
@@ -21679,6 +21679,12 @@
         {
           "classification": "supported",
           "kind": "function",
+          "name": "runScopedMergeReceiptReport",
+          "signature": "(options: { includeReconciled?: boolean; }, global: GlobalOptions) => Promise<MergeReceiptEvidenceReport> | calls: (options: { includeReconciled?: boolean; }, global: GlobalOptions) => Promise<MergeReceiptEvidenceReport>"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
           "name": "runSearch",
           "signature": "(rawQuery: string, rawOptions: SearchOptions, global: GlobalOptions) => Promise<SearchResult> | calls: (rawQuery: string, rawOptions: SearchOptions, global: GlobalOptions) => Promise<SearchResult>"
         },
@@ -35599,6 +35605,12 @@
         {
           "classification": "supported",
           "kind": "function",
+          "name": "runScopedMergeReceiptReport",
+          "signature": "(options: { includeReconciled?: boolean; }, global: GlobalOptions) => Promise<MergeReceiptEvidenceReport> | calls: (options: { includeReconciled?: boolean; }, global: GlobalOptions) => Promise<MergeReceiptEvidenceReport>"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
           "name": "summarizeMergeReceipt",
           "signature": "(receipt: MergeDecisionReceipt) => MergeDecisionReceiptSummary | calls: (receipt: MergeDecisionReceipt) => MergeDecisionReceiptSummary"
         }
@@ -42649,7 +42661,7 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1384,
+      "checked_functions": 1385,
       "checked_values": 416,
       "exempt_test_seams": 15,
       "referenced_types": 1081
@@ -42685,7 +42697,7 @@
       "referenced_types": 76
     },
     "./sdk/merge": {
-      "checked_functions": 24,
+      "checked_functions": 25,
       "checked_values": 8,
       "exempt_test_seams": 0,
       "referenced_types": 25
