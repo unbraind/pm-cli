@@ -88,8 +88,8 @@ describe("combined tags (GH-1882)", () => {
       expect(await stored()).toEqual(["e", "f"]);
       cli("update-many", "--ids", item.id, "--add-tags", "[1];g", "--add_tags", "h;i", "--remove-tags", "e;f");
       expect(await stored()).toEqual(["[1]", "g", "h", "i"]);
-      cli("update", item.id, "--remove-tags", "[1];g");
-      expect(await stored()).toEqual(["h", "i"]);
+      cli("update", item.id, "--add-tags", "1", "--remove-tags", "[1];g");
+      expect(await stored()).toEqual(["1", "h", "i"]);
     });
   });
 
@@ -98,8 +98,8 @@ describe("combined tags (GH-1882)", () => {
     registerMutationCommands(program);
     for (const name of ["update", "update-many"]) {
       const command = program.commands.find((entry) => entry.name() === name)!;
-      command.parseOptions(["--add-tags", "a;b", "--add-tags", '["c;d"]', "--remove-tags", "[1];e"]);
-      expect(command.opts()).toMatchObject({ addTags: ["a,b", '["c;d"]'], removeTags: ["[1],e"] });
+      command.parseOptions(["--add-tags", "a;b", "--add-tags", '["c;d"]', "--remove-tags", "[1;2]", "--remove-tags", "x,y"]);
+      expect(command.opts()).toMatchObject({ addTags: ["a,b", '["c;d"]'], removeTags: [",[1,2]", "x,y"] });
     }
   });
 

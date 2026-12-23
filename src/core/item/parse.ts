@@ -77,9 +77,13 @@ export function joinTagFlagValues(values: readonly string[]): string {
   return values.some((value) => coerceJsonTagArray(value.trim()) !== null) ? JSON.stringify(values.flatMap(parseTags)) : values.join(",");
 }
 
-/** Read the semicolons of a tag edit flag typed on a command line as commas; a JSON array keeps its exact tags. */
+/**
+ * Read the semicolons of a tag edit flag typed on a command line as commas; a JSON array keeps its exact tags. A leading
+ * comma, which adds no tag, keeps text such as `[1;2]` from turning into a JSON array.
+ */
 export function normalizeTagFlagText(value: string): string {
-  return coerceJsonTagArray(value.trim()) === null ? value.replaceAll(";", ",") : value;
+  if (!value.includes(";") || coerceJsonTagArray(value.trim()) !== null) return value;
+  return `${value.trimStart().startsWith("[") ? "," : ""}${value.replaceAll(";", ",")}`;
 }
 
 /** Merge repeated `--add-tags` / `--remove-tags` values into a single normalized tag list. Each entry can itself be a separated list or a JSON array, mirroring the format accepted by `--tags`. A semicolon stays part of its tag; the command line reads its text through {@link normalizeTagFlagText} first. Returns a deterministically sorted, deduped list. */

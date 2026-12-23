@@ -86,6 +86,11 @@ export interface ExtensionInstallPlan {
   };
 }
 
+/** Read the caller's scan controls by name, since a getter or an inherited one does not survive a spread, and set the dependency policy. */
+export function withDependencyPolicy(options: ExtensionCopyPlanOptions | undefined, skipDependencies: boolean | undefined): ExtensionCopyPlanOptions {
+  return { maxEntries: options?.maxEntries, maxDepth: options?.maxDepth, signal: options?.signal, skipDependencies };
+}
+
 /** Estimate a resolved install before destination writes. Source resolution may have prepared a temporary archive or remote tree. */
 export async function buildExtensionInstallPlan(
   resolved: ResolvedInstallSource,
@@ -97,7 +102,7 @@ export async function buildExtensionInstallPlan(
   const sourceMode = resolved.source.kind === "local" ? localStat!.isDirectory() ? "directory" : "archive" : resolved.source.kind;
   const packageRoot = resolved.source_root ?? resolved.directory;
   const dependencies = sourceMode === "directory" ? await resolveDirectoryDependencyScope(packageRoot, resolved.directory, options) : undefined;
-  const copy = await planExtensionDirectoryCopy(resolved.directory, destination, { ...options, skipDependencies: dependencies === undefined ? undefined : !dependencies.bundled });
+  const copy = await planExtensionDirectoryCopy(resolved.directory, destination, withDependencyPolicy(options, dependencies === undefined ? undefined : !dependencies.bundled));
   const plan: ExtensionInstallPlan = {
     source_mode: sourceMode,
     ...(sourceMode === "archive" ? { archive_bytes: localStat!.size } : {}),

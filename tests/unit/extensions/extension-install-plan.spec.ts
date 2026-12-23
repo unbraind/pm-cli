@@ -148,6 +148,10 @@ describe("bounded extension copy planning", () => {
       await copyExtensionDirectoryForInstall(source, path.join(source, ".agents", "nested"), undefined, false);
       await expect(fs.stat(path.join(source, ".agents", "nested", "node_modules"))).rejects.toMatchObject({ code: "ENOENT" });
       await fs.rm(path.join(source, ".agents"), { recursive: true });
+      // Scan controls behind getters still count.
+      const controls = new (class { get maxEntries() { return 1; } })();
+      await expect(buildExtensionInstallPlan(local, destination, "project", controls)).rejects.toThrow("stopped at 1 entries");
+      await expect(buildExtensionInstallPlan(local, destination, "project", Object.create(new AbortController(), { signal: { value: AbortSignal.abort() } }) as { signal: AbortSignal })).rejects.toMatchObject({ name: "AbortError" });
       // A tree below another directory is left out too, and named; without an installed tree nothing is.
       const deep = path.join(root, "deep");
       await fs.mkdir(path.join(deep, "dist", "node_modules", "helper"), { recursive: true });
