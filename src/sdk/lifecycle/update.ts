@@ -3,7 +3,6 @@
  *
  * Implements the pm update command surface and its agent-facing runtime behavior.
  */
-import { tagEditValues } from "../../core/item/parse.js";
 import {
   applyRepeatedTerminalStateUpdate,
   assertRoutedCloseKeepsRequiredReason,
@@ -2710,8 +2709,8 @@ function applyTagsAndPlanningMutations(
           ? [...(document.metadata.tags as string[])]
           : [];
     document.metadata.tags = applyTagRemovals(
-      mergeAdditiveTags(baseTags, tagEditValues(context.options, addTagsValues)),
-      tagEditValues(context.options, removeTagsValues),
+      mergeAdditiveTags(baseTags, addTagsValues),
+      removeTagsValues,
     );
     scalarMutationContext.changedFields.push("tags");
   }

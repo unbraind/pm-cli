@@ -77,15 +77,12 @@ export function joinTagFlagValues(values: readonly string[]): string {
   return values.some((value) => coerceJsonTagArray(value.trim()) !== null) ? JSON.stringify(values.flatMap(parseTags)) : values.join(",");
 }
 
-/**
- * Read an `addTags` or `removeTags` option. Values an adapter took from a command line are text, so semicolons separate
- * them too; the arrays of SDK, MCP and batch callers state separated tags already.
- */
-export function tagEditValues(options: object, values: readonly string[] | undefined): readonly string[] | undefined {
-  return isCliMutationInput(options) && Array.isArray(values) ? values.map((value: string) => JSON.stringify(parseTags(value))) : values;
+/** Separate the semicolon-joined values of a tag edit flag typed on a command line; a JSON array stays one exact value. */
+export function splitTagFlagText(values: readonly string[]): string[] {
+  return values.flatMap((value) => coerceJsonTagArray(value.trim()) === null ? value.split(";") : [value]);
 }
 
-/** Merge repeated `--add-tags` / `--remove-tags` values into a single normalized tag list. Each entry can itself be a separated list or a JSON array, mirroring the format accepted by `--tags`. A semicolon stays part of its tag: {@link tagEditValues} splits text from a command line first. Returns a deterministically sorted, deduped list. */
+/** Merge repeated `--add-tags` / `--remove-tags` values into a single normalized tag list. Each entry can itself be a separated list or a JSON array, mirroring the format accepted by `--tags`. A semicolon stays part of its tag; {@link splitTagFlagText} separates command-line text first. Returns a deterministically sorted, deduped list. */
 export function collectTagFlagValues(
   values: readonly string[] | undefined,
 ): string[] {

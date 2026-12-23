@@ -3,7 +3,6 @@
  *
  * Implements the pm create command surface and its agent-facing runtime behavior.
  */
-import { tagEditValues } from "../../core/item/parse.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { createExtensionCommandError } from "../error-runtime.js";
 import { isLiteralMutationInput, mutationInputAudience, mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
@@ -2338,7 +2337,7 @@ function resolveCreateTags(
     : resolvedOptions.tags !== undefined
       ? parseTags(resolvedOptions.tags)
       : [];
-  return mergeAdditiveTags(baseTags, tagEditValues(resolvedOptions, resolvedOptions.addTags));
+  return mergeAdditiveTags(baseTags, resolvedOptions.addTags);
 }
 
 /** Resolve the new item's integer `order`: `undefined` when cleared/absent, else the parsed value. Rejects mismatched `--order`/`--rank` and non-integer values. */

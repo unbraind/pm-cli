@@ -3,7 +3,6 @@
  *
  * Implements the pm update many command surface and its agent-facing runtime behavior.
  */
-import { tagEditValues } from "../../core/item/parse.js";
 import { itemRevisionConflictRowFields, type ItemRevisionConflictRowFields } from "./item-revision.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { withCheckpointMutation } from "../../core/checkpoint/mutation-context.js";
@@ -537,8 +536,8 @@ const buildTagMutationPlan = (
   const existing = normalizeExistingTags(row.tags);
   const baseTags =
     update.tags === undefined ? existing : parseTags(update.tags);
-  const withAdditions = mergeAdditiveTags(baseTags, tagEditValues(update, update.addTags));
-  const after = applyTagRemovals(withAdditions, tagEditValues(update, update.removeTags))
+  const withAdditions = mergeAdditiveTags(baseTags, update.addTags);
+  const after = applyTagRemovals(withAdditions, update.removeTags)
     .slice()
     .sort((a, b) => a.localeCompare(b));
   const before = existing.slice().sort((a, b) => a.localeCompare(b));

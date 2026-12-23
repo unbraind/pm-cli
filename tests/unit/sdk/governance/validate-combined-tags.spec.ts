@@ -86,6 +86,9 @@ describe("combined tags (GH-1882)", () => {
       expect(await stored()).toEqual(["c;d"]);
       await client.update(item.id, withCliMutationInput({ addTags: ["e;f"], removeTags: ['["c;d"]'] }));
       expect(await stored()).toEqual(["e", "f"]);
+      await client.run("update-many", { options: { list: { ids: item.id }, update: withCliMutationInput({ addTags: ["i;j"], removeTags: ["e;f"] }) } });
+      expect(await stored()).toEqual(["i", "j"]);
+      await client.update(item.id, { addTags: ["e", "f"], removeTags: ["i", "j"] });
       await runUpdateMany({ list: { ids: item.id }, update: withCliMutationInput({ addTags: ["g;h"], removeTags: ["e;f"] }) }, global);
       expect(await stored()).toEqual(["g", "h"]);
     });
@@ -97,10 +100,13 @@ describe("combined tags (GH-1882)", () => {
       const report = async () => JSON.stringify((await runValidate({ checkMetadata: true }, { path: context.pmPath })).checks);
       await field({ key: "add_tags", metadata_key: "tags", commands: ["create"] });
       await mcp.runAction({ action: "create", path: context.pmPath, title: "Mapped", type: "Task", options: { createMode: "progressive", addTags: ["alpha;beta"] } });
-      expect(await report()).toContain("--remove-tags");
+      expect(await report()).toContain("--remove-tags=");
+      // A number field would refuse the tag text, so its option keys are compared, never its value.
+      await field({ key: "remove_tags", metadata_key: "points", type: "number", commands: ["update"] });
+      expect(await report()).not.toContain("--remove-tags=");
       await field({ key: "add_tags", metadata_key: "labels", commands: ["update"] });
       expect(await report()).toContain('"tags":["alpha;beta"]');
-      expect(await report()).not.toContain("--remove-tags");
+      expect(await report()).not.toContain("--remove-tags=");
     });
   });
 
@@ -109,7 +115,7 @@ describe("combined tags (GH-1882)", () => {
       await runCreate({ title: "Hosted", type: "Task", createMode: "progressive", tags: '["a;b"]' }, { path: pmPath });
       await runWithActiveExtensions({ path: pmPath, noExtensions: true }, async () => {
         const report = JSON.stringify(await PmClient.forActiveExtensionHost({ pmRoot: pmPath }).validate({ checkMetadata: true }));
-        expect(report).toContain("--remove-tags");
+        expect(report).toContain("--remove-tags=");
         expect(report).not.toContain("--no-extensions");
       });
       expect(JSON.stringify(await new PmClient({ pmRoot: pmPath, noExtensions: true }).validate({ checkMetadata: true }))).toContain("--no-extensions");

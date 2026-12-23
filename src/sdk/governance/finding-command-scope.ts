@@ -5,7 +5,7 @@ import { resolvePmCommandScopeArgs } from "../command-line.js";
 
 const HOST_EXTENSION_ISOLATION = Symbol("pm.host-extension-isolation");
 
-/** Note that an extension host's client disabled extensions only because the host already runs them. */
+/** Note that the client of a running extension host disabled extensions only because the host already runs them. */
 export function markHostExtensionIsolation(global: GlobalOptions): void {
   Reflect.set(global, HOST_EXTENSION_ISOLATION, true);
 }
@@ -17,9 +17,8 @@ export function markHostExtensionIsolation(global: GlobalOptions): void {
  * every other guidance command is (pm-gh1611).
  */
 export function resolveFindingCommandScopeArgs(global: GlobalOptions, pmRoot: string): string[] {
-  const isolatedByHost = Reflect.get(global, HOST_EXTENSION_ISOLATION) === true;
-  const scope = resolvePmCommandScopeArgs(isolatedByHost ? { ...global, noExtensions: false } : global);
-  return scope[0] === "--pm-path" ? ["--pm-path", replayablePmRoot(pmRoot), ...scope.slice(2)] : scope;
+  const isolation = global.noExtensions === true && Reflect.get(global, HOST_EXTENSION_ISOLATION) !== true ? ["--no-extensions"] : [];
+  return [...(resolvePmCommandScopeArgs(global)[0] === "--pm-path" ? ["--pm-path", replayablePmRoot(pmRoot)] : []), ...isolation];
 }
 
 /**
