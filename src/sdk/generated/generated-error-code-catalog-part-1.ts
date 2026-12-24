@@ -1039,15 +1039,7 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
       "sdk/test/run-phases.ts",
       "sdk/workspace.ts",
     ],
-    emitting_commands: [
-      "*",
-      "create",
-      "next",
-      "requested-status",
-      "task-composition",
-      "update",
-      "update-many",
-    ],
+    emitting_commands: ["*", "create", "next", "task-composition", "update", "update-many"],
   },
   {
     code: "invalid_command_usage",

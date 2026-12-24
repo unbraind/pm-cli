@@ -1,0 +1,24 @@
+id: pm-gh1893
+title: "GH-1893: commitItemMutations rewrites the whole journal twice per step, so the bytes written grow with the square of the batch"
+description: "Every step of an item batch writes the complete transaction journal twice, once when the step is admitted and once when it is recorded. The journal holds the full recovery plan, all results and all compensation receipts, so a batch of 300 creates writes 209 KiB per item where separate creates write 5 KiB. Importers and sync packages use the batch API for its recovery guarantees and pay this on every large import."
+type: Issue
+status: open
+priority: 1
+tags[5]: "area:sdk","gh:1893",importers,performance,transactions
+created_at: "2026-12-24T00:33:27.429Z"
+updated_at: "2026-12-24T00:59:41.934Z"
+author: "harness:claude-code"
+estimated_minutes: 360
+acceptance_criteria: "Journal bytes written per step do not depend on the batch size, and a test bounds them for two batch sizes; An interruption between any two steps can still be inspected, resumed, compensated and abandoned, including after a torn final write; Journals written by earlier versions stay readable and resumable, and an earlier coordinator refuses a journal it cannot read in full instead of resuming from stale progress; Status reads and garbage collection see the same progress as before and leave no orphaned file; A committed batch leaves one journal file with the same contents as today"
+parent: pm-doxj
+risk: high
+confidence: high
+severity: high
+expected_result: "Journal bytes per step stay constant whatever the batch size, and a batch costs no more per item than separate creates"
+actual_result: "Bytes per step grow with the batch: 24 KiB per item for 25 creates, 74 KiB for 100 and 209 KiB for 300, against 5 KiB for a separate create"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1656,related,"2026-12-24T00:59:41.606Z","harness:claude-code","cli:update:dep",detected
+  pm-yp5lim,related,"2026-12-24T00:59:41.606Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-24T00:33:27.429Z","harness:claude-code","Duplicate check: searched the batch, journal and transaction items in every state; existing items cover rollback, ownership and finalization of batches, none covers journal write cost. Cause confirmed in src/sdk/workspace-transaction.ts: the apply loop calls writeJournal before and after each step, and writeJournal serializes the entire journal with indentation."
+body: ""

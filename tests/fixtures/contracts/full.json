@@ -25280,7 +25280,6 @@
         "*",
         "create",
         "next",
-        "requested-status",
         "task-composition",
         "update",
         "update-many"
@@ -28140,7 +28139,9 @@
       "class": "usage",
       "code": "schema_field_status_conflict",
       "emitting_commands": [
-        "requested-status"
+        "create",
+        "update",
+        "update-many"
       ],
       "exit_code": 2,
       "meaning": "Schema field status conflict condition.",

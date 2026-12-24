@@ -507,7 +507,7 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
     code: "schema_field_status_conflict",
     exit_code: 2,
     sources: ["sdk/lifecycle/requested-status.ts"],
-    emitting_commands: ["requested-status"],
+    emitting_commands: ["create", "update", "update-many"],
   },
   {
     code: "schema_field_unchecked_items",

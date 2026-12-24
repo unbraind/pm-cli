@@ -15,7 +15,7 @@ import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
 import { requireTerminalReason, type ReleasedClaimReceipt } from "../lifecycle-policy.js";
 import { settleUpdateStatus } from "./requested-status.js";
-import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, routedReleasedClaim, type ClaimOwnership } from "./released-claim.js";
+import { clearCanceledOwnership, releasedClaimByOther, releasedClaimWarning, routedReleasedClaim, type ClaimOwnership } from "./released-claim.js";
 import { applyRegisteredItemFieldDefaultsForWrite } from "../../core/extensions/item-fields.js";
 import { emptyMutationOptionMessage, isLiteralMutationInput, mutationInputAudience } from "../../core/item/literal-mutation-input.js";
 import { resolveMutationStdinTokenFields } from "../../core/item/parse.js";
@@ -346,7 +346,8 @@ const UPDATE_LEGACY_NONE_COLLECTION_NORMALIZERS =
     docDisableFlagKey: "replaceDocs",
   });
 
-function normalizeLegacyNoneUpdateOptions(
+/** Turn every option spelling a legacy clear, such as `none`, into the clear it asks for, before anything else reads the options. */
+export function normalizeLegacyNoneUpdateOptions(
   options: UpdateCommandOptions,
 ): UpdateCommandOptions {
   if (isLiteralMutationInput(options)) return options;
@@ -3201,7 +3202,7 @@ function mutateUpdateDocument(
       context.onReleasedClaim(released);
       warnings.push(releasedClaimWarning(document.metadata.id, released));
     }
-    for (const field of clearClaimOwnership(document.metadata)) {
+    for (const field of clearCanceledOwnership(document.metadata, context.runtimeFieldUpdates.assignee, context.runtimeFieldRegistry.definitions)) {
       if (!changedFields.includes(field)) changedFields.push(field);
     }
   }

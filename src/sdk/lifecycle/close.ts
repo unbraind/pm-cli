@@ -1002,10 +1002,13 @@ export async function assertRoutedCloseAdmitted(request: RoutedCloseRequest): Pr
       onReleasedClaim: () => undefined,
     });
   } catch (error: unknown) {
-    if (!(error instanceof PmCliError) || error.context?.code !== "close_validation_missing_fields") throw error;
-    const missing = error.context.recovery!.missing!;
-    const required = `Repeat the same update with ${missing.join(", ")} added. No changes were made.`;
-    throw new PmCliError(error.message, error.exitCode, { code: "close_validation_missing_fields", required, recovery: { missing }, nextSteps: [required] });
+    const { message, exitCode, context } = error as PmCliError;
+    const code = context?.code;
+    if (code !== "close_validation_missing_fields" && code !== "close_validation_deferred_fields") throw error;
+    const missing = context!.recovery!.missing!;
+    const required = `No changes were made. Repeat the same update so that it stores a value for ${missing.join(", ")}, and drop any unset or schema field input that clears one.`;
+    // The refusal's own advice, a close option update does not take, gives way to the update that carries every edit.
+    throw new PmCliError(`${message.slice(0, message.indexOf(". "))}. ${required}`, exitCode, { code, required, recovery: { missing }, nextSteps: [required] });
   }
 }
 

@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: fields,lifecycle,schema,status,update
 created_at: "2026-12-21T17:46:41.263Z"
-updated_at: "2026-12-23T11:54:50.302Z"
+updated_at: "2026-12-24T01:00:06.949Z"
 closed_at: "2026-12-23T10:40:15.002Z"
 completed_at: "2026-12-23T10:40:15.002Z"
 author: "harness:claude-code"
@@ -23,13 +23,16 @@ dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-bivcrl,discovered_from,"2026-12-21T17:46:41.263Z","harness:claude-code","cli:create:dep",detected
 comments[1]{created_at,author,text}:
   "2026-12-22T14:48:32.854Z","harness:claude-code","Two more instances from the last review of PR 1881, declined there: a schema field that declares the built-in text field close_reason as a number has its value replaced by the judged reason on a closed create, which the write then refuses; and one that declares it as a list stores a list the validator reads as missing. A field definition whose type contradicts a built-in field it stores should be refused when it is defined."
-notes[4]{created_at,author,text}:
+notes[6]{created_at,author,text}:
   "2026-12-23T09:36:22.720Z","harness:claude-code","Reproduced on the released build before the fix: a field-only close skipped close governance and stored no closed_at, a field-only cancel kept the claim, and a contradictory status option dropped the claim of an item that stayed in progress. The field value now becomes the status option before update reads any status, so one input feeds every lifecycle check instead of each check being patched."
   "2026-12-23T11:09:15.699Z","harness:claude-code","An update routed to close performs two writes, and a close refused by governance, ownership, a workflow policy, a guard or document validation left the first one stored. The closure is now previewed on the item the first write would leave, through the same admission stage the store runs before every locked write, so such a refusal stores nothing. Only a change by another writer between the two writes can still separate them."
   "2026-12-23T11:20:54.353Z","harness:claude-code","Correction to the previous note: the store admission preview was withdrawn before release. Before the first write of a routed close, only its evidence, open children and current status are judged, on a copy of the item that write would leave. A refusal the store alone makes on the closing write still leaves the other edits stored, as with the plain status option on 2026.12.23."
   "2026-12-23T11:54:50.301Z","harness:claude-code","Final form after review: a routed close that lacks evidence, has open children or is already terminal is refused before its other edits are written, and the refusal asks for the same update again instead of offering a command, because a generated command cannot carry edits that were never stored."
-learnings[1]{created_at,author,text}:
+  "2026-12-24T01:00:05.473Z","harness:claude-code","Create no longer writes the settled status back into an option. Every review round found another arrangement of keys and aliases where some option was unsafe to rewrite, so the rule now holds by construction: one status id is settled from the caller, else from the template, and stored over the field's collected value. Other fields and pm's own options keep what the template gave them."
+  "2026-12-24T01:00:06.226Z","harness:claude-code","The unclaimed-work advisory reads options through the same two normalizers as update, and leaves an input it cannot settle to the update. It runs before stdin is read, so refusing there would reject requests the update accepts."
+learnings[2]{created_at,author,text}:
   "2026-12-23T10:40:14.128Z","harness:claude-code","Settle two inputs for one stored value into the option every check already reads, before anything reads it. A fallback route for a colliding option kept producing new collisions through five review rounds; refusing the collision by the option the field reads ended them."
+  "2026-12-24T01:00:06.948Z","harness:claude-code","When each review round finds one more unsafe place to write a derived value, stop choosing a place: store the value once, after collection, where the write reads it."
 files[9]:
   - path: src/cli/migration-gates.ts
     scope: project

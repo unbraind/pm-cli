@@ -658,10 +658,14 @@ const appendUnsetMutationPlans = (
 const settledBulkStatus = (update: UpdateCommandOptions, runtimeFieldRegistry: RuntimeFieldRegistry, statusRegistry: RuntimeStatusRegistry): string | undefined =>
   settleRequestedStatus(update.status, collectRuntimeUpdateFieldValues(update as Record<string, unknown>, runtimeFieldRegistry, ["update_many"]), statusRegistry);
 
-/** The update as planned: a status the field supplies is planned as the status option, once and as supplied. */
-const withFieldStatus = (update: UpdateCommandOptions, runtimeFieldRegistry: RuntimeFieldRegistry): UpdateCommandOptions => {
-  const fieldValues = collectRuntimeUpdateFieldValues(update as Record<string, unknown>, runtimeFieldRegistry, ["update_many"]);
-  return fieldValues.status === undefined ? update : { ...update, status: String(fieldValues.status) };
+/**
+ * The status a bulk plan shows for one row: the option, which update keeps beside an equal field, else the value a field
+ * storing status supplies. Both are judged as spelled, so a row either one differs from is updated, with its other edits.
+ */
+const plannedBulkStatus = (row: Record<string, unknown>, update: UpdateCommandOptions, runtimeFieldRegistry: RuntimeFieldRegistry): string | undefined => {
+  const { status } = collectRuntimeUpdateFieldValues(update as Record<string, unknown>, runtimeFieldRegistry, ["update_many"]);
+  if (status === undefined || (update.status !== undefined && toComparablePreviewValue("status", update.status) !== row.status)) return update.status;
+  return String(status);
 };
 
 /** Builds the complete storage-shaped mutation preview for one item. */
@@ -676,7 +680,8 @@ const buildPlannedItemDiff = (
   if (tagPlan) {
     changes.push(tagPlan);
   }
-  appendScalarMutationPlans(changes, row, update);
+  // Only the scalar plan sees a status a field supplied: another field may read an option of that name.
+  appendScalarMutationPlans(changes, row, { ...update, status: plannedBulkStatus(row, update, runtimeFieldRegistry) });
   if (
     updateArrayValueCount(update.addAc) > 0 ||
     updateArrayValueCount(update.removeAc) > 0
@@ -1022,12 +1027,11 @@ const buildUpdateManyPlan = async (params: {
     },
     params.global,
   );
-  const plannedUpdate = withFieldStatus(params.options.update, params.runtime.runtimeFieldRegistry);
   const planned = listed.items.map((item) => {
     const diff = buildPlannedItemDiff(
       item,
       params.runtime.runtimeFieldRegistry,
-      plannedUpdate,
+      params.options.update,
     );
     return params.dependencyWarnings.length === 0
       ? diff

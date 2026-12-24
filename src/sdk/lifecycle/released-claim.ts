@@ -8,6 +8,8 @@
  * principal through {@link releasedClaimByOther}, judged by the holder rule pm
  * claim uses.
  */
+import { missingRequiredSchemaFields } from "../../core/item/item-format.js";
+import type { RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
 import { redactOptionalIdentityCredentials } from "../../core/shared/url-credentials.js";
 import type { ItemMetadata } from "../../types/index.js";
 import type { ReleasedClaimReceipt } from "../lifecycle-policy.js";
@@ -88,4 +90,16 @@ export function clearClaimOwnership(metadata: ItemMetadata): string[] {
   const cleared = (["assignee", "claim_principal"] as const).filter((key) => metadata[key] !== undefined);
   for (const key of cleared) delete metadata[key];
   return [...cleared];
+}
+
+/**
+ * Clear the ownership of an item an update leaves canceled. An assignee the update supplied through a schema field the
+ * item type requires stays, since no read accepts the item without that value; the canceler's own claim is still cleared.
+ */
+export function clearCanceledOwnership(metadata: ItemMetadata, suppliedAssignee: unknown, definitions: readonly RuntimeFieldDefinitionResolved[]): string[] {
+  const cleared = clearClaimOwnership(metadata);
+  if (suppliedAssignee !== undefined && missingRequiredSchemaFields({ ...metadata }, definitions, metadata.type).some((definition) => definition.metadata_key === "assignee")) {
+    metadata.assignee = String(suppliedAssignee);
+  }
+  return cleared;
 }

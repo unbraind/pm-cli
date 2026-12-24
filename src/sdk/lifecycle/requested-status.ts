@@ -12,9 +12,8 @@ import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { normalizeStatusInput } from "../../core/item/status.js";
 import { transferMutationStdinTokenPolicy } from "../../core/item/parse.js";
-import { collectRuntimeUpdateFieldValues, readRuntimeFieldOptionValue, resolveCandidateOptionKeys } from "../../core/schema/runtime-field-values.js";
-import { runtimeFieldOptionTarget, type RuntimeFieldDefinitionResolved, type RuntimeFieldRegistry, type RuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
-import { declaredMutationOptionKeys } from "../cli-contracts/mutation-option-keys.js";
+import { collectRuntimeUpdateFieldValues, readRuntimeFieldOptionValue } from "../../core/schema/runtime-field-values.js";
+import type { RuntimeFieldDefinitionResolved, RuntimeFieldRegistry, RuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
 
 /**
  * The status the request persists: the value a schema field storing `status`
@@ -51,43 +50,47 @@ export function settleRequestedStatus(
   );
 }
 
-/** Options create reads for itself. */
-const PM_CREATE_OPTIONS: ReadonlySet<string> = new Set(declaredMutationOptionKeys("create"));
+/**
+ * The status a field input names: a repeated one names its last value, as create stores it. A status is one text, so a
+ * field of any other type names none: the write would turn the settled status into that type, which no read accepts.
+ */
+function storedFieldStatus(definition: RuntimeFieldDefinitionResolved, value: unknown): unknown {
+  if (definition.type !== "string" || definition.repeatable) return undefined;
+  return Array.isArray(value) ? value[value.length - 1] : value;
+}
 
 /**
- * Settle the status a create's caller asked for, then let it stand above the selected template: a template value for the
- * same stored status takes the caller's. Inputs the item type consumed as its own options are no longer in `resolved`,
- * so they name no status.
+ * Settle the one status a create stores when a schema field stores `status`: the caller's own, whichever option or field
+ * names it, above the selected template's. Inputs the item type consumed as its own options are no longer in `resolved`,
+ * so they name no status. The result is a status id, or undefined when no field input is involved or the option is
+ * unknown, which create refuses itself.
  */
-export function settleCallerCreateStatus(
+export function settleCreateStatus(
   caller: Readonly<Record<string, unknown>>,
-  resolved: Record<string, unknown>,
+  resolved: Readonly<Record<string, unknown>>,
   fields: readonly RuntimeFieldDefinitionResolved[],
   registry: RuntimeStatusRegistry,
-): void {
+): string | undefined {
   const statusFields = fields.filter((definition) => definition.metadata_key === "status" && definition.commands.includes("create"));
-  if (statusFields.length === 0) return;
   const stated = Object.fromEntries(Object.entries(caller).filter(([key, value]) => value !== undefined && resolved[key] !== undefined));
   let status = stated.status as string | undefined;
   for (const definition of statusFields) {
     const value = readRuntimeFieldOptionValue(stated, definition);
-    if (value !== undefined) status = settleRequestedStatus(status, { status: value }, registry);
+    if (value !== undefined) status = settleRequestedStatus(status, { status: storedFieldStatus(definition, value) }, registry);
   }
-  if (status === undefined) {
-    // The template alone names the status, which is judged like any other.
-    for (const definition of statusFields) {
-      const value = readRuntimeFieldOptionValue(resolved, definition);
-      if (value !== undefined) settleRequestedStatus(undefined, { status: value }, registry);
-    }
-    return;
-  }
+  if (status !== undefined) return normalizeStatusInput(status, registry);
+  // The template alone names the status, which is judged like any other. The last field stands, as it does on the write.
   for (const definition of statusFields) {
-    const read = resolveCandidateOptionKeys(definition).find((key) => resolved[key] !== undefined);
-    if (read === undefined || stated[read] !== undefined) continue;
-    // Never through an option of pm's own, such as id: the template's value there also means something else.
-    const carrier = [read, runtimeFieldOptionTarget(definition)].find((key) => !PM_CREATE_OPTIONS.has(key));
-    if (carrier !== undefined) resolved[carrier] = status;
+    const value = readRuntimeFieldOptionValue(resolved, definition);
+    if (value !== undefined) status = settleRequestedStatus(undefined, { status: storedFieldStatus(definition, value) }, registry);
   }
+  return status;
+}
+
+/** Create's field values with the settled status in place of a field's own: the write spreads them over the core status. */
+export function withSettledStatus<Collected extends { values: Record<string, unknown> }>(collected: Collected, status: string | undefined): Collected {
+  if (status !== undefined && Object.hasOwn(collected.values, "status")) collected.values.status = status;
+  return collected;
 }
 
 /**

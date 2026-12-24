@@ -306,7 +306,9 @@ async function warnForUnclaimedInProgressUpdate(
   // or the in-progress role the workflow names. A role that only falls back to the open status is not in-progress work.
   const statusRegistry = resolveRuntimeStatusRegistry(settings.schema);
   // A schema field may store the status, so the judged status is the one update settles from both inputs (pm-tjj008).
-  const fieldValues = collectRuntimeUpdateFieldValues(options, resolveRuntimeFieldRegistry(settings.schema));
+  // Fields read what update leaves them: an option that spells a clear, such as "none", is one before any field reads it.
+  const [{ normalizeLegacyNoneUpdateOptions }, { normalizeUpdateOptions }] = await Promise.all([import("../sdk/lifecycle/update.js"), import("../sdk/cli-contracts/registration-helpers.js")]);
+  const fieldValues = collectRuntimeUpdateFieldValues(normalizeLegacyNoneUpdateOptions(normalizeUpdateOptions(options)) as Record<string, unknown>, resolveRuntimeFieldRegistry(settings.schema));
   const status = settleRequestedStatus(typeof options.status === "string" ? options.status : undefined, fieldValues, statusRegistry);
   if (status === undefined || !isInProgressWorkStatus(statusRegistry, normalizeStatusInput(status, statusRegistry))) {
     return;
@@ -359,13 +361,14 @@ export async function enforceMutationGuardPreflight(
   }
   const settings = await readSettingsWithMetadata(pmRoot);
   if (!resolvePreflightJsonMode(global.json === true)) {
+    // An advisory refuses nothing: update refuses what cannot be read or settled, once it has read every input.
     await warnForUnclaimedInProgressUpdate(
       commandPath,
       commandArgs,
       options,
       pmRoot,
       settings.settings,
-    );
+    ).catch(() => undefined);
   }
   const result = evaluateMutationGuard({
     author: resolveAuthor(global.author, settings.settings.author_default),
