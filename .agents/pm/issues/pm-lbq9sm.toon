@@ -1,0 +1,40 @@
+id: pm-lbq9sm
+title: Every command loads Node's HTTP and fetch client for telemetry it never sends itself
+description: "The telemetry module imports node:http and node:https at its top, and every command loads that module to record its outcome. Importing node:http as an ES module makes Node read all its exports, one of which loads the complete fetch client. A CPU profile of pm create showed about 26 ms for it, and pm list, get, context, next, search and update load it too. Only the separate process that flushes the queue sends anything. The hosted start-up benchmark of pull request 1899 failed with 401 ms for create against a limit of 398 ms, and every later addition to a command would run into the same limit."
+type: Issue
+status: closed
+priority: 2
+tags[4]: "area:cli",performance,startup,telemetry
+created_at: "2026-12-24T12:36:08.275Z"
+updated_at: "2026-12-24T12:40:41.441Z"
+closed_at: "2026-12-24T12:40:41.390Z"
+completed_at: "2026-12-24T12:40:41.390Z"
+author: "harness:claude-code"
+estimated_minutes: 45
+acceptance_criteria: "No read or write command loads node:http, node:https or the fetch client unless it sends a request itself; a test of the built command line names every such module it finds; telemetry still reaches the collector over http and https"
+parent: pm-9rxu
+risk: low
+confidence: high
+severity: medium
+resolution: "The telemetry module imports node:http or node:https when it posts, so only the process that sends the queue loads them."
+expected_result: A command that sends nothing loads no HTTP client
+actual_result: "list, get, context, next, search, update and create load no HTTP module, and each starts about 20 ms sooner"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-yse5dt,related,"2026-12-24T12:36:08.275Z","harness:claude-code","cli:create:dep",detected
+notes[1]{created_at,author,text}:
+  "2026-12-24T12:40:33.377Z","harness:claude-code","Found while checking why the hosted start-up benchmark failed. The added file checks of this branch cost create about 2 ms; the profile showed 26 ms for a fetch client nobody used. After the change create takes 354 ms at best against 370 on main, and list 283 against 304, measured in alternation in one-item trackers. The start-up and the SDK entry point benchmark, which failed on this machine on main as well, both pass."
+learnings[1]{created_at,author,text}:
+  "2026-12-24T12:40:37.841Z","harness:claude-code","A static import of node:http is not free: the ES module view of a built-in reads every export, and one of them loads the complete fetch client. Import it where a request is made."
+files[2]{path,scope,note}:
+  src/core/telemetry/runtime.ts,project,Loads the transport when it sends
+  tests/integration/extension-startup.integration.spec.ts,project,Names every HTTP module a command loads
+close_reason: A command that sends nothing loads no HTTP client
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-lbq9sm
+  gate_id: extension-startup
+  negative_control: "The former static import makes extension-startup.integration.spec.ts name http, http2, https and the fetch client"
+  local_checks[2]: extension-startup.integration.spec.ts passed,CLI transport floor and SDK entry point benchmarks pass
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: ""

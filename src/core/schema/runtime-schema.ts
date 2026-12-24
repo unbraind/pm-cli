@@ -583,44 +583,42 @@ export const PM_OWNED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "deferred_fields",
 ]);
 
-/** The core metadata keys whose value is a list or an object, read off the item type, without the ones only pm writes. */
-type CoreContainerKey = Exclude<keyof {
-  [Key in keyof ItemMetadata as string extends Key ? never : NonNullable<ItemMetadata[Key]> extends object ? Key : never]: true;
-}, "test_runs" | "deferred_fields">;
+/** Core keys that keep a value of another type than their own, so a project may store a list under `acceptance_criteria`. */
+type FlexibleCoreKey = "author" | "estimated_minutes" | "acceptance_criteria" | "order" | "risk" | "close_reason" | "duplicate_of";
 
-const ROW_LIST: readonly RuntimeFieldType[] = ["array"];
+/** Every other core key a project may store a field under, read off the item type, so that a new one cannot be missed. */
+type TypedCoreKey = Exclude<keyof {
+  [Key in keyof ItemMetadata as string extends Key ? never : Key]: true;
+}, FlexibleCoreKey | "id" | "created_at" | "updated_at" | "closed_at" | "pm_format_version" | "claim_principal" | "test_runs" | "deferred_fields">;
+
+const TEXT: readonly RuntimeFieldType[] = ["string"];
+const ROWS: readonly RuntimeFieldType[] = ["array"];
 
 /**
- * The field types that can hold the value of each core metadata key that is a list or an object. Every command reads
- * these keys as that shape, so a definition storing plain text or a number there would crash the command or store an
- * item no read accepts. The registry drops it and `pm validate --check-metadata` names it (pm-d3eruu).
+ * The field types that can hold the value of a core metadata key. A value of any other type never survives there: it
+ * crashes the command, is dropped without a word, or leaves an item no read accepts, and some types make every stored
+ * item unreadable. The registry drops such a definition and `pm validate --check-metadata` names it (pm-d3eruu).
  */
-export const CORE_CONTAINER_KEY_TYPES: Readonly<Record<CoreContainerKey, readonly RuntimeFieldType[]>> = {
-  tags: ["string_array", "array"],
-  type_options: ["object"],
-  reminders: ROW_LIST,
-  events: ROW_LIST,
-  dependencies: ROW_LIST,
-  comments: ROW_LIST,
-  notes: ROW_LIST,
-  learnings: ROW_LIST,
-  files: ROW_LIST,
-  tests: ROW_LIST,
-  docs: ROW_LIST,
-  plan_steps: ROW_LIST,
-  plan_decisions: ROW_LIST,
-  plan_discoveries: ROW_LIST,
-  plan_validation: ROW_LIST,
+export const CORE_KEY_FIELD_TYPES: Readonly<Record<TypedCoreKey, readonly RuntimeFieldType[]>> = {
+  priority: ["number"], confidence: ["string", "number"], regression: ["boolean"], tags: ["string_array", "array"], type_options: ["object"],
+  reminders: ROWS, events: ROWS, dependencies: ROWS, comments: ROWS, notes: ROWS, learnings: ROWS, files: ROWS, tests: ROWS, docs: ROWS,
+  plan_steps: ROWS, plan_decisions: ROWS, plan_discoveries: ROWS, plan_validation: ROWS,
+  title: TEXT, description: TEXT, type: TEXT, status: TEXT, deadline: TEXT, completed_at: TEXT, design: TEXT, external_ref: TEXT,
+  severity: TEXT, source_type: TEXT, source_owner: TEXT, assignee: TEXT, parent: TEXT, reviewer: TEXT, reporter: TEXT, sprint: TEXT,
+  release: TEXT, definition_of_ready: TEXT, goal: TEXT, objective: TEXT, value: TEXT, impact: TEXT, outcome: TEXT, why_now: TEXT,
+  blocked_by: TEXT, blocked_reason: TEXT, unblock_note: TEXT, environment: TEXT, repro_steps: TEXT, resolution: TEXT,
+  expected_result: TEXT, actual_result: TEXT, affected_version: TEXT, fixed_version: TEXT, component: TEXT, customer_impact: TEXT,
+  plan_mode: TEXT, plan_scope: TEXT, plan_harness: TEXT, plan_resume_context: TEXT,
 };
 
-/** The core list or object key a definition would store values of another shape under, with the types that fit it. */
-export function resolveFieldContainerMismatch(definition: RuntimeFieldDefinition): { metadata_key: string; types: readonly RuntimeFieldType[] } | undefined {
+/** The core key a definition would store values of another shape under, with the types that fit it. */
+export function resolveFieldTypeMismatch(definition: RuntimeFieldDefinition): { metadata_key: string; types: readonly RuntimeFieldType[] } | undefined {
   const metadataKey = resolveRuntimeFieldMetadataKey(definition, normalizeStatusToken(definition.key));
-  const types = new Map<string, readonly RuntimeFieldType[]>(Object.entries(CORE_CONTAINER_KEY_TYPES)).get(metadataKey);
+  const types = new Map<string, readonly RuntimeFieldType[]>(Object.entries(CORE_KEY_FIELD_TYPES)).get(metadataKey);
   const type = resolveRuntimeFieldType(definition);
-  // A repeatable string stores a list of strings, as string_array does.
-  const stored = type === "string" && definition.repeatable === true ? "string_array" : type;
-  return types === undefined || types.includes(stored) ? undefined : { metadata_key: metadataKey, types };
+  // A repeatable text, number or boolean stores a list of them, as string_array does.
+  const stored = definition.repeatable === true && ["string", "number", "boolean"].includes(type) ? `${type}_array` : type;
+  return types === undefined || types.includes(stored as RuntimeFieldType) ? undefined : { metadata_key: metadataKey, types };
 }
 
 /**
@@ -815,7 +813,7 @@ export function inspectRuntimeFieldDefinition(definition: unknown): {
     return drop("value_schema_invalid");
   }
   // Judged last, so that this reason means a definition that would otherwise be registered.
-  if (resolveFieldContainerMismatch(definition) !== undefined) {
+  if (resolveFieldTypeMismatch(definition) !== undefined) {
     return drop("metadata_key_type_mismatch");
   }
   const type = resolveRuntimeFieldType(definition);

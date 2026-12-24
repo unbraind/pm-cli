@@ -21,11 +21,11 @@ import {
   inspectRuntimeFieldDefinition,
   normalizeCliToken,
   PM_OWNED_METADATA_KEYS,
-  resolveFieldContainerMismatch,
+  resolveFieldTypeMismatch,
   resolveRuntimeFieldRegistry,
   type RuntimeFieldDefinitionResolved,
 } from "../../core/schema/runtime-schema.js";
-import type { RuntimeFieldCommand, RuntimeFieldDefinition, RuntimeSchemaSettings } from "../../types/index.js";
+import type { RuntimeFieldCommand, RuntimeFieldDefinition, RuntimeFieldType, RuntimeSchemaSettings } from "../../types/index.js";
 import { describeFieldFlagSpellingDefect, isShortFieldFlagSpelling as isShortSpelling } from "./field-flag-spelling.js";
 
 /** The parts of a field definition that decide which options it adds. */
@@ -278,13 +278,13 @@ export function assertFieldDefinitionOptionsAvailable(definition: RuntimeFieldDe
 }
 
 /**
- * Refuse a definition whose values would be stored under metadata only pm writes, or under a core list or object its
- * type cannot hold. The registry drops such a definition, so a writer that stored it would report a field that never
+ * Refuse a definition whose values would be stored under metadata only pm writes, or under a core key its type
+ * cannot hold. The registry drops such a definition, so a writer that stored it would report a field that never
  * takes effect, and a rename onto it would move item values into pm's own metadata (pm-oz8dx7, pm-d3eruu).
  */
 export function assertFieldMetadataKeyWritable(definition: RuntimeFieldDefinition): void {
   const { dropped } = inspectRuntimeFieldDefinition(definition).loss;
-  if (dropped === "metadata_key_type_mismatch") refuseFieldContainerMismatch(definition);
+  if (dropped === "metadata_key_type_mismatch") refuseFieldTypeMismatch(definition);
   if (dropped !== "metadata_key_pm_owned") return;
   const owned = [...PM_OWNED_METADATA_KEYS].join(", ");
   throw new PmCliError(
@@ -301,12 +301,15 @@ export function assertFieldMetadataKeyWritable(definition: RuntimeFieldDefinitio
   );
 }
 
-/** Throw the typed refusal for a field whose type cannot hold the core list or object it would store values under. */
-function refuseFieldContainerMismatch(definition: RuntimeFieldDefinition): never {
-  const mismatch = resolveFieldContainerMismatch(definition)!;
+/** How a refusal names what a core key holds, by the field types that fit it. */
+const HELD_VALUE: Readonly<Record<RuntimeFieldType, string>> = { string: "text", number: "a number", boolean: "true or false", string_array: "a list", array: "a list", object: "an object" };
+
+/** Throw the typed refusal for a field whose type cannot hold the core value it would store. */
+function refuseFieldTypeMismatch(definition: RuntimeFieldDefinition): never {
+  const mismatch = resolveFieldTypeMismatch(definition)!;
   const types = mismatch.types.join(" or ");
   throw new PmCliError(
-    `Cannot define custom field "${definition.key}": it would store its values under "${mismatch.metadata_key}", which holds ${mismatch.metadata_key === "type_options" ? "an object" : "a list"}, so its type must be ${types}.`,
+    `Cannot define custom field "${definition.key}": it would store its values under "${mismatch.metadata_key}", which holds ${[...new Set(mismatch.types.map((type) => HELD_VALUE[type]))].join(" or ")}, so its type must be ${types}.`,
     EXIT_CODE.USAGE,
     {
       code: "schema_field_metadata_key_type_mismatch",

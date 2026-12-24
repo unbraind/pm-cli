@@ -88,6 +88,19 @@ describe("watch-release-run", () => {
     expect(calls).toEqual(["view", "view"]);
   });
 
+  it("counts only the restarts it asked for, not those of somebody else", async () => {
+    let attempt = 0;
+    const calls: string[] = [];
+    // Every look at the run finds a newer attempt until the third, so somebody restarts it twice during the wait.
+    const read = (args: string[]) => {
+      calls.push(args[1]!);
+      attempt += Number(args[1] === "rerun" || calls.length <= 4);
+      return JSON.stringify({ ...shortage, attempt });
+    };
+    expect((await watching(Array.from({ length: MAX_RUNNER_RETRIES + 3 }, () => 7), shortage, read)).status).toBe(7);
+    expect(calls.filter((call) => call === "rerun")).toHaveLength(MAX_RUNNER_RETRIES);
+  });
+
   it("ends the watch when the second look at the same attempt shows a failed step", async () => {
     const runs: unknown[] = [shortage, { ...shortage, jobs: [unplaced, failed] }];
     const calls: string[] = [];

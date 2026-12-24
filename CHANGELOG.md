@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- Every command loads Node's HTTP and fetch client for telemetry it never sends itself ([pm-lbq9sm](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-lbq9sm.toon))
 - Three rare paths past the checks that keep closed and blocked items consistent ([pm-wi4n97](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-wi4n97.toon))
 - A release run whose job never gets a hosted runner counts as a failed release and waits for a manual re-run ([pm-2ispk7](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-2ispk7.toon))
 - A stored schema field whose type does not fit the core value it stores crashes create, or stores an item no read accepts ([pm-d3eruu](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-d3eruu.toon))

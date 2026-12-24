@@ -1,0 +1,21 @@
+id: pm-x6n4ug
+title: "An SDK bulk update silently skips an update option its planner does not know, such as a completion time given alone"
+description: "runUpdateMany plans each row from a table that maps update options to stored fields. completedAt is not in the table, so an SDK caller that changes only the completion time of closed items gets no planned change: the apply answers no_effect and stores nothing, while a single update stores the new time. Present in 2026.12.24 and before. pm update-many has no flag for it, so only SDK and extension callers are affected. Adding the option to the table alone is not enough: the single update accepts a completion time only on an item that is or becomes terminal, routes a repeated terminal status with another time to a fresh close that needs force, and lets a schema field that stores completed_at win over the option. A plan that ignores these three rules shows changes the apply refuses or overwrites. The preview also shows a value that every read refuses, such as an event without a start time in a field over events, which the apply then refuses row by row."
+type: Issue
+status: open
+priority: 3
+tags[3]: "area:sdk",preview,update-many
+created_at: "2026-12-24T11:33:00.652Z"
+updated_at: "2026-12-24T11:54:01.312Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "Every option of a single update is either planned by the bulk update or refused by name before any write, held by a census spec over the option type; a completion time given alone changes closed items in the apply and appears once in the preview; the preview shows no change that the apply refuses or a schema field overwrites"
+parent: pm-9rgaal
+risk: low
+confidence: high
+severity: low
+expected_result: "The bulk update stores the completion time as a single update does, and its preview says so"
+actual_result: The apply answers no_effect and stores nothing
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-wi4n97,discovered_from,"2026-12-24T11:33:00.652Z","harness:claude-code","cli:create:dep",detected
+body: ""

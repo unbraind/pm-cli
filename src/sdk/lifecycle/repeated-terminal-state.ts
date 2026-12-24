@@ -57,7 +57,7 @@ function unsetsCloseReason(options: UpdateCommandOptions): boolean {
  * persist the unset as a no-op closure, and the ordinary route applies its
  * field pre-update before the closure writer's own refusal.
  */
-export function assertRoutedCloseKeepsRequiredReason(context: CloseRouteContext): void {
+export function assertRoutedCloseKeepsRequiredReason(context: Pick<CloseRouteContext, "options" | "settings">): void {
   if (!context.settings.governance.require_close_reason || !unsetsCloseReason(context.options)) {
     return;
   }

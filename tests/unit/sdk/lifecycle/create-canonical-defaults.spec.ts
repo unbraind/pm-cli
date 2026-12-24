@@ -607,7 +607,7 @@ describe("create canonical defaults", () => {
       const closing = { type: "Task", createMode: "progressive", intakeState: "closed" };
       await expect(importer.create({ ...closing, title: "Audited", auditReason: "Done" } as never)).resolves.toMatchObject({ item: { close_reason: "Done" } });
       await expect(importer.create({ ...closing, title: "Blank", auditReason: " ", resolution: "Fixed" } as never)).resolves.toMatchObject({ item: { close_reason: "Fixed" } });
-      await writeFile(fieldsPath, JSON.stringify({ fields: [statusField, { key: "score", metadata_key: "resolution", type: "number", commands: ["create"] }] }));
+      await writeFile(fieldsPath, JSON.stringify({ fields: [statusField, { key: "score", metadata_key: "close_reason", type: "number", commands: ["create"] }] }));
       await expect(importer.create({ ...closing, title: "Scored", score: 0 } as never)).rejects.toMatchObject({ context: { code: "close_reason_required" } });
       // Two required fields may share a flag; the default satisfies the one that reads `author`, so deferring the other completes.
       await writeFile(fieldsPath, JSON.stringify({ fields: [{ key: "credit_input", metadata_key: "credit", cli_flag: "credit", cli_aliases: ["author"], type: "string", commands: ["create"], required_on_create: true }, { key: "owner", metadata_key: "assignee", cli_flag: "owned-by", type: "string", commands: ["create"], required_on_create: true }] }));

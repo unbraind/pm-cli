@@ -11,7 +11,7 @@ import { recordItemMetadataEnumeration } from "./item-metadata-read-work.js";
 import { isExactItemLookup, outsideExactItemLookup, runWithExactItemLookup } from "./exact-item-lookup-scope.js";
 import { advanceItemMutationPreconditions, assertItemMutationPreconditions, itemMutationPreconditionHistoryContext, transactionCompensationHistoryContext } from "./item-mutation-precondition.js";
 import { checkpointMutationHistoryContext, historyMessageOf } from "../checkpoint/mutation-context.js";
-import { assertRequiredFieldsStored } from "./required-field-guard.js";
+import { assertStoredContentsReadable } from "./required-field-guard.js";
 import path from "node:path";
 import {
   getActiveExtensionRegistrations,
@@ -39,7 +39,7 @@ import {
   parseItemDocument,
   serializeItemDocument,
 } from "../item/item-format.js";
-import { resolveItemTypeRegistry } from "../item/type-registry.js";
+import { resolveItemTypeRegistry, toDefaultFolder } from "../item/type-registry.js";
 import { effectiveItemFormatVersion, requiredItemFormatVersion } from "../item/item-format-version.js";
 import { assertProjectRuntimeFormatGuard } from "../../sdk/environment/project-runtime-compatibility.js";
 import { acquireLockLease, type LockLease } from "../lock/lock.js";
@@ -907,6 +907,31 @@ function skipsUnchangedWrite(skipNoop: boolean | undefined, callerClaimScoped: b
   return skipNoop === true || callerClaimScoped;
 }
 
+/** A schema field may store the type. No command finds an item stored in a folder that belongs to no type of the project. */
+function assertChangedTypeRegistered(before: string, after: string, typeToFolder: Readonly<Record<string, string>>): void {
+  if (after === before || Object.hasOwn(typeToFolder, after) || Object.values(typeToFolder).includes(toDefaultFolder(after))) return;
+  const allowed = Object.keys(typeToFolder);
+  throw new PmCliError(`Invalid type value "${after}". Allowed: ${allowed.join(", ")}`, EXIT_CODE.USAGE, { code: "invalid_argument_value", field: "type", value: after, allowed });
+}
+
+/**
+ * Judge the contents before the history policy creates a missing stream, so a refusal leaves nothing behind. A storage
+ * service can still supply a value, so with one active only the commit judges.
+ */
+function refuseUnreadableBeforeHistory(...finished: Parameters<typeof assertStoredContentsReadable>): void {
+  if (!hasActiveService("item_store_write")) assertStoredContentsReadable(...finished);
+}
+
+/** Finish a commit. When a storage service has already stored it, a failure from here on leaves no index that would miss it. */
+async function finishCommit<T>(pmRoot: string, storedByService: boolean, finish: () => Promise<T>): Promise<T> {
+  try {
+    return await finish();
+  } catch (error: unknown) {
+    if (storedByService) await withdrawItemMetadataDerivedIndex(pmRoot);
+    throw error;
+  }
+}
+
 async function mutateItemWithDeferredHistoryContext(
   params: DeferredItemMutationParams,
 ): Promise<ItemMutationResult> {
@@ -971,6 +996,7 @@ async function mutateItemWithDeferredHistoryContext(
       schema: params.settings.schema,
       extensionFieldNames: params.extensionFieldNames,
     });
+    assertChangedTypeRegistered(beforeDocument.metadata.type, afterDocument.metadata.type, typeToFolder);
     const workflowPolicy = await enforceWorkflowMutation({
       pmRoot: params.pmRoot, settings: params.settings, operation: params.op,
       author: params.author, before: beforeDocument, after: afterDocument,
@@ -1001,9 +1027,7 @@ async function mutateItemWithDeferredHistoryContext(
       targetItemFormat,
       typeToFolder,
     );
-    // The policy creates a missing history stream, and a refusal leaves nothing behind. A storage service can still
-    // supply the value, so with one active only the commit judges.
-    if (!hasActiveService("item_store_write")) assertRequiredFieldsStored(located.id, targetItemPath, serializedAfter, params.settings);
+    refuseUnreadableBeforeHistory(located.id, targetItemPath, serializedAfter, { ...params, document: afterDocument });
     const historyPolicy = await enforceHistoryStreamPolicyForItem({
       pmRoot: params.pmRoot,
       settings: params.settings,
@@ -1043,73 +1067,75 @@ async function mutateItemWithDeferredHistoryContext(
           serializedAfter,
         );
         const overridden = skipItemWrite || effectiveTargetItemPath !== targetItemPath || effectiveSerializedAfter !== serializedAfter;
-        const releaseDerivedIndexLock = await acquireItemMetadataDerivedIndexLock(
-          params.pmRoot,
-          params.author,
-        );
-        let derivedIndexWarnings: string[];
-        try {
-          const startedFrom = await readVerifiedItemMetadataGeneration(params.pmRoot);
-          if (!skipItemWrite) {
-            // A service can add or drop a value, so what the store is about to write is judged; one that stores the item itself answers for its own reads.
-            assertRequiredFieldsStored(located.id, effectiveTargetItemPath, effectiveSerializedAfter, params.settings);
-            await writeFileAtomic(
-              effectiveTargetItemPath,
-              effectiveSerializedAfter,
-            );
-          }
-          if (!skipItemWrite && effectiveTargetItemPath !== located.itemPath) {
-            await fs.rm(located.itemPath);
-          }
-          const entry = createHistoryEntry({
-            nowIso: afterDocument.metadata.updated_at,
-            author: params.author,
-            op: params.op,
-            before: beforeDocument,
-            after: afterDocument,
-            message: historyMessageOf(params.message, params.pmRoot, located.id, document.metadata.id),
-            context: historyContextOrUndefined({
-              ...historyContext,
-              ...(workflowPolicy.decisions.length === 0 ? {} : { workflow_policies: workflowPolicy.decisions }),
-              ...transactionCompensationHistoryContext(params.pmRoot, [located.id, document.metadata.id], params.op),
-            }),
-          });
+        return finishCommit(params.pmRoot, overridden, async () => {
+          const releaseDerivedIndexLock = await acquireItemMetadataDerivedIndexLock(
+            params.pmRoot,
+            params.author,
+          );
+          let derivedIndexWarnings: string[];
           try {
-            await appendHistoryEntry(historyPath, entry);
-          } catch (error: unknown) {
-            await rollbackMutatedItemWrite({
-              skipItemWrite,
-              effectiveTargetItemPath,
-              originalItemPath: located.itemPath,
-              originalRaw,
+            const startedFrom = await readVerifiedItemMetadataGeneration(params.pmRoot);
+            if (!skipItemWrite) {
+              // A service can add or drop a value, so what the store is about to write is judged; one that stores the item itself answers for its own reads.
+              assertStoredContentsReadable(located.id, effectiveTargetItemPath, effectiveSerializedAfter, { ...params, document: effectiveSerializedAfter === serializedAfter ? afterDocument : undefined });
+              await writeFileAtomic(
+                effectiveTargetItemPath,
+                effectiveSerializedAfter,
+              );
+            }
+            if (!skipItemWrite && effectiveTargetItemPath !== located.itemPath) {
+              await fs.rm(located.itemPath);
+            }
+            const entry = createHistoryEntry({
+              nowIso: afterDocument.metadata.updated_at,
+              author: params.author,
+              op: params.op,
+              before: beforeDocument,
+              after: afterDocument,
+              message: historyMessageOf(params.message, params.pmRoot, located.id, document.metadata.id),
+              context: historyContextOrUndefined({
+                ...historyContext,
+                ...(workflowPolicy.decisions.length === 0 ? {} : { workflow_policies: workflowPolicy.decisions }),
+                ...transactionCompensationHistoryContext(params.pmRoot, [located.id, document.metadata.id], params.op),
+              }),
             });
-            throw error;
+            try {
+              await appendHistoryEntry(historyPath, entry);
+            } catch (error: unknown) {
+              await rollbackMutatedItemWrite({
+                skipItemWrite,
+                effectiveTargetItemPath,
+                originalItemPath: located.itemPath,
+                originalRaw,
+              });
+              throw error;
+            }
+            if (overridden) {
+              derivedIndexWarnings = await withdrawItemMetadataDerivedIndex(params.pmRoot);
+            } else {
+              derivedIndexWarnings = await publishItemMetadataDerivedIndex({
+                pmRoot: params.pmRoot,
+                preferredFormat: params.settings.item_format,
+                typeToFolder,
+                schema: params.settings.schema,
+                itemPath: effectiveTargetItemPath,
+                previousItemPath: located.itemPath,
+                document: afterDocument,
+              }, startedFrom);
+            }
+          } finally {
+            await releaseDerivedIndexLock();
           }
-          if (overridden) {
-            derivedIndexWarnings = await withdrawItemMetadataDerivedIndex(params.pmRoot);
-          } else {
-            derivedIndexWarnings = await publishItemMetadataDerivedIndex({
-              pmRoot: params.pmRoot,
-              preferredFormat: params.settings.item_format,
-              typeToFolder,
-              schema: params.settings.schema,
-              itemPath: effectiveTargetItemPath,
-              previousItemPath: located.itemPath,
-              document: afterDocument,
-            }, startedFrom);
-          }
-        } finally {
-          await releaseDerivedIndexLock();
-        }
-        // Read back inside the fence, so a lease takeover cannot land between the commit and the revision it advances to.
-        return {
-          derivedIndexWarnings,
-          effectiveTargetItemPath,
-          overrideWarnings: serviceWriteOverride.warnings,
-          stored: overridden
-            ? await readOverriddenCommitRevision({ pmRoot: params.pmRoot, settings: params.settings, id: located.id, typeToFolder, extensionFieldNames: params.extensionFieldNames, fallback: afterDocument, embeddedId: afterDocument.metadata.id })
-            : { document: afterDocument },
-        };
+          // Read back inside the fence, so a lease takeover cannot land between the commit and the revision it advances to.
+          return {
+            derivedIndexWarnings,
+            effectiveTargetItemPath,
+            overrideWarnings: serviceWriteOverride.warnings,
+            stored: overridden
+              ? await readOverriddenCommitRevision({ pmRoot: params.pmRoot, settings: params.settings, id: located.id, typeToFolder, extensionFieldNames: params.extensionFieldNames, fallback: afterDocument, embeddedId: afterDocument.metadata.id })
+              : { document: afterDocument },
+          };
+        });
       },
     );
     const { derivedIndexWarnings, effectiveTargetItemPath, stored } = committed;
@@ -1365,49 +1391,51 @@ export async function deleteItem(params: {
       async () => {
         const { effectiveItemPath, skipDelete, warnings } =
           await runDeleteOverride();
-        const releaseDerivedIndexLock = await acquireItemMetadataDerivedIndexLock(
-          params.pmRoot,
-          params.author,
-        );
-        let derivedIndexWarnings: string[];
-        try {
-          const startedFrom = await readVerifiedItemMetadataGeneration(params.pmRoot);
-          if (!skipDelete) {
-            await fs.rm(effectiveItemPath);
-          }
+        return finishCommit(params.pmRoot, skipDelete, async () => {
+          const releaseDerivedIndexLock = await acquireItemMetadataDerivedIndexLock(
+            params.pmRoot,
+            params.author,
+          );
+          let derivedIndexWarnings: string[];
           try {
-            await appendHistoryEntry(historyPath, historyEntry);
-          } catch (error: unknown) {
+            const startedFrom = await readVerifiedItemMetadataGeneration(params.pmRoot);
             if (!skipDelete) {
-              await writeFileAtomic(effectiveItemPath, originalRaw);
+              await fs.rm(effectiveItemPath);
             }
-            throw error;
+            try {
+              await appendHistoryEntry(historyPath, historyEntry);
+            } catch (error: unknown) {
+              if (!skipDelete) {
+                await writeFileAtomic(effectiveItemPath, originalRaw);
+              }
+              throw error;
+            }
+            if (skipDelete) {
+              derivedIndexWarnings = await withdrawItemMetadataDerivedIndex(params.pmRoot);
+            } else {
+              derivedIndexWarnings = await publishItemMetadataDerivedIndex({
+                pmRoot: params.pmRoot,
+                preferredFormat: params.settings.item_format,
+                typeToFolder: prepared.typeToFolder,
+                schema: params.settings.schema,
+                itemPath: effectiveItemPath,
+                document: null,
+              }, startedFrom);
+            }
+          } finally {
+            await releaseDerivedIndexLock();
           }
-          if (skipDelete) {
-            derivedIndexWarnings = await withdrawItemMetadataDerivedIndex(params.pmRoot);
-          } else {
-            derivedIndexWarnings = await publishItemMetadataDerivedIndex({
-              pmRoot: params.pmRoot,
-              preferredFormat: params.settings.item_format,
-              typeToFolder: prepared.typeToFolder,
-              schema: params.settings.schema,
-              itemPath: effectiveItemPath,
-              document: null,
-            }, startedFrom);
-          }
-        } finally {
-          await releaseDerivedIndexLock();
-        }
-        // A delete override that skipped or redirected the removal leaves the stored item it actually kept;
-        // read it back inside the fence, like the write path.
-        return {
-          derivedIndexWarnings,
-          effectiveItemPath,
-          overrideWarnings: warnings,
-          stored: skipDelete || effectiveItemPath !== located.itemPath
-            ? await readOverriddenCommitRevision({ pmRoot: params.pmRoot, settings: params.settings, id: located.id, typeToFolder: prepared.typeToFolder, fallback: tombstoneDocument, embeddedId: document.metadata.id })
-            : { document: tombstoneDocument },
-        };
+          // A delete override that skipped or redirected the removal leaves the stored item it actually kept;
+          // read it back inside the fence, like the write path.
+          return {
+            derivedIndexWarnings,
+            effectiveItemPath,
+            overrideWarnings: warnings,
+            stored: skipDelete || effectiveItemPath !== located.itemPath
+              ? await readOverriddenCommitRevision({ pmRoot: params.pmRoot, settings: params.settings, id: located.id, typeToFolder: prepared.typeToFolder, fallback: tombstoneDocument, embeddedId: document.metadata.id })
+              : { document: tombstoneDocument },
+          };
+        });
       },
     );
     const { derivedIndexWarnings, effectiveItemPath, stored } = committed;

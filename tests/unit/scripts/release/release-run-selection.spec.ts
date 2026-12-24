@@ -41,6 +41,16 @@ describe("accepted publication admission", () => {
     expect(() => assertNoAcceptedPublication([run({})], options, () => [{ total_count: 1, jobs: [{ ...accepted, conclusion: "skipped" }] }])).toThrow("previously accepted");
   });
 
+  it("allows recovery after GitHub had no runner for the publisher, and still refuses one that ran without evidence", () => {
+    const job = { ...jobs("skipped")[0]!.jobs[0], status: "completed", conclusion: "cancelled" };
+    const admit = (...attempts: unknown[]) => () => assertNoAcceptedPublication([run({})], options, () => [{ total_count: attempts.length, jobs: attempts }]);
+    expect(admit({ ...job, steps: [] })).not.toThrow();
+    expect(admit({ ...job, steps: [] }, { ...jobs("success", 11)[0]!.jobs[0], run_attempt: 2 })).toThrow("previously accepted");
+    for (const unclear of [{ ...job, conclusion: "failure", steps: [] }, { ...job, steps: [{ name: "Set up job", status: "completed", conclusion: "success" }] }, { ...job, steps: undefined }, { ...job, status: "in_progress", steps: [] }]) {
+      expect(admit(unclear), JSON.stringify(unclear)).toThrow("Missing Release publication job evidence");
+    }
+  });
+
   it("matches exact tag and source identity without treating another release as accepted", () => {
     const load = vi.fn(() => jobs("success"));
     expect(() => assertNoAcceptedPublication([

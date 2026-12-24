@@ -7,8 +7,6 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdirSync, rmSync, statSync } from "node:fs";
 import { mkdir, readdir, rm, stat } from "node:fs/promises";
-import { request as httpRequest } from "node:http";
-import { request as httpsRequest } from "node:https";
 import os from "node:os";
 import path from "node:path";
 import { acquireLock } from "../lock/lock.js";
@@ -748,15 +746,12 @@ async function postTelemetryJson(
       clearTimeout(timeout);
     }
   }
-  const request =
-    url.protocol === "https:"
-      ? httpsRequest
-      : url.protocol === "http:"
-        ? httpRequest
-        : undefined;
-  if (!request) {
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw new Error(`telemetry_http_protocol_unsupported_${url.protocol}`);
   }
+  // Every command loads this module and almost none sends from it. Importing a transport also makes Node load its whole
+  // fetch client, about 25 ms, so only a request pays for it (pm-lbq9sm).
+  const { request } = await (url.protocol === "https:" ? import("node:https") : import("node:http"));
   return new Promise<number>((resolve, reject) => {
     const timeoutMs = resolveTelemetryHttpTimeoutMs();
     const requestOptions = {

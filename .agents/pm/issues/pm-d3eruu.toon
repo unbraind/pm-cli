@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[3]: agent-ux,"area:schema","area:sdk"
 created_at: "2026-12-24T05:49:23.485Z"
-updated_at: "2026-12-24T10:29:57.899Z"
+updated_at: "2026-12-24T11:53:59.799Z"
 closed_at: "2026-12-24T10:29:57.871Z"
 completed_at: "2026-12-24T10:29:57.871Z"
 author: "harness:claude-code"
@@ -21,8 +21,17 @@ expected_result: Create and update keep working and store readable items
 actual_result: "The mismatched definitions of the report no longer crash create or store unreadable items, and pm validate names each"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-dhe0wm,related,"2026-12-24T05:49:23.485Z","harness:claude-code","cli:create:dep",detected
-files[3]{path,scope,note}:
+notes[4]{created_at,author,text}:
+  "2026-12-24T11:21:17.235Z","harness:claude-code","Review follow-up: the first rule covered only core lists and the object key. A census of every core key against every field type, stored and read back twice, showed two more failures on the released version. A boolean field over priority made every item of the tracker unreadable, and a number field over sprint lost its value without a word, together with the built-in --sprint. The rule now covers every core key: a definition is dropped exactly when no value of its type survives being stored and read twice. Seven keys keep other types today and are left alone: author, estimated_minutes, acceptance_criteria, order, risk, close_reason, duplicate_of. A census spec holds the rule for all keys and types, and a new core key fails it until it is classified."
+  "2026-12-24T11:21:18.106Z","harness:claude-code","An array field over a core list may still receive entries a read cannot use, such as a dependency without an id. Create and update answered with a TypeError, or stored an event no read accepted. They now refuse such an entry with item_document_invalid, naming the entry, before anything is stored."
+  "2026-12-24T11:53:57.645Z","harness:claude-code","Second census: a field whose type fits can still store a value outside the range of its core key. On 2026.12.24 create stored a priority of 5, a confidence of 900, a deadline or completion time that is no time, and events without a start; none of these items could be read afterwards. An update to a type the project does not have stored the item where no command finds it. The write now reads the finished item with the real reader, as it already did for required values, and refuses before anything is stored. Contents a storage service supplies are still judged only for required values, because only that service may be able to read them. 56 of the 170 combinations of the census are refused, and every other item is readable."
+  "2026-12-24T11:53:58.368Z","harness:claude-code","Not kept on purpose: two fields that store the same core key, of which one has a type that cannot hold it. The wrong one worked only because the registry coerces in alphabetical order of the field keys and the other came later. It is now dropped, its option is refused by name, and pm validate says which type it needs."
+files[7]{path,scope,note}:
+  src/core/item/item-format-version.ts,project,Refuses list entries no read accepts
+  src/core/item/item-format.ts,project,Refuses list entries no read accepts
   src/core/schema/runtime-schema.ts,project,declared type against the shape of a core list or object key
+  src/core/store/required-field-guard.ts,project,Judges every write with the real reader
+  src/sdk/lifecycle/create.ts,project,Judges the created item
   src/sdk/schema/field-option-collisions.ts,project,refusal on add-field
   tests/unit/sdk/schema/field-container-shape.spec.ts,project,every core list and object key with every type
 docs[1]{path,scope,note}:

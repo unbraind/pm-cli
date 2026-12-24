@@ -11,7 +11,7 @@ import { resolveCheckpointRollbackId } from "../../core/checkpoint/mutation-chec
 import { rollbackMutationCheckpoint } from "./checkpoint-rollback.js";
 import { committedCloseDependentConflict, type DependentRevisionConflict } from "./close.js";
 import { requireTerminalReason, type ReleasedClaimReceipt } from "../lifecycle-policy.js";
-import { companionUpdateOptions, describesCurrentTerminalState } from "./repeated-terminal-state.js";
+import { assertRoutedCloseKeepsRequiredReason, companionUpdateOptions, describesCurrentTerminalState } from "./repeated-terminal-state.js";
 import {
   createCheckpointId,
   loadMutationCheckpoint,
@@ -1176,6 +1176,7 @@ const assertBulkCloseReason = (plan: UpdateManyPlan, update: UpdateCommandOption
   const repeats = (item: ListedItem, changes: readonly PlannedChange[]): boolean =>
     describes(toItemRecord(item)) &&
     (changes.every(({ field }) => field === "status" || field === "close_reason") || describes({ ...item, ...settleUpdateStatus({ ...companionUpdateOptions(update), runtimeFieldCommands }, runtimeFieldRegistry, statusRegistry, true).runtimeFieldUpdates }));
+  if (acted.size > 0) assertRoutedCloseKeepsRequiredReason({ options: update, settings });
   const needsReason = plan.listed.items.some((item) => {
     const changes = acted.get(item.id);
     return changes !== undefined && !repeats(item, changes);

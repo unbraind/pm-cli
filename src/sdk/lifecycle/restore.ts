@@ -11,7 +11,7 @@ import { enforceWorkflowMutation } from "../../core/policy/workflow-policy-store
 import jsonPatch from "fast-json-patch";
 import fs from "node:fs/promises";
 import { readLocatedItemSnapshot } from "../../core/store/item-store.js";
-import { assertRequiredFieldsStored } from "../../core/store/required-field-guard.js";
+import { assertStoredContentsReadable } from "../../core/store/required-field-guard.js";
 import { advanceItemMutationPreconditions, assertItemMutationPreconditions, assertItemRevisionExpectationsOnUnreadable, transactionCompensationHistoryContext } from "../../core/store/item-mutation-precondition.js";
 import { EMPTY_CANONICAL_DOCUMENT } from "../../core/shared/constants.js";
 import { readHistorySnapshot } from "../../core/history/read.js";
@@ -441,7 +441,7 @@ export async function runRestore(
       itemFormat,
       typeRegistry.type_to_folder,
     );
-    assertRequiredFieldsStored(resolvedId, restoredItemPath, serializedRestore, settings);
+    assertStoredContentsReadable(resolvedId, restoredItemPath, serializedRestore, { settings, ...restoreFormat(settings), document: restoredDocument });
     // Refuse instead of overwriting a newer write if this lease was taken over.
     const derivedIndexWarnings = await lease.fence(async () => {
       const releaseDerivedIndexLock = await acquireItemMetadataDerivedIndexLock(

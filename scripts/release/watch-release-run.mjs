@@ -56,20 +56,22 @@ export function failedOnlyWithoutRunner(run) {
  */
 export async function watchReleaseRun({ runId, read = github, watch = follow, wait = sleep, write = (line) => console.log(line) }) {
   if (!/^\d+$/u.test(runId ?? "")) throw new Error("Usage: watch-release-run.mjs <run id>");
-  for (let retry = 0; ; retry += 1) {
+  let retries = 0;
+  for (;;) {
     const status = watch(runId);
-    if (status === 0 || retry === MAX_RUNNER_RETRIES) return status;
+    if (status === 0 || retries === MAX_RUNNER_RETRIES) return status;
     const view = () => JSON.parse(read(["run", "view", runId, "--json", "attempt,status,conclusion,jobs"]));
     try {
       const run = view();
       if (!failedOnlyWithoutRunner(run)) return status;
       const names = run.jobs.filter(endedWithoutRunner).map((job) => job.name).join(", ");
-      write(`No hosted runner for: ${names}. Starting them again after a wait (${retry + 1} of ${MAX_RUNNER_RETRIES}).`);
+      write(`No hosted runner for: ${names}. Starting them again after a wait (${retries + 1} of ${MAX_RUNNER_RETRIES}).`);
       await wait(RUNNER_RETRY_DELAY_MS);
       const now = view();
       if (now.attempt !== run.attempt) continue;
       if (!failedOnlyWithoutRunner(now)) return status;
       read(["run", "rerun", runId, "--failed"]);
+      retries += 1;
       // The run still reads as completed for a moment after the request.
       await wait(20_000);
     } catch (error) {

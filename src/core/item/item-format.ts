@@ -833,6 +833,21 @@ function assertValidItemMetadata(
   assertRuntimeUnknownItemMetadataFields(record, runtimeContext);
 }
 
+/** The text pm needs from every entry of a core list. A schema field can store any JSON list there. */
+const REQUIRED_ROW_TEXT = { reminders: ["at", "text"], events: ["start_at"], dependencies: ["id"], files: ["path"], docs: ["path"], tests: [] } as const;
+
+/** Name an entry pm cannot read, instead of failing on the member it lacks. */
+function assertReadableRows(itemMetadata: ItemMetadata): void {
+  for (const [key, members] of Object.entries(REQUIRED_ROW_TEXT)) {
+    const rows = itemMetadata[key];
+    if (!Array.isArray(rows)) continue;
+    for (const [index, row] of rows.entries()) {
+      assertItemMetadataCondition(row !== null && row !== undefined, `${key}.${index} must be an object`);
+      for (const member of members) assertItemMetadataCondition(typeof (row as Record<string, unknown>)[member] === "string", `${key}.${index}.${member} must be a string`);
+    }
+  }
+}
+
 /** Validate supplied timestamps and order legacy rows without fabricating missing provenance. */
 function sortDependencies(
   values: Dependency[] | undefined,
@@ -1634,6 +1649,7 @@ function normalizeTypeOptions(
   if (!values) {
     return undefined;
   }
+  assertItemMetadataCondition(Object.values(values).every((value) => typeof value === "string"), "type_options values must be strings");
   const normalizedEntries = Object.entries(values)
     .map(([key, value]) => [key.trim(), value.trim()] as const)
     .filter(([key, value]) => key.length > 0 && value.length > 0)
@@ -1790,6 +1806,7 @@ export function normalizeItemMetadataWithStatusRegistry(
   >,
   statusRegistry: RuntimeStatusRegistry | undefined,
 ): ItemMetadata {
+  assertReadableRows(itemMetadata);
   const runtimeContext = resolveRuntimeSchemaValidationContext(options);
   const normalizedStatus =
     normalizeStatusInput(itemMetadata.status, runtimeContext?.statusRegistry ?? statusRegistry) ??

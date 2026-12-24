@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[3]: "area:release",ci,reliability
 created_at: "2026-12-24T05:58:36.694Z"
-updated_at: "2026-12-24T10:30:01.907Z"
+updated_at: "2026-12-24T11:33:13.017Z"
 closed_at: "2026-12-24T10:30:01.860Z"
 completed_at: "2026-12-24T10:30:01.860Z"
 author: "harness:claude-code"
@@ -22,10 +22,16 @@ actual_result: Specs replay both cases with recorded run data; the script also f
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-0jzl5t,related,"2026-12-24T09:53:24.835Z","harness:claude-code","cli:update:dep",detected
   pm-uenmu9,related,"2026-12-24T09:53:24.835Z","harness:claude-code","cli:update:dep",detected
-files[4]{path,scope,note}:
+notes[2]{created_at,author,text}:
+  "2026-12-24T11:21:19.574Z","harness:claude-code","Review follow-up: the publication check refused a run whose publishing job was cancelled with no steps, so a recovery release after a runner shortage could never publish. Such a job never ran and now counts as not published; a job that ran, or whose steps are unknown, is still refused. Only restarts the watcher itself requested count toward its three, so a manual re-run costs none."
+  "2026-12-24T11:33:12.328Z","harness:claude-code",The release workflow keeps a copy of its reviewed controls outside the checkout. The publication check therefore must not import another script that is not kept beside it. A contract test runs that workflow step and resolves every relative import of what it kept.
+files[7]{path,scope,note}:
   .github/workflows/auto-release.yml,project,both waits use the script
   scripts/release/release-failure-record.mjs,project,names jobs cancelled before their first step
+  scripts/release/release-run-selection.mjs,project,Admits a publishing job that never got a runner
   scripts/release/watch-release-run.mjs,project,bounded restart of jobs that got no runner
+  tests/integration/release-automation-contract.spec.ts,project,Resolves the imports of the kept release controls
+  tests/unit/scripts/release/release-run-selection.spec.ts,project,Covers the admission
   tests/unit/scripts/release/watch-release-run.spec.ts,project,restart rules and the real gh call
 docs[1]{path,scope,note}:
   docs/RELEASING.md,project,automatic restart when GitHub gives a job no runner

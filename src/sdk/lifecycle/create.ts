@@ -7,6 +7,7 @@ import { settleCreateStatus, withSettledStatus } from "./requested-status.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { createExtensionCommandError } from "../error-runtime.js";
 import { isLiteralMutationInput, mutationInputAudience, mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
+import { assertStoredContentsReadable } from "../../core/store/required-field-guard.js";
 import { assertMutationStringOperand, prepareNativeMutationOptions } from "../runtime/mutation-value-validation.js";
 import { enforceWorkflowMutation } from "../../core/policy/workflow-policy-store.js";
 import { assertNoCreateDeferralConflicts, buildCreateDeferredFieldEntries, resolveCreateDeferrals, resolveRuntimeClearConstraints, withoutDeferredRuntimeRequirements } from "./create-deferrals.js";
@@ -2588,17 +2589,12 @@ async function writeCreatedItem(params: {
             allowDuplicate: false,
           });
         }
+        const contents = serializeItemDocument(afterDocument, { format: settings.item_format, schema: settings.schema, extensionFieldNames });
+        assertStoredContentsReadable(id, itemPath, contents, { settings, extensionFieldNames, document: afterDocument });
         const startedFrom = await readVerifiedItemMetadataGeneration(pmRoot);
         // Policies, guards and governance may outlast the lock TTL: a lease taken over meanwhile refuses instead of overwriting.
         await lease.fence(async () => {
-          await writeFileAtomic(
-            itemPath,
-            serializeItemDocument(afterDocument, {
-              format: settings.item_format,
-              schema: settings.schema,
-              extensionFieldNames,
-            }),
-          );
+          await writeFileAtomic(itemPath, contents);
           try {
             const entry = createHistoryEntry({
               nowIso: nowValue,

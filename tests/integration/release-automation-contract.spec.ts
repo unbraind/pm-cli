@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -529,6 +529,33 @@ process.exit(0);
         await expectPublishOutcome(index, scenario.status, { failureFile, outputFile, remote });
         await rm(failureFile, { force: true });
       }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps every module a reviewed release control imports beside it, outside the checkout (pm-2ispk7)", async () => {
+    const workflow = (await readFile(path.join(repoRoot, ".github/workflows/release.yml"), "utf8")).replaceAll("\r\n", "\n");
+    const block = workflow.match(/ {6}- name: Preserve reviewed package artifact controls[\s\S]*? {8}run: \|\n([\s\S]*?)(?=\n {6}- name:)/u)![1]!;
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-release-controls-"));
+    try {
+      const environment = { ...process.env, RUNNER_TEMP: root.replaceAll("\\", "/"), GITHUB_ENV: path.join(root, "environment").replaceAll("\\", "/") };
+      const kept = spawnSync("bash", ["-c", block.split("\n").map((line) => line.slice(10)).join("\n")], { cwd: repoRoot, encoding: "utf8", env: environment });
+      expect(kept.status, kept.stderr).toBe(0);
+      const modules = (await readdir(path.join(root, "release-controls"), { recursive: true })).filter((file) => file.endsWith(".mjs")).map((file) => path.join(root, "release-controls", file));
+      expect(modules.map((file) => path.basename(file))).toEqual(expect.arrayContaining(["release-run-selection.mjs", "package-artifact-gate.mjs", "utils.mjs"]));
+      const missing: string[] = [];
+      // Later steps run the controls from the paths this step exports.
+      const controls = Object.entries({ PACKAGE_ARTIFACT_GATE: "package-artifact-gate", PACKAGE_DISTRIBUTION: "package-distribution", EXTENSION_FLAG_ACCEPTANCE: "extension-flag-acceptance", RELEASE_PUBLICATION_ADMISSION: "release-run-selection", WORKSPACE_COMPATIBILITY: "workspace-compatibility" })
+        .map(([name, module]) => [name, path.join(root, "release-controls/scripts/release", `${module}.mjs`)] as const);
+      expect(modules).toEqual(expect.arrayContaining(controls.map(([, file]) => file)));
+      expect((await readFile(path.join(root, "environment"), "utf8")).trim().split("\n").sort()).toEqual(controls.map(([name, file]) => `${name}=${file.replaceAll("\\", "/")}`).sort());
+      for (const file of modules) {
+        for (const [, target] of (await readFile(file, "utf8")).matchAll(/^(?:import|export|\}).* from "(\.{1,2}\/[^"]+)"/gmu)) {
+          if (!modules.includes(path.resolve(path.dirname(file), target!))) missing.push(`${path.basename(file)} -> ${target}`);
+        }
+      }
+      expect(missing).toEqual([]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
