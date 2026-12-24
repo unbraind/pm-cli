@@ -1350,6 +1350,7 @@ describe("GitHub workflow contract", () => {
     ) as {
       jobs?: { "auto-release"?: { "timeout-minutes"?: unknown } };
     };
+    const bootstrapTimeout = releaseWorkflow.jobs["prepublication-bun"]["timeout-minutes"];
     const releaseTimeout = releaseWorkflow.jobs.release["timeout-minutes"];
     const publicationTimeout =
       releaseWorkflow.jobs.publication["timeout-minutes"];
@@ -1371,10 +1372,10 @@ describe("GitHub workflow contract", () => {
     const orchestrationReserve = 10;
     // The watch of the publish run ends on its own, restarts included, while the parent can still record the outcome (pm-2ispk7).
     const watchLimit = WATCH_LIMIT_MS / 60_000;
-    expect(watchLimit).toBeGreaterThanOrEqual(releaseTimeout + publicationTimeout + acceptanceTimeout + advertisementTimeout + runnerQueueReserve);
+    expect(watchLimit).toBeGreaterThanOrEqual(bootstrapTimeout + releaseTimeout + publicationTimeout + acceptanceTimeout + advertisementTimeout + runnerQueueReserve);
     expect(autoReleaseTimeout).toBeGreaterThanOrEqual(preparationReserve + watchLimit + orchestrationReserve);
     // GitHub-hosted jobs stop at 360 minutes; keep the parent well inside it.
-    expect(autoReleaseTimeout).toBeLessThanOrEqual(300);
+    expect(autoReleaseTimeout).toBeLessThanOrEqual(310);
   });
 
   it("rejects the unclaimed npm scope from production workflows, scripts, and source", async () => {

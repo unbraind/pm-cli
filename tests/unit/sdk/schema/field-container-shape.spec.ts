@@ -162,9 +162,12 @@ describe("a field stored under a core key", () => {
       expect((await client.profileApply("agile")).fields.added).toEqual(["acceptance_owner"]);
       expect(await read()).toEqual([expect.objectContaining({ key: "acceptance_owner" }), { key: "beta" }, { key: "gamma" }, mapped]);
     });
-    await applying([{ ...mapped, description: "Old" }], async (client) => {
-      for (const dryRun of [true, false]) await expect(client.profileApply("agile", { dryRun })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_type_mismatch", field: "story_points" } });
-    });
+    // The profile keeps one definition of a key, so it would drop the second one here, the only one that works.
+    for (const fields of [[{ ...mapped, description: "Old" }], [mapped, { ...mapped, metadata_key: "effort" }]]) {
+      await applying(fields, async (client) => {
+        for (const dryRun of [true, false]) await expect(client.profileApply("agile", { dryRun })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_type_mismatch", field: "story_points" } });
+      });
+    }
   });
 
   it("names the item and the value of an out-of-range field, and refuses a type the project does not have", async () => {

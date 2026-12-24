@@ -18,8 +18,8 @@ const skipped = { name: "Publish", conclusion: "skipped", steps: [] };
 const failed = { name: "Publish", conclusion: "failure", steps: [{ name: "Publish to npm" }] };
 const shortage = { attempt: 1, status: "completed", conclusion: "failure", jobs: [unplaced, passed, skipped] };
 
-/** Run the watcher over scripted exit statuses and run states, recording every GitHub call and wait. One watch takes `took`. */
-async function watching(statuses: number[], run: unknown = shortage, read?: (args: string[]) => string, took = 0) {
+/** Run the watcher over scripted exit statuses and run states, recording every GitHub call and wait. One watch takes `took`, one call `call`. */
+async function watching(statuses: number[], run: unknown = shortage, read?: (args: string[]) => string, took = 0, call = 0) {
   const calls: string[] = [];
   const waits: number[] = [];
   const lines: string[] = [];
@@ -29,6 +29,7 @@ async function watching(statuses: number[], run: unknown = shortage, read?: (arg
     runId: "42",
     watch: (id: string, limit: number) => { calls.push(`watch ${id}`); limits.push(limit); time += took; return statuses.shift()!; },
     read: read ?? ((args: string[]) => {
+      time += call;
       calls.push(args.join(" "));
       restarts += Number(args[1] === "rerun");
       return JSON.stringify({ ...(run as object), attempt: 1 + restarts });
@@ -88,14 +89,20 @@ describe("watch-release-run", () => {
 
   it("starts nothing again once its time is up, and tells the watch what is left of it", async () => {
     const minutes = 60_000;
-    const { status, calls, limits } = await watching([7, 7, 7, 7], shortage, undefined, 110 * minutes);
+    const { status, calls, limits } = await watching([7, 7, 7, 7], shortage, undefined, 115 * minutes);
     expect(status).toBe(7);
-    expect(limits).toEqual([WATCH_LIMIT_MS, WATCH_LIMIT_MS - 115 * minutes]);
+    expect(limits).toEqual([WATCH_LIMIT_MS, WATCH_LIMIT_MS - 120 * minutes]);
     expect(calls.filter((call) => call.startsWith("run rerun"))).toHaveLength(1);
-    // A restart that itself used up the time still leaves the watch a limit gh accepts.
-    let looked = 0;
-    const slow = (args: string[]) => { looked += 1; return JSON.stringify({ ...shortage, attempt: args[1] === "view" && looked > 17 ? 2 : 1 }); };
-    expect((await watching([7, 7], shortage, slow, WATCH_LIMIT_MS - RUNNER_RETRY_DELAY_MS - 1)).limits).toEqual([WATCH_LIMIT_MS, 1]);
+    // Calls that use up the rest of the time end the watch before a restart, and the looks for a new attempt after one.
+    const left = (rest: number, call: number) => watching([7, 7], shortage, undefined, WATCH_LIMIT_MS - RUNNER_RETRY_DELAY_MS - rest, call);
+    const reruns = (calls: string[]) => calls.filter((call) => call.startsWith("run rerun")).length;
+    const late = await left(20_000, 10_000);
+    expect({ status: late.status, reruns: reruns(late.calls), limits: late.limits }).toEqual({ status: 7, reruns: 0, limits: [WATCH_LIMIT_MS] });
+    // gh refuses a limit of zero, so a last watch gets one millisecond.
+    const last = await left(25_000, 10_000);
+    expect({ reruns: reruns(last.calls), waits: last.waits, limits: last.limits }).toEqual({ reruns: 1, waits: [RUNNER_RETRY_DELAY_MS], limits: [WATCH_LIMIT_MS, 1] });
+    const hidden = (rest: number) => watching([7, 7], shortage, () => JSON.stringify(shortage), WATCH_LIMIT_MS - RUNNER_RETRY_DELAY_MS - rest);
+    expect((await hidden(50_000)).waits).toEqual([RUNNER_RETRY_DELAY_MS, 20_000, 20_000]);
   });
 
   it.each([

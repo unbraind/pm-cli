@@ -20,10 +20,10 @@ export const MAX_RUNNER_RETRIES = 3;
 export const RUNNER_RETRY_DELAY_MS = 5 * 60_000;
 
 /**
- * How long one watch may take, restarts included. The Auto Release job ends after 290 minutes, of which preparation
+ * How long one watch may take, restarts included. The Auto Release job ends after 305 minutes, of which preparation
  * may use 60 and recording the outcome 10; the jobs of the watched run and their queues fit into the rest.
  */
-export const WATCH_LIMIT_MS = 220 * 60_000;
+export const WATCH_LIMIT_MS = 235 * 60_000;
 
 /** GitHub shows a requested attempt within seconds; look for it for at most five minutes. */
 const ATTEMPT_LOOK_DELAY_MS = 20_000;
@@ -59,17 +59,18 @@ export function failedOnlyWithoutRunner(run) {
 }
 
 /** Wait until GitHub shows the requested attempt; before that, a watch would return the result of the one before. */
-async function awaitNewAttempt(view, attempt, wait) {
-  for (let looks = 0; looks < MAX_ATTEMPT_LOOKS && view().attempt === attempt; looks += 1) await wait(ATTEMPT_LOOK_DELAY_MS);
+async function awaitNewAttempt(view, attempt, { wait, timeLeft }) {
+  for (let looks = 0; looks < MAX_ATTEMPT_LOOKS && timeLeft() > ATTEMPT_LOOK_DELAY_MS && view().attempt === attempt; looks += 1) await wait(ATTEMPT_LOOK_DELAY_MS);
 }
 
 /**
  * Start the jobs without a runner again after a wait. Somebody may start the
  * run again during it, and a first look can miss a job, so the run is judged
  * again right before the request. Returns the restarts requested: none when a
- * newer attempt is there to watch, undefined when the run failed for good.
+ * newer attempt is there to watch, undefined when the run failed for good or
+ * the time is up.
  */
-async function startAgain({ runId, restart, read, wait, write }) {
+async function startAgain({ runId, restart, read, wait, write, timeLeft }) {
   const view = () => JSON.parse(read(["run", "view", runId, "--json", "attempt,status,conclusion,jobs"]));
   const run = view();
   if (!failedOnlyWithoutRunner(run)) return undefined;
@@ -78,9 +79,9 @@ async function startAgain({ runId, restart, read, wait, write }) {
   await wait(RUNNER_RETRY_DELAY_MS);
   const again = view();
   if (again.attempt !== run.attempt) return 0;
-  if (!failedOnlyWithoutRunner(again)) return undefined;
+  if (timeLeft() <= 0 || !failedOnlyWithoutRunner(again)) return undefined;
   read(["run", "rerun", runId, "--failed"]);
-  await awaitNewAttempt(view, again.attempt, wait);
+  await awaitNewAttempt(view, again.attempt, { wait, timeLeft });
   return 1;
 }
 
@@ -92,12 +93,13 @@ async function startAgain({ runId, restart, read, wait, write }) {
 export async function watchReleaseRun({ runId, read = github, watch = follow, wait = sleep, clock = Date.now, write = (line) => console.log(line) }) {
   if (!/^\d+$/u.test(runId ?? "")) throw new Error("Usage: watch-release-run.mjs <run id>");
   const endsAt = clock() + WATCH_LIMIT_MS;
+  const timeLeft = () => endsAt - clock();
   let restarts = 0;
   for (;;) {
-    const status = watch(runId, Math.max(1, endsAt - clock()));
-    if (status === 0 || restarts === MAX_RUNNER_RETRIES || clock() + RUNNER_RETRY_DELAY_MS >= endsAt) return status;
+    const status = watch(runId, Math.max(1, timeLeft()));
+    if (status === 0 || restarts === MAX_RUNNER_RETRIES || timeLeft() <= RUNNER_RETRY_DELAY_MS) return status;
     try {
-      const requested = await startAgain({ runId, restart: restarts + 1, read, wait, write });
+      const requested = await startAgain({ runId, restart: restarts + 1, read, wait, write, timeLeft });
       if (requested === undefined) return status;
       restarts += requested;
     } catch (error) {

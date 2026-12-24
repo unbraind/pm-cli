@@ -703,12 +703,13 @@ function planProfile(
   }
   // A profile field upsert keeps a stored metadata key, as schema add-field does; one pm owns would leave the
   // advertised field dropped by the registry, so preview and apply refuse it alike (pm-oz8dx7). A stored field whose
-  // type cannot hold its core value is refused only when the profile would write it (pm-d3eruu); pm validate names it.
+  // type cannot hold its core value is refused only when the profile would write it, or drop another definition of
+  // its key that works (pm-d3eruu); pm validate names it.
   const stored = parseFieldsFile(state.fieldsRaw).fields;
   for (const change of plan.fields.changes) {
     const named = (field: RuntimeFieldDefinition): boolean => normalizeFieldKey(field.key) === change.key;
     const definition = plan.fields.file.fields.find(named);
-    if (definition === undefined || (resolveFieldTypeMismatch(definition) !== undefined && isDeepStrictEqual(stored.find(named), definition))) continue;
+    if (definition === undefined || (resolveFieldTypeMismatch(definition) !== undefined && isDeepStrictEqual(stored.filter(named), [definition]))) continue;
     assertFieldMetadataKeyWritable(definition);
   }
   return plan;
