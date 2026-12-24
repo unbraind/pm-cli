@@ -2,11 +2,11 @@
  * A stored field or an extension flag that takes the name of a built-in option never stops its command: the built-in
  * option keeps the name, and `pm validate` names the field, the flag and the repair (pm-dhe0wm).
  */
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Command } from "commander";
 import { describe, expect, it } from "vitest";
-import { applyDynamicExtensionFlagOptions } from "../../../src/cli/extension-command-help.js";
+import { applyDynamicExtensionFlagOptions, buildDynamicExtensionHelpOptionSummaries } from "../../../src/cli/extension-command-help.js";
 import { RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH } from "../../../src/cli/runtime-field-commands.js";
 import { resolveSubcommandFlagContractsForCommand } from "../../../src/sdk/cli-contracts/flag-contracts.js";
 import { withTempPmPath, type TempPmContext } from "../../helpers/withTempPmPath.js";
@@ -72,4 +72,34 @@ it.each([
   applyDynamicExtensionFlagOptions(command, [definition as never, { long: "--size", value_type: "string" }]);
   expect(command.options.map((option) => option.long)).toEqual(["--priority", "--estimated-minutes", "--size"]);
   expect(command.helpInformation()).toContain("--size <value>");
+});
+
+it("the structured help of a command lists only the extension flags it took", () => {
+  const command = new Command("create").option("--estimate, --estimated-minutes <value>").option("--priority <value>");
+  const flags = [{ long: "--estimate" }, { long: "--size-" }, { long: "--priority" }, { long: "--area" }].map((flag) => ({ ...flag, value_type: "string" }));
+  const listed = (target?: Command) => buildDynamicExtensionHelpOptionSummaries({ command: "create", flags } as never, target).map(({ long }) => long);
+  expect(listed(command)).toEqual(["--priority", "--area"]);
+  expect(listed()).toEqual(["--estimate", "--size-", "--priority", "--area"]);
+});
+
+it("a skipped extension flag neither replaces a value the user gave nor appears in the structured help", async () => {
+  await withTempPmPath(async (context) => {
+    const folder = path.join(context.pmPath, "extensions", "second-name");
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, "manifest.json"), JSON.stringify({ name: "second-name", version: "0.1.0", entry: "index.js", capabilities: ["schema"] }));
+    const flags = [{ long: "--estimate", value_type: "string", default: "99" }, { long: "--size-", value_type: "string" }, { long: "--priority", value_type: "string", default: "4" }, { long: "--area", value_type: "string" }];
+    await writeFile(path.join(folder, "index.js"), `module.exports = { activate(api) { api.registerFlags("create", ${JSON.stringify(flags)}); } };`);
+    const created = async (...options: string[]) => {
+      const result = await context.runCliInProcess(["create", "Task", "Work", "--description", "d", "--create-mode", "progressive", ...options, "--json"], { expectJson: true });
+      expect(result.code, result.stderr).toBe(0);
+      const { item } = result.json as { item: Record<string, unknown> };
+      return { estimate: item.estimated_minutes, priority: item.priority };
+    };
+    // A flag with the option's own name still gives its default, as before.
+    expect(await created()).toEqual({ estimate: undefined, priority: 4 });
+    expect(await created("--estimate", "30", "--priority", "0")).toEqual({ estimate: 30, priority: 0 });
+    expect(await created("--estimated-minutes", "30")).toEqual({ estimate: 30, priority: 4 });
+    const help = (await context.runCliInProcess(["create", "--help", "--json"], { expectJson: true })).json as { options: { long: string; owner?: string }[] };
+    expect(help.options.filter(({ owner }) => owner === "extension").map(({ long }) => long).sort()).toEqual(["--area", "--priority"]);
+  });
 });

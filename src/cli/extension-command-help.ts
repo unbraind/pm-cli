@@ -594,10 +594,16 @@ export function commandHasOption(command: Command, flag: string): boolean {
 }
 
 /**
- * The option an extension flag adds to the command, read by the parser that will hold it. A flag whose spelling the
- * parser refuses, or that takes a name the command already answers to, adds none: the command must still start.
+ * True when the flag's name is the second name of an option, as `--estimate` is of `--estimated-minutes`. That option
+ * takes the value under its own key, so the flag holds none.
  */
-function availableExtensionOption(command: Command, definition: FlagDefinition): Option | undefined {
+export function isSecondOptionName(command: Command, definition: Pick<FlagDefinition, "long">): boolean {
+  const longName = resolveExtensionLongFlagName(definition.long);
+  return longName !== null && command.options.some((option) => option.short === longName);
+}
+
+/** The option an extension flag declares, read by the parser that will hold it; undefined when that refuses the spelling. */
+function parseExtensionOption(definition: FlagDefinition): Option | undefined {
   const flags = formatDynamicExtensionParseOptionFlags(definition);
   if (!flags) return undefined;
   try {
@@ -608,10 +614,19 @@ function availableExtensionOption(command: Command, definition: FlagDefinition):
     option.negate = false;
     // The parser derives this key while adding the option, and fails on a name such as `--size-`.
     option.attributeName();
-    return [option.short, option.long].some((name) => name != null && commandHasOption(command, name)) ? undefined : option;
+    return option;
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The option an extension flag adds to the command. A flag whose spelling the parser refuses, or that takes a name the
+ * command already answers to, adds none: the command must still start.
+ */
+function availableExtensionOption(command: Command, definition: FlagDefinition): Option | undefined {
+  const option = parseExtensionOption(definition);
+  return option === undefined || [option.short, option.long].some((name) => name != null && commandHasOption(command, name)) ? undefined : option;
 }
 
 /** Implements apply dynamic extension flag options for the public runtime surface of this module. */
@@ -780,9 +795,10 @@ export function buildExtensionInheritedFlagHelp(
   ].join("\n");
 }
 
-/** Implements build dynamic extension help option summaries for the public runtime surface of this module. */
+/** Summarize the flags of an extension for structured help, without those the command had to skip. */
 export function buildDynamicExtensionHelpOptionSummaries(
   descriptor: ExtensionCommandHelpDescriptor | undefined,
+  command?: Command,
 ): HelpOptionSummary[] {
   if (!descriptor) {
     return [];
@@ -790,6 +806,7 @@ export function buildDynamicExtensionHelpOptionSummaries(
   const summaries: HelpOptionSummary[] = [];
   const seen = new Set<string>();
   for (const definition of descriptor.flags) {
+    if (command !== undefined && (parseExtensionOption(definition) === undefined || isSecondOptionName(command, definition))) continue;
     const summary = buildDynamicExtensionHelpOptionSummary(definition);
     if (!summary || seen.has(summary.flags)) {
       continue;

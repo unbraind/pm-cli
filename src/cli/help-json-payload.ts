@@ -707,7 +707,7 @@ function buildJsonHelpPayload(
   const allOptionSummaries = compactHelpOptionAliases(
     mergeHelpOptionSummaries(
       buildHelpOptionSummaries(targetCommand),
-      buildDynamicExtensionHelpOptionSummaries(extensionDescriptor),
+      buildDynamicExtensionHelpOptionSummaries(extensionDescriptor, targetCommand),
     ),
   );
   const projection = buildPositionalActionHelpProjection(
