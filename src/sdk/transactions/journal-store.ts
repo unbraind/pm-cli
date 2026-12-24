@@ -46,9 +46,10 @@ export type StoredJournal = { journal: Record<string, unknown>; damage?: undefin
 /** A record as stored, with the time it was written. */
 type StoredStepRecord = JournalStepRecord & { at: string };
 
-/** The file a write left behind: its size, and the digest its next record follows. */
+/** The file a write left behind: which one it is, its size, and the digest its next record follows. */
 interface WrittenJournal {
   file: string;
+  ino: bigint | undefined;
   size: number;
   digest: string;
 }
@@ -73,7 +74,7 @@ export async function writeJournal(pmRoot: string, journal: WorkspaceTransaction
 async function writeSnapshot(file: string, journal: WorkspaceTransactionJournal): Promise<WrittenJournal> {
   const snapshot = `${JSON.stringify(journal, null, 2)}\n`;
   await writeFileAtomic(file, snapshot);
-  return { file, size: Buffer.byteLength(snapshot), digest: digestOf(snapshot) };
+  return { file, ino: await inodeOf(file), size: Buffer.byteLength(snapshot), digest: digestOf(snapshot) };
 }
 
 /** What each record starts with: its digest, and the length of its text in bytes, at a fixed width. */
@@ -89,27 +90,26 @@ export async function recordJournalStep(journal: WorkspaceTransactionJournal, re
   written.set(journal, (await appendRecord(last, stored)) ?? (await writeSnapshot(last.file, replaySteps(journal, [stored]))));
 }
 
-/** Append one record, or answer undefined when the file is gone or is not the one the last write left. */
+/** Append one record, or answer undefined when the journal's name does not hold the file the last write left, before or after. */
 async function appendRecord(last: WrittenJournal, record: StoredStepRecord): Promise<WrittenJournal | undefined> {
   const text = Buffer.from(JSON.stringify(record));
   const digest = digestOf(text, last.digest);
   const line = Buffer.concat([Buffer.from(recordHeader(digest, text.length)), text, Buffer.from("\n")]);
+  // Also a file that may only be replaced, as a umask can leave it.
+  const handle = await open(last.file, constants.O_WRONLY | constants.O_APPEND).catch(() => undefined);
+  if (handle === undefined) return undefined;
   try {
-    const handle = await open(last.file, constants.O_WRONLY | constants.O_APPEND);
-    try {
-      const opened = await handle.stat();
-      if (opened.size !== last.size) return undefined;
-      await handle.appendFile(line);
-      // The file can be removed or replaced meanwhile, and then the journal does not hold this record.
-      return (await stat(last.file)).ino === opened.ino ? { file: last.file, size: last.size + line.length, digest } : undefined;
-    } finally {
-      await handle.close();
-    }
-  } catch (error: unknown) {
-    if (isFileMissingError(error)) return undefined;
-    throw error;
+    const opened = await handle.stat({ bigint: true });
+    if (opened.ino !== last.ino || opened.size !== BigInt(last.size)) return undefined;
+    await handle.appendFile(line);
+    return (await inodeOf(last.file)) === last.ino ? { ...last, size: last.size + line.length, digest } : undefined;
+  } finally {
+    await handle.close();
   }
 }
+
+/** The file the journal's name holds now, undefined when there is none. Its identity can exceed a safe number on Windows. */
+const inodeOf = async (file: string): Promise<bigint | undefined> => (await stat(file, { bigint: true }).catch(() => undefined))?.ino;
 
 /** Read a journal with the steps recorded since its snapshot, without a lock; undefined when none is stored. */
 export async function readStoredJournal(file: string): Promise<StoredJournal | undefined> {
@@ -129,7 +129,9 @@ export async function readStoredJournal(file: string): Promise<StoredJournal | u
     return { damage: "invalid JSON" };
   }
   if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return { damage: "expected an object" };
-  const records = readRecords(bytes.subarray(snapshotBytes.length), digestOf(snapshotBytes));
+  const rest = bytes.subarray(snapshotBytes.length);
+  // Blank space after a snapshot is no record; an editor can leave it, and it never mattered.
+  const records = rest.toString("latin1").trim() === "" ? [] : readRecords(rest, digestOf(snapshotBytes));
   if (records === undefined) return { damage: "a step record does not follow what is stored before it" };
   return { journal: { ...(records.length === 0 ? snapshot : replaySteps(snapshot as WorkspaceTransactionJournal, records)) } };
 }
@@ -137,7 +139,7 @@ export async function readStoredJournal(file: string): Promise<StoredJournal | u
 /**
  * Every record, or undefined when one is damaged. A record counts once its line break is stored: until then its append had
  * not succeeded, so its step had not gone on. An interrupted append only shortens the last line, so a line without a break
- * is ignored unless it is longer than it says; anything else must have the length and the digest it says.
+ * is ignored when it is shorter than it says; anything else must have the length and the digest it says.
  */
 function readRecords(bytes: Buffer, snapshotDigest: string): StoredStepRecord[] | undefined {
   const records: StoredStepRecord[] = [];
@@ -148,10 +150,11 @@ function readRecords(bytes: Buffer, snapshotDigest: string): StoredStepRecord[] 
     const header = line.toString("latin1", 0, HEADER_LENGTH);
     // A header that is itself cut short counts when the rest of an empty one completes it.
     const says = Number(RECORD_HEADER.exec(header + EMPTY_HEADER.slice(header.length))?.[1]);
-    if (lineBreak === -1 && line.length <= HEADER_LENGTH + says) break;
+    if (lineBreak === -1 && line.length < HEADER_LENGTH + says) break;
     const text = line.subarray(HEADER_LENGTH);
     digest = digestOf(text, digest);
     if (header !== recordHeader(digest, text.length)) return undefined;
+    if (lineBreak === -1) break;
     records.push(JSON.parse(text.toString("utf8")) as StoredStepRecord);
     start += line.length + 1;
   }

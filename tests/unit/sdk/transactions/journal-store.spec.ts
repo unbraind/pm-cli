@@ -2,7 +2,7 @@
  * A journal is one snapshot followed by a record per step, so the bytes a step writes do not grow with the batch. Every
  * interruption still leaves a journal that reads, resumes, compensates and abandons as before (GH-1893).
  */
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -245,6 +245,7 @@ describe("stored transaction journals", () => {
         "another length": join(snapshot, [first, second, `${third.slice(0, 74)}9${third.slice(75)}`]),
         "a length written differently": join(snapshot, [first, second, `${third.slice(0, 65)}+${third.slice(66)}`]),
         "no space after the length, and no last line break": `${whole.slice(0, 75 - third.length - 1)}0${third.slice(76)}0`,
+        "a damaged last record without its line break": whole.slice(0, -1).replace(/"state":"started"([^\n]*)$/u, '"state":"startet"$1'),
         "only digits where a header was cut": `${whole.slice(0, 64 - third.length - 1)}${"0".repeat(8)}`,
         "an impossible length, and no last line break": `${whole.slice(0, 72 - third.length - 1)}1e5${third.slice(75)}0`,
         "an unreadable last record": Buffer.concat([bytes.subarray(0, -(third.length + 1 - 64)), Buffer.from(third.slice(64)).map((byte) => byte ^ 0x80), Buffer.from([LINE_BREAK ^ 0x80])]),
@@ -285,15 +286,22 @@ describe("stored transaction journals", () => {
     });
   });
 
-  it.each<[string, (file: string) => Promise<void> | void]>([
+  type Change = [string, (file: string) => Promise<void> | void];
+  const changes: Change[] = [
     ["gone", (file) => rm(file)],
     ["without its last line break", async (file) => writeFile(file, (await readFile(file, "utf8")).slice(0, -1))],
     ["replaced by a snapshot of the same progress", (file) => replaceBySnapshot(file)],
+    ["replaced by a snapshot of the same size", (file) => replaceBySnapshot(file, 0)],
+  ];
+  // Windows neither replaces a read-only file nor one that is still open.
+  const posixChanges: Change[] = [
+    ["not writable, only replaceable", (file) => chmod(file, 0o444)],
     ["replaced before the record is stored", (file) => { observed.appending = () => replaceBySnapshot(file); }],
     ["replaced by one of the expected size", (file) => { observed.appending = (bytes) => replaceBySnapshot(file, bytes); }],
     ["removed before the record is stored", (file) => { observed.appending = () => rm(file); }],
     ["removed after the record is stored", (file) => { observed.appended = () => rm(file); }],
-  ])("stores the whole journal again when the file is %s", async (_name, change) => {
+  ];
+  it.each(process.platform === "win32" ? changes : [...changes, ...posixChanges])("stores the whole journal again when the file is %s", async (_name, change) => {
     await withRoot(async (pmRoot, file) => {
       const { steps, applied } = plan(3);
       // Whatever a write finds, a reader without a lock could read until then.
@@ -351,7 +359,7 @@ describe("stored transaction journals", () => {
   it("resumes an unfinished journal an earlier version wrote", async () => {
     const at = "2026-12-01T00:00:00.000Z";
     const legacy = { schemaVersion: 1, transactionId: ID, author: "agent", status: "applying", attempt: 1, createdAt: at, updatedAt: at, stepIds: [FIRST, SECOND], startedStepIds: [FIRST], completedStepIds: [FIRST], results: { [FIRST]: { id: FIRST } }, compensationData: { [FIRST]: { before: FIRST } } };
-    for (const text of [JSON.stringify(legacy), `${JSON.stringify(legacy, null, 2)}\n`]) {
+    for (const text of [JSON.stringify(legacy), `${JSON.stringify(legacy, null, 2)}\n`, `${JSON.stringify(legacy, null, 2)}\n\n  \n`]) {
       await withRoot(async (pmRoot, file) => {
         const { steps, applied } = plan(2);
         applied.add(FIRST);
