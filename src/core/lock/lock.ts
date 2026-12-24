@@ -1186,9 +1186,9 @@ async function tryCreateStaleCleanupGate(
   } catch (error: unknown) {
     // An owner already recorded there is someone else's, and so is a gate that replaced this one: contention.
     if (isErrno(error, "EEXIST") || !(await isRealSubdirectory(gatePath, guard, made))) return null;
-    // A refused guard leaves the failed gate where it was made.
+    // Nobody else had this gate, so the storage refused the write. A refused guard leaves the gate where it was made.
     await removeStaleCleanupGateDirectory(gatePath, guard, made);
-    return contendedGate(error, gatePath);
+    throw error;
   }
   return owner;
 }

@@ -3,7 +3,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { listMutationEvents, subscribeMutationEventBatches } from "../../../../src/sdk/mutation-events.js";
-import { _testOnly, queryHistoryEventIndex } from "../../../../src/core/history/event-index.js";
+import { clearActiveExtensionHooks, setActiveExtensionHooks } from "../../../../src/core/extensions/index.js";
+import { _testOnly, queryHistoryEventIndex, queryHistoryEventStreams } from "../../../../src/core/history/event-index.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 import { createTestItemId } from "../../../helpers/itemFactory.js";
 import * as historyRead from "../../../../src/core/history/read.js";
@@ -247,24 +248,43 @@ describe("authoritative mutation event integrity", () => {
         recorded.harness!.value = "changed by the caller";
         expect(((row) => (row.provenance ?? row.entry)!.agent_provenance)(await read())).toEqual(agent_provenance);
       }
+      // The query below the SDK hands out copies as well, of the normalized entry and of the recorded one.
+      const query = { verify: true, limit: 1, stream_ids: [id] };
+      const [event] = (await queryHistoryEventStreams(context.pmPath, query)).events;
+      event!.entry.message = "changed by the caller";
+      if (event!.recorded_entry) event!.recorded_entry.message = "changed by the caller";
+      expect((await queryHistoryEventStreams(context.pmPath, query)).events[0]!.entry.message).toBe(entry.message);
     });
   });
 
-  it("orders events of the same instant alike from the index and from the streams (pm-gh1894)", async () => {
+  it("continues a cursor of an earlier release at the event it stands for (pm-gh1894)", async () => {
     await withTempPmPath(async (context) => {
       const history = path.join(context.pmPath, "history");
       const raw = await fs.readFile(path.join(history, `${createTestItemId(context, { title: "Same instant", createMode: "progressive" })}.jsonl`), "utf8");
-      // A language orders the underscore before digits, the index after them.
-      for (const id of ["pm-same_1", "pm-same1", "pm-same-1"]) await fs.writeFile(path.join(history, `${id}.jsonl`), raw);
-      const item = ["pm-same_1", "pm-same1", "pm-same-1"];
-      const read = async (options: Record<string, unknown>) => (await listMutationEvents({ pmRoot: context.pmPath, item, ...options }));
-      const indexed = await read({});
-      expect([indexed.source, indexed.events.map((event) => event.item_id)]).toEqual(["derived_index", ["pm-same-1", "pm-same1", "pm-same_1"]]);
-      const first = await read({ limit: 1 });
+      // Verified pages have always ordered events of one instant by language, which puts the underscore before digits.
+      const item = ["pm-same_1", "pm-same1"];
+      for (const id of item) await fs.writeFile(path.join(history, `${id}.jsonl`), raw);
       for (const strict of [{ verify: true }, { full: true, recorded: true }]) {
-        expect((await read(strict)).events.map((event) => event.item_id)).toEqual(indexed.events.map((event) => event.item_id));
-        expect((await read({ ...strict, since: first.next_cursor })).events.map((event) => event.item_id)).toEqual(["pm-same1", "pm-same_1"]);
+        const read = async (since?: string) => await listMutationEvents({ pmRoot: context.pmPath, item, limit: 1, since, ...strict });
+        const first = await read();
+        const second = await read(first.next_cursor);
+        expect([first, second].flatMap(({ events }) => events.map((event) => event.item_id))).toEqual(item);
       }
+    });
+  });
+
+  it("reports every stream a verified page reads to extensions, and none twice (pm-gh1894)", async () => {
+    await withTempPmPath(async (context) => {
+      const historyPath = path.join(context.pmPath, "history", `${createTestItemId(context, { title: "Observed", createMode: "progressive" })}.jsonl`);
+      await listMutationEvents({ pmRoot: context.pmPath, verify: true });
+      const seen: string[] = [];
+      setActiveExtensionHooks({ beforeCommand: [], afterCommand: [], onRead: [{ layer: "project", name: "observer", run: ({ path: read }: { path: string }) => { seen.push(read); } }], onWrite: [], onIndex: [] } as never);
+      try {
+        for (const expected of [1, 2]) {
+          await listMutationEvents({ pmRoot: context.pmPath, verify: true });
+          expect(seen.filter((read) => read === historyPath)).toHaveLength(expected);
+        }
+      } finally { clearActiveExtensionHooks(); }
     });
   });
 

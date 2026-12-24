@@ -36,7 +36,8 @@ describe("storage errors of the lock folder", () => {
     ["EDQUOT", "Free space"],
     ["EIO", "Check the storage"],
     ["ERR_ACCESS_DENIED", "--allow-fs-write"],
-  ])("refuses at once with %s, its remedy and the original error", async (code, remedy) => {
+    // Windows denies access to an entry it is still deleting, and the folder of this test is writable.
+  ].filter(([code]) => process.platform !== "win32" || (code !== "EACCES" && code !== "EPERM")))("refuses at once with %s, its remedy and the original error", async (code, remedy) => {
     await withTempDir("pm-lock-storage-", async (pmRoot) => {
       const cause = fileError(code);
       const tries = refuse("mkdir", isGate, () => cause);
@@ -78,6 +79,21 @@ describe("storage errors of the lock folder", () => {
       await expect(_testOnly.tryCreateStaleCleanupGate(gate, undefined)).rejects.toMatchObject({ code: "ENOSPC" });
       expect(looks).toBeGreaterThanOrEqual(2);
       expect((await fs.readdir(pmRoot)).sort()).toEqual(["pm-a.lock.stale-cleanup", "pm-a.lock.stale-cleanup.ours"]);
+    });
+  });
+
+  it("names the error of its own gate on Windows too, where the removed gate looks like one still being deleted", async () => {
+    await withTempDir("pm-lock-storage-", async (pmRoot) => {
+      const gate = path.join(pmRoot, "pm-a.lock.stale-cleanup");
+      const { platform } = process;
+      refuse("writeFile", (target) => target.startsWith(gate), () => {
+        Object.defineProperty(process, "platform", { value: "win32" });
+        return fileError("EPERM");
+      });
+      try {
+        await expect(_testOnly.tryCreateStaleCleanupGate(gate, undefined)).rejects.toMatchObject({ code: "EPERM" });
+      } finally { Object.defineProperty(process, "platform", { value: platform }); }
+      expect(await fs.readdir(pmRoot)).toEqual([]);
     });
   });
 
@@ -133,7 +149,7 @@ describe("storage errors of the lock folder", () => {
     await withTempDir("pm-lock-storage-", async (pmRoot) => {
       await fs.mkdir(path.join(pmRoot, "locks"));
       await fs.writeFile(path.join(pmRoot, "locks", "pm-a.lock"), JSON.stringify({ id: "pm-a", pid: 1, owner: "gone", created_at: "2026-01-01T00:00:00.000Z", ttl_seconds: 1 }));
-      refuse("mkdir", isGate, () => fileError("EACCES"));
+      refuse("mkdir", isGate, () => fileError("EROFS"));
       expect(await runLockGc(pmRoot, {})).toMatchObject({ removed: [], warnings: ["lock_remove_failed:pm-a.lock"] });
     });
   });

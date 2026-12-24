@@ -11,6 +11,7 @@ import { createRequire } from "node:module";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { HistoryEntry } from "../../types/index.js";
+import { runActiveOnReadHooks } from "../extensions/index.js";
 import { isFileMissingError } from "../fs/fs-utils.js";
 import {
   acquireLock,
@@ -455,7 +456,11 @@ function historyStreamIsSelected(streamId: string, requested: readonly string[] 
 
 /** Reuse parsed rows only after validating every byte; a strict read reuses only what this process verified itself. */
 async function readChangedHistoryStream(historyPath: string, streamId: string, previous: AuthoritativeHistoryStreamCache | undefined, verify: boolean): Promise<AuthoritativeHistoryStreamCache | undefined> {
-  if (previous !== undefined && (previous.verified || !verify) && (await historyStreamIsUnchanged(historyPath, previous))) return undefined;
+  if (previous !== undefined && (previous.verified || !verify) && (await historyStreamIsUnchanged(historyPath, previous))) {
+    // A strict read reports each stream it reads, also one whose rows it already has.
+    if (verify) await runActiveOnReadHooks({ path: historyPath, scope: "project" });
+    return undefined;
+  }
   return readIndexableHistoryStream(historyPath, streamId, verify);
 }
 
@@ -746,15 +751,10 @@ function compareHistoryEventPosition(
   right: IndexedHistoryEvent,
 ): number {
   return (
-    compareIndexedText(left.entry.ts, right.entry.ts) ||
-    compareIndexedText(left.stream_id, right.stream_id) ||
+    left.entry.ts.localeCompare(right.entry.ts) ||
+    left.stream_id.localeCompare(right.stream_id) ||
     left.stream_offset - right.stream_offset
   );
-}
-
-/** Order text as the SQLite index does, so a cursor of one source continues at the same event in the other. */
-function compareIndexedText(left: string, right: string): number {
-  return left < right ? -1 : Number(left > right);
 }
 
 function canonicalHistoryQueryTimestamp(value: string): string {
@@ -840,7 +840,8 @@ export async function queryHistoryEventStreams(
     .filter((event) => matchesHistoryEventQuery(event, query))
     .slice(0, limit + 1);
   return {
-    events: rows.slice(0, query.limit),
+    // The rows stay cached as evidence, so a caller gets its own copy: changing it changes no later answer.
+    events: structuredClone(rows.slice(0, query.limit)),
     has_more: rows.length > query.limit,
     ...(query.verify ? { verified_streams: snapshot.stream_receipts.size, verified_state: historyStateDigest(snapshot.stream_receipts) } : {}),
   };

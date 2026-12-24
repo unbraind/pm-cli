@@ -1922,8 +1922,8 @@ describe("core/lock/lock additional branch coverage", () => {
         .spyOn(fs, "mkdir")
         .mockImplementation(async (targetPath, options) => {
           if (targetsLockPath(targetPath, `${lockPath}.stale-cleanup`)) {
-            throw Object.assign(new Error("permission denied"), {
-              code: "EACCES",
+            throw Object.assign(new Error("read-only file system"), {
+              code: "EROFS",
             });
           }
           await realMkdir(targetPath, options);
@@ -1943,7 +1943,7 @@ describe("core/lock/lock additional branch coverage", () => {
             startedAtMs: performance.now(),
             fallbackLockInfo,
           }),
-        ).rejects.toMatchObject({ code: "EACCES" });
+        ).rejects.toMatchObject({ code: "EROFS" });
       } finally {
         mkdirSpy.mockRestore();
       }

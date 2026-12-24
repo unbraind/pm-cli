@@ -1,3 +1,5 @@
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PmClient } from "../../../../src/sdk/index.js";
 import { readCalendarAgenda, runCalendar } from "../../../../src/sdk/query/calendar.js";
@@ -79,6 +81,36 @@ describe("the rows a calendar builds (pm-gh1898)", () => {
       };
       expect(await read("5", "900")).toBe(await read("5", "30"));
       expect(await read("20", "900")).toBeGreaterThan(await read("5", "900"));
+    });
+  });
+
+  it("shows an event at the very start of the window however its offset is written, and none at the end", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath });
+      const { item } = await client.create({ title: "Shift", type: "Event", deadline: "2026-12-26T12:00:00.000Z", event: ["start=2026-12-24T12:00:00.000Z,title=Shift,recur_freq=daily"] });
+      const file = path.join(context.pmPath, "events", `${item.id}.toon`);
+      const stored = await readFile(file, "utf8");
+      for (const start_at of ["2026-12-24T07:00:00-05:00", "2026-12-24T13:00:00+01:00"]) {
+        // An import may store any offset.
+        await writeFile(file, stored.replaceAll("2026-12-24T12:00:00.000Z", start_at).replaceAll("2026-12-26T12:00:00.000Z", "2026-12-26T07:00:00-05:00"));
+        expect(await readFile(file, "utf8")).toContain(start_at);
+        for (const limit of ["1", "2"]) {
+          const query = { view: "agenda", from: "2026-12-24T12:00:00Z", to: "2026-12-26T12:00:00Z", limit } as const;
+          const agenda = await readCalendarAgenda(query, { path: context.pmPath });
+          const instants = ["2026-12-24T12:00:00.000Z", "2026-12-25T12:00:00.000Z"].slice(0, Number(limit));
+          expect(agenda.events.map(({ at }) => new Date(at).toISOString())).toEqual(instants);
+          const calendar = await runCalendar(query, { path: context.pmPath });
+          expect([calendar.events, calendar.total_count]).toEqual([agenda.events, 2]);
+        }
+      }
+    });
+  });
+
+  it("lists a window with more occurrences than a call takes arguments", async () => {
+    await withTempPmPath(async (context) => {
+      await new PmClient({ pmRoot: context.pmPath }).create({ title: "Long", type: "Event", event: ["start=1600-01-01T00:00:00.000Z,title=Long,recur_freq=daily"] });
+      const { total_count, events } = await runCalendar({ from: "2000-01-01", to: "2400-01-01", occurrenceLimit: "150000", limit: "1" }, { path: context.pmPath });
+      expect([total_count, events.map(({ at }) => at)]).toEqual([146_097, ["2000-01-01T00:00:00.000Z"]]);
     });
   });
 

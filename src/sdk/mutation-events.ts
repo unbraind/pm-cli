@@ -428,16 +428,13 @@ export async function listMutationEvents(
       ? {}
       : { message: event.entry.message }),
     patch_count: event.entry.patch.length,
-    // A caller owns its copy: changing it never changes what a later verified read returns.
     ...(options.full === true ? { entry: structuredClone(event.recorded_entry ?? event.entry) } : {}),
     ...(options.provenance === true
       ? {
-          provenance: structuredClone(
-            projectHistoryProvenance(event.entry, vocabulary, {
-              itemId: event.stream_id,
-              version: event.stream_offset + 1,
-            }),
-          ),
+          provenance: projectHistoryProvenance(event.entry, vocabulary, {
+            itemId: event.stream_id,
+            version: event.stream_offset + 1,
+          }),
         }
       : {}),
   }));

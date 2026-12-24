@@ -657,14 +657,13 @@ function collectCalendarEntries(
   { includeSources, rangeBounds }: CalendarExecutionInputs,
   mostOccurrences: number,
 ): CalendarEntry[] {
-  const entries: CalendarEntry[] = [];
-  for (const item of items) {
-    if (includeSources.has("deadlines")) entries.push(...deadlineEntries(item));
-    if (includeSources.has("reminders")) entries.push(...reminderEntries(item));
-    if (!includeSources.has("events")) continue;
-    for (const event of item.events ?? []) entries.push(...eventEntries(item, event, window, mostOccurrences));
-  }
+  const entries = items.flatMap((item) => [
+    includeSources.has("deadlines") ? deadlineEntries(item) : [],
+    includeSources.has("reminders") ? reminderEntries(item) : [],
+    ...(includeSources.has("events") ? (item.events ?? []).map((event) => eventEntries(item, event, window, mostOccurrences)) : []),
+  ]);
   return entries
+    .flat()
     .filter(({ at }) => isInstantInWindow(at, rangeBounds.start, rangeBounds.end))
     .sort((a, b) => compareTimestampStrings(a.at, b.at) || compareCalendarOrder(a.source.order, b.source.order));
 }
@@ -786,18 +785,14 @@ function itemMatchesCalendarOwnerFilters(
   return true;
 }
 
+/** Whether an instant lies in a window, whichever offset it and the bounds are written with. */
 function isInstantInWindow(
   at: string,
   start: string | undefined,
   end: string | undefined,
 ): boolean {
-  if (start && compareTimestampStrings(at, start) < 0) {
-    return false;
-  }
-  if (end && compareTimestampStrings(at, end) >= 0) {
-    return false;
-  }
-  return true;
+  const order = (bound: string): number => (Date.parse(at) === Date.parse(bound) ? 0 : compareTimestampStrings(at, bound));
+  return !(start && order(start) < 0) && !(end && order(end) >= 0);
 }
 
 function resolveCalendarBoundaryInput(
