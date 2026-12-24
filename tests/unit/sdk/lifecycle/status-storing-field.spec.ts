@@ -348,14 +348,16 @@ describe("a schema field that stores status", () => {
     });
   });
 
-  it("keeps a canceled item readable when a required field stores the assignee the update supplies", async () => {
+  it("ends the claim of a canceled item when a required field stores the assignee the update supplies, and keeps it readable", async () => {
     await withTempPmPath(async (context) => {
       const { client } = await workspace(context);
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [FIELD, { ...FIELD, key: "owner_name", metadata_key: "assignee", required: true }] }));
       const { item } = await client.create({ title: "Owned", type: "Task", ownerName: "user1", createMode: "progressive" } as never);
       for (const update of [{ newState: "canceled", ownerName: "user2" }, { ownerName: "user3" }]) {
         await client.update(item.id, update as never);
-        expect((await client.get(item.id)).item).toMatchObject({ status: "canceled", assignee: update.ownerName });
+        const { item: canceled } = await client.get(item.id);
+        expect(canceled).toMatchObject({ status: "canceled" });
+        expect(canceled).not.toHaveProperty("assignee");
       }
     });
   });

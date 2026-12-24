@@ -28032,6 +28032,23 @@
     },
     {
       "aliases": [],
+      "canonical_code": "required_schema_field_missing",
+      "class": "usage",
+      "code": "required_schema_field_missing",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 2,
+      "meaning": "Required schema field missing condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "core/store/required-field-guard.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "reserved_item_field",
       "class": "generic_failure",
       "code": "reserved_item_field",

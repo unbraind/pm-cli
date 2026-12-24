@@ -15,7 +15,8 @@ import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
 import { requireTerminalReason, type ReleasedClaimReceipt } from "../lifecycle-policy.js";
 import { settleUpdateStatus } from "./requested-status.js";
-import { clearCanceledOwnership, releasedClaimByOther, releasedClaimWarning, routedReleasedClaim, type ClaimOwnership } from "./released-claim.js";
+import { historyMessageOf } from "../../core/checkpoint/mutation-context.js";
+import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, routedReleasedClaim, type ClaimOwnership } from "./released-claim.js";
 import { applyRegisteredItemFieldDefaultsForWrite } from "../../core/extensions/item-fields.js";
 import { emptyMutationOptionMessage, isLiteralMutationInput, mutationInputAudience } from "../../core/item/literal-mutation-input.js";
 import { resolveMutationStdinTokenFields } from "../../core/item/parse.js";
@@ -1268,6 +1269,7 @@ function enforceUpdateOptionsByType(
   typeRegistry: ReturnType<typeof resolveItemTypeRegistry>,
   runtimeFieldRegistry: RuntimeFieldRegistry,
   extensionFieldNames: readonly string[],
+  historyMessage: string | undefined,
 ): void {
   const typeDefinition = resolveTypeDefinition(typeName, typeRegistry);
   if (!typeDefinition) {
@@ -1296,6 +1298,8 @@ function enforceUpdateOptionsByType(
     }
   }
 
+  // A bulk operation gives the history its message where the caller gave none.
+  if (historyMessage !== undefined) provided.add("message");
   for (const required of policyState.required) {
     if (!provided.has(normalizeUpdatePolicyOptionKey(required, typeName))) {
       throw new PmCliError(
@@ -2420,6 +2424,7 @@ function applyPriorityTypeAndOptions(
     context.typeRegistry,
     context.runtimeFieldRegistry,
     context.extensionFieldNames,
+    historyMessageOf(context.options.message, context.pmRoot, document.metadata.id),
   );
   applyTypeOptionMutation(document, context, activeTypeName, changedFields);
   return activeTypeName;
@@ -3202,7 +3207,7 @@ function mutateUpdateDocument(
       context.onReleasedClaim(released);
       warnings.push(releasedClaimWarning(document.metadata.id, released));
     }
-    for (const field of clearCanceledOwnership(document.metadata, context.runtimeFieldUpdates.assignee, context.runtimeFieldRegistry.definitions)) {
+    for (const field of clearClaimOwnership(document.metadata)) {
       if (!changedFields.includes(field)) changedFields.push(field);
     }
   }

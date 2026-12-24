@@ -2,11 +2,13 @@ id: pm-6gb5ea
 title: Closing an item whose required schema field stores the assignee leaves an item no read accepts
 description: "A close clears claim ownership. When an active schema field with required true stores its value under assignee, the write commits without it, and every later read of the item fails with a missing required schema field. A plain pm close does this on 2026.12.23; an update routed to close and a cancel clear ownership the same way."
 type: Issue
-status: open
+status: closed
 priority: 1
 tags[5]: close,data-integrity,fields,lifecycle,schema
 created_at: "2026-12-23T11:09:14.489Z"
-updated_at: "2026-12-24T01:12:37.206Z"
+updated_at: "2026-12-24T06:13:06.215Z"
+closed_at: "2026-12-24T03:38:33.745Z"
+completed_at: "2026-12-24T03:38:33.745Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: "Closing or canceling an item never stores a document the active schema refuses to read; the write is refused before anything is stored, with a typed code naming the field and a repair that works, or the required-field rule exempts metadata the lifecycle itself clears; an item already stored this way has a documented recovery"
@@ -15,11 +17,36 @@ risk: medium
 confidence: high
 severity: high
 repro_steps: "Declare a field owner_name with metadata_key assignee, type string, required true; pm create Task Held --owner-name holder; pm --author holder close <id> done; pm get <id>"
-expected_result: "The item stays readable, or the close is refused before writing"
-actual_result: The close succeeds and pm get refuses the item as not satisfying the active runtime schema
+resolution: "The reader requires assignee, claim_principal, blocked_by, blocked_reason and close_reason only on create, because lifecycle steps clear them. Every other write, and a restore, that would leave a required field without a value is refused with required_schema_field_missing before anything is stored. Items already stored without an assignee are readable again with this version, which is their recovery."
+expected_result: Closing or canceling never stores a document the schema refuses to read
+actual_result: "Close, cancel, release, unset, reopen and unblock leave readable items, and dropping another required value is refused with nothing stored"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-tjj008,discovered_from,"2026-12-23T11:09:14.489Z","harness:claude-code","cli:create:dep",detected
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-12-24T00:46:05.150Z","harness:claude-code","Review of the status-field change named two more ways an item reaches this state, both also on the previous release: a blank value for a required field that stores the assignee is trimmed away on write, so the item is unreadable, on any update and not only on a cancel; and an assignee kept without a claim principal is read as the holder, so after a cancel that names another assignee the canceler's next update is refused under strict ownership. A single rule on the write path covers the first: refuse a mutation whose stored form lacks a field every read requires."
   "2026-12-24T01:12:37.206Z","harness:claude-code","A third way, reproduced on release 2026.12.23: a required field that stores the assignee and is repeatable. An update that changes the type to one requiring the field, cancels the item and supplies the value stores a list, which the write drops, so the next read reports the missing field. The write-path rule above covers it as well."
+  "2026-12-24T06:13:06.215Z","harness:claude-code","Review of pull request 1897 found two more keys of the same kind: a reopen clears all closure evidence (completed_at, resolution, expected_result, actual_result, fixed_version), and an unblock removes dependencies. A required field storing one of them made the reopen or the close fail. Both steps and the reader now share one list, with a spec for each key."
+notes[3]{created_at,author,text}:
+  "2026-12-24T03:38:30.713Z","harness:claude-code","The defect was wider than a close. On release 2026.12.23 a cancel, a release, an unset, a reopen and an unblocking close exit 0 and leave an item no read accepts when a required field stores what they clear, and so does pm update --unset for any required field. Decision: values a lifecycle step clears by itself are required only on create, since refusing would make such items impossible to close; every other write that would drop a required value is refused in the store, for all writers at once, and in restore."
+  "2026-12-24T04:03:07.442Z","harness:claude-code","Review follow-up: the store and restore judge the serialized contents, the record a reader takes from them, instead of the document in memory. That also covers a value storing drops, a field stored under the body key, and contents an extension's storage service changed. Contents that hold no item record are left to the extension."
+  "2026-12-24T04:17:47.672Z","harness:claude-code","Second review follow-up: the check runs once, on the contents the store writes after an extension's storage service had its turn, through the reader itself and in the format the path names. A service may therefore supply a required value, and an envelope that is no item stays the extension's own."
+files[5]{path,scope}:
+  tests/unit/sdk/lifecycle/close-stored-state.spec.ts,project
+  src/core/store/required-field-guard.ts,project
+  src/core/item/item-format.ts,project
+  src/core/store/item-store.ts,project
+  src/sdk/lifecycle/restore.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/close-stored-state.spec.ts,project,"harness:claude-code","2026-12-24T03:38:31.462Z",local_mutation,fix/close-stores-valid-items
+docs[1]{path,scope}:
+  docs/CONFIGURATION.md,project
+close_reason: No write stores an item its own reader refuses because a required value is gone
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-6gb5ea
+  gate_id: close-stored-state
+  negative_control: "Without the store check, or with lifecycle values still required on read, tests/unit/sdk/lifecycle/close-stored-state.spec.ts fails"
+  local_checks[2]: close-stored-state.spec.ts passed,5734 related tests passed with every changed line covered
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

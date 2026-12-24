@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Bulk close bypasses require_close_reason: update-many passes its generated history message as the closure evidence ([pm-zm2q04](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-zm2q04.toon))
+
+### Fixed
+
+- Closing a blocker can reopen a dependent that gained another blocker meanwhile: the auto-unblock write judges a snapshot, not the item it holds ([pm-knqs5f](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-knqs5f.toon))
+- Closing an item whose required schema field stores the assignee leaves an item no read accepts ([pm-6gb5ea](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6gb5ea.toon))
+
 ## 2026.12.24 - 2026-12-24
 
 ### Changed
