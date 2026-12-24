@@ -35,6 +35,9 @@ export const MAX_FAILED_LOOKS = 10;
  */
 export const WATCH_LIMIT_MS = 235 * 60_000;
 
+/** Time a restarted run may need. With less left it could still pass after this watch had reported a failure. */
+export const RESTART_NEEDS_MS = 60 * 60_000;
+
 /** Run bounded, non-shell GitHub CLI calls. */
 function callGithub(args) {
   return execFileSync("gh", args, { encoding: "utf8", timeout: 60_000, maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "inherit"] });
@@ -130,8 +133,8 @@ class ReleaseRunWatch {
 
 /**
  * Watch one run, start jobs without a runner again, and return 0 when it
- * passed or 1. The last look is at the very end of the time, and nothing
- * starts again from then on, so the caller can still record what happened
+ * passed or 1. Nothing starts again within the last hour, and the last look is
+ * at the very end of the time, so the caller can still record what happened
  * before its own job ends.
  */
 export async function watchReleaseRun({ runId, github = callGithub, wait = sleep, clock = Date.now, write = (line) => console.log(line) }) {
@@ -144,6 +147,10 @@ export async function watchReleaseRun({ runId, github = callGithub, wait = sleep
     if (verdict === "passed") return 0;
     const timeLeft = endsAt - clock();
     if (verdict === "failed" || watch.failedLooks === MAX_FAILED_LOOKS || timeLeft <= 0) return 1;
+    if (verdict === "unplaced" && timeLeft < RESTART_NEEDS_MS) {
+      write("No hosted runner, and too little time is left to follow another attempt.");
+      return 1;
+    }
     if (verdict === "unplaced") watch.restartWhenDue(run);
     else if (run !== undefined) watch.shortage = undefined;
     await wait(Math.min(LOOK_INTERVAL_MS, timeLeft));

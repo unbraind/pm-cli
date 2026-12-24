@@ -275,6 +275,7 @@ publication. Tracked by [pm-gh1694](https://github.com/unbraind/pm-cli/blob/main
 - a publish run that fails only because GitHub gave a job no hosted runner is
   started again by the Auto Release run that pushed its tag, up to three times
   with five minutes in between and within the 235 minutes that run may watch.
+  It starts nothing in the last hour of them, because it could not follow it.
   GitHub cancels such a job before its first step, so
   that job judged nothing. Only the unfinished jobs of that same run start
   again, for example the acceptance after a successful publish, so this never

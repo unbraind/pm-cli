@@ -1370,6 +1370,8 @@ export interface CloseRouteContext {
   fieldFlags: Record<string, boolean>;
   /** Runtime status registry that names the configured close status. */
   statusRegistry: RuntimeStatusRegistry;
+  /** Runtime field registry whose definition of the stored close reason, if any, says what a reason is stored as. */
+  fieldRegistry: RuntimeFieldRegistry;
   /** Workflow transition warnings collected before routing. */
   workflowTransitionWarnings: readonly string[];
   /** Global CLI options forwarded to nested commands. */
@@ -2119,14 +2121,7 @@ async function routeCloseStatusUpdate(
   const currentMetadata = await readRoutedItemMetadata(context);
   const routed = withFieldCloseReason(context);
   const observed = observeOwnershipFound();
-  if (
-    describesCurrentTerminalState(
-      currentMetadata,
-      context.options,
-      context.statusRegistry,
-      context.settings.governance.require_close_reason,
-    )
-  ) {
+  if (describesCurrentTerminalState(currentMetadata, context.options, context)) {
     return applyRepeatedTerminalStateUpdate(
       context,
       currentMetadata,
@@ -3415,6 +3410,7 @@ async function runUpdateWithContext(
     fieldCloseReason: runtimeFieldUpdates.close_reason,
     fieldFlags,
     statusRegistry,
+    fieldRegistry: runtimeFieldRegistry,
     workflowTransitionWarnings,
     global,
     id,

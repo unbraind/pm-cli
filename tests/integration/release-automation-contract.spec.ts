@@ -475,8 +475,7 @@ if(args[0]==="api") {
  process.stdout.write(JSON.stringify(responses[args[1]]));
 } else if(args[1]==="download") copyFileSync(process.env.BINDING_SOURCE,path.join(args[args.indexOf("--dir")+1],"producer-binding.json"));
 else if(args[1]==="list") process.stdout.write(JSON.stringify([{databaseId:99,status:"queued",headBranch:process.env.RELEASE_TAG}]));
-else if(args[1]==="watch") process.exit(Number(process.env.WATCH_STATUS));
-else if(args[1]==="view") process.stdout.write(JSON.stringify({databaseId:99,status:"completed",conclusion:"failure",jobs:[{name:"Publish",conclusion:"failure",steps:[{name:"Consumer acceptance",conclusion:"failure"}]}]}));
+else if(args[1]==="view") { const conclusion=process.env.RUN_CONCLUSION; process.stdout.write(JSON.stringify({databaseId:99,attempt:1,status:"completed",conclusion,jobs:[{name:"Publish",status:"completed",conclusion,steps:[{name:"Consumer acceptance",conclusion}]}]})); }
 else process.exit(98);
 process.exit(0);
 }
@@ -512,7 +511,7 @@ process.exit(0);
       };
       // pm-td81nb: the fourth remote's default branch advanced past the sealed source.
       const advancedSha = git(["commit-tree", git(["rev-parse", `${sourceSha}^{tree}`]), "-p", sourceSha, "-m", "Merged while preparing"]);
-      for (const [index, scenario] of [{ object: sourceSha, watch: "0", status: 1 }, { object: tagObject, watch: "73", status: 73 }, { object: tagObject, watch: "0", status: 0 }, { object: tagObject, watch: "0", status: 1 }].entries()) {
+      for (const [index, scenario] of [{ object: sourceSha, concluded: "success", status: 1 }, { object: tagObject, concluded: "failure", status: 1 }, { object: tagObject, concluded: "success", status: 0 }, { object: tagObject, concluded: "success", status: 1 }].entries()) {
         const remote = path.join(root, `remote-${index}.git`);
         git(["init", "--bare", "--initial-branch=trunk", remote]);
         git(index === 0 ? ["remote", "add", "origin", remote] : ["remote", "set-url", "origin", remote]);
@@ -520,7 +519,7 @@ process.exit(0);
         await writeFile(bindingFile, JSON.stringify({ schema: "pm-release-producer-binding/1", tag: releaseTag, tag_sha: targetSha, tag_object_sha: scenario.object, provenance }));
         await writeFile(outputFile, "");
         await writeFile(logFile, "");
-        const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", prependFakeBinForBash(script)], { cwd: root, encoding: "utf8", env: { ...gitEnv, FAKE_BIN: root, NODE_OPTIONS: `--import=${pathToFileURL(providerFile).href}`, PROVIDER_LOG: logFile, PROVIDER_RESPONSES: JSON.stringify(responses), BINDING_SOURCE: bindingFile, WATCH_STATUS: scenario.watch, RELEASE_TAG: releaseTag, GITHUB_REPOSITORY: "owner/project", RELEASE_PROVENANCE_OUTPUT: path.join(root, "origin.json"), RELEASE_FAILURE_RECORD: failureFile, GITHUB_OUTPUT: outputFile, RELEASE_PUSH_TOKEN: "" } });
+        const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", prependFakeBinForBash(script)], { cwd: root, encoding: "utf8", env: { ...gitEnv, FAKE_BIN: root, NODE_OPTIONS: `--import=${pathToFileURL(providerFile).href}`, PROVIDER_LOG: logFile, PROVIDER_RESPONSES: JSON.stringify(responses), BINDING_SOURCE: bindingFile, RUN_CONCLUSION: scenario.concluded, RELEASE_TAG: releaseTag, GITHUB_REPOSITORY: "owner/project", RELEASE_PROVENANCE_OUTPUT: path.join(root, "origin.json"), RELEASE_FAILURE_RECORD: failureFile, GITHUB_OUTPUT: outputFile, RELEASE_PUSH_TOKEN: "" } });
         expect(result.status, result.stderr).toBe(scenario.status);
         const refs = git(["--git-dir", remote, "for-each-ref", "--format=%(objectname)", "refs/tags"]).split("\n").filter(Boolean);
         const refused = index === 0 || index === 3;

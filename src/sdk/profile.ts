@@ -709,7 +709,8 @@ function planProfile(
   for (const change of plan.fields.changes) {
     const named = (field: RuntimeFieldDefinition): boolean => normalizeFieldKey(field.key) === change.key;
     const definition = plan.fields.file.fields.find(named);
-    if (definition === undefined || (resolveFieldTypeMismatch(definition) !== undefined && stored.filter(named).every((entry) => isDeepStrictEqual(entry, definition)))) continue;
+    const copies = stored.filter(named);
+    if (definition === undefined || (resolveFieldTypeMismatch(definition) !== undefined && copies.length > 0 && copies.every((entry) => isDeepStrictEqual(entry, definition)))) continue;
     assertFieldMetadataKeyWritable(definition);
   }
   return plan;

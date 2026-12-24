@@ -6,7 +6,10 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { CORE_KEY_FIELD_TYPES, inspectRuntimeFieldDefinition, resolveRuntimeFieldRegistry } from "../../../../src/core/schema/runtime-schema.js";
+import { getActiveExtensionRegistrations, setActiveExtensionRegistrations } from "../../../../src/core/extensions/index.js";
+import { createEmptyExtensionRegistrationRegistry } from "../../../../src/core/extensions/loader.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
+import { runProfileApply } from "../../../../src/sdk/profile.js";
 import { readSettings } from "../../../../src/core/store/settings.js";
 import { scanFieldDefinitionLosses } from "../../../../src/sdk/schema/field-definition-losses.js";
 import { assertFieldDefinitionOptionsAvailable } from "../../../../src/sdk/schema/field-option-collisions.js";
@@ -173,6 +176,19 @@ describe("a field stored under a core key", () => {
         for (const dryRun of [true, false]) await expect(client.profileApply("agile", { dryRun })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_type_mismatch", field: "story_points" } });
       });
     }
+  });
+
+  it("refuses a profile that would add a field of a type its core key cannot hold", async () => {
+    await withTempPmPath(async (context) => {
+      const before = getActiveExtensionRegistrations();
+      const profile = { name: "graded", title: "Graded", summary: "Numbers for a text key.", types: [], statuses: [], fields: [{ key: "severity", type: "number", commands: ["create"] }], workflows: [], config: [], templates: [], packages: [] };
+      setActiveExtensionRegistrations({ ...createEmptyExtensionRegistrationRegistry(), profiles: [{ layer: "project", name: "grader", profile }] } as never);
+      try {
+        for (const dryRun of [true, false]) await expect(runProfileApply("graded", { dryRun }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_type_mismatch", field: "severity" } });
+      } finally {
+        setActiveExtensionRegistrations(before);
+      }
+    });
   });
 
   it("names the item and the value of an out-of-range field, and refuses a type the project does not have", async () => {

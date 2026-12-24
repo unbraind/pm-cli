@@ -1170,7 +1170,7 @@ const assertBulkCloseReason = (plan: UpdateManyPlan, update: UpdateCommandOption
   if (requested === undefined || normalizeStatusInput(requested, statusRegistry) !== statusRegistry.close_status) return;
   const runtimeFieldCommands = ["update_many" as const];
   const acted = new Map(plan.actionable.map((row) => [row.id, row.changes]));
-  const describes = (state: Record<string, unknown>): boolean => describesCurrentTerminalState(state as unknown as ItemMetadata, update, statusRegistry, settings.governance.require_close_reason);
+  const describes = (state: Record<string, unknown>): boolean => describesCurrentTerminalState(state as unknown as ItemMetadata, update, { statusRegistry, settings, fieldRegistry: runtimeFieldRegistry });
   // The update's own rule: a row needs no reason while the request repeats its closed state, before the fields beside
   // it are written and after. Another completion time is a new closure. Neither that nor a bare repeat writes any.
   const repeats = (item: ListedItem, changes: readonly PlannedChange[]): boolean =>

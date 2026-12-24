@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { endedWithoutRunner, failedOnlyWithoutRunner, LOOK_INTERVAL_MS, MAX_FAILED_LOOKS, MAX_RUNNER_RETRIES, RUNNER_RETRY_DELAY_MS, WATCH_LIMIT_MS, watchReleaseRun } from "../../../../scripts/release/watch-release-run.mjs";
+import { endedWithoutRunner, failedOnlyWithoutRunner, LOOK_INTERVAL_MS, MAX_FAILED_LOOKS, MAX_RUNNER_RETRIES, RESTART_NEEDS_MS, RUNNER_RETRY_DELAY_MS, WATCH_LIMIT_MS, watchReleaseRun } from "../../../../scripts/release/watch-release-run.mjs";
 
 const transport = vi.hoisted(() => ({ execFileSync: vi.fn() }));
 const timers = vi.hoisted(() => ({ setTimeout: vi.fn(async () => undefined) }));
@@ -144,6 +144,17 @@ describe("watch-release-run", () => {
       expect(slow).toMatchObject({ status: 1, reruns: [] });
       expect(slow.time).toBeLessThanOrEqual(WATCH_LIMIT_MS + 59_000);
     }
+  });
+
+  it("starts nothing again in the last hour, so a report of failure is not followed by a release", async () => {
+    expect(RESTART_NEEDS_MS).toBe(60 * MINUTE);
+    // The last restart that still has its hour is followed to its end.
+    const inTime = await watching([{ ...shortage, takes: WATCH_LIMIT_MS - RESTART_NEEDS_MS - RUNNER_RETRY_DELAY_MS }, { ...success, takes: RESTART_NEEDS_MS }]);
+    expect(inTime).toMatchObject({ status: 0, reruns: [WATCH_LIMIT_MS - RESTART_NEEDS_MS], time: WATCH_LIMIT_MS });
+    // One look later the hour is no longer complete when the delay ends, and the caller hears it at once.
+    const late = await watching([{ ...shortage, takes: WATCH_LIMIT_MS - RESTART_NEEDS_MS - RUNNER_RETRY_DELAY_MS + 1 }, success]);
+    expect(late).toMatchObject({ status: 1, reruns: [], time: WATCH_LIMIT_MS - RESTART_NEEDS_MS + LOOK_INTERVAL_MS });
+    expect(late.lines.at(-1)).toBe("No hosted runner, and too little time is left to follow another attempt.");
   });
 
   it("asks gh itself, bounded, and waits in real time between two looks", async () => {

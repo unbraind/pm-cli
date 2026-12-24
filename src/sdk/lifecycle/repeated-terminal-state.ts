@@ -7,6 +7,7 @@
  * while the same payload on an open item was a no-op. These helpers detect
  * the repeated state and apply only the remaining fields.
  */
+import { isDeepStrictEqual } from "node:util";
 import {
   buildItemNotFoundError,
   locateItem,
@@ -16,8 +17,10 @@ import {
   toItemRecord,
   transferMutationStdinTokenPolicy,
   type GlobalOptions,
+  type RuntimeFieldRegistry,
   type RuntimeStatusRegistry,
 } from "../runtime-primitives.js";
+import { coerceRuntimeFieldValue } from "../../core/schema/runtime-field-values.js";
 import type { ItemMetadata } from "../../types/index.js";
 import { requireTerminalReason } from "../lifecycle-policy.js";
 import { CLOSE_REASON_UNSET_ALIASES, expandUnsetFieldTokens } from "./shared-unset-fields.js";
@@ -26,11 +29,24 @@ import type { CloseRouteContext, UpdateCommandOptions, UpdateResult } from "./up
 /** Receipt for an update that repeats the item's current terminal state, so no closure clock is re-stamped (GH-1628). */
 export const TERMINAL_STATE_UNCHANGED_WARNING = "terminal_state_unchanged";
 
-/** The text of a reason; a schema field may have stored a value of another type, which JSON tells apart from every other. */
-function normalizeTerminalReasonInput(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  const trimmed = (typeof value === "string" ? value : JSON.stringify(value)).trim();
-  return trimmed.length > 0 ? trimmed : undefined;
+function normalizeTerminalReasonInput(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+/**
+ * True when writing the requested reason would store what the item already holds. A schema field may store the reason
+ * as another type, so the request goes through the conversion its writer uses; one the field cannot hold repeats nothing.
+ */
+function storesSameReason(requested: string, stored: unknown, fieldRegistry: RuntimeFieldRegistry): boolean {
+  if (typeof stored === "string") return requested === stored.trim();
+  const definition = fieldRegistry.definitions.find(({ metadata_key }) => metadata_key === "close_reason");
+  if (definition === undefined) return false;
+  try {
+    return isDeepStrictEqual(coerceRuntimeFieldValue(definition, requested, undefined, "metadata"), stored);
+  } catch {
+    return false;
+  }
 }
 
 /** True when a stored or returned status is the registry's configured close status. */
@@ -76,15 +92,14 @@ export function assertRoutedCloseKeepsRequiredReason(context: Pick<CloseRouteCon
 export function describesCurrentTerminalState(
   metadata: ItemMetadata,
   options: UpdateCommandOptions,
-  statusRegistry: RuntimeStatusRegistry,
-  requireCloseReason = false,
+  { statusRegistry, fieldRegistry, settings }: Pick<CloseRouteContext, "statusRegistry" | "fieldRegistry" | "settings">,
 ): boolean {
   if (!isCloseStatus(metadata.status, statusRegistry)) {
     return false;
   }
   const requestedReason = normalizeTerminalReasonInput(options.closeReason);
   if (
-    requireCloseReason &&
+    settings.governance.require_close_reason &&
     options.closeReason !== undefined &&
     requestedReason === undefined
   ) {
@@ -92,7 +107,7 @@ export function describesCurrentTerminalState(
   }
   if (
     requestedReason !== undefined &&
-    requestedReason !== normalizeTerminalReasonInput(metadata.close_reason)
+    !storesSameReason(requestedReason, metadata.close_reason, fieldRegistry)
   ) {
     return false;
   }
@@ -183,8 +198,7 @@ export async function applyRepeatedTerminalStateUpdate(
     !describesCurrentTerminalState(
       result.item as unknown as ItemMetadata,
       context.options,
-      context.statusRegistry,
-      context.settings.governance.require_close_reason,
+      context,
     )
   ) {
     return closeReopened(result);
