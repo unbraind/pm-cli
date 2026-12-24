@@ -6,13 +6,16 @@ status: open
 priority: 3
 tags[2]: "area:cli","area:extensions"
 created_at: "2026-12-24T19:28:46.611Z"
-updated_at: "2026-12-24T19:28:46.611Z"
+updated_at: "2026-12-24T19:41:59.541Z"
 author: "harness:claude-code"
 estimated_minutes: 60
 acceptance_criteria: A default of an extension flag is used only when neither an option nor the document read from standard input gives the value; a specification covers create and update with a built-in and an extension field
 parent: pm-ugqx
 risk: low
 confidence: high
-dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+expected_result: "The value in the document read from standard input is stored, and the default of the flag is not used"
+actual_result: The default of the extension flag is stored instead of the value in the document
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-dhe0wm,related,"2026-12-24T19:28:46.611Z","harness:claude-code","cli:create:dep",detected
+  pm-z5snyl,related,"2026-12-24T19:41:59.341Z","harness:claude-code","cli:update:dep",detected
 body: ""
