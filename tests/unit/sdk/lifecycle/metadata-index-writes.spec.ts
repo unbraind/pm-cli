@@ -69,6 +69,9 @@ it("lists what a git pull brought, whichever write comes first, and keeps the in
     // A writer that starts while no index is published takes no lock, so it vouches for none a read builds meanwhile:
     // another writer may hold the lock, and neither would see the other's item.
     expect(await withdrawItemMetadataDerivedIndex(context.pmPath)).toEqual([]);
+    // The copies of the items stay, so the next read parses only what changed.
+    const copies = (await readdir(path.join(context.pmPath, "runtime"))).filter((name) => /^metadata-cache(?:-bodies|-collections)?\.json$/u.test(name)).sort();
+    expect(copies).toContain("metadata-cache.json");
     const unlocked = await acquireItemMetadataDerivedIndexLock(context.pmPath, "holder");
     await expectListed("rebuilt");
     expect(await published()).toBe(true);
@@ -85,7 +88,10 @@ it("lists what a git pull brought, whichever write comes first, and keeps the in
     await mkdir(path.join(manifest, "held"), { recursive: true });
     expect(await withdrawItemMetadataDerivedIndex(context.pmPath)).toEqual(["metadata_derived_index_refresh_failed"]);
     await expect(readFile(delta)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(await readdir(path.dirname(delta))).not.toContain("metadata-query-index.sqlite");
+    const left = await readdir(path.dirname(delta));
+    expect(left).not.toContain("metadata-query-index.sqlite");
+    // The remaining manifest vouches for no copy of an item any more.
+    expect(left.filter((name) => copies.includes(name))).toEqual([]);
     await rm(manifest, { recursive: true });
     // The duplicate check of a strict create or copy builds the index before the item is stored, and it stays.
     await writeFile(settingsFile, JSON.stringify({ ...settings, governance: { ...settings.governance, preset: "custom", duplicate_detection_mode: "strict" } }));

@@ -1243,14 +1243,15 @@ function publishedGeneration(manifest: DerivedIndexManifest, delta: DerivedIndex
  */
 export async function withdrawItemMetadataDerivedIndex(pmRoot: string): Promise<string[]> {
   // Each part goes on its own: a change file or query index left behind by the first failure would still be read.
-  const removed = await Promise.allSettled([
-    ...[getManifestCachePath(pmRoot), getDeltaCachePath(pmRoot)].map(async (cachePath) => {
-      await fs.rm(cachePath, { force: true });
-      envelopeMemo.delete(cachePath);
-    }),
-    removeItemMetadataQueryIndex(pmRoot),
-  ]);
-  return removed.every(({ status }) => status === "fulfilled") ? [] : ["metadata_derived_index_refresh_failed"];
+  const removeEach = (cachePaths: readonly string[]) => cachePaths.map(async (cachePath) => {
+    await fs.rm(cachePath, { force: true });
+    envelopeMemo.delete(cachePath);
+  });
+  const removed = await Promise.allSettled([...removeEach([getManifestCachePath(pmRoot), getDeltaCachePath(pmRoot)]), removeItemMetadataQueryIndex(pmRoot)]);
+  if (removed.every(({ status }) => status === "fulfilled")) return [];
+  // The part that stayed may still vouch for the copies of the items, so they go too, as after any failed refresh.
+  await Promise.allSettled(removeEach([getCachePath(pmRoot), getBodyCachePath(pmRoot), getCollectionsCachePath(pmRoot)]));
+  return ["metadata_derived_index_refresh_failed"];
 }
 
 /** What a writer gets while no index is large enough to need the lock. */
