@@ -301,7 +301,7 @@ describe("closure evidence of a bulk update", () => {
       // A field that shares its key with the reason adds nothing to write beside the state.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("close_reason", "close_reason"), type: "string", cli_flag: "cause" }] }));
       await writeFile(itemFile(context, id), worded);
-      for (const force of [false, true]) await expect(client.update(id, { status: "closed", closeReason: "done", force })).resolves.toMatchObject({ item: { closed_at: closedAt }, changed_fields: [] });
+      for (const force of [false, true]) await expect(client.update(id, { status: "closed", closeReason: "done", force })).resolves.toMatchObject({ item: { closed_at: closedAt }, changed_fields: [], warnings: ["noop_no_update_fields", "terminal_state_unchanged"] });
       // A field that stores no closing state has no say in this, whatever it asks of its own value.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("labels", "tags"), type: "string_array", value_schema: { min_items: 1 } }, { ...field("cause", "close_reason"), type: "number" }] }));
       await writeFile(itemFile(context, id), worded.replace(/^close_reason: done$/mu, "close_reason: 5").replace(/^tags: \[\]$/mu, "tags[1]: x"));

@@ -39,14 +39,18 @@ function normalizeTerminalReasonInput(value: string | undefined): string | undef
   return trimmed ? trimmed : undefined;
 }
 
+/** The members that decide whether an update repeats an item's closed state. */
+type TerminalState = Pick<ItemMetadata, "status" | "close_reason" | "completed_at">;
+
 /**
- * The item as the next read finds it after this state is written, or undefined when the writer refuses it. Schema
- * fields may store a member as another type, so writer and reader themselves say what becomes of it.
+ * An item that was read, as the next read finds it with this closed state, or undefined when the writer refuses the
+ * state. Schema fields may store its members as another type, so writer and reader themselves say what becomes of
+ * them. All other members stay as they were read, because only the write itself judges what is made of those.
  */
-function asReadBack(metadata: ItemMetadata, settings: CloseRouteContext["settings"]): ItemMetadata | undefined {
-  // Whether a member may be unknown or missing is for the write itself to judge: a storage service may still supply one.
-  const fields = settings.schema.fields.map((field) => ({ ...field, required: false }));
-  const options = { schema: { ...settings.schema, fields, unknown_field_policy: "allow" as const } };
+function readBackWith(read: ItemMetadata, { status, close_reason, completed_at }: TerminalState, settings: CloseRouteContext["settings"]): ItemMetadata | undefined {
+  const metadata = { ...read, status, close_reason, completed_at };
+  // The item may hold a member that only an extension declares.
+  const options = { schema: { ...settings.schema, unknown_field_policy: "allow" as const } };
   try {
     return parseItemDocument(serializeItemDocument(canonicalDocument({ metadata, body: "" }, options), options), options).metadata;
   } catch {
@@ -59,7 +63,7 @@ function holdsReason(metadata: ItemMetadata, requested: string, settings: CloseR
   const held: unknown = metadata.close_reason;
   if (held === undefined) return false;
   if (typeof held === "string" && held.trim() === requested) return true;
-  return isDeepStrictEqual(asReadBack({ ...metadata, close_reason: requested }, settings)?.close_reason, held);
+  return isDeepStrictEqual(readBackWith(metadata, { ...metadata, close_reason: requested }, settings)?.close_reason, held);
 }
 
 /** True when a stored or returned status is the registry's configured close status. */
@@ -211,7 +215,7 @@ export async function applyRepeatedTerminalStateUpdate(
   const repeatsState = (state: ItemMetadata): boolean => describesCurrentTerminalState(state, context.options, context);
   let repeats: boolean | undefined;
   const result = await runUpdate(context.id, companionUpdateOptions(context.options), context.global, async (prospective) => {
-    const left = asReadBack(prospective.metadata, context.settings);
+    const left = readBackWith(metadata, prospective.metadata, context.settings);
     repeats = left !== undefined && repeatsState(left);
     if (!repeats) await admitClose(prospective);
   });
