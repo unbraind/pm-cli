@@ -1090,7 +1090,7 @@ describe("lock creation proof and native error restating", () => {
       }
       await release();
 
-      expect(caught).toMatchObject({ code: "EEXIST" });
+      expect(caught).toMatchObject({ code: "lock_storage_failed", cause: { code: "EEXIST" } });
       expect(String((caught as Error).message)).toContain(path.join(locksDir, "recoveries"));
       expect(String((caught as Error).message)).not.toContain("/proc/self/fd/");
     });
@@ -1930,7 +1930,7 @@ describe("a cleanup gate's initialization acts only on the directory it made", (
       vi.mocked(fs.writeFile).mockImplementationOnce(async () => {
         throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
       });
-      expect(await lockInternals.tryCreateStaleCleanupGate(gate, undefined)).toBeNull();
+      await expect(lockInternals.tryCreateStaleCleanupGate(gate, undefined)).rejects.toMatchObject({ code: "ENOSPC" });
       await expect(fs.lstat(gate)).rejects.toMatchObject({ code: "ENOENT" });
     });
   });
@@ -1947,7 +1947,7 @@ describe("a cleanup gate's initialization acts only on the directory it made", (
         }
         return realLstat(...args);
       }) as never);
-      expect(await lockInternals.tryCreateStaleCleanupGate(gate, undefined)).toBeNull();
+      await expect(lockInternals.tryCreateStaleCleanupGate(gate, undefined)).rejects.toMatchObject({ code: "EIO" });
       // The directory cannot be identified as this attempt's, so it is left for expiry.
       expect((await fs.lstat(gate)).isDirectory()).toBe(true);
       expect(await fs.readdir(gate)).toEqual([]);

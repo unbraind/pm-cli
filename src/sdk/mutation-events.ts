@@ -53,7 +53,10 @@ interface MutationEventCursorEnvelope {
 
 /** Workspace and filtering controls for mutation-event reads. */
 export interface ListMutationEventsOptions {
-  /** Verify complete selected authoritative chains before filtering or pagination. */
+  /**
+   * Verify complete selected authoritative chains before filtering or pagination. The first call of a process verifies
+   * every selected stream; a later one reads and hashes them all again but verifies only streams whose bytes changed.
+   */
   verify?: boolean;
   /** Explicit tracker root, equivalent to global `--pm-path`. */
   pmRoot?: string;
@@ -71,6 +74,11 @@ export interface ListMutationEventsOptions {
   limit?: number;
   /** Include the complete history entry instead of the compact projection. */
   full?: boolean;
+  /**
+   * With `full`, return each entry exactly as recorded, so its hashes can be checked; otherwise an entry's timestamp is
+   * normalized to UTC. Reads the authoritative streams without verifying them. A verified read always returns it so.
+   */
+  recorded?: boolean;
   /** Return patch-free provenance instead of the compact event projection. */
   provenance?: boolean;
   /** Include bounded provenance completeness counts for the returned page. */
@@ -115,6 +123,11 @@ export interface MutationEventPage {
   integrity: "verified" | "unverified";
   /** Complete selected authoritative streams checked when verification is requested. */
   verified_streams?: number;
+  /**
+   * Digest of the streams this page certifies and their exact bytes. Verified pages with the same value certify the
+   * same state; another value means that history was added, rewritten or removed between them.
+   */
+  verified_state?: string;
   /** Ordered mutation events. */
   events: MutationEvent[];
   /** Number of events in this page. */
@@ -280,7 +293,7 @@ async function resolveIndexedMutationEvents(
   pmRoot: string,
   query: NonNullable<Parameters<typeof readHistoryEventIndexPage>[1]>,
 ) {
-  if (query.verify) return queryAuthoritativeMutationEvents(pmRoot, query);
+  if (query.verify || query.recorded) return queryAuthoritativeMutationEvents(pmRoot, query);
   const attempt = await readHistoryEventIndexPage(pmRoot, query);
   let indexed = attempt.result;
   if (indexed === null && attempt.repair_needed) {
@@ -332,6 +345,23 @@ function resolveMutationEventCursorMode(
   return cursorMode;
 }
 
+/** Refuse projections that exclude each other, and a recorded entry without the projection that holds it. */
+function assertMutationEventProjection(options: ListMutationEventsOptions): void {
+  if (options.full === true && options.provenance === true) {
+    throw new PmCliError(
+      "Mutation event projections are mutually exclusive. Use --provenance or --full.",
+      EXIT_CODE.USAGE,
+    );
+  }
+  if (options.recorded === true && options.full !== true) {
+    throw new PmCliError(
+      "Recorded mutation event entries need the full projection. Pass full with recorded.",
+      EXIT_CODE.USAGE,
+      { code: "invalid_argument_value", field: "recorded" },
+    );
+  }
+}
+
 /** Read one bounded page of mutation events from the persistent projection. */
 export async function listMutationEvents(
   options: ListMutationEventsOptions = {},
@@ -340,12 +370,7 @@ export async function listMutationEvents(
   await assertInitializedTracker(pmRoot);
   const requestedLimit = parseMutationEventLimit(options.limit);
   const cursorMode = resolveMutationEventCursorMode(options.cursorMode);
-  if (options.full === true && options.provenance === true) {
-    throw new PmCliError(
-      "Mutation event projections are mutually exclusive. Use --provenance or --full.",
-      EXIT_CODE.USAGE,
-    );
-  }
+  assertMutationEventProjection(options);
   const settings = await readSettings(pmRoot);
   const vocabulary = settings.agent_identity!.identity_vocabulary!;
   const dimensions = resolveHistoryProvenanceDimensions(
@@ -363,6 +388,7 @@ export async function listMutationEvents(
   );
   const query = {
     verify: options.verify === true,
+    recorded: options.recorded === true,
     ...(cursor
       ? {
           after_ts: cursor.ts,
@@ -402,19 +428,22 @@ export async function listMutationEvents(
       ? {}
       : { message: event.entry.message }),
     patch_count: event.entry.patch.length,
+    // A caller owns its copy: changing it never changes what a later verified read returns.
     ...(options.full === true ? { entry: structuredClone(event.recorded_entry ?? event.entry) } : {}),
     ...(options.provenance === true
       ? {
-          provenance: projectHistoryProvenance(event.entry, vocabulary, {
-            itemId: event.stream_id,
-            version: event.stream_offset + 1,
-          }),
+          provenance: structuredClone(
+            projectHistoryProvenance(event.entry, vocabulary, {
+              itemId: event.stream_id,
+              version: event.stream_offset + 1,
+            }),
+          ),
         }
       : {}),
   }));
   return {
     integrity: options.verify === true ? "verified" : "unverified",
-    ...(indexed.verified_streams === undefined ? {} : { verified_streams: indexed.verified_streams }),
+    ...(indexed.verified_streams === undefined ? {} : { verified_streams: indexed.verified_streams, verified_state: indexed.verified_state }),
     events,
     count: events.length,
     has_more: indexed.has_more,

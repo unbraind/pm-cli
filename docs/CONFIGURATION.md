@@ -188,7 +188,10 @@ commits and internal short-lived locks, keep a fixed total budget. A lock held b
 the same owner for the whole budget still refuses with `lock_conflict`, whose
 recovery reports `waited_ms` and `owner_handoffs`. A writer whose lease expired
 and was taken over refuses its commit with `lock_lost` instead of overwriting
-the newer write; re-read and apply the change again. For an owner that is
+the newer write; re-read and apply the change again. When the storage refuses the
+lock itself, for example because `locks/` is not writable or the disk is full, the
+command refuses at once with `lock_storage_failed`, which names the file error and
+the remedy; waiting or retrying does not help then. For an owner that is
 expected to hold the lock longer, set `PM_LOCK_WAIT_MS` to a larger bounded
 millisecond budget, or configure `locks.wait_ms`, and retry the same operation.
 CLI recovery preserves its normalized arguments and quoted values, including

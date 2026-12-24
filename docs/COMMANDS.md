@@ -1435,7 +1435,7 @@ query with `--after <next_cursor>` to recover subsequent bounded pages; changing
 matching content refuses the cursor; restart without `--after`. With `--limit 0`,
 counts remain available; use `--limit 1` or larger to retrieve rows.
 
-For `--include events` without explicit `--to`, `--recurrence-lookahead-days`, or `--occurrence-limit`, recurring expansion is intentionally capped to a bounded default window and emits a warning with retry hints for broader windows.
+For `--include events` without explicit `--to`, `--recurrence-lookahead-days`, or `--occurrence-limit`, recurring expansion is intentionally capped to a bounded default window and emits a warning with retry hints for broader windows. `--occurrence-limit` counts the occurrences of each event inside the window.
 
 ## Validation and Maintenance
 

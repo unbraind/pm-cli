@@ -68,7 +68,14 @@ export default [
     languageOptions: { globals: NODE_GLOBALS },
     linterOptions: { reportUnusedDisableDirectives: "error" },
     plugins: { sonarjs, unicorn },
-    rules: CODEFACTOR_MAINTAINABILITY_RULES,
+    rules: {
+      ...CODEFACTOR_MAINTAINABILITY_RULES,
+      // A raw NUL byte makes git treat the file as binary, so no review shows its changes (pm-6m2ud3).
+      "no-restricted-syntax": ["error", {
+        selector: String.raw`:matches(Literal[raw=/\u0000/], TemplateElement[value.raw=/\u0000/])`,
+        message: "Write the NUL character as an escape. The raw byte makes git treat the file as binary.",
+      }],
+    },
   },
   {
     files: ["**/*.cjs"],

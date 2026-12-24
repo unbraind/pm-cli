@@ -1,0 +1,49 @@
+id: pm-gh1900
+title: "GH-1900: an unwritable locks folder is reported as a lock held by an unknown owner"
+description: "When the locks folder cannot be written, for example because another user created the tracker or a container mounts it read-only, every write waits three seconds and then fails with lock_conflict: Item is locked (owner process unknown). Nobody holds a lock, and the advice to wait, to raise PM_LOCK_WAIT_MS and to retry never helps. The real file error is dropped: tryCreateStaleCleanupGate answers every failed mkdir as if the gate existed. Confirmed on 2026.12.24 for update, close, create, comments, claim and schema add-field. A folder of items that cannot be written fails with unknown_error and the raw text of the file error instead."
+type: Issue
+status: closed
+priority: 2
+tags[4]: "area:locks","area:sdk",error-quality,"gh:1900"
+created_at: "2026-12-24T15:14:05.055Z"
+updated_at: "2026-12-24T19:15:04.484Z"
+closed_at: "2026-12-24T19:15:04.451Z"
+completed_at: "2026-12-24T19:15:04.451Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "lock_conflict is reported only when a lock record or a live recovery gate exists; any other file error of the lock folder reaches the caller at once with its code, the path and a remedy, and as the cause of the SDK error; a lock that Windows still reports as pending deletion stays contention; a specification covers each file error for the gate, its owner record and the lock itself"
+parent: pm-dj98
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "Make the locks folder of a tracker read-only for the current user, then run pm update <id> --priority 1 --json"
+resolution: "Only an entry that exists, one a peer took away, and on Windows one still being deleted count as contention. Every other file error ends the acquisition with lock_storage_failed, the path, a remedy and the original error as cause."
+expected_result: "lock_conflict is reported only when a lock or gate exists, and any other file error reaches the caller at once"
+actual_result: "A write on a read-only lock folder fails at once with lock_storage_failed instead of lock_conflict after three seconds, and 32 reads and previews answer as before"
+notes[2]{created_at,author,text}:
+  "2026-12-24T15:58:13.749Z","harness:claude-code","Cause: tryCreateStaleCleanupGate answered every failed mkdir, lstat and owner write with null, which means that a peer holds the gate, so the caller waited and reported a conflict. Now only an entry that exists, one a peer took away, and on Windows one that is still being deleted count as a peer. Any other file error ends the acquisition at once with lock_storage_failed: the message names the error and the path, details carry the lock path and the error code, required names the remedy, and the cause is the original error. The commit fence and the reclaim of an expired lock report it the same way. Releasing a lock after the work is done still never fails."
+  "2026-12-24T15:58:14.158Z","harness:claude-code","Checked on a tracker with every folder read-only: 32 read commands and previews answer as in 2026.12.24, and get, next and context no longer spend three seconds on a lock they can do without. The event index treats the new code like a conflict and reads the history files instead. Folders of items or history that cannot be written still report unknown_error with the raw file error; that is a separate matter."
+learnings[1]{created_at,author,text}:
+  "2026-12-24T19:14:59.433Z","harness:claude-code","An error that is answered as contention hides a storage fault: a file error counts as a peer only when an entry exists that a peer could have made."
+files[5]:
+  - path: docs/CONFIGURATION.md
+    scope: project
+  - path: src/core/history/event-index.ts
+    scope: project
+  - path: src/core/lock/lock.ts
+    scope: project
+  - path: src/core/shared/constants.ts
+    scope: project
+    note: Names the error code lock_storage_failed
+  - path: tests/unit/core/lock/lock-storage-errors.spec.ts
+    scope: project
+close_reason: A lock folder that cannot be written is reported at once with its file error
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1900
+  gate_id: lock-storage-errors
+  negative_control: "Answering a file error of the gate, its owner record or the lock as contention again makes lock-storage-errors.spec.ts fail"
+  local_checks[2]: "lock-storage-errors.spec.ts, lock-confinement.spec.ts and core-item-lock-coverage.spec.ts passed",Full local suite passed with every line covered
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: ""

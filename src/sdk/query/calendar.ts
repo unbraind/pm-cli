@@ -36,11 +36,9 @@ import type {
   ItemType,
   RecurrenceRule,
 } from "../../types/index.js";
-import {
-  RECURRENCE_WEEKDAY_VALUES,
-  weekdayOrderIndex,
-} from "../../types/index.js";
+import { weekdayOrderIndex } from "../../types/index.js";
 
+import { addUtcDays, expandRecurringOccurrences, startOfUtcDay, startOfUtcWeekMonday, type RecurrenceWindow } from "./calendar-recurrence.js";
 import { paginateWindowQuery, resolveWindowQueryClock } from "./window-pagination.js";
 
 const CALENDAR_VIEW_VALUES = ["agenda", "day", "week", "month"] as const;
@@ -227,15 +225,6 @@ export interface CalendarResult {
   warnings?: string[];
 }
 
-const UTC_DAY_TO_WEEKDAY = [
-  "sun",
-  "mon",
-  "tue",
-  "wed",
-  "thu",
-  "fri",
-  "sat",
-] as const;
 const DEFAULT_RECURRENCE_LOOKAHEAD_DAYS = 365;
 const DEFAULT_RECURRENCE_LOOKBACK_DAYS = 365;
 const DEFAULT_EVENTS_ONLY_LOOKAHEAD_DAYS = 28;
@@ -407,53 +396,29 @@ function toUtcDayKey(timestamp: string): string {
 
 /** Calendar day (YYYY-MM-DD) the instant falls on in the given IANA timezone. Events carry an optional `timezone`; bucketing and clock rendering use it so a 23:30Z instant tagged Asia/Tokyo correctly lands on the next local day rather than the UTC day. Falls back to the UTC day when no/invalid timezone is given, so existing UTC behavior is unchanged. Uses Intl (no timezone dependency). */
 function toLocalDayKey(timestamp: string, timezone?: string | null): string {
-  if (!timezone || timezone === "UTC") {
-    return toUtcDayKey(timestamp);
-  }
+  return localDayKeyReader(timezone)(timestamp);
+}
+
+/** The formatter for the days of a time zone, or none when the zone is no valid IANA name. */
+function localDayFormat(timeZone: string): Intl.DateTimeFormat | null {
   try {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: timezone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(new Date(timestamp));
-    const year = parts.find((part) => part.type === "year")?.value;
-    const month = parts.find((part) => part.type === "month")?.value;
-    const day = parts.find((part) => part.type === "day")?.value;
-    if (year && month && day) {
-      return `${year}-${month}-${day}`;
-    }
+    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
   } catch {
-    // Invalid IANA zone — fall back to the UTC day key below.
+    return null;
   }
-  return toUtcDayKey(timestamp);
 }
 
-function startOfUtcDay(timestamp: string): string {
-  const date = new Date(timestamp);
-  return new Date(
-    Date.UTC(
-      date.getUTCFullYear(),
-      date.getUTCMonth(),
-      date.getUTCDate(),
-      0,
-      0,
-      0,
-      0,
-    ),
-  ).toISOString();
-}
-
-function addUtcDays(timestamp: string, days: number): string {
-  const date = new Date(timestamp);
-  return new Date(date.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
-}
-
-function startOfUtcWeekMonday(timestamp: string): string {
-  const base = new Date(startOfUtcDay(timestamp));
-  const day = base.getUTCDay();
-  const delta = day === 0 ? -6 : 1 - day;
-  return addUtcDays(base.toISOString(), delta);
+/** Read the calendar day of many instants with one formatter. It is slow to create, so the first instant creates it. */
+function localDayKeyReader(timezone?: string | null): (timestamp: string) => string {
+  if (!timezone || timezone === "UTC") return toUtcDayKey;
+  let format: Intl.DateTimeFormat | null | undefined;
+  return (timestamp) => {
+    if (format === undefined) format = localDayFormat(timezone);
+    // Invalid IANA zone: fall back to the UTC day.
+    if (format === null) return toUtcDayKey(timestamp);
+    const parts = new Map(format.formatToParts(new Date(timestamp)).map(({ type, value }) => [type, value]));
+    return `${parts.get("year")}-${parts.get("month")}-${parts.get("day")}`;
+  };
 }
 
 function startOfUtcMonth(timestamp: string): string {
@@ -523,55 +488,6 @@ function formatRecurrenceRuleForSummary(
   return parts.join(",");
 }
 
-function buildUtcTimestamp(
-  year: number,
-  month: number,
-  day: number,
-  timeSource: Date,
-): string | undefined {
-  const candidate = new Date(
-    Date.UTC(
-      year,
-      month,
-      day,
-      timeSource.getUTCHours(),
-      timeSource.getUTCMinutes(),
-      timeSource.getUTCSeconds(),
-      timeSource.getUTCMilliseconds(),
-    ),
-  );
-  if (
-    candidate.getUTCFullYear() !== year ||
-    candidate.getUTCMonth() !== month ||
-    candidate.getUTCDate() !== day
-  ) {
-    return undefined;
-  }
-  return candidate.toISOString();
-}
-
-function weekdayToken(timestamp: string): (typeof UTC_DAY_TO_WEEKDAY)[number] {
-  return UTC_DAY_TO_WEEKDAY[new Date(timestamp).getUTCDay()];
-}
-
-function normalizeInstantKey(timestamp: string): string | null {
-  const parsed = Date.parse(timestamp);
-  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
-}
-
-function buildExcludedInstantSet(
-  exdates: readonly string[] | undefined,
-): Set<string> {
-  const excluded = new Set<string>();
-  for (const exdate of exdates ?? []) {
-    const instantKey = normalizeInstantKey(exdate);
-    if (instantKey) {
-      excluded.add(instantKey);
-    }
-  }
-  return excluded;
-}
-
 function buildRecurringEventWindow(
   start: string | undefined,
   end: string | undefined,
@@ -597,266 +513,44 @@ function buildRecurringEventWindow(
   };
 }
 
-interface RecurrenceExpansionContext {
-  startAt: string;
-  startDate: Date;
-  window: { start: string; end: string };
-  maxOccurrences: number;
-  interval: number;
-  countLimit: number;
-  until: string | undefined;
-  excluded: Set<string>;
-  weekdayFilter: Set<string> | undefined;
-  monthDayFilter: Set<number> | undefined;
-  sortedWeekdays: Array<(typeof RECURRENCE_WEEKDAY_VALUES)[number]>;
-  sortedMonthDays: number[];
-  occurrences: string[];
-  produced: number;
+/** What gives a calendar one or more rows: a deadline, a reminder, or an event with its occurrences. */
+interface CalendarSource {
+  /** The row of one of its instants. Every property but at, date and event_end is the same for all of them. */
+  row(at: string): CalendarRow;
+  /** The values that order rows of the same instant. */
+  order: Pick<CalendarRow, "item_priority" | "item_id" | "kind" | "event_title" | "reminder_text">;
 }
 
-function buildRecurrenceExpansionContext(
-  startAt: string,
-  recurrence: RecurrenceRule,
-  window: { start: string; end: string },
-  occurrenceLimit: number | undefined,
-): RecurrenceExpansionContext {
-  // Omitted filters default to the series start; explicit empty filters intentionally match no occurrences.
-  const recurrenceWeekdays =
-    recurrence.by_weekday !== undefined
-      ? [...recurrence.by_weekday]
-      : [weekdayToken(startAt)];
-  const recurrenceMonthDays =
-    recurrence.by_month_day !== undefined
-      ? [...recurrence.by_month_day]
-      : [new Date(startAt).getUTCDate()];
-  return {
-    startAt,
-    startDate: new Date(startAt),
-    window,
-    maxOccurrences: occurrenceLimit ?? MAX_RECURRENCE_OCCURRENCES,
-    interval: recurrence.interval ?? 1,
-    countLimit: recurrence.count ?? Number.POSITIVE_INFINITY,
-    until: recurrence.until,
-    excluded: buildExcludedInstantSet(recurrence.exdates),
-    weekdayFilter:
-      recurrence.by_weekday !== undefined
-        ? new Set(recurrence.by_weekday)
-        : undefined,
-    monthDayFilter:
-      recurrence.by_month_day !== undefined
-        ? new Set(recurrence.by_month_day)
-        : undefined,
-    sortedWeekdays: [...new Set(recurrenceWeekdays)].sort(
-      (left, right) => weekdayOrderIndex(left) - weekdayOrderIndex(right),
-    ),
-    sortedMonthDays: [...new Set(recurrenceMonthDays)].sort(
-      (left, right) => left - right,
-    ),
-    occurrences: [],
-    produced: 0,
-  };
+/** A matching row before it is built: when it takes place, and what builds it. */
+interface CalendarEntry {
+  /** Instant of the row. */
+  at: string;
+  /** What the row is about. */
+  source: CalendarSource;
 }
 
-function consumeRecurrenceCandidate(
-  context: RecurrenceExpansionContext,
-  candidateAt: string,
-): "continue" | "stop" {
-  if (compareTimestampStrings(candidateAt, context.startAt) < 0) {
-    return "continue";
-  }
-  if (
-    context.until &&
-    compareTimestampStrings(candidateAt, context.until) > 0
-  ) {
-    return "stop";
-  }
-  if (compareTimestampStrings(candidateAt, context.window.end) >= 0) {
-    return "stop";
-  }
-  if (context.excluded.has(candidateAt)) {
-    return "continue";
-  }
-  context.produced += 1;
-  if (compareTimestampStrings(candidateAt, context.window.start) >= 0) {
-    context.occurrences.push(candidateAt);
-  }
-  return context.produced >= context.countLimit ||
-    context.occurrences.length >= context.maxOccurrences
-    ? "stop"
-    : "continue";
-}
-
-function recurrenceDayMatchesFilters(
-  context: RecurrenceExpansionContext,
-  candidateAt: string,
-): boolean {
-  const candidateWeekday = weekdayToken(candidateAt);
-  const candidateMonthDay = new Date(candidateAt).getUTCDate();
-  const weekdayMatches =
-    !context.weekdayFilter || context.weekdayFilter.has(candidateWeekday);
-  const monthDayMatches =
-    !context.monthDayFilter || context.monthDayFilter.has(candidateMonthDay);
-  return weekdayMatches && monthDayMatches;
-}
-
-function expandDailyOccurrences(context: RecurrenceExpansionContext): string[] {
-  let candidateAt = context.startAt;
-  for (let iteration = 0; iteration < context.maxOccurrences; iteration += 1) {
-    if (
-      recurrenceDayMatchesFilters(context, candidateAt) &&
-      consumeRecurrenceCandidate(context, candidateAt) === "stop"
-    ) {
-      break;
-    }
-    candidateAt = addUtcDays(candidateAt, context.interval);
-  }
-  return context.occurrences;
-}
-
-function buildWeeklyCandidateAt(
-  context: RecurrenceExpansionContext,
-  candidateWeekStart: string,
-  weekday: string,
-): string {
-  const dayOffset = weekdayOrderIndex(
-    weekday as (typeof RECURRENCE_WEEKDAY_VALUES)[number],
+function compareCalendarOrder(a: CalendarSource["order"], b: CalendarSource["order"]): number {
+  return (
+    a.item_priority - b.item_priority ||
+    a.item_id.localeCompare(b.item_id) ||
+    a.kind.localeCompare(b.kind) ||
+    String(a.event_title).localeCompare(String(b.event_title)) ||
+    String(a.reminder_text).localeCompare(String(b.reminder_text))
   );
-  const candidateDay = addUtcDays(candidateWeekStart, dayOffset);
-  const dayDate = new Date(candidateDay);
-  return new Date(
-    Date.UTC(
-      dayDate.getUTCFullYear(),
-      dayDate.getUTCMonth(),
-      dayDate.getUTCDate(),
-      context.startDate.getUTCHours(),
-      context.startDate.getUTCMinutes(),
-      context.startDate.getUTCSeconds(),
-      context.startDate.getUTCMilliseconds(),
-    ),
-  ).toISOString();
-}
-
-function expandWeeklyOccurrences(
-  context: RecurrenceExpansionContext,
-): string[] {
-  const weekStart = startOfUtcWeekMonday(context.startAt);
-  for (let step = 0; step < context.maxOccurrences; step += 1) {
-    const candidateWeekStart = addUtcDays(
-      weekStart,
-      step * context.interval * 7,
-    );
-    for (const weekday of context.sortedWeekdays) {
-      const candidateAt = buildWeeklyCandidateAt(
-        context,
-        candidateWeekStart,
-        weekday,
-      );
-      if (!recurrenceDayMatchesFilters(context, candidateAt)) {
-        continue;
-      }
-      if (consumeRecurrenceCandidate(context, candidateAt) === "stop") {
-        return context.occurrences;
-      }
-    }
-  }
-  return context.occurrences;
-}
-
-function expandMonthlyOccurrences(
-  context: RecurrenceExpansionContext,
-): string[] {
-  const startYear = context.startDate.getUTCFullYear();
-  const startMonth = context.startDate.getUTCMonth();
-  for (let step = 0; step < context.maxOccurrences; step += 1) {
-    const monthAnchor = new Date(
-      Date.UTC(startYear, startMonth + step * context.interval, 1, 0, 0, 0, 0),
-    );
-    for (const monthDay of context.sortedMonthDays) {
-      const candidateAt = buildUtcTimestamp(
-        monthAnchor.getUTCFullYear(),
-        monthAnchor.getUTCMonth(),
-        monthDay,
-        context.startDate,
-      );
-      if (!candidateAt || !recurrenceDayMatchesFilters(context, candidateAt)) {
-        continue;
-      }
-      if (consumeRecurrenceCandidate(context, candidateAt) === "stop") {
-        return context.occurrences;
-      }
-    }
-  }
-  return context.occurrences;
-}
-
-function expandYearlyOccurrences(
-  context: RecurrenceExpansionContext,
-): string[] {
-  const year = context.startDate.getUTCFullYear();
-  const month = context.startDate.getUTCMonth();
-  for (let step = 0; step < context.maxOccurrences; step += 1) {
-    const candidateYear = year + step * context.interval;
-    for (const monthDay of context.sortedMonthDays) {
-      const candidateAt = buildUtcTimestamp(
-        candidateYear,
-        month,
-        monthDay,
-        context.startDate,
-      );
-      if (!candidateAt || !recurrenceDayMatchesFilters(context, candidateAt)) {
-        continue;
-      }
-      if (consumeRecurrenceCandidate(context, candidateAt) === "stop") {
-        return context.occurrences;
-      }
-    }
-  }
-  return context.occurrences;
-}
-
-function expandRecurringOccurrences(
-  startAt: string,
-  recurrence: RecurrenceRule,
-  window: { start: string; end: string },
-  occurrenceLimit: number | undefined,
-): string[] {
-  const context = buildRecurrenceExpansionContext(
-    startAt,
-    recurrence,
-    window,
-    occurrenceLimit,
-  );
-  if (recurrence.freq === "daily") {
-    return expandDailyOccurrences(context);
-  }
-
-  if (recurrence.freq === "weekly") {
-    return expandWeeklyOccurrences(context);
-  }
-
-  if (recurrence.freq === "monthly") {
-    return expandMonthlyOccurrences(context);
-  }
-
-  return expandYearlyOccurrences(context);
 }
 
 function sortEvents(values: CalendarRow[]): CalendarRow[] {
-  return [...values].sort((a, b) => {
-    const byAt = compareTimestampStrings(a.at, b.at);
-    if (byAt !== 0) return byAt;
-    const byPriority = a.item_priority - b.item_priority;
-    if (byPriority !== 0) return byPriority;
-    const byId = a.item_id.localeCompare(b.item_id);
-    if (byId !== 0) return byId;
-    const byKind = a.kind.localeCompare(b.kind);
-    if (byKind !== 0) return byKind;
-    const byEventTitle = String(a.event_title).localeCompare(
-      String(b.event_title),
-    );
-    if (byEventTitle !== 0) return byEventTitle;
-    return String(a.reminder_text).localeCompare(String(b.reminder_text));
-  });
+  return [...values].sort((a, b) => compareTimestampStrings(a.at, b.at) || compareCalendarOrder(a, b));
+}
+
+/** Name every matching row by its source and instant, and each source once by a complete row. */
+function* identifyCalendarEntries(entries: readonly CalendarEntry[]): Generator {
+  const known = new Map<CalendarSource, number>();
+  for (const { at, source } of entries) {
+    const index = known.get(source);
+    if (index === undefined) known.set(source, known.size);
+    yield index === undefined ? source.row(at) : [index, at];
+  }
 }
 
 function buildItemCalendarRowBase(
@@ -884,41 +578,24 @@ function buildItemCalendarRowBase(
   };
 }
 
-function buildDeadlineRow(item: ItemMetadata): CalendarRow | null {
-  if (!item.deadline) {
-    return null;
-  }
-  return {
-    at: item.deadline,
-    date: toUtcDayKey(item.deadline),
-    kind: "deadline",
-    reminder_text: null,
-    event_title: null,
-    event_end: null,
-    event_location: null,
-    event_all_day: null,
-    event_timezone: null,
-    event_recurring: null,
-    event_recurrence_rule: null,
-    ...buildItemCalendarRowBase(item),
-    item_deadline: item.deadline,
-  };
+const NO_EVENT = {
+  event_title: null, event_end: null, event_location: null, event_all_day: null, event_timezone: null, event_recurring: null, event_recurrence_rule: null,
+} as const;
+
+function calendarSource(shared: Omit<CalendarRow, "at" | "date">, day = toUtcDayKey, end: (at: string) => string | null = () => null): CalendarSource {
+  return { order: shared, row: (at) => ({ at, date: day(at), ...shared, event_end: end(at) }) };
 }
 
-function buildReminderRows(item: ItemMetadata): CalendarRow[] {
+function deadlineEntries(item: ItemMetadata): CalendarEntry[] {
+  if (!item.deadline) return [];
+  const source = calendarSource({ kind: "deadline", reminder_text: null, ...NO_EVENT, ...buildItemCalendarRowBase(item) });
+  return [{ at: item.deadline, source }];
+}
+
+function reminderEntries(item: ItemMetadata): CalendarEntry[] {
   return (item.reminders ?? []).map((reminder) => ({
     at: reminder.at,
-    date: toUtcDayKey(reminder.at),
-    kind: "reminder",
-    reminder_text: reminder.text,
-    event_title: null,
-    event_end: null,
-    event_location: null,
-    event_all_day: null,
-    event_timezone: null,
-    event_recurring: null,
-    event_recurrence_rule: null,
-    ...buildItemCalendarRowBase(item),
+    source: calendarSource({ kind: "reminder", reminder_text: reminder.text, ...NO_EVENT, ...buildItemCalendarRowBase(item) }),
   }));
 }
 
@@ -943,77 +620,53 @@ function eventOccurrenceEnd(
     : (event.end_at ?? null);
 }
 
-function buildScheduledEventRows(
+function eventEntries(
   item: ItemMetadata,
   event: NonNullable<ItemMetadata["events"]>[number],
-  recurringWindow: { start: string; end: string },
-  occurrenceLimit: number | undefined,
-): CalendarRow[] {
-  const recurrenceRuleSummary = formatRecurrenceRuleForSummary(
-    event.recurrence,
-  );
+  window: RecurrenceWindow,
+  mostOccurrences: number,
+): CalendarEntry[] {
   const durationMs = recurringDurationMs(event.start_at, event.end_at);
+  const source = calendarSource(
+    {
+      kind: "event",
+      reminder_text: event.description ?? null,
+      event_title: event.title ?? item.title,
+      event_end: null,
+      event_location: event.location ?? null,
+      event_all_day: event.all_day ?? null,
+      event_timezone: event.timezone ?? null,
+      event_recurring: event.recurrence ? true : false,
+      event_recurrence_rule: formatRecurrenceRuleForSummary(event.recurrence),
+      ...buildItemCalendarRowBase(item),
+    },
+    // An all-day event is a calendar date without a time zone. Every other one falls on its local day.
+    event.all_day === true ? (at) => at.slice(0, 10) : localDayKeyReader(event.timezone),
+    (at) => eventOccurrenceEnd(at, event, durationMs),
+  );
   const occurrences = event.recurrence
-    ? expandRecurringOccurrences(
-        event.start_at,
-        event.recurrence,
-        recurringWindow,
-        occurrenceLimit,
-      )
+    ? expandRecurringOccurrences(event.start_at, event.recurrence, window, mostOccurrences)
     : [event.start_at];
-  return occurrences.map((occurrenceAt) => ({
-    at: occurrenceAt,
-    // All-day events are timezone-agnostic calendar dates: bucket by the
-    // literal start date. Timed events bucket by their local day in the
-    // event's timezone (defaults to UTC when unset).
-    date:
-      event.all_day === true
-        ? occurrenceAt.slice(0, 10)
-        : toLocalDayKey(occurrenceAt, event.timezone),
-    kind: "event",
-    reminder_text: event.description ?? null,
-    event_title: event.title ?? item.title,
-    event_end: eventOccurrenceEnd(occurrenceAt, event, durationMs),
-    event_location: event.location ?? null,
-    event_all_day: event.all_day ?? null,
-    event_timezone: event.timezone ?? null,
-    event_recurring: event.recurrence ? true : false,
-    event_recurrence_rule: recurrenceRuleSummary,
-    ...buildItemCalendarRowBase(item),
-  }));
+  return occurrences.map((at) => ({ at, source }));
 }
 
-function buildEventSeed(
+/** Collect what the selected items put on the calendar, in calendar order and without building a row. */
+function collectCalendarEntries(
   items: ItemMetadata[],
-  recurringWindow: { start: string; end: string },
-  includeSources: Set<CalendarIncludeKind>,
-  occurrenceLimit: number | undefined,
-): CalendarRow[] {
-  const events: CalendarRow[] = [];
+  window: RecurrenceWindow,
+  { includeSources, rangeBounds }: CalendarExecutionInputs,
+  mostOccurrences: number,
+): CalendarEntry[] {
+  const entries: CalendarEntry[] = [];
   for (const item of items) {
-    const deadlineRow = includeSources.has("deadlines")
-      ? buildDeadlineRow(item)
-      : null;
-    if (deadlineRow) {
-      events.push(deadlineRow);
-    }
-    if (includeSources.has("reminders")) {
-      events.push(...buildReminderRows(item));
-    }
-    for (const event of includeSources.has("events")
-      ? (item.events ?? [])
-      : []) {
-      events.push(
-        ...buildScheduledEventRows(
-          item,
-          event,
-          recurringWindow,
-          occurrenceLimit,
-        ),
-      );
-    }
+    if (includeSources.has("deadlines")) entries.push(...deadlineEntries(item));
+    if (includeSources.has("reminders")) entries.push(...reminderEntries(item));
+    if (!includeSources.has("events")) continue;
+    for (const event of item.events ?? []) entries.push(...eventEntries(item, event, window, mostOccurrences));
   }
-  return sortEvents(events);
+  return entries
+    .filter(({ at }) => isInstantInWindow(at, rangeBounds.start, rangeBounds.end))
+    .sort((a, b) => compareTimestampStrings(a.at, b.at) || compareCalendarOrder(a.source.order, b.source.order));
 }
 
 function filterItems(
@@ -1133,15 +786,15 @@ function itemMatchesCalendarOwnerFilters(
   return true;
 }
 
-function includeEventInWindow(
-  event: CalendarRow,
+function isInstantInWindow(
+  at: string,
   start: string | undefined,
   end: string | undefined,
 ): boolean {
-  if (start && compareTimestampStrings(event.at, start) < 0) {
+  if (start && compareTimestampStrings(at, start) < 0) {
     return false;
   }
-  if (end && compareTimestampStrings(event.at, end) >= 0) {
+  if (end && compareTimestampStrings(at, end) >= 0) {
     return false;
   }
   return true;
@@ -1631,11 +1284,23 @@ function buildCalendarRangeResult(
   };
 }
 
-/** Implements run calendar for the public runtime surface of this module. */
-export async function runCalendar(
+/** The rows at the start of a calendar window, without the totals and the cursor of {@link CalendarResult}. */
+export type CalendarAgenda = Pick<CalendarResult, "now" | "anchor" | "range" | "filters" | "events" | "warnings">;
+
+interface CalendarWindow {
+  inputs: CalendarExecutionInputs;
+  recurringWindow: RecurrenceWindow;
+  entries: CalendarEntry[];
+  filters: CalendarResult["filters"];
+  pmRoot: string;
+  warnings: string[];
+}
+
+async function readCalendarWindow(
   options: CalendarOptions,
   global: GlobalOptions,
-): Promise<CalendarResult> {
+  selection?: { includes?: (item: ItemMetadata) => boolean },
+): Promise<CalendarWindow> {
   const pmRoot = resolvePmRoot(process.cwd(), global.path);
   await assertInitializedTracker(pmRoot);
 
@@ -1676,40 +1341,64 @@ export async function runCalendar(
     inputs.recurrenceLookbackWindowDays,
     inputs.recurrenceLookaheadDays,
   );
-  const seededEvents = buildEventSeed(
-    filteredItems,
+  const mostOccurrences = Math.min(inputs.occurrenceLimit ?? MAX_RECURRENCE_OCCURRENCES, selection ? (inputs.limit ?? Number.POSITIVE_INFINITY) : Number.POSITIVE_INFINITY);
+  return {
+    inputs,
     recurringWindow,
-    inputs.includeSources,
-    inputs.occurrenceLimit,
-  );
-  const rangedEvents = seededEvents.filter((event) =>
-    includeEventInWindow(
-      event,
-      inputs.rangeBounds.start,
-      inputs.rangeBounds.end,
-    ),
-  );
-  const { rows: limitedEvents, ...page } = paginateWindowQuery(rangedEvents, {
-    command: "calendar", after: options.after, clock: inputs.nowValue, limit: inputs.limit,
-    query: { pmRoot, view: inputs.view, range: inputs.rangeBounds, filters: { ...buildCalendarFiltersResult(options, runtimeFieldFilters), limit: undefined }, recurringWindow, occurrenceLimit: inputs.occurrenceLimit },
-  });
-  const days = bucketEventsByDay(limitedEvents);
-  const warnings = [...new Set(listWarnings)].sort((left, right) =>
-    left.localeCompare(right),
-  );
+    entries: collectCalendarEntries(selection?.includes ? filteredItems.filter(selection.includes) : filteredItems, recurringWindow, inputs, mostOccurrences),
+    filters: buildCalendarFiltersResult(options, runtimeFieldFilters),
+    pmRoot,
+    warnings: [...new Set(listWarnings)].sort((left, right) => left.localeCompare(right)),
+  };
+}
 
+/**
+ * Read the first rows of a calendar window, as many as `options.limit` allows.
+ *
+ * The rows are those of {@link runCalendar} with the same options, but a recurring event is followed only until it
+ * fills the limit, so the cost does not depend on how often it takes place in the window. In return the result has no
+ * totals and no cursor. Items can be left out before they take up rows.
+ */
+export async function readCalendarAgenda(
+  options: CalendarOptions & { after?: undefined },
+  global: GlobalOptions,
+  includes?: (item: ItemMetadata) => boolean,
+): Promise<CalendarAgenda> {
+  const { inputs, entries, filters, warnings } = await readCalendarWindow(options, global, { includes });
+  return {
+    now: inputs.nowValue,
+    anchor: inputs.rangeBounds.anchor,
+    range: buildCalendarRangeResult(options, inputs.rangeBounds),
+    filters,
+    events: entries.slice(0, inputs.limit).map(({ at, source }) => source.row(at)),
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
+}
+
+/** Implements run calendar for the public runtime surface of this module. */
+export async function runCalendar(
+  options: CalendarOptions,
+  global: GlobalOptions,
+): Promise<CalendarResult> {
+  const { inputs, recurringWindow, entries, filters, pmRoot, warnings } = await readCalendarWindow(options, global);
+  const { rows, ...page } = paginateWindowQuery(entries, {
+    command: "calendar", after: options.after, clock: inputs.nowValue, limit: inputs.limit,
+    query: { pmRoot, view: inputs.view, range: inputs.rangeBounds, filters: { ...filters, limit: undefined }, recurringWindow, occurrenceLimit: inputs.occurrenceLimit },
+    identities: identifyCalendarEntries(entries),
+  });
+  const events = rows.map(({ at, source }) => source.row(at));
   return {
     view: inputs.view,
     output_default: "markdown",
     now: inputs.nowValue,
     anchor: inputs.rangeBounds.anchor,
     range: buildCalendarRangeResult(options, inputs.rangeBounds),
-    filters: buildCalendarFiltersResult(options, runtimeFieldFilters),
+    filters,
     ...page,
     summary_scope: "returned_rows",
-    summary: summarize(limitedEvents),
-    events: limitedEvents,
-    days,
+    summary: summarize(events),
+    events,
+    days: bucketEventsByDay(events),
     ...(warnings.length > 0 ? { warnings } : {}),
   };
 }

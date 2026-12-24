@@ -4,7 +4,7 @@
  */
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { acquireItemMetadataDerivedIndexLock, DEFAULT_DERIVED_INDEX_MINIMUM_ITEMS, readItemMetadataDerivedIndexState, readVerifiedItemMetadataGeneration, withdrawItemMetadataDerivedIndex } from "../../../../src/core/store/item-metadata-cache.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
@@ -79,6 +79,11 @@ it("lists what a git pull brought, whichever write comes first, and keeps the in
     await expectListed("rebuilt");
     expect(await published()).toBe(true);
     expect(await readVerifiedItemMetadataGeneration(context.pmPath, unlocked)).toBeNull();
+    // Another SDK entry point is another copy of the module, and it knows such a writer too (pm-77b4fc).
+    vi.resetModules();
+    const other = await import("../../../../src/core/store/item-metadata-cache.js");
+    expect(other.acquireItemMetadataDerivedIndexLock).not.toBe(acquireItemMetadataDerivedIndexLock);
+    expect(await other.readVerifiedItemMetadataGeneration(context.pmPath, unlocked)).toBeNull();
     const locked = await acquireItemMetadataDerivedIndexLock(context.pmPath, "holder");
     expect(await readVerifiedItemMetadataGeneration(context.pmPath, locked)).toEqual(expect.any(String));
     await Promise.all([unlocked(), locked()]);

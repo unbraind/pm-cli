@@ -1254,8 +1254,10 @@ export async function withdrawItemMetadataDerivedIndex(pmRoot: string): Promise<
   return ["metadata_derived_index_refresh_failed"];
 }
 
+/** Marks a release that holds no lock. Each SDK entry point bundles its own copy of this module, and all share the key. */
+const HOLDS_NO_LOCK = Symbol.for("pm-cli.derived-index.holds-no-lock");
 /** What a writer gets while no index is large enough to need the lock. */
-const NO_DERIVED_INDEX_LOCK = async (): Promise<void> => {};
+const NO_DERIVED_INDEX_LOCK = Object.assign(async (): Promise<void> => {}, { [HOLDS_NO_LOCK]: true });
 
 /**
  * Read the published index generation when the item folders still match it, else null. Call it right before the item is
@@ -1266,7 +1268,7 @@ const NO_DERIVED_INDEX_LOCK = async (): Promise<void> => {};
  */
 export async function readVerifiedItemMetadataGeneration(pmRoot: string, releaseLock: () => Promise<void>): Promise<string | null> {
   const manifest = await loadDerivedIndexManifest(pmRoot);
-  if (manifest === null || (releaseLock === NO_DERIVED_INDEX_LOCK && manifest.entry_count >= DEFAULT_DERIVED_INDEX_MINIMUM_ITEMS)) return null;
+  if (manifest === null || (HOLDS_NO_LOCK in releaseLock && manifest.entry_count >= DEFAULT_DERIVED_INDEX_MINIMUM_ITEMS)) return null;
   const delta = await loadDerivedIndexDelta(pmRoot);
   if (delta.invalid) return null;
   const { source_cursor: cursor, directory_signatures: recorded } = publishedGeneration(manifest, delta.envelope);

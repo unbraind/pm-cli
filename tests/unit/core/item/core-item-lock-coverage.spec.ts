@@ -1729,7 +1729,7 @@ describe("core/lock/lock additional branch coverage", () => {
     });
   });
 
-  it("keeps stale cleanup busy and cleans up when stale cleanup owner write fails", async () => {
+  it("cleans up and reports the file error when the stale cleanup owner write fails", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const id = "pm-lock-stale-cleanup-owner-write-fail";
       const lockPath = getLockPath(pmPath, id);
@@ -1748,7 +1748,7 @@ describe("core/lock/lock additional branch coverage", () => {
       try {
         await expect(
           lockInternals.acquireStaleCleanupGate(lockPath, id),
-        ).resolves.toBeNull();
+        ).rejects.toMatchObject({ code: "EACCES" });
         await expect(fs.access(gatePath)).rejects.toMatchObject({
           code: "ENOENT",
         });
@@ -1903,7 +1903,7 @@ describe("core/lock/lock additional branch coverage", () => {
     });
   });
 
-  it("keeps stale cleanup busy when gate creation fails unexpectedly", async () => {
+  it("reports the file error when the gate of a stale lock cannot be created", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const id = "pm-lock-stale-cleanup-gate-failure";
       const lockPath = getLockPath(pmPath, id);
@@ -1943,11 +1943,7 @@ describe("core/lock/lock additional branch coverage", () => {
             startedAtMs: performance.now(),
             fallbackLockInfo,
           }),
-        ).resolves.toEqual({
-          lockInfo: fallbackLockInfo,
-          shouldRetryCreate: false,
-          staleRemovalCounted: false,
-        });
+        ).rejects.toMatchObject({ code: "EACCES" });
       } finally {
         mkdirSpy.mockRestore();
       }

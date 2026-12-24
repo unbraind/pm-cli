@@ -940,6 +940,14 @@ page-local. Exact-full and empty results have `has_more: false`. A zero limit
 returns counts without rows or a new cursor; repeat with `limit: "1"` or larger
 to fetch rows. Existing recurrence expansion limits remain separate from
 pagination, and calendar mutations affecting matching rows require a restart.
+A rule's `occurrenceLimit` counts the occurrences inside the window, however old
+the series is. Only the returned page is built into rows.
+
+`readCalendarAgenda(options, global, includes)` returns the first `limit` of the
+same rows without totals or a cursor. It follows a recurring event only until it
+fills the limit, so its cost does not grow with the occurrences in the window.
+`includes` leaves items out before they take up rows. `pm context` builds its
+agenda with it.
 Repository tracking (PM records are excluded from the npm package):
 [pm-gh1554](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1554.toon)
 and [pm-gh1562](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1562.toon).

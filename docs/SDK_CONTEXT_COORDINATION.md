@@ -64,7 +64,24 @@ filter, all available item and workspace streams are checked. Successful pages
 return `integrity: "verified"`, `verified_streams`, and
 `source: "authoritative_history"`; this proves the recorded chain, not agreement
 with the current materialized item or an external author signature. Empty
-selections report zero verified streams. Subscriptions verify each yielded
+selections report zero verified streams. Every verified page also names the
+state it certifies in `verified_state`, a digest of the selected streams and
+their exact bytes. Pages with the same value certify the same state, so a reader
+that follows the cursor compares it once per page. Another value means that
+history was added, rewritten or removed in between; start again when all pages
+have to describe one state.
+
+A verified call reads and hashes every selected stream. The first call of a
+process also verifies every selected chain, which is by far the larger part;
+a later one verifies only streams whose bytes changed since this process
+verified them, so an unchanged journal is verified once however many pages it is
+read in. The evidence never leaves the process: each `pm events --verify` command
+verifies everything it selects
+([pm-gh1894](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1894.toon)).
+Pass `full: true, recorded: true` to receive entries exactly as recorded without
+that verification, for example to check them with `verifyHistoryEntries`. A full
+read without `recorded` normalizes each timestamp to UTC, which changes the hash
+of an entry recorded with another offset. Subscriptions verify each yielded
 batch with the same options. MCP `pm_events` accepts `verify: true` too.
 Both strict reads and the authoritative fallback preserve typed history refusals
 and report other host read failures as `event_index_unavailable`. Cache receipts

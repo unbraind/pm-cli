@@ -54,8 +54,8 @@ import {
 } from "../../types/index.js";
 import { parseIntegerLimit } from "./parsers.js";
 import {
-  runCalendar,
-  type CalendarOptions,
+  readCalendarAgenda,
+  type CalendarAgenda,
   type CalendarRow,
 } from "./calendar.js";
 import { runList, type ListOptions } from "./list.js";
@@ -1297,18 +1297,6 @@ export function mergeSortedWarnings(
   );
 }
 
-function filterTerminalCalendarEvents(
-  events: CalendarRow[],
-  statusRegistry: RuntimeStatusRegistry,
-): CalendarRow[] {
-  return events.filter(
-    (event) =>
-      !statusRegistry.terminal_statuses.has(
-        normalizeStatusForRegistry(event.item_status, statusRegistry),
-      ),
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Section builders
 // ---------------------------------------------------------------------------
@@ -1433,7 +1421,6 @@ export const _testOnly = {
   compareOptionalOrder,
   completionPct,
   dateTokenForTimestamp,
-  filterTerminalCalendarEvents,
   formatAgendaLine,
   isBlockedStatus,
   isClosedStatus,
@@ -2523,30 +2510,26 @@ async function buildContextAgenda(
   subtreeIds: Set<string> | undefined,
   listedFocusIds: ReadonlySet<string>,
 ): Promise<{
-  agenda: Awaited<ReturnType<typeof runCalendar>>;
+  agenda: CalendarAgenda;
   agendaEvents: ContextAgendaEvent[];
   agendaSummary: ContextAgendaSummary;
 }> {
-  const calendarOptions: CalendarOptions = {
-    ...runtime.baseListOptions,
-    // The context cursor addresses focus rows, never the nested calendar producer.
-    after: undefined,
-    view: "agenda",
-    include: "all",
-    limit:
-      runtime.parentScope === undefined ? String(runtime.limit) : undefined,
-  };
-  const agenda = await runCalendar(calendarOptions, global);
-  const scopedAgenda =
-    subtreeIds === undefined
-      ? agenda.events
-      : agenda.events.filter((event) =>
-          subtreeIds.has(event.item_id.trim().toLowerCase()),
-        );
-  const fullAgendaEvents = filterTerminalCalendarEvents(
-    scopedAgenda,
-    runtime.statusRegistry,
-  ).slice(0, runtime.limit);
+  const isTerminal = (status: string): boolean =>
+    runtime.statusRegistry.terminal_statuses.has(normalizeStatusForRegistry(status, runtime.statusRegistry));
+  const agenda = await readCalendarAgenda(
+    {
+      ...runtime.baseListOptions,
+      // The context cursor addresses focus rows, never the nested calendar producer.
+      after: undefined,
+      view: "agenda",
+      include: "all",
+      limit: String(runtime.limit),
+    },
+    global,
+    // A subtree fills its agenda with rows it can show. In a whole tracker, terminal items use up rows.
+    subtreeIds && ((item) => subtreeIds.has(item.id.trim().toLowerCase()) && !isTerminal(item.status)),
+  );
+  const fullAgendaEvents = agenda.events.filter((event) => !isTerminal(event.item_status));
   const agendaEvents: ContextAgendaEvent[] = fullAgendaEvents.map((event) => {
     if (!listedFocusIds.has(event.item_id)) {
       return event;

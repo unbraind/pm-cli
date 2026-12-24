@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2226,
+    "covered_symbols": 2228,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2227
+    "required_symbols": 2229
   },
   "breaking_acknowledgements": [
     {
@@ -3856,6 +3856,14 @@
       ],
       "package_version": "2026.12.20",
       "reason": "Install plan receipts gain excluded_dependency_trees; archive_restores_dependencies, never released, is dropped (GH-1883)"
+    },
+    {
+      "changes": [
+        "signature ./sdk:ListMutationEventsOptions",
+        "signature ./sdk:MutationEventPage"
+      ],
+      "package_version": "2026.12.24",
+      "reason": "Verified mutation event pages gain the optional member verified_state and their query the optional member recorded. Existing calls and readers of a page compile and behave as before; only code that builds a MutationEventPage itself may add the new member."
     }
   ],
   "entrypoints": {
@@ -6027,6 +6035,12 @@
           "kind": "value",
           "name": "CALENDAR_FLAG_CONTRACTS",
           "signature": "CliFlagContract[]"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "CalendarAgenda",
+          "signature": "export type CalendarAgenda = Pick<CalendarResult, \"now\" | \"anchor\" | \"range\" | \"filters\" | \"events\" | \"warnings\">;"
         },
         {
           "classification": "supported",
@@ -13184,7 +13198,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ListMutationEventsOptions",
-          "signature": "export interface ListMutationEventsOptions { verify?: boolean; pmRoot?: string; cwd?: string; since?: string; type?: string | readonly string[]; author?: string | readonly string[]; item?: string | readonly string[]; limit?: number; full?: boolean; provenance?: boolean; provenanceSummary?: boolean; harness?: string | readonly string[]; agentInstance?: string | readonly string[]; provenanceFilter?: string | readonly string[]; cursorMode?: \"batch\" | \"row\"; }"
+          "signature": "export interface ListMutationEventsOptions { verify?: boolean; pmRoot?: string; cwd?: string; since?: string; type?: string | readonly string[]; author?: string | readonly string[]; item?: string | readonly string[]; limit?: number; full?: boolean; recorded?: boolean; provenance?: boolean; provenanceSummary?: boolean; harness?: string | readonly string[]; agentInstance?: string | readonly string[]; provenanceFilter?: string | readonly string[]; cursorMode?: \"batch\" | \"row\"; }"
         },
         {
           "classification": "supported",
@@ -13844,7 +13858,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "MutationEventPage",
-          "signature": "export interface MutationEventPage { integrity: \"verified\" | \"unverified\"; verified_streams?: number; events: MutationEvent[]; count: number; has_more: boolean; cursor_mode: \"batch\" | \"row\"; next_cursor?: string; source: \"derived_index\" | \"authoritative_history\"; provenance_summary?: HistoryProvenanceSummary; }"
+          "signature": "export interface MutationEventPage { integrity: \"verified\" | \"unverified\"; verified_streams?: number; verified_state?: string; events: MutationEvent[]; count: number; has_more: boolean; cursor_mode: \"batch\" | \"row\"; next_cursor?: string; source: \"derived_index\" | \"authoritative_history\"; provenance_summary?: HistoryProvenanceSummary; }"
         },
         {
           "classification": "supported",
@@ -18369,6 +18383,12 @@
           "kind": "function",
           "name": "readBooleanOption",
           "signature": "(options: Record<string, unknown>, key: string, aliases?: string[]) => boolean | undefined | calls: (options: Record<string, unknown>, key: string, aliases?: string[]) => boolean | undefined"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
+          "name": "readCalendarAgenda",
+          "signature": "(options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: (item: ItemMetadata) => boolean) => Promise<CalendarAgenda> | calls: (options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: (item: ItemMetadata) => boolean) => Promise<CalendarAgenda>"
         },
         {
           "classification": "contract_data",
@@ -35856,6 +35876,12 @@
         },
         {
           "classification": "supported",
+          "kind": "type",
+          "name": "CalendarAgenda",
+          "signature": "export type CalendarAgenda = Pick<CalendarResult, \"now\" | \"anchor\" | \"range\" | \"filters\" | \"events\" | \"warnings\">;"
+        },
+        {
+          "classification": "supported",
           "kind": "interface",
           "name": "CalendarDayBucket",
           "signature": "export interface CalendarDayBucket { date: string; count: number; events: CalendarRow[]; }"
@@ -37231,6 +37257,12 @@
         {
           "classification": "supported",
           "kind": "function",
+          "name": "readCalendarAgenda",
+          "signature": "(options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: (item: ItemMetadata) => boolean) => Promise<CalendarAgenda> | calls: (options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: (item: ItemMetadata) => boolean) => Promise<CalendarAgenda>"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
           "name": "readContextUsageAffinity",
           "signature": "(options: ContextUsageLedgerOptions & { author: string; horizonHours?: number; }) => Promise<ContextUsageAffinity> | calls: (options: ContextUsageLedgerOptions & { author: string; horizonHours?: number; }) => Promise<ContextUsageAffinity>"
         },
@@ -37941,6 +37973,12 @@
           "kind": "value",
           "name": "BUILTIN_ITEM_TYPE_VALUES",
           "signature": "readonly [\"Epic\", \"Feature\", \"Task\", \"Chore\", \"Issue\", \"Decision\", \"Event\", \"Reminder\", \"Milestone\", \"Meeting\", \"Plan\"]"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "CalendarAgenda",
+          "signature": "export type CalendarAgenda = Pick<CalendarResult, \"now\" | \"anchor\" | \"range\" | \"filters\" | \"events\" | \"warnings\">;"
         },
         {
           "classification": "supported",
@@ -39915,6 +39953,12 @@
           "kind": "function",
           "name": "readBooleanOption",
           "signature": "(options: Record<string, unknown>, key: string, aliases?: string[]) => boolean | undefined | calls: (options: Record<string, unknown>, key: string, aliases?: string[]) => boolean | undefined"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
+          "name": "readCalendarAgenda",
+          "signature": "(options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: (item: ItemMetadata) => boolean) => Promise<CalendarAgenda> | calls: (options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: (item: ItemMetadata) => boolean) => Promise<CalendarAgenda>"
         },
         {
           "classification": "advanced_export",
@@ -42408,6 +42452,7 @@
     "lock_conflict",
     "lock_lost",
     "lock_path_unsafe",
+    "lock_storage_failed",
     "locks_stale_count",
     "locks_unreadable",
     "malformed_plan_step_evidence",
@@ -42695,10 +42740,10 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1388,
+      "checked_functions": 1389,
       "checked_values": 416,
       "exempt_test_seams": 15,
-      "referenced_types": 1081
+      "referenced_types": 1082
     },
     "./sdk/authoring": {
       "checked_functions": 54,
@@ -42737,16 +42782,16 @@
       "referenced_types": 25
     },
     "./sdk/query": {
-      "checked_functions": 123,
+      "checked_functions": 124,
       "checked_values": 28,
       "exempt_test_seams": 5,
-      "referenced_types": 113
+      "referenced_types": 114
     },
     "./sdk/runtime": {
-      "checked_functions": 236,
+      "checked_functions": 237,
       "checked_values": 34,
       "exempt_test_seams": 0,
-      "referenced_types": 224
+      "referenced_types": 225
     },
     "./sdk/testing": {
       "checked_functions": 48,
