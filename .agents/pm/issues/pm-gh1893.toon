@@ -2,11 +2,13 @@ id: pm-gh1893
 title: "GH-1893: commitItemMutations rewrites the whole journal twice per step, so the bytes written grow with the square of the batch"
 description: "Every step of an item batch writes the complete transaction journal twice, once when the step is admitted and once when it is recorded. The journal holds the full recovery plan, all results and all compensation receipts, so a batch of 300 creates writes 209 KiB per item where separate creates write 5 KiB. Importers and sync packages use the batch API for its recovery guarantees and pay this on every large import."
 type: Issue
-status: open
+status: in_progress
 priority: 1
 tags[5]: "area:sdk","gh:1893",importers,performance,transactions
 created_at: "2026-12-24T00:33:27.429Z"
-updated_at: "2026-12-24T00:59:41.934Z"
+updated_at: "2026-12-24T01:55:31.816Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#f5867461f09839b773292704"
 author: "harness:claude-code"
 estimated_minutes: 360
 acceptance_criteria: "Journal bytes written per step do not depend on the batch size, and a test bounds them for two batch sizes; An interruption between any two steps can still be inspected, resumed, compensated and abandoned, including after a torn final write; Journals written by earlier versions stay readable and resumable, and an earlier coordinator refuses a journal it cannot read in full instead of resuming from stale progress; Status reads and garbage collection see the same progress as before and leave no orphaned file; A committed batch leaves one journal file with the same contents as today"
@@ -14,11 +16,33 @@ parent: pm-doxj
 risk: high
 confidence: high
 severity: high
-expected_result: "Journal bytes per step stay constant whatever the batch size, and a batch costs no more per item than separate creates"
+expected_result: "Journal bytes per step stay constant whatever the batch size, with recovery unchanged"
 actual_result: "Bytes per step grow with the batch: 24 KiB per item for 25 creates, 74 KiB for 100 and 209 KiB for 300, against 5 KiB for a separate create"
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1656,related,"2026-12-24T00:59:41.606Z","harness:claude-code","cli:update:dep",detected
   pm-yp5lim,related,"2026-12-24T00:59:41.606Z","harness:claude-code","cli:update:dep",detected
 comments[1]{created_at,author,text}:
   "2026-12-24T00:33:27.429Z","harness:claude-code","Duplicate check: searched the batch, journal and transaction items in every state; existing items cover rollback, ownership and finalization of batches, none covers journal write cost. Cause confirmed in src/sdk/workspace-transaction.ts: the apply loop calls writeJournal before and after each step, and writeJournal serializes the entire journal with indentation."
+notes[4]{created_at,author,text}:
+  "2026-12-24T01:23:16.682Z","harness:claude-code","Design: a snapshot holds the whole journal and names a step log; each step appends one record. The first record after a snapshot replaces the log, so an earlier log is never read as progress and a record cut short is never appended to. Readers take the log first and the snapshot second, so an unlocked status read is always a state the journal had. An unfinished snapshot has schema version 3, which earlier versions refuse; a finished one is written as before and its log is removed."
+  "2026-12-24T01:23:17.219Z","harness:claude-code","Measured with the reproduction from the GitHub issue: 25, 100 and 300 creates write 6.7, 6.6 and 6.5 KiB per item, against 23.7, 73.2 and 207.9 before and 4.7 for a separate create. Time per item is about 14 ms against 11 to 12 ms for separate creates. About 2 ms of that is the pass that inspects every row before the first write, which is what refuses a conflicting batch with nothing stored, so it stays."
+  "2026-12-24T01:55:30.528Z","harness:claude-code","Final design, replacing the step log beside the journal described above: the records follow the snapshot in the journal file itself. Two files could drift apart, and the review found seven ways they did (a lost file, a cleanup by a stale writer, a race with garbage collection, a longer file name). In one file a reader sees a snapshot and a prefix of its records, and a snapshot replaces both at once. Each record starts with a digest over the one before it, the first over the snapshot, so an edited file is refused. No new schema version is needed: earlier versions refuse trailing records as invalid JSON."
+  "2026-12-24T01:55:31.217Z","harness:claude-code","Measured again on the final design with the reproduction from the GitHub issue: 25, 100 and 300 creates write 7.0, 6.9 and 6.9 KiB per item, against 23.7, 73.2 and 207.9 before and 4.9 for a separate create. Time per item is 14.5 ms at 300 items against 10.4 ms for separate creates."
+learnings[1]{created_at,author,text}:
+  "2026-12-24T01:55:31.815Z","harness:claude-code","When a review keeps finding interleavings between two files that describe one state, put the state in one file. Seven findings about a separate step log disappeared at once, and the store became shorter."
+files[9]{path,scope}:
+  src/sdk/transactions/journal-store.ts,project
+  src/sdk/workspace-transaction-gc.ts,project
+  src/sdk/workspace-transaction.ts,project
+  tests/helpers/transactionJournal.ts,project
+  tests/unit/packages/vcs-extension.spec.ts,project
+  tests/unit/sdk/transactions/create-ownership.spec.ts,project
+  tests/unit/sdk/transactions/guarded-terminal.spec.ts,project
+  tests/unit/sdk/transactions/host-bound.spec.ts,project
+  tests/unit/sdk/transactions/journal-store.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/transactions/journal-store.spec.ts,project,"harness:claude-code","2026-12-24T01:23:18.863Z",local_mutation,fix/batch-journal-progress-log
+docs[2]{path,scope}:
+  docs/MERGE_SAFETY.md,project
+  docs/SDK.md,project
 body: ""

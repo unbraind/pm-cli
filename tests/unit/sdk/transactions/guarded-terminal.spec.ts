@@ -5,6 +5,7 @@ import { PmClient, WorkspaceTransactionInterruptedError, _testOnlyItemTransactio
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
+import { readJournalFile } from "../../../helpers/transactionJournal.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -47,7 +48,7 @@ describe("guarded transaction lifecycle continuity (pm-pllp78)", () => {
       expect(failure).toBeInstanceOf(AggregateError);
       expect((failure as AggregateError).errors).toEqual([expect.objectContaining({ message: "Abort after peer edit" }), expect.objectContaining({ context: expect.objectContaining({ code: "transaction_partial_mutation" }) })]);
       expect((await client.get(original.id, { full: true })).item).toMatchObject({ title: "Forward write", comments: netZero ? [] : [expect.objectContaining({ text: "Peer evidence" })] });
-      expect(JSON.parse(await readFile(path.join(pmPath, "transactions", "sdk", "peer-effects.json"), "utf8"))).toMatchObject({ status: "compensating", startedStepIds: [expect.any(String)] });
+      expect(await readJournalFile(path.join(pmPath, "transactions", "sdk", "peer-effects.json"))).toMatchObject({ status: "compensating", startedStepIds: [expect.any(String)] });
     });
   });
 
@@ -83,7 +84,7 @@ describe("guarded transaction lifecycle continuity (pm-pllp78)", () => {
       const original = (await client.create({ title: "Original", type: "Task" })).item;
       const transactionId = "receipt-recovery";
       await expect(commitItemMutations({ pmRoot: pmPath, author: "transaction-test", transactionId, mutations: [{ op: "update", id: original.id, options: { title: "Forward" } }], onTransition: ({ transition }) => { if (transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Stop before journal completion"); } })).rejects.toThrow("Stop before journal completion");
-      const journal = JSON.parse(await readFile(path.join(pmPath, "transactions", "sdk", `${transactionId}.json`), "utf8"));
+      const journal = await readJournalFile(path.join(pmPath, "transactions", "sdk", `${transactionId}.json`));
       const stepId = journal.startedStepIds[0];
       const receipt = journal.compensationData[stepId];
       const historyPath = path.join(pmPath, "history", `${original.id}.jsonl`);
@@ -180,7 +181,7 @@ describe("guarded transaction lifecycle continuity (pm-pllp78)", () => {
       await expect(commitItemMutations({ pmRoot: pmPath, author: "transaction-test", transactionId: "refused-terminal", mutations: [{ op: "update", id: original.id, options: { title: "Never written", status: "closed", closeReason: "Refused" } }] })).rejects.toMatchObject({ context: { code: "close_validation_missing_fields" } });
       expect((await client.get(original.id)).item).toMatchObject({ title: "Original", status: "open" });
       expect(await readFile(historyPath, "utf8")).toBe(history);
-      expect(JSON.parse(await readFile(path.join(pmPath, "transactions", "sdk", "refused-terminal.json"), "utf8"))).toMatchObject({ status: "compensated", startedStepIds: [], completedStepIds: [] });
+      expect(await readJournalFile(path.join(pmPath, "transactions", "sdk", "refused-terminal.json"))).toMatchObject({ status: "compensated", startedStepIds: [], completedStepIds: [] });
     });
   });
 
@@ -194,7 +195,7 @@ describe("guarded transaction lifecycle continuity (pm-pllp78)", () => {
       const failure = await commitItemMutations({ pmRoot: pmPath, author: "transaction-test", transactionId: "partial-terminal", mutations: [...(priorStep ? [{ op: "update" as const, id: original.id, options: { title: "Earlier step" } }] : []), { op: "update", id: original.id, options: { title: "Partial write", status: "closed", closeReason: "Refused" } }] }).catch((error: unknown) => error);
       expect(failure).toMatchObject({ context: { code: "item_revision_conflict" } });
       expect((await client.get(original.id)).item).toMatchObject({ title: "Original", status: "open" });
-      const journal = JSON.parse(await readFile(path.join(pmPath, "transactions", "sdk", "partial-terminal.json"), "utf8"));
+      const journal = await readJournalFile(path.join(pmPath, "transactions", "sdk", "partial-terminal.json"));
       expect(journal).toMatchObject({ status: "compensated", startedStepIds: [], completedStepIds: [], compensationData: {} });
       const entries = (await readFile(path.join(pmPath, "history", `${original.id}.jsonl`), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
       expect(entries.map((entry) => entry.op)).toEqual(priorStep ? ["create", "update", "update", "restore", "restore"] : ["create", "update", "restore"]);

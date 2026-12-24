@@ -1,0 +1,22 @@
+id: pm-dhe0wm
+title: A stored schema field whose flag a built-in option already owns stops create and update with raw parser text and unknown_error
+description: "pm schema add-field refuses a flag that a built-in option owns, but schema/fields.json can also be written by hand, by an import or by a merge. With a field keyed estimate for create and update, both commands fail while their options are registered, before anything runs: the output is the option parser's own message with the code unknown_error, and the error is reported to Sentry as a crash. Reads still work, pm validate --check-metadata names the collision, and pm schema remove-field repairs it, but the failing command mentions none of that. Reproduced on release 2026.12.23."
+type: Issue
+status: open
+priority: 3
+tags[5]: create,errors,fields,schema,update
+created_at: "2026-12-24T02:12:32.127Z"
+updated_at: "2026-12-24T02:12:32.127Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "A stored field whose flag or alias collides with a built-in option of a command never fails that command with an untyped error; The answer names the field, the colliding flag, and pm schema remove-field or a new cli_flag as the repair; A configuration mistake of this kind is not reported to Sentry as a crash; Specs cover a hand-written colliding flag and a colliding alias on create and update"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: medium
+expected_result: "The command runs without the colliding flag and warns, or refuses with a typed code that names the field, the flag and the repair"
+actual_result: Every create and update fails with raw parser text and the code unknown_error
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-8patuh,related,"2026-12-24T02:12:32.127Z","harness:claude-code","cli:create:dep",detected
+  pm-pta8um,related,"2026-12-24T02:12:32.127Z","harness:claude-code","cli:create:dep",detected
+body: Seen while replaying review claims for GitHub pull request 1892. Field flags are registered on the create and update commands at startup.

@@ -1595,7 +1595,20 @@ commands that must coordinate several SDK mutations. A plan supplies a stable
 transaction id plus ordered steps. Each step can inspect its durable state,
 apply an idempotent forward mutation, and append an idempotent compensation.
 The coordinator serializes transaction coordinators with one workspace lock and
-persists `.agents/pm/transactions/sdk/<transaction-id>.json` after every step.
+records every step durably in `.agents/pm/transactions/sdk/<transaction-id>.json`.
+The file holds the plan and the progress when it was last written whole, as JSON.
+While the transaction runs, one line per step transition follows that JSON, so
+the bytes a step writes do not grow with the batch
+([GH-1893](https://github.com/unbraind/pm-cli/issues/1893), tracked by
+[pm-gh1893](../.agents/pm/issues/pm-gh1893.toon)). Read progress through
+`readWorkspaceTransaction` or `client.itemTransactions.status` rather than by
+parsing the file. Each line carries a digest over everything before it, so a file
+edited after its first step line is refused with `transaction_journal_invalid`;
+only a last line cut short by a crash is ignored. When the file was removed or
+changed in size since the last write, the next step stores the whole journal
+again. A finished transaction is plain JSON again, as every version reads it.
+Finish or abandon an interrupted transaction with this version before installing
+an earlier one, which refuses a journal with step lines with the same code.
 That lock does not exclude ordinary writers ([GH-1620](https://github.com/unbraind/pm-cli/issues/1620)):
 `update`, `close`, `pm comments --add` and every other SDK, CLI or MCP mutation
 take per-item locks, so a peer can commit between a step's `inspect()` and
