@@ -39,19 +39,22 @@ function normalizeTerminalReasonInput(value: string | undefined): string | undef
 }
 
 /**
- * True when writing the requested reason would store what the item already holds. Schema fields may store the reason as
- * another type, so the request goes through every conversion its writer applies; one a field cannot hold repeats nothing.
+ * True when writing the requested reason would store what the item holds, or would hold once its other edits are
+ * written. Schema fields may store the reason as another type, so both go through every conversion the writer applies;
+ * a reason a field cannot hold repeats nothing.
  */
-function storesSameReason(requested: string, stored: unknown, fieldRegistry: RuntimeFieldRegistry): boolean {
-  let value: unknown = requested;
+function storesSameReason(requested: string, held: unknown, fieldRegistry: RuntimeFieldRegistry): boolean {
+  if (held === undefined) return false;
+  const definitions = fieldRegistry.definitions.filter(({ metadata_key }) => metadata_key === "close_reason");
+  const asStored = (reason: unknown): unknown => {
+    const value = definitions.reduce((converted, definition) => coerceRuntimeFieldValue(definition, converted, undefined, "metadata"), reason);
+    return typeof value === "string" ? value.trim() : value;
+  };
   try {
-    for (const definition of fieldRegistry.definitions) {
-      if (definition.metadata_key === "close_reason") value = coerceRuntimeFieldValue(definition, value, undefined, "metadata");
-    }
+    return isDeepStrictEqual(asStored(requested), asStored(held));
   } catch {
     return false;
   }
-  return isDeepStrictEqual(value, typeof stored === "string" ? stored.trim() : stored);
 }
 
 /** True when a stored or returned status is the registry's configured close status. */

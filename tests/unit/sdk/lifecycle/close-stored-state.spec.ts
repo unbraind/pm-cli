@@ -270,11 +270,16 @@ describe("closure evidence of a bulk update", () => {
         await writeFile(itemFile(context, id), worded);
       }
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [] }));
-      // Two fields may store the reason, and each converts what the one before it made.
-      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("a-cause", "close_reason"), type: "string" }, { ...field("size", "size"), type: "array" }, { ...field("z-cause", "close_reason"), type: "number" }] }));
+      // Two fields may store the reason, and each converts what the one before it made. Neither alone makes 5 of "4,5".
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("a-cause", "close_reason"), type: "string_array" }, { ...field("size", "size"), type: "array" }, { ...field("z-cause", "close_reason"), type: "number" }] }));
       await writeFile(itemFile(context, id), worded.replace(/^close_reason: done$/mu, "close_reason: 5"));
-      await client.update(id, { status: "closed", closeReason: "5", force: true });
+      await client.update(id, { status: "closed", closeReason: "4,5", force: true });
       expect((await client.get(id)).item).toMatchObject({ close_reason: 5, closed_at: closedAt });
+      // One of them may write the same reason beside the repeat, before the other has converted it.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("a-cause", "close_reason"), type: "number" }, { ...field("z-cause", "close_reason"), type: "string" }] }));
+      await writeFile(itemFile(context, id), worded.replace(/^close_reason: done$/mu, 'close_reason: "5"'));
+      await client.update(id, { status: "closed", closeReason: "5", aCause: "5", priority: "2" } as never);
+      expect((await client.get(id)).item).toMatchObject({ close_reason: "5", priority: 2, closed_at: closedAt });
       await writeFile(itemFile(context, id), worded);
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [field("cause", "close_reason")] }));
       // A field that would take the reason away makes the repeat a new closure. It is refused before anything is lost.

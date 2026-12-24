@@ -84,8 +84,9 @@ describe("watch-release-run", () => {
   });
 
   it("gives up after the last restart", async () => {
-    const { status, reruns, lines } = await watching(Array.from({ length: MAX_RUNNER_RETRIES + 2 }, () => shortage));
-    expect({ status, restarts: reruns.length, last: lines.at(-1) }).toEqual({ status: 1, restarts: MAX_RUNNER_RETRIES, last: "No restart is left." });
+    const { status, reruns, lines, time } = await watching(Array.from({ length: MAX_RUNNER_RETRIES + 2 }, () => shortage));
+    // Each of the four attempts takes its minute and is looked at for five more before the watch acts on it.
+    expect({ status, restarts: reruns.length, last: lines.at(-1), time }).toEqual({ status: 1, restarts: MAX_RUNNER_RETRIES, last: "No restart is left.", time: (MAX_RUNNER_RETRIES + 1) * (MINUTE + RUNNER_RETRY_DELAY_MS) });
   });
 
   it("gives the last restart the same time to show, even if its answer was lost", async () => {
@@ -95,6 +96,10 @@ describe("watch-release-run", () => {
     // So does one just before the last hour, in which nothing else would start.
     const late = await watching([{ ...shortage, takes: WATCH_LIMIT_MS - RESTART_NEEDS_MS - RUNNER_RETRY_DELAY_MS }, success], { shownAfter: 3 * MINUTE, fails: (action) => (action === "rerun" ? "timed out" : undefined) });
     expect(late).toMatchObject({ status: 0, reruns: [WATCH_LIMIT_MS - RESTART_NEEDS_MS] });
+    // An answer that arrives after the delay, to a look that began within it, does not end the watch: the attempt shows
+    // 450 seconds after its start, between the look that began at 445 and the next one at 534.
+    const slow = await watching([{ ...shortage, takes: WATCH_LIMIT_MS - RESTART_NEEDS_MS - 10 * MINUTE }, success], { call: 59_000, shownAfter: 450_000, fails: (action) => (action === "rerun" ? "timed out" : undefined) });
+    expect({ status: slow.status, restarts: slow.reruns.length }).toEqual({ status: 0, restarts: 1 });
   });
 
   it("never judges the old attempt again after a restart, however long GitHub shows it", async () => {

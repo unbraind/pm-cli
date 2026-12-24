@@ -18,7 +18,7 @@ import { setActiveExtensionRegistrations } from "../../../../src/core/extensions
 import { createEmptyExtensionRegistrationRegistry } from "../../../../src/core/extensions/loader.js";
 import { serializeItemDocument } from "../../../../src/core/item/item-format.js";
 import { acquireLock } from "../../../../src/core/lock/lock.js";
-import { resolveRuntimeStatusRegistry } from "../../../../src/core/schema/runtime-schema.js";
+import { resolveRuntimeFieldRegistry, resolveRuntimeStatusRegistry } from "../../../../src/core/schema/runtime-schema.js";
 import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
 import { locateItem, readLocatedItem } from "../../../../src/core/store/item-store.js";
@@ -1036,6 +1036,7 @@ describe("runUpdate", () => {
       const reopenedItem = { id: "pm-race", status: "open", title: "renamed" };
       const fieldUpdate = { item: reopenedItem, changed_fields: ["title"], warnings: ["field_warning"] };
       const runFieldUpdate = vi.fn(async () => fieldUpdate);
+      const admitClose = vi.fn(async () => undefined);
       const closeReopened = vi.fn(async () => ({
         item: { ...reopenedItem, status: "closed" },
         changed_fields: ["title", "status"],
@@ -1047,6 +1048,7 @@ describe("runUpdate", () => {
           id: "pm-race",
           global: {},
           statusRegistry,
+          fieldRegistry: resolveRuntimeFieldRegistry(undefined),
           settings: { governance: { require_close_reason: true } },
           workflowTransitionWarnings: [],
         } as unknown as CloseRouteContext,
@@ -1054,21 +1056,29 @@ describe("runUpdate", () => {
         ["title"],
         runFieldUpdate as never,
         closeReopened as never,
+        admitClose as never,
       );
       expect(runFieldUpdate).toHaveBeenCalledWith(
         "pm-race",
         expect.objectContaining({ status: undefined, closeReason: undefined, title: "renamed" }),
         {},
+        expect.any(Function),
       );
+      // The locked write asks for the closure exactly when the item it leaves no longer repeats the request.
+      const [, , , admit] = runFieldUpdate.mock.calls[0] as unknown as [string, unknown, unknown, (prospective: unknown) => Promise<void>];
+      await admit({ metadata: { ...reopenedItem, status: "closed", close_reason: "done the first time" }, storageId: "pm-race" });
+      expect(admitClose).not.toHaveBeenCalled();
+      await admit({ metadata: reopenedItem, storageId: "pm-race" });
+      expect(admitClose).toHaveBeenCalledWith({ metadata: reopenedItem, storageId: "pm-race" });
       expect(closeReopened).toHaveBeenCalledWith(fieldUpdate);
       expect(result.warnings).not.toContain("terminal_state_unchanged");
       expect(result.item.status).toBe("closed");
     });
 
-    it("hands the request to the closure writer when the reason changed under the lock while the item stayed closed", async () => {
+    it.each([["a concurrent reason", true], ["done the first time", false]])("hands the request to the closure writer when the locked write leaves another reason (%s: %s)", async (left, handed) => {
       const statusRegistry = resolveRuntimeStatusRegistry();
       const options: UpdateCommandOptions = { status: "closed", closeReason: "done the first time", title: "renamed" };
-      const changedItem = { id: "pm-race", status: "closed", close_reason: "a concurrent reason", title: "renamed" };
+      const changedItem = { id: "pm-race", status: "closed", close_reason: left, title: "renamed" };
       const fieldUpdate = { item: changedItem, changed_fields: ["title"], warnings: [] };
       const closeReopened = vi.fn(async () => ({ item: changedItem, changed_fields: ["title"], warnings: [] }));
       const result = await applyRepeatedTerminalStateUpdate(
@@ -1077,6 +1087,7 @@ describe("runUpdate", () => {
           id: "pm-race",
           global: {},
           statusRegistry,
+          fieldRegistry: resolveRuntimeFieldRegistry(undefined),
           settings: { governance: { require_close_reason: true } },
           workflowTransitionWarnings: [],
         } as unknown as CloseRouteContext,
@@ -1084,9 +1095,10 @@ describe("runUpdate", () => {
         ["title"],
         vi.fn(async () => fieldUpdate) as never,
         closeReopened as never,
+        vi.fn() as never,
       );
-      expect(closeReopened).toHaveBeenCalledWith(fieldUpdate);
-      expect(result.warnings).not.toContain("terminal_state_unchanged");
+      expect(closeReopened.mock.calls).toEqual(handed ? [[fieldUpdate]] : []);
+      expect(result.warnings.includes("terminal_state_unchanged")).toBe(!handed);
     });
 
     it("refuses unsetting a required close reason on a closed item before any write", async () => {

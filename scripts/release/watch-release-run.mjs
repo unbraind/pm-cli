@@ -84,11 +84,13 @@ function describe({ attempt, status, conclusion, jobs }) {
 class ReleaseRunWatch {
   /** @param {{ runId: string, github: Function, clock: () => number, write: (line: string) => void, endsAt: number }} host */
   constructor(host) {
-    Object.assign(this, host, { requestedAttempt: 0, restarts: 0, failedLooks: 0, shortage: undefined, said: undefined });
+    Object.assign(this, host, { requestedAttempt: 0, restarts: 0, failedLooks: 0, lookedAt: undefined, shortage: undefined, said: undefined });
   }
 
   /** Read the run once. A refused look says nothing about the run, so it changes nothing but the count of them. */
   look() {
+    // What GitHub answers is at least as old as the beginning of the call.
+    this.lookedAt = this.clock();
     try {
       const run = JSON.parse(this.github(["run", "view", this.runId, "--json", "attempt,status,conclusion,jobs"]));
       this.failedLooks = 0;
@@ -114,7 +116,7 @@ class ReleaseRunWatch {
   }
 
   /**
-   * Start the jobs without a runner again once every look during the whole delay has found the same shortage. Return
+   * Start the jobs without a runner again once every look up to one that began after the delay found the same shortage. Return
    * false if nothing may start again then: an accepted restart whose answer was lost has the same delay to show.
    */
   restartWhenDue(run) {
@@ -123,7 +125,7 @@ class ReleaseRunWatch {
       this.write(`No hosted runner for: ${run.jobs.filter(endedWithoutRunner).map((job) => job.name).join(", ")}`);
       return true;
     }
-    if (this.clock() < this.shortage.due) return true;
+    if (this.lookedAt < this.shortage.due) return true;
     const reason = this.exhausted();
     if (reason !== undefined) {
       this.write(reason);

@@ -170,8 +170,8 @@ describe("workspace memory", () => {
   });
 
   it("reads a close reason that a schema field stored as a value of another type", () => {
-    const stored = [0, false, 5, ["a", "b"]].map((close_reason, index) => item(`pm-${index}`, { resolution: undefined, close_reason: close_reason as never }));
-    expect(buildWorkspaceMemorySnapshot(stored, { statusRegistry, sourceCursor: "cursor-typed", now }).rollups[0]?.outcomes).toEqual(["0", "5", '["a","b"]', "false"]);
+    const stored = [0, false, ["a", "b"], { code: 1, result: "done" }, { result: "done", code: 1 }].map((close_reason, index) => item(`pm-${index}`, { resolution: undefined, close_reason: close_reason as never }));
+    expect(buildWorkspaceMemorySnapshot(stored, { statusRegistry, sourceCursor: "cursor-typed", now }).rollups[0]?.outcomes).toEqual(["0", '["a","b"]', "false", '{"code":1,"result":"done"}']);
   });
 
   it("handles orphan ancestry, empty outcomes, and deterministic sort ties", () => {
