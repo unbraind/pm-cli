@@ -30,6 +30,8 @@ import {
 } from "./history-provenance.js";
 
 const MUTATION_EVENT_CURSOR_VERSION = 1;
+/** Issued by verified pages in byte order. Releases that compared those by language refuse it, where they would skip an event. */
+const VERIFIED_EVENT_CURSOR_VERSION = 2;
 const MUTATION_EVENT_CURSOR_PATTERN = /^[A-Za-z0-9_-]+$/;
 const DEFAULT_EVENT_LIMIT = 100;
 const MAX_EVENT_LIMIT = 1_000;
@@ -50,7 +52,7 @@ interface MutationEventCursorEnvelope {
   stream_id: string;
   stream_offset: number;
   /** How the page ordered events of one instant. Earlier releases wrote no order, and compared verified pages by language. */
-  order?: "bytes";
+  order?: "bytes" | "language";
 }
 
 /** Workspace and filtering controls for mutation-event reads. */
@@ -189,15 +191,15 @@ function eventQueryFingerprint(options: ListMutationEventsOptions): string {
 function encodeMutationEventCursor(
   event: IndexedHistoryEvent,
   fingerprint: string,
-  languageOrder: boolean,
+  query: { verify: boolean; language_order: boolean },
 ): string {
   const envelope: MutationEventCursorEnvelope = {
-    version: MUTATION_EVENT_CURSOR_VERSION,
+    version: query.verify && !query.language_order ? VERIFIED_EVENT_CURSOR_VERSION : MUTATION_EVENT_CURSOR_VERSION,
     fingerprint,
     ts: event.entry.ts,
     stream_id: event.stream_id,
     stream_offset: event.stream_offset,
-    ...(languageOrder ? {} : { order: "bytes" }),
+    order: query.language_order ? "language" : "bytes",
   };
   return Buffer.from(JSON.stringify(envelope), "utf8").toString("base64url");
 }
@@ -209,14 +211,14 @@ function isMutationEventCursorEnvelope(
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as Partial<MutationEventCursorEnvelope>;
   return [
-    candidate.version === MUTATION_EVENT_CURSOR_VERSION,
+    candidate.version === MUTATION_EVENT_CURSOR_VERSION || candidate.version === VERIFIED_EVENT_CURSOR_VERSION,
     candidate.fingerprint === fingerprint,
     typeof candidate.ts === "string",
     typeof candidate.stream_id === "string",
     typeof candidate.stream_offset === "number",
     Number.isSafeInteger(candidate.stream_offset),
     Number(candidate.stream_offset) >= 0,
-    candidate.order === undefined || candidate.order === "bytes",
+    [undefined, "bytes", "language"].includes(candidate.order),
   ].every(Boolean);
 }
 
@@ -293,12 +295,17 @@ function resolveMutationEventStart(
   return { sinceTimestamp: new Date(milliseconds).toISOString() };
 }
 
+/** The pages after a verified cursor of an earlier release keep and name its order, so none of them skips or repeats an event. */
+function continuesInLanguageOrder(cursor: MutationEventCursorEnvelope | undefined, verify: boolean): boolean {
+  return cursor !== undefined && (cursor.order === "language" || (verify && cursor.order === undefined));
+}
+
 /** Prefer a validated projection, then attempt optional repair or read authority. */
 async function resolveIndexedMutationEvents(
   pmRoot: string,
   query: NonNullable<Parameters<typeof readHistoryEventIndexPage>[1]>,
 ) {
-  if (query.verify || query.recorded) return queryAuthoritativeMutationEvents(pmRoot, query);
+  if (query.verify || query.recorded || query.language_order) return queryAuthoritativeMutationEvents(pmRoot, query);
   const attempt = await readHistoryEventIndexPage(pmRoot, query);
   let indexed = attempt.result;
   if (indexed === null && attempt.repair_needed) {
@@ -393,8 +400,7 @@ export async function listMutationEvents(
   );
   const query = {
     verify: options.verify === true,
-    // The pages of an older verified cursor keep its order to the end, so none of them skips or repeats an event.
-    language_order: options.verify === true && cursor !== undefined && cursor.order === undefined,
+    language_order: continuesInLanguageOrder(cursor, options.verify === true),
     recorded: options.recorded === true,
     ...(cursor
       ? {
@@ -424,7 +430,7 @@ export async function listMutationEvents(
   const indexed = await resolveIndexedMutationEvents(pmRoot, query);
   const events = indexed.events.map((event) => ({
     ...(cursorMode === "row"
-      ? { cursor: encodeMutationEventCursor(event, fingerprint, query.language_order) }
+      ? { cursor: encodeMutationEventCursor(event, fingerprint, query) }
       : {}),
     item_id: event.stream_id,
     version: event.stream_offset + 1,
@@ -458,7 +464,7 @@ export async function listMutationEvents(
           next_cursor: encodeMutationEventCursor(
             indexed.events[indexed.events.length - 1],
             fingerprint,
-            query.language_order,
+            query,
           ),
         }),
     source: indexed.source,

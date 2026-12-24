@@ -100,7 +100,7 @@ export interface HistoryEventIndexQuery {
   after_stream_id?: string;
   /** Offset tie-breaker paired with `after_ts` and `after_stream_id`. */
   after_stream_offset?: number;
-  /** Continue a verified cursor whose release ordered events of one instant by the language of the host. */
+  /** Continue a verified cursor whose release ordered events of one instant by the language of the host. Only a read of the streams can. */
   language_order?: boolean;
   /** Inclusive timestamp lower bound used when no cursor is supplied. */
   since_ts?: string;
@@ -757,7 +757,7 @@ function matchesSet(
 
 /** How the SQLite index orders text, and with it every page: by its UTF-8 bytes. */
 const compareByBytes = (left: string, right: string): number => Buffer.compare(Buffer.from(left), Buffer.from(right));
-/** How earlier releases ordered verified pages. Only their saved cursors, which name no order, still mean it. */
+/** How earlier releases ordered verified pages. Only the reads their saved cursors began still use it. */
 const compareByLanguage = (left: string, right: string): number => left.localeCompare(right);
 
 function compareHistoryEventPosition(

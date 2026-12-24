@@ -89,12 +89,15 @@ and ordered rows are published together, including across concurrent reads.
 Batch-mode NDJSON trailers retain the integrity receipt; compatibility row mode
 has no trailer, so use JSON or batch mode when persisting page receipts.
 
-Version-1 cursor ordering uses recorded timestamps, stream ids, and offsets.
+Cursor ordering uses recorded timestamps, stream ids, and offsets.
 Events of the same instant are ordered by the bytes of their stream ids, whether
 a page is verified, recorded, read from the index or from the files, so each page
 continues any other. New cursors name that order. Earlier releases ordered
-verified pages by the language of the host and named no order. A saved cursor of
-such a page keeps that order until the reader starts again without it.
+verified pages by the language of the host and named no order. The pages after a
+saved cursor of such a page keep that order and name it, and are read from the
+files, until the reader starts again without a cursor.
+Verified pages in byte order issue version-2 cursors, which an earlier release
+refuses with `event_cursor_query_mismatch` instead of skipping an event.
 A fact committed later with an older timestamp falls before an advanced cursor.
 Clock-independent ordering and late-commit recovery remain tracked by
 [pm-10l1vm](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-10l1vm.toon). Hosts needing complete concurrent

@@ -7,8 +7,8 @@ import { RECURRENCE_WEEKDAY_VALUES, weekdayOrderIndex, type RecurrenceRule } fro
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SHORTEST_MONTH_DAYS = 28;
-/** As many days as dates reach to either side of 1970. A longer interval has no second period, and its product may overflow. */
-const LONGEST_INTERVAL = 100_000_000;
+/** One day more than lie between the first and the last date there is. A longer interval has no second period either, and its product may overflow. */
+const LONGEST_INTERVAL = 200_000_001;
 
 type Weekday = (typeof RECURRENCE_WEEKDAY_VALUES)[number];
 
