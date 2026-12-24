@@ -60,6 +60,15 @@ describe("release ledger collection", () => {
     }
   });
 
+  it("keeps the reviewed exceptions in step with the generated changelog, before the scheduled census needs the registry (pm-o0h914)", () => {
+    const repository = (file: string) => readFileSync(new URL(`../../../../${file}`, import.meta.url), "utf8");
+    const [documented] = releaseLedgerSnapshots(repository("CHANGELOG.md"), tag, metadata, "fixture");
+    const { exceptions } = JSON.parse(repository("config/release-ledger-exceptions.json")) as { exceptions: Array<{ identity: string; missing_from: string[] }> };
+    expect(exceptions.length).toBeGreaterThan(0);
+    const undocumented = (declared: (row: (typeof exceptions)[number]) => boolean) => exceptions.filter(declared).map((row) => row.identity);
+    expect(undocumented((row) => row.missing_from.includes("documented"))).toEqual(undocumented((row) => !documented!.identities.includes(row.identity)));
+  });
+
   it("uses real remote refs, excludes ambient registry credentials and preserves replayable drift", () => {
     const root = mkdtempSync(path.join(tmpdir(), "pm-ledgers-native-"));
     const remote = path.join(root, "remote.git");

@@ -1,0 +1,40 @@
+id: pm-o0h914
+title: "The release ledger exceptions still call eight versions undocumented although the changelog has their sections, so every daily reconciliation fails"
+description: "config/release-ledger-exceptions.json records the versions missing from one of the three release ledgers. On 2026-12-09 the regenerated changelog gained sections for 2026.5.3-3 to 2026.5.3-8, 2026.5.4 and 2026.5.5, which the exceptions still declare undocumented. The reconciliation in the Release Reliability workflow then reports eight stale exceptions and two unsettled versions and fails on every run. Nothing noticed the change in the pull request that made it, because the reconciliation needs the public registry and runs only on schedule."
+type: Issue
+status: closed
+priority: 2
+tags[4]: changelog,ci,ledger,release
+created_at: "2026-12-24T02:42:52.113Z"
+updated_at: "2026-12-24T02:43:34.320Z"
+closed_at: "2026-12-24T02:43:34.239Z"
+completed_at: "2026-12-24T02:43:34.239Z"
+author: "harness:claude-code"
+estimated_minutes: 45
+acceptance_criteria: Each exception names exactly the ledgers its version is missing from today; The reconciliation passes against the public registry and the remote tags; A spec that needs no network fails when the changelog gains or loses the section of a version an exception describes
+parent: pm-doxj
+risk: low
+confidence: high
+severity: medium
+resolution: "Six exceptions were removed because the changelog documents their versions, and 2026.5.3-3 and 2026.5.3-4 are now declared as missing from the public registry only. A spec compares what the exceptions say about the changelog with the changelog itself, so the pull request that changes one has to change the other."
+expected_result: The reconciliation passes when every gap is explained
+actual_result: "It passes: 208 delivered, 216 documented and 216 tagged versions, eight explained gaps, no stale exception"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-q91qyd,related,"2026-12-24T02:42:52.113Z","harness:claude-code","cli:create:dep",detected
+files[2]{path,scope}:
+  config/release-ledger-exceptions.json,project
+  tests/unit/scripts/release/collect-release-ledgers.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/scripts/release/collect-release-ledgers.spec.ts,project,"harness:claude-code","2026-12-24T02:43:33.670Z",local_mutation,fix/batch-journal-progress-log
+docs[1]{path,scope}:
+  docs/RELEASE_LEDGER_RECONCILIATION.md,project
+close_reason: "The exceptions name exactly the ledgers each version is missing from, the reconciliation passes, and a spec catches the next drift without the registry"
+escape_class: nightly_regression
+gate_evidence:
+  disposition: gate_added
+  owner: pm-o0h914
+  gate_id: release-ledger-exceptions-documented
+  negative_control: "With the previous exceptions, tests/unit/scripts/release/collect-release-ledgers.spec.ts fails on the versions the changelog now documents"
+  local_checks[2]: collect-release-ledgers.spec.ts passed,"the reconciliation passed against the public registry and the remote tags: 208 delivered, 216 documented, 216 tagged, no stale exception"
+  hosted_checks[1]: Gates (coverage)
+body: ""
