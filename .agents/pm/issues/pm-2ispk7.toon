@@ -1,0 +1,41 @@
+id: pm-2ispk7
+title: A release run whose job never gets a hosted runner counts as a failed release and waits for a manual re-run
+description: "The publish workflow checks Bun on macOS before it publishes. When GitHub assigns no macOS runner within 15 minutes it cancels that job, so the run fails before any step of ours ran. The dispatcher records a release failure, reopens the blocked issue and has already used the one automatic retry of the day."
+type: Issue
+status: closed
+priority: 2
+tags[3]: "area:release",ci,reliability
+created_at: "2026-12-24T05:58:36.694Z"
+updated_at: "2026-12-24T10:30:01.907Z"
+closed_at: "2026-12-24T10:30:01.860Z"
+completed_at: "2026-12-24T10:30:01.860Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: The dispatcher re-runs the failed jobs once when every failed job never started a step and the version is not on npm; any other failure is reported as before; the failure record tells runner capacity from a failed step; the same-day guard still allows one release
+parent: pm-doxj
+risk: medium
+confidence: high
+repro_steps: "Release run 51519426732 for v2026.12.24, attempt 1: the macOS job has no runner name and no steps, and its annotation says the job was not acquired by a hosted runner after multiple attempts."
+resolution: "The dispatcher watches the publish run with a script that starts jobs again when every failed job ended before its first step, at most three times, five minutes apart. Any other failure is reported as before, and the failure record names the missing runner."
+expected_result: "A runner shortage no longer needs a manual re-run, and other failures are not retried"
+actual_result: Specs replay both cases with recorded run data; the script also followed the pull request run that lacked a macOS runner
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-0jzl5t,related,"2026-12-24T09:53:24.835Z","harness:claude-code","cli:update:dep",detected
+  pm-uenmu9,related,"2026-12-24T09:53:24.835Z","harness:claude-code","cli:update:dep",detected
+files[4]{path,scope,note}:
+  .github/workflows/auto-release.yml,project,both waits use the script
+  scripts/release/release-failure-record.mjs,project,names jobs cancelled before their first step
+  scripts/release/watch-release-run.mjs,project,bounded restart of jobs that got no runner
+  tests/unit/scripts/release/watch-release-run.spec.ts,project,restart rules and the real gh call
+docs[1]{path,scope,note}:
+  docs/RELEASING.md,project,automatic restart when GitHub gives a job no runner
+close_reason: A release run that only lacked a hosted runner starts its waiting jobs again
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-2ispk7
+  gate_id: watch-release-run
+  negative_control: "Treating a job without a runner as a failed step, or re-running any other failure, makes watch-release-run.spec.ts fail"
+  local_checks[2]: "watch-release-run.spec.ts, release-failure-record.spec.ts, release-automation-contract.spec.ts passed","16,143 tests passed with every changed line covered"
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: ""

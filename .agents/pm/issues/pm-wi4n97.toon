@@ -1,0 +1,44 @@
+id: pm-wi4n97
+title: Three rare paths past the checks that keep closed and blocked items consistent
+description: "Review of the checks that refuse unreadable items, judge a bulk close and re-read blockers found one rare path past each: an update refused for a missing required value still creates a missing history stream; a bulk update preview accepts a repeated close with another completion time that the update then refuses for its missing reason; and after a storage service wrote the close in place, the metadata index can still show the blocker as open, so its dependents stay blocked."
+type: Issue
+status: closed
+priority: 3
+tags[2]: "area:lifecycle",data-integrity
+created_at: "2026-12-24T07:58:33.793Z"
+updated_at: "2026-12-24T10:30:03.735Z"
+closed_at: "2026-12-24T10:30:03.708Z"
+completed_at: "2026-12-24T10:30:03.708Z"
+author: "harness:claude-code"
+estimated_minutes: 150
+acceptance_criteria: "A refused update leaves no history stream and fires no write hook for the item or its history; update-many refuses in the preview what the update refuses, for a repeated close with a changed completion time; closing a blocker through a storage service that writes the file in place unblocks its dependents in a tracker large enough for the metadata index; each is covered by a test that fails without the fix"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: low
+repro_steps: "Remove the history stream of an item, set history.missing_stream to auto_create, and unset a value the schema requires: the update is refused, but the empty stream exists."
+resolution: The required value is judged before the history policy creates a stream. The bulk rule uses the settled status and the companion options of the update itself. A write a storage service answered withdraws the metadata index.
+expected_result: "Refused updates change nothing, previews refuse what the update refuses, and a stored close is seen at once"
+actual_result: "All three hold, also for fields that store the status or completion time and for services that only watch"
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-6gb5ea,discovered_from,"2026-12-24T07:58:33.793Z","harness:claude-code","cli:create:dep",detected
+  pm-knqs5f,discovered_from,"2026-12-24T07:58:33.793Z","harness:claude-code","cli:create:dep",detected
+  pm-zm2q04,discovered_from,"2026-12-24T07:58:33.793Z","harness:claude-code","cli:create:dep",detected
+notes[1]{created_at,author,text}:
+  "2026-12-24T08:41:39.425Z","harness:claude-code","Reading the closed item from its file fixed one stale row only. A write a storage service answers now withdraws the metadata index, so every read, of any blocker and in any list, sees what was stored; the bulk rule judges the settled status and each row before and after its schema fields are written."
+files[5]{path,scope,note}:
+  src/core/extensions/index.ts,project,a pass-through handler answers nothing
+  src/core/store/item-store.ts,project,judged before the history policy creates a stream
+  src/sdk/lifecycle/repeated-terminal-state.ts,project,one set of companion options for update and preview
+  src/sdk/lifecycle/update-many.ts,project,the preview uses the update's own repeat rule
+  tests/unit/sdk/lifecycle/close-stored-state.spec.ts,project,one test per path
+close_reason: "A refused update leaves nothing behind, bulk previews ask for the reason the update asks for, and stored closes are seen at once"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-wi4n97
+  gate_id: close-stored-state
+  negative_control: Each of the three rules broken once makes close-stored-state.spec.ts fail
+  local_checks[2]: "close-stored-state.spec.ts, metadata-index-writes.spec.ts passed","16,143 tests passed with every changed line covered"
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: ""

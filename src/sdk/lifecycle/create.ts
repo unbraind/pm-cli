@@ -92,7 +92,8 @@ import {
 } from "../similarity.js";
 import {
   acquireItemMetadataDerivedIndexLock,
-  refreshItemMetadataDerivedIndex,
+  publishItemMetadataDerivedIndex,
+  readVerifiedItemMetadataGeneration,
 } from "../item-metadata-index.js";
 import { collectNewOrderingCycleWarnings } from "../graph/mutation-advisory.js";
 import { assertHierarchyMutationAllowed } from "../graph/hierarchy-integrity.js";
@@ -2587,6 +2588,7 @@ async function writeCreatedItem(params: {
             allowDuplicate: false,
           });
         }
+        const startedFrom = await readVerifiedItemMetadataGeneration(pmRoot);
         // Policies, guards and governance may outlast the lock TTL: a lease taken over meanwhile refuses instead of overwriting.
         await lease.fence(async () => {
           await writeFileAtomic(
@@ -2617,14 +2619,14 @@ async function writeCreatedItem(params: {
           await hierarchyLockRelease();
           hierarchyLockHeld = false;
         }
-        derivedIndexWarnings = await refreshItemMetadataDerivedIndex({
+        derivedIndexWarnings = await publishItemMetadataDerivedIndex({
           pmRoot,
           preferredFormat: settings.item_format,
           typeToFolder: typeRegistry.type_to_folder,
           schema: settings.schema,
           itemPath,
           document: afterDocument,
-        });
+        }, startedFrom);
       } finally {
         await releaseDerivedIndexLock();
       }

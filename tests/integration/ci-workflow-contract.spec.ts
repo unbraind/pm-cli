@@ -1496,7 +1496,7 @@ describe("GitHub workflow contract", () => {
       "--telemetry-mode",
       "Waiting for tag-push Release workflow for ${NEW_TAG}.",
       'gh run list --workflow Release --event push --branch "${NEW_TAG}"',
-      'gh run watch "${run_id}" --compact --exit-status --interval 30',
+      'node scripts/release/watch-release-run.mjs "${run_id}"',
       "watch_release_workflow() {",
       'gh run view "${run_id}" --json databaseId,status,conclusion,headSha,headBranch,event,jobs',
       'release-failure-record.mjs record-workflow "${RELEASE_FAILURE_RECORD}" release-workflow "${watch_status}"',
@@ -1571,7 +1571,9 @@ describe("GitHub workflow contract", () => {
         /watch_release_workflow "\$\{RELEASE_RUN_ID\}" \|\| exit "\$\?"/gu,
       ),
     ).toHaveLength(2);
-    expect(autoReleaseWorkflow).toContain('gh run watch "${RELEASE_RUN_ID}" --compact --exit-status --interval 30');
+    expect(autoReleaseWorkflow).toContain('if node scripts/release/watch-release-run.mjs "${RELEASE_RUN_ID}"; then');
+    // Every wait for the publish run starts jobs without a runner again (pm-2ispk7).
+    expect(autoReleaseWorkflow).not.toContain("gh run watch");
     expect(autoReleaseWorkflow.indexOf("name: Setup Bun")).toBeLessThan(
       autoReleaseWorkflow.indexOf("name: Run auto release pipeline"),
     );

@@ -1,0 +1,23 @@
+id: pm-gh1898
+title: "GH-1898: pm context builds a year of rows for every recurring event before it applies the agenda limit"
+description: "The brief agenda of pm context shows ten rows, but every occurrence of every recurring event in the 365-day window becomes a complete calendar row first. Time and memory grow with all occurrences of all events: 80 daily events need 3.5 to 4.3 seconds and about 540 MB on 2026.12.23 to show ten rows."
+type: Issue
+status: open
+priority: 2
+tags[4]: "area:calendar","area:context","gh:1898",performance
+created_at: "2026-12-24T07:58:33.012Z"
+updated_at: "2026-12-24T09:53:24.276Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "The agenda of pm context and pm calendar is unchanged for ties, exclusions, count, until, closed items, totals, page cursors and time zones, shown by comparing both versions over a generated tracker; time and memory of a limited agenda no longer grow with the occurrences per event; a test covers a tracker with many recurring events"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: medium
+repro_steps: "Create 40 items with two daily events each in an empty tracker, then run pm context --json and measure time and peak memory."
+expected_result: "A limited agenda costs about as much as the rows it shows, whatever the number of occurrences."
+actual_result: "buildScheduledEventRows in src/sdk/query/calendar.ts builds the row, day key and rule text of each occurrence, sortEvents sorts them all, and paginateWindowQuery then keeps the page."
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-0c0g,related,"2026-12-24T09:53:24.067Z","harness:claude-code","cli:update:dep",detected
+  pm-vg5h,related,"2026-12-24T09:53:24.067Z","harness:claude-code","cli:update:dep",detected
+body: ""

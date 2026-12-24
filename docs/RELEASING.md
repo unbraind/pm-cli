@@ -272,6 +272,13 @@ publication. Tracked by [pm-gh1694](https://github.com/unbraind/pm-cli/blob/main
   day is refused
   before release mutation and reported as `retry_already_attempted`, and
   workflow cleanup closures by `github-actions[bot]` are ignored.
+- a publish run that fails only because GitHub gave a job no hosted runner is
+  started again by the Auto Release run that watches it, up to three times with
+  five minutes in between. GitHub cancels such a job before its first step, so
+  nothing about the candidate was judged. Only the unfinished jobs of that same
+  run start again, so this never makes a second release; any other failure, and
+  a run somebody cancelled, is reported at once
+  ([pm-2ispk7](../.agents/pm/issues/pm-2ispk7.toon)).
 - after a scheduled run publishes a tag and the downstream release workflow succeeds, auto-release closes any open `Auto Release blocked` issue so the GitHub tracker reflects current release health
 - workflow concurrency can leave a delayed schedule queued behind another
   production run. The queued schedule resolves the current UTC-day immutable

@@ -48,7 +48,8 @@ import { nowIso } from "../core/shared/time.js";
 import { runActiveOnWriteHooks } from "../core/extensions/index.js";
 import {
   acquireItemMetadataDerivedIndexLock,
-  refreshItemMetadataDerivedIndex,
+  publishItemMetadataDerivedIndex,
+  readVerifiedItemMetadataGeneration,
 } from "../core/store/item-metadata-cache.js";
 import { getItemPath } from "../core/store/paths.js";
 import { readSettings } from "../core/store/settings.js";
@@ -706,6 +707,7 @@ function createHistoryRedactTransaction(params: {
       }
       let rethrowReleaseFailure = (): void => {};
       try {
+        const startedFrom = await readVerifiedItemMetadataGeneration(params.pmRoot);
         try {
           /* c8 ignore next -- item-write diff branch requires path and content divergence under lock races. */
           if (
@@ -749,7 +751,7 @@ function createHistoryRedactTransaction(params: {
         );
         const itemPath = params.nextItem.path ?? params.currentItem.path;
         if (itemPath) {
-          derivedIndexWarnings = await refreshItemMetadataDerivedIndex({
+          derivedIndexWarnings = await publishItemMetadataDerivedIndex({
             pmRoot: params.pmRoot,
             preferredFormat: params.settings.item_format,
             typeToFolder: params.typeRegistry.type_to_folder,
@@ -759,7 +761,7 @@ function createHistoryRedactTransaction(params: {
               ? { previousItemPath: params.currentItem.path }
               : {}),
             document: params.nextItem.document,
-          });
+          }, startedFrom);
         }
       } finally {
         await releaseDerivedIndexLock().catch((error: unknown) => {

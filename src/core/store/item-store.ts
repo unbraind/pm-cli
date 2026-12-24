@@ -15,6 +15,7 @@ import { assertRequiredFieldsStored } from "./required-field-guard.js";
 import path from "node:path";
 import {
   getActiveExtensionRegistrations,
+  hasActiveService,
   projectAfterCommandItemSnapshot,
   recordAfterCommandAffectedItem,
   runActiveOnReadHooks,
@@ -50,7 +51,9 @@ import {
   listAllDocumentCandidatesCached,
   listAllDocumentsCached,
   listAllDocumentsCachedLight,
-  refreshItemMetadataDerivedIndex,
+  publishItemMetadataDerivedIndex,
+  readVerifiedItemMetadataGeneration,
+  withdrawItemMetadataDerivedIndex,
 } from "./item-metadata-cache.js";
 import { getHistoryPath, getItemPath, ITEM_FILE_EXTENSIONS, resolveWorkspaceRoot } from "./paths.js";
 import { resolveGovernanceKnobs } from "./settings.js";
@@ -985,12 +988,6 @@ async function mutateItemWithDeferredHistoryContext(
         typeToFolder,
       }),
     });
-    const historyPolicy = await enforceHistoryStreamPolicyForItem({
-      pmRoot: params.pmRoot,
-      settings: params.settings,
-      itemId: located.id,
-      commandLabel: params.op,
-    });
     const targetItemFormat: ItemFormat = "toon";
     const serializedAfter = serializeItemDocument(afterDocument, {
       format: targetItemFormat,
@@ -1004,6 +1001,15 @@ async function mutateItemWithDeferredHistoryContext(
       targetItemFormat,
       typeToFolder,
     );
+    // The policy creates a missing history stream, and a refusal leaves nothing behind. A storage service can still
+    // supply the value, so with one active only the commit judges.
+    if (!hasActiveService("item_store_write")) assertRequiredFieldsStored(located.id, targetItemPath, serializedAfter, params.settings);
+    const historyPolicy = await enforceHistoryStreamPolicyForItem({
+      pmRoot: params.pmRoot,
+      settings: params.settings,
+      itemId: located.id,
+      commandLabel: params.op,
+    });
     const historyPath = getHistoryPath(params.pmRoot, located.id);
     // Storage overrides are extension code that may persist the payload, so
     // they run inside the fence: a refused commit never reaches them.
@@ -1036,12 +1042,14 @@ async function mutateItemWithDeferredHistoryContext(
           targetItemPath,
           serializedAfter,
         );
+        const overridden = skipItemWrite || effectiveTargetItemPath !== targetItemPath || effectiveSerializedAfter !== serializedAfter;
         const releaseDerivedIndexLock = await acquireItemMetadataDerivedIndexLock(
           params.pmRoot,
           params.author,
         );
-        let derivedIndexWarnings: string[] = [];
+        let derivedIndexWarnings: string[];
         try {
+          const startedFrom = await readVerifiedItemMetadataGeneration(params.pmRoot);
           if (!skipItemWrite) {
             // A service can add or drop a value, so what the store is about to write is judged; one that stores the item itself answers for its own reads.
             assertRequiredFieldsStored(located.id, effectiveTargetItemPath, effectiveSerializedAfter, params.settings);
@@ -1077,8 +1085,10 @@ async function mutateItemWithDeferredHistoryContext(
             });
             throw error;
           }
-          if (!skipItemWrite) {
-            derivedIndexWarnings = await refreshItemMetadataDerivedIndex({
+          if (overridden) {
+            derivedIndexWarnings = await withdrawItemMetadataDerivedIndex(params.pmRoot);
+          } else {
+            derivedIndexWarnings = await publishItemMetadataDerivedIndex({
               pmRoot: params.pmRoot,
               preferredFormat: params.settings.item_format,
               typeToFolder,
@@ -1086,13 +1096,12 @@ async function mutateItemWithDeferredHistoryContext(
               itemPath: effectiveTargetItemPath,
               previousItemPath: located.itemPath,
               document: afterDocument,
-            });
+            }, startedFrom);
           }
         } finally {
           await releaseDerivedIndexLock();
         }
         // Read back inside the fence, so a lease takeover cannot land between the commit and the revision it advances to.
-        const overridden = skipItemWrite || effectiveTargetItemPath !== targetItemPath || effectiveSerializedAfter !== serializedAfter;
         return {
           derivedIndexWarnings,
           effectiveTargetItemPath,
@@ -1360,8 +1369,9 @@ export async function deleteItem(params: {
           params.pmRoot,
           params.author,
         );
-        let derivedIndexWarnings: string[] = [];
+        let derivedIndexWarnings: string[];
         try {
+          const startedFrom = await readVerifiedItemMetadataGeneration(params.pmRoot);
           if (!skipDelete) {
             await fs.rm(effectiveItemPath);
           }
@@ -1373,15 +1383,17 @@ export async function deleteItem(params: {
             }
             throw error;
           }
-          if (!skipDelete) {
-            derivedIndexWarnings = await refreshItemMetadataDerivedIndex({
+          if (skipDelete) {
+            derivedIndexWarnings = await withdrawItemMetadataDerivedIndex(params.pmRoot);
+          } else {
+            derivedIndexWarnings = await publishItemMetadataDerivedIndex({
               pmRoot: params.pmRoot,
               preferredFormat: params.settings.item_format,
               typeToFolder: prepared.typeToFolder,
               schema: params.settings.schema,
               itemPath: effectiveItemPath,
               document: null,
-            });
+            }, startedFrom);
           }
         } finally {
           await releaseDerivedIndexLock();

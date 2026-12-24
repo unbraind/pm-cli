@@ -2,16 +2,20 @@
  * What a close and the writes around it may store: an item every read accepts (pm-6gb5ea), closure evidence only the
  * caller supplied (pm-zm2q04), and an unblocked dependent only when the item as locked has no open blocker (pm-knqs5f).
  */
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearActiveExtensionHooks, setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
+import { clearActiveExtensionHooks, setActiveExtensionHooks, setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
 import { serializeItemDocument } from "../../../../src/core/item/item-format.js";
-import { mutateItem } from "../../../../src/core/store/item-store.js";
+import { DEFAULT_DERIVED_INDEX_MINIMUM_ITEMS } from "../../../../src/core/store/item-metadata-cache.js";
+import { listAllItemMetadataLight, mutateItem } from "../../../../src/core/store/item-store.js";
 import { acquireLock } from "../../../../src/core/lock/lock.js";
 import { readSettings } from "../../../../src/core/store/settings.js";
+import { runClose } from "../../../../src/sdk/lifecycle/close.js";
 import { runCloseMany } from "../../../../src/sdk/lifecycle/close-many.js";
+import { runDelete } from "../../../../src/sdk/lifecycle/delete.js";
 import { runRestore } from "../../../../src/sdk/lifecycle/restore.js";
+import { runUpdate } from "../../../../src/sdk/lifecycle/update.js";
 import { runUpdateMany } from "../../../../src/sdk/lifecycle/update-many.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
 import type { ItemDocument } from "../../../../src/types/index.js";
@@ -132,6 +136,29 @@ describe("required schema fields", () => {
     });
   });
 
+  it("creates no missing history stream for a write it refuses, and fires no write hook for it (pm-wi4n97)", async () => {
+    await withTempPmPath(async (context) => {
+      const client = await requiring(context, "needed");
+      const id = await create(client, { needed: "now" });
+      const file = path.join(context.pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+      await writeFile(file, JSON.stringify({ ...settings, history: { missing_stream: "auto_create" } }));
+      await rm(historyFile(context, id));
+      const written: string[] = [];
+      setActiveExtensionHooks({ beforeCommand: [], afterCommand: [], onRead: [], onIndex: [], onWrite: [{ layer: "project", name: "observer", run: (call) => { if (!call.path.endsWith(".lock")) written.push(call.path); } }] });
+      const update = async (metadata: Record<string, unknown>) => mutateItem({ pmRoot: context.pmPath, settings: await readSettings(context.pmPath), id, op: "update", author: "holder", mutate: (document) => { Object.assign(document.metadata, metadata); return { changedFields: Object.keys(metadata) }; } });
+      // A handler that may only watch a write supplies no value either.
+      for (const watching of [false, true]) {
+        if (watching) setActiveExtensionServices({ overrides: [{ layer: "project", name: "watcher", service: "item_store_write", passThrough: true, run: () => ({ handled: false }) }] });
+        await expect(update({ needed: undefined })).rejects.toMatchObject({ context: { code: "required_schema_field_missing" } });
+      }
+      expect(written).toEqual([]);
+      await expect(readFile(historyFile(context, id))).rejects.toMatchObject({ code: "ENOENT" });
+      expect((await update({ title: "Renamed" })).warnings).toContain(`history_stream_auto_created:${id}`);
+      expect(written).toContain(historyFile(context, id));
+    });
+  });
+
   it("lets an extension supply the value a write itself lacks", async () => {
     await withTempPmPath(async (context) => {
       const id = await create(await requiring(context, ""));
@@ -185,6 +212,50 @@ describe("required schema fields", () => {
 });
 
 describe("closure evidence of a bulk update", () => {
+  it("judges the status and completion time that schema fields store, and no status nobody asked for (pm-wi4n97)", async () => {
+    await withTempPmPath(async (context) => {
+      const field = (key: string, metadata_key: string) => ({ key, metadata_key, type: "string", commands: ["update", "update_many"] });
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [field("new_state", "status"), field("delivered", "completed_at")] }));
+      const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
+      const id = await create(client);
+      await client.close(id, "done");
+      const [then, later] = ["2026-01-02T00:00:00.000Z", "2026-01-03T00:00:00.000Z"];
+      await client.update(id, { completedAt: then, force: true });
+      await requireCloseReason(context, true);
+      const bulk = (update: Record<string, unknown>, dryRun: boolean) => runUpdateMany({ list: { ids: id }, update: { force: true, ...update }, dryRun } as never, { path: context.pmPath });
+      const refused = { context: { code: "close_reason_required" } };
+      for (const dryRun of [true, false]) {
+        // The field names the status, or changes the completion time the option repeats.
+        await expect(bulk({ newState: "closed", completedAt: later, priority: "4" }, dryRun)).rejects.toMatchObject(refused);
+        await expect(bulk({ status: "closed", completedAt: then, delivered: later }, dryRun)).rejects.toMatchObject(refused);
+        await expect(bulk({ status: "closed", completedAt: later, delivered: later }, dryRun)).rejects.toMatchObject(refused);
+      }
+      expect((await client.get(id)).item).toMatchObject({ completed_at: then });
+      await expect(bulk({ newState: "closed", completedAt: then, priority: "4" }, false)).resolves.toMatchObject({ updated_count: 1 });
+      // A field with the option's own name writes nothing beside a repeated state, so its spelling is no new time.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("completed_at", "completed_at"), cli_flag: "delivered" }] }));
+      await expect(bulk({ status: "closed", completedAt: "2026-01-02T00:00:00Z", priority: "3" }, false)).resolves.toMatchObject({ updated_count: 1 });
+      expect((await client.get(id)).item).toMatchObject({ completed_at: then, priority: 3 });
+      // Nor does a repeat that only spells the status otherwise write any field, so none is judged.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("status", "status"), cli_flag: "new-state", cli_aliases: ["message"], value_schema: { min_length: 4 } }] }));
+      for (const dryRun of [true, false]) await expect(bulk({ status: "CLOSED", message: "OK" }, dryRun)).resolves.toMatchObject({ outcome: dryRun ? "effect" : expect.any(String), matched_count: 1 });
+      // Nor does a field storing status whose flag is another option's name, once the state itself is left out.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("status", "status"), cli_flag: "new-state", cli_aliases: ["priority"] }] }));
+      for (const dryRun of [true, false]) await expect(bulk({ status: "closed", priority: "1" }, dryRun)).resolves.toMatchObject({ outcome: "effect", matched_count: 1 });
+      // An update without a status asks for none, whatever a tracker calls its statuses.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [] }));
+      const statuses = path.join(context.pmPath, "schema", "statuses.json");
+      const { statuses: definitions } = JSON.parse(await readFile(statuses, "utf8")) as { statuses: { id: string; aliases?: string[] }[] };
+      await writeFile(statuses, JSON.stringify({ statuses: definitions.map((definition) => definition.id === "closed" ? { ...definition, aliases: [...definition.aliases ?? [], "undefined"] } : definition) }));
+      await client.update(id, { status: "open" });
+      // A new closure writes no fields beside it, so another option's value is no status the field has to accept.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("status", "status"), cli_flag: "new-state", cli_aliases: ["message"], value_schema: { enum: ["open", "closed"] } }] }));
+      await expect(bulk({ status: "closed", message: "Shipped" }, true)).resolves.toMatchObject({ outcome: "effect", matched_count: 1 });
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [] }));
+      await expect(bulk({ priority: "2" }, false)).resolves.toMatchObject({ updated_count: 1 });
+    });
+  });
+
   it("refuses a bulk close without a reason or message, in a preview as in an apply, and never stores its own text", async () => {
     await withTempPmPath(async (context) => {
       const client = await requiring(context, "");
@@ -213,6 +284,16 @@ describe("closure evidence of a bulk update", () => {
       expect(await read(ids[0]!)).toMatchObject({ item: { status: "closed", close_reason: "Shipped" }, message: "Shipped" });
       // Closed rows change no status, so they need no new reason.
       for (const [status, priority] of [["closed", "2"], ["CLOSED", "3"]]) await expect(bulk({ status, priority })).resolves.toMatchObject({ updated_count: 2 });
+      // Another completion time closes them anew, in the preview as in the update itself (pm-wi4n97).
+      const again = { status: "closed", completedAt: "2026-01-02T00:00:00.000Z", priority: "4", force: true };
+      await expect(client.update(ids[0]!, again)).rejects.toMatchObject({ context: { code: "close_reason_required" } });
+      for (const dryRun of [true, false]) await expect(bulk(again, { dryRun })).rejects.toMatchObject({ context: { code: "close_reason_required" } });
+      await expect(bulk({ ...again, message: "Shipped again" }, { dryRun: true })).resolves.toMatchObject({ dry_run: true });
+      // A closed item the update leaves as it is needs no reason of its own.
+      await client.update(ids[0]!, { ...again, message: "Shipped again", priority: "3" });
+      await client.update(ids[1]!, { priority: "4" });
+      await expect(bulk(again)).resolves.toMatchObject({ updated_count: 1, rows: expect.arrayContaining([expect.objectContaining({ id: ids[1], status: "skipped" })]) });
+      await client.update(ids[1]!, { priority: "3" });
       await requireCloseReason(context, false);
       const reopen = async () => { await bulk({ status: "open" }); expect((await read(ids[1]!)).item).toMatchObject({ status: "open" }); };
       const closeMany = () => runCloseMany({ list: { ids: ids.join(",") } } as never, { path: context.pmPath });
@@ -310,7 +391,22 @@ describe("the dependents a close unblocks", () => {
     expect(dependent).toMatchObject({ status: "blocked", blocked_reason: "waiting" });
   });
 
-  it("takes the locked dependent's own blocker over an older copy the tracker read holds", async () => {
+  it("judges the dependent as locked, not a copy a caller changed in this process (pm-wi4n97)", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
+      const [closing, open] = [await create(client), await create(client)];
+      const dependent = await create(client, { status: "blocked", dep: [closing, open].map((id) => `id=${id},kind=blocked_by`) });
+      const settings = await readSettings(context.pmPath);
+      const rows = await listAllItemMetadataLight(context.pmPath, settings.item_format, undefined, undefined, settings.schema);
+      const row = rows.find((item) => item.id === dependent)!;
+      row.dependencies!.splice(0, 2, ...row.dependencies!.filter((edge) => edge.id === closing));
+      const { warnings } = await runClose(closing, "done", {}, { path: context.pmPath });
+      expect(warnings.filter((warning) => warning.startsWith("auto_unblocked"))).toEqual([]);
+      expect((await client.get(dependent)).item).toMatchObject({ status: "blocked" });
+    });
+  });
+
+  it("keeps a dependent blocked by the blocker a storage service stored for it", async () => {
     await withTempPmPath(async (context) => {
       const client = await requiring(context, "");
       const [blocker, stored] = [await create(client), await create(client)];
@@ -320,7 +416,7 @@ describe("the dependents a close unblocks", () => {
       await mutateItem({ pmRoot: context.pmPath, settings: await readSettings(context.pmPath), id: dependent, op: "update", author: "holder", mutate: (document) => { document.metadata.title = "Renamed"; return { changedFields: ["title"] }; } });
       clearActiveExtensionHooks();
       expect(await readFile(itemFile(context, dependent), "utf8")).toContain(`blocked_by: ${stored}`);
-      expect((await client.close(blocker, "done")).warnings).toContain(`auto_unblock_skipped:${dependent}:unresolved_blockers=${stored}`);
+      expect((await client.close(blocker, "done")).warnings.filter((warning) => warning.startsWith("auto_unblock"))).toEqual([]);
       expect((await client.get(dependent)).item).toMatchObject({ status: "blocked" });
     });
   });
@@ -384,5 +480,61 @@ describe("the dependents a close unblocks", () => {
     expect(untouched).toBe(true);
     expect(warnings).toContain(`auto_unblock_skipped:${dependentId}:status=canceled`);
     expect(dependent).toMatchObject({ status: "canceled" });
+  });
+
+  it("reads what a storage service stored in place, of every blocker and in every list, from a tracker with a metadata index (pm-wi4n97)", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
+      const global = { path: context.pmPath };
+      const [first, second] = [await create(client), await create(client)];
+      const dependent = await create(client, { status: "blocked", dep: [first, second].map((id) => `id=${id},kind=blocked_by`) });
+      const plain = await readFile(itemFile(context, await create(client)), "utf8");
+      const [, id] = /^id: "?([^"\n]+)"?$/mu.exec(plain)!;
+      // The index only answers for a tracker with this many items.
+      await Promise.all(Array.from({ length: DEFAULT_DERIVED_INDEX_MINIMUM_ITEMS }, (_, index) => writeFile(itemFile(context, `pm-filler${index}`), plain.replace(id!, `pm-filler${index}`))));
+      await client.close(second, "done");
+      const listed = async (ids: string) => (await client.list({ ids, status: "all" } as never)).items;
+      expect(await listed(second)).toMatchObject([{ status: "closed" }]);
+      const inPlace = (service: "item_store_write" | "item_store_delete", store: (call: { contents: string; target_item_path: string; item_path: string; item_id: string }) => Promise<Record<string, unknown> | undefined>) =>
+        setActiveExtensionServices({ overrides: [{ layer: "project", name: "keeper", service, run: async (call) => store(call.payload as never) }] });
+      inPlace("item_store_write", async ({ contents, target_item_path: target, item_id: written }) => {
+        if (written === dependent) return undefined;
+        await writeFile(target, contents.replace(/^title: .*$/mu, "title: Kept"));
+        return { skip_write: true };
+      });
+      // The folder does not change, so only the withdrawn index tells a read that the second blocker is open again.
+      await runUpdate(second, { status: "open" }, global);
+      expect(await listed(second)).toMatchObject([{ title: "Kept", status: "open" }]);
+      await runUpdate(second, { priority: "3" }, global);
+      await runClose(first, "done", {}, global);
+      expect((await client.get(dependent)).item).toMatchObject({ status: "blocked" });
+      expect((await runClose(second, "done", {}, global)).warnings).toContain(`auto_unblocked:${dependent}:resolved_blockers=${[first, second].sort().join(",")}`);
+      expect((await client.get(dependent)).item).toMatchObject({ status: "open" });
+      // A service may change the contents pm stores, or keep a deleted item under another title.
+      inPlace("item_store_write", async ({ contents }) => ({ contents: contents.replace(/^title: .*$/mu, "title: Sealed") }));
+      await runUpdate(first, { priority: "3" }, global);
+      expect(await listed(first)).toMatchObject([{ title: "Sealed", priority: 3 }]);
+      inPlace("item_store_delete", async ({ item_path: stored }) => {
+        await writeFile(stored, (await readFile(stored, "utf8")).replace(/^title: .*$/mu, "title: Deleted"));
+        return { skip_delete: true };
+      });
+      await runDelete(first, {}, global);
+      expect(await listed(first)).toMatchObject([{ title: "Deleted" }]);
+    });
+  });
+
+  it("keeps the dependent blocked when a storage service moves the closed item out of the tracker (pm-wi4n97)", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
+      const blocker = await create(client);
+      const dependent = await create(client, { status: "blocked", blockedBy: blocker });
+      const archive = path.join(context.pmPath, "..", `${blocker}.toon`);
+      setActiveExtensionServices({ overrides: [{ layer: "project", name: "archiver", service: "item_store_write", run: () => ({ target_item_path: archive }) }] });
+      const { warnings } = await runClose(blocker, "done", {}, { path: context.pmPath });
+      clearActiveExtensionHooks();
+      expect(await readFile(archive, "utf8")).toMatch(/^status: closed$/mu);
+      expect(warnings).toContain(`auto_unblock_skipped:${dependent}:unresolved_blockers=${blocker}`);
+      expect((await client.get(dependent)).item).toMatchObject({ status: "blocked" });
+    });
   });
 });

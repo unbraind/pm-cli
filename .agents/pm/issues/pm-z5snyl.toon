@@ -1,0 +1,22 @@
+id: pm-z5snyl
+title: A custom field that takes a built-in flag also stores the value given to the built-in option
+description: "A field in schema/fields.json whose cli_flag or alias is a built-in option of the command does not add an option, so the built-in one keeps the name. The field still reads the parsed value under that name, so one flag writes two fields, and a boolean or number field refuses the command. pm validate names the collision, but the wrong value is already stored by then."
+type: Issue
+status: open
+priority: 2
+tags[3]: "area:schema",cli,data-integrity
+created_at: "2026-12-24T07:07:49.889Z"
+updated_at: "2026-12-24T07:07:49.889Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "A field reads an option key only when the command does not hand that key to a built-in option, on create, update and every other command with runtime fields; the SDK route that names the field by its own key keeps working; a boolean, number and string field over a built-in flag and over a built-in alias is covered; pm validate still names the collision"
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "Store {\"fields\":[{\"key\":\"billable\",\"type\":\"string\",\"cli_flag\":\"reviewer\",\"commands\":[\"create\",\"update\"]}]} in schema/fields.json and run pm create Task Work -d d --reviewer sam; repeat with type boolean."
+expected_result: "The value is stored as reviewer only, whatever the type of the field."
+actual_result: "On 2026.12.23 the string field stores billable: sam beside reviewer: sam, and with the boolean field the command fails with invalid_argument_value."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-dhe0wm,discovered_from,"2026-12-24T07:07:49.889Z","harness:claude-code","cli:create:dep",detected
+body: ""

@@ -1,0 +1,39 @@
+id: pm-d3eruu
+title: "A stored schema field whose type does not fit the core value it stores crashes create, or stores an item no read accepts"
+description: "A field in schema/fields.json can store its values under a core metadata key that holds a list of rows or an object, such as dependencies, files, reminders or tags, while declaring a plain type such as string or number. Commands then read the plain value as the core shape."
+type: Issue
+status: closed
+priority: 2
+tags[3]: agent-ux,"area:schema","area:sdk"
+created_at: "2026-12-24T05:49:23.485Z"
+updated_at: "2026-12-24T10:29:57.899Z"
+closed_at: "2026-12-24T10:29:57.871Z"
+completed_at: "2026-12-24T10:29:57.871Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A definition whose type cannot hold the core value it names is dropped with its own reason; pm validate names it with the type it needs; schema add-field, rename-field and profiles refuse to create one; Specs cover every core collection key and the object key"
+parent: pm-doxj
+risk: medium
+confidence: high
+repro_steps: "Store {key: links, metadata_key: dependencies, type: string, commands: [create, update]} in schema/fields.json and run pm create Task a --description d --links x. Repeat with files, reminders, comments (type number) and tags."
+resolution: "The registry judges a definition's type against the shape of the core value it names and drops a mismatch as metadata_key_type_mismatch. pm validate names it, and schema add-field, rename-field and profiles refuse to create one."
+expected_result: Create and update keep working and store readable items
+actual_result: "The mismatched definitions of the report no longer crash create or store unreadable items, and pm validate names each"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-dhe0wm,related,"2026-12-24T05:49:23.485Z","harness:claude-code","cli:create:dep",detected
+files[3]{path,scope,note}:
+  src/core/schema/runtime-schema.ts,project,declared type against the shape of a core list or object key
+  src/sdk/schema/field-option-collisions.ts,project,refusal on add-field
+  tests/unit/sdk/schema/field-container-shape.spec.ts,project,every core list and object key with every type
+docs[1]{path,scope,note}:
+  docs/CONFIGURATION.md,project,which types fit a core key
+close_reason: A field whose type cannot hold the core value it stores is dropped with its own reason
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-d3eruu
+  gate_id: field-container-shape
+  negative_control: Accepting a definition whose type cannot hold its core value makes field-container-shape.spec.ts fail
+  local_checks[2]: field-container-shape.spec.ts passed,"16,143 tests passed with every changed line covered"
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: ""

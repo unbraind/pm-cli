@@ -723,8 +723,14 @@ export function runActiveCommandOverride(
 export function hasActiveResultReplacingHooks(): boolean {
   const state = runtimeState();
   const commands = state ? state.commands : activeExtensionCommands;
+  return (commands?.overrides.length ?? 0) > 0 || hasActiveService("output_format");
+}
+
+/** Whether an active extension may answer this service. A pass-through handler only watches it. */
+export function hasActiveService(service: ExtensionServiceName): boolean {
+  const state = runtimeState();
   const services = state ? state.services : activeExtensionServices;
-  return (commands?.overrides.length ?? 0) > 0 || (services?.overrides.some((entry) => entry.service === "output_format") ?? false);
+  return services?.overrides.some((entry) => entry.service === service && entry.passThrough !== true) ?? false;
 }
 
 /**

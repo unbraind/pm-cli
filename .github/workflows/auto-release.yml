@@ -226,7 +226,7 @@ jobs:
             local run_id="$1"
             local watch_status
             set +e
-            gh run watch "${run_id}" --compact --exit-status --interval 30
+            node scripts/release/watch-release-run.mjs "${run_id}"
             watch_status=$?
             set -e
             if [[ "${watch_status}" -eq 0 ]]; then
@@ -474,7 +474,7 @@ jobs:
             node scripts/release/release-failure-record.mjs "${RELEASE_FAILURE_RECORD}" >> "${GITHUB_OUTPUT}"
             exit 1
           fi
-          if gh run watch "${RELEASE_RUN_ID}" --compact --exit-status --interval 30; then
+          if node scripts/release/watch-release-run.mjs "${RELEASE_RUN_ID}"; then
             echo "Exact-tag publication completed."
           else
             watch_status=$?

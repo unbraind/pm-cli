@@ -57,7 +57,8 @@ import {
 } from "../history-read.js";
 import {
   acquireItemMetadataDerivedIndexLock,
-  refreshItemMetadataDerivedIndex,
+  publishItemMetadataDerivedIndex,
+  readVerifiedItemMetadataGeneration,
 } from "../item-metadata-index.js";
 import type {
   HistoryEntry,
@@ -449,6 +450,7 @@ export async function runRestore(
       );
       let derivedIndexWarnings: string[];
       try {
+        const startedFrom = await readVerifiedItemMetadataGeneration(pmRoot);
         await writeFileAtomic(restoredItemPath, serializedRestore);
         if (existingItemPath && restoredItemPath !== existingItemPath) {
           await fs.rm(existingItemPath);
@@ -476,7 +478,7 @@ export async function runRestore(
           });
           throw error;
         }
-        derivedIndexWarnings = await refreshItemMetadataDerivedIndex({
+        derivedIndexWarnings = await publishItemMetadataDerivedIndex({
           pmRoot,
           preferredFormat: settings.item_format,
           typeToFolder: typeRegistry.type_to_folder,
@@ -484,7 +486,7 @@ export async function runRestore(
           itemPath: restoredItemPath,
           previousItemPath: existingItemPath ?? undefined,
           document: restoredDocument,
-        });
+        }, startedFrom);
       } finally {
         await releaseDerivedIndexLock();
       }

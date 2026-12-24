@@ -182,6 +182,36 @@ describe("collectBlockedByIds", () => {
     ]);
   });
 
+  it("takes a short scalar for the item a row names in full, unless an item has that exact id (pm-ahymte)", () => {
+    const ids = (blocked_by: unknown, rows: string[], others: string[], id = "pm-d", extra: Partial<Dependency> = {}) =>
+      indexBlockedByIds([item({ id, blocked_by, dependencies: rows.map((row) => ({ ...blockedByDep(row), ...extra })) }), ...others.map((other) => item({ id: other }))]).get(id);
+    for (const scalar of ["1234", " 1234 ", "#1234"]) expect(ids(scalar, ["PM-1234"], ["pm-1234"]), scalar).toEqual(["pm-1234"]);
+    expect(ids("1234", ["pm-1234"], ["pm-1234"], "pm-d", { kind: "depends_on" })).toEqual(["pm-1234"]);
+    expect(ids("1234", ["my-app-1234"], ["my-app-1234"], "my-app-d")).toEqual(["my-app-1234"]);
+    // An exact id wins, and a row answers only for a whole token under the item's own prefix and only for an item that exists.
+    expect(ids("old-a", ["pm-old-a"], ["old-a", "pm-old-a"])).toEqual(["old-a", "pm-old-a"]);
+    expect(ids("pm-a", ["pm-pm-a"], ["pm-pm-a"])).toEqual(["pm-a", "pm-pm-a"]);
+    expect(ids("234", ["pm-1234"], ["pm-1234"], "pm-1x")).toEqual(["234", "pm-1234"]);
+    expect(ids("api", ["pm-web-api"], ["pm-web-api"])).toEqual(["api", "pm-web-api"]);
+    expect(ids("1234", ["x-1234"], ["x-1234"])).toEqual(["1234", "x-1234"]);
+    expect(ids("1234", ["pm-1234"], [])).toEqual(["1234", "pm-1234"]);
+    expect(ids("1234", [], ["pm-1234"])).toEqual(["1234"]);
+    expect(ids("#", ["pm-1234"], ["pm-1234"])).toEqual(["#", "pm-1234"]);
+    // Two existing items could be meant, so neither row answers for the text; nor does a row that names another item.
+    for (const row of ["pm-api", "pm-web-api"]) expect(ids("api", [row], ["pm-api", "pm-web-api"], "pm-web-d")).toEqual(["api", row]);
+    expect(ids("1234", ["pm-9"], ["pm-1234", "pm-9"])).toEqual(["1234", "pm-9"]);
+    // That holds under any prefix, as after a changed id_prefix, and for an item whose id starts with the hash.
+    expect(ids("1234", ["pm-1234"], ["pm-1234", "task-1234"])).toEqual(["1234", "pm-1234"]);
+    expect(ids("#1234", ["pm-1234"], ["pm-1234", "#1234"])).toEqual(["#1234", "pm-1234"]);
+    // Two stored items whose ids differ only in case are two items, in either order.
+    for (const pair of [["pm-1234", "PM-1234"], ["PM-1234", "pm-1234"]]) expect(ids("1234", ["pm-1234"], pair)).toEqual(["1234", "pm-1234"]);
+    // An external row is a blocker of its own: it never answers for the text, and it stays when it has the same text.
+    expect(ids("1234", ["pm-1234"], ["pm-1234"], "pm-d", { source_kind: "external" })).toEqual(["1234", "pm-1234"]);
+    expect(indexBlockedByIds([item({ id: "pm-d", blocked_by: "1234", dependencies: [blockedByDep("pm-1234"), { ...blockedByDep("1234"), source_kind: "external" }] }), item({ id: "pm-1234" })]).get("pm-d")).toEqual(["1234", "pm-1234"]);
+    // One item's own declaration, read without the others, keeps the text: only the whole tracker can tell.
+    expect(collectBlockedByIds({ blocked_by: "1234", dependencies: [blockedByDep("pm-1234")] })).toEqual(["1234", "pm-1234"]);
+  });
+
   it("normalizes and deduplicates reverse blocker ids in one corpus index", () => {
     const target = item({ id: "PM-TARGET" });
     const blocker = item({

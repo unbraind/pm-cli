@@ -1,0 +1,136 @@
+/** Tests the bounded restart of publish jobs GitHub gave no hosted runner (pm-2ispk7). */
+import type * as ChildProcess from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { endedWithoutRunner, failedOnlyWithoutRunner, MAX_RUNNER_RETRIES, RUNNER_RETRY_DELAY_MS, watchReleaseRun } from "../../../../scripts/release/watch-release-run.mjs";
+
+const transport = vi.hoisted(() => ({ execFileSync: vi.fn(), spawnSync: vi.fn() }));
+const timers = vi.hoisted(() => ({ setTimeout: vi.fn(async () => undefined) }));
+vi.mock("node:child_process", () => transport);
+vi.mock("node:timers/promises", () => timers);
+afterEach(() => { vi.restoreAllMocks(); transport.execFileSync.mockReset(); transport.spawnSync.mockReset(); });
+
+const unplaced = { name: "Bun (macos-latest)", conclusion: "cancelled", steps: [] };
+const passed = { name: "Bun (windows-latest)", conclusion: "success", steps: [{ name: "Setup Bun" }] };
+const skipped = { name: "Publish", conclusion: "skipped", steps: [] };
+const failed = { name: "Publish", conclusion: "failure", steps: [{ name: "Publish to npm" }] };
+const shortage = { attempt: 1, status: "completed", conclusion: "failure", jobs: [unplaced, passed, skipped] };
+
+/** Run the watcher over scripted exit statuses and run states, recording every GitHub call and wait. */
+async function watching(statuses: number[], run: unknown = shortage, read?: (args: string[]) => string) {
+  const calls: string[] = [];
+  const waits: number[] = [];
+  const lines: string[] = [];
+  const status = await watchReleaseRun({
+    runId: "42",
+    watch: (id: string) => { calls.push(`watch ${id}`); return statuses.shift()!; },
+    read: read ?? ((args: string[]) => { calls.push(args.join(" ")); return JSON.stringify(run); }),
+    wait: async (ms: number) => { waits.push(ms); },
+    write: (line: string) => { lines.push(line); },
+  } as never);
+  return { status, calls, waits, lines };
+}
+
+describe("watch-release-run", () => {
+  it("tells a job that never started from one that ran", () => {
+    expect([unplaced, passed, skipped, failed, { conclusion: "cancelled", steps: [{}] }, { conclusion: "cancelled" }, null].map(endedWithoutRunner)).toEqual([true, false, false, false, false, false, false]);
+    expect(failedOnlyWithoutRunner(shortage)).toBe(true);
+    for (const run of [
+      { ...shortage, conclusion: "cancelled" },
+      { ...shortage, status: "in_progress" },
+      { ...shortage, jobs: [unplaced, failed] },
+      { ...shortage, jobs: [unplaced, null] },
+      { ...shortage, jobs: [passed] },
+      { ...shortage, jobs: "none" },
+      null,
+    ]) expect(failedOnlyWithoutRunner(run), JSON.stringify(run)).toBe(false);
+  });
+
+  it("leaves a run that passes alone", async () => {
+    expect(await watching([0])).toEqual({ status: 0, calls: ["watch 42"], waits: [], lines: [] });
+  });
+
+  it("starts jobs without a runner again and reports the run that follows", async () => {
+    const { status, calls, waits, lines } = await watching([1, 0]);
+    expect(status).toBe(0);
+    const view = "run view 42 --json attempt,status,conclusion,jobs";
+    expect(calls).toEqual(["watch 42", view, view, "run rerun 42 --failed", "watch 42"]);
+    expect(waits[0]).toBe(RUNNER_RETRY_DELAY_MS);
+    expect(lines).toEqual(["No hosted runner for: Bun (macos-latest). Starting them again after a wait (1 of 3)."]);
+  });
+
+  it("gives up after the last retry with the watch's own status", async () => {
+    const { status, calls } = await watching(Array.from({ length: MAX_RUNNER_RETRIES + 1 }, () => 7));
+    expect(status).toBe(7);
+    expect(calls.filter((call) => call.startsWith("run rerun"))).toHaveLength(MAX_RUNNER_RETRIES);
+  });
+
+  it.each([
+    ["a step failed", { ...shortage, jobs: [unplaced, failed] }],
+    ["somebody cancelled the run", { ...shortage, conclusion: "cancelled" }],
+  ])("never starts it again when %s", async (_name, run) => {
+    const { status, calls, waits } = await watching([1], run);
+    expect({ status, waits }).toEqual({ status: 1, waits: [] });
+    expect(calls).toEqual(["watch 42", "run view 42 --json attempt,status,conclusion,jobs"]);
+  });
+
+  it.each([
+    ["failed a step", { ...shortage, attempt: 2, jobs: [failed] }],
+    ["was cancelled", { ...shortage, attempt: 2, conclusion: "cancelled" }],
+    ["is short of runners too", { ...shortage, attempt: 2 }],
+  ])("never restarts on the first look when the attempt after the wait %s", async (_name, second) => {
+    const runs: unknown[] = [shortage, second];
+    const calls: string[] = [];
+    const read = (args: string[]) => { calls.push(args[1]!); return JSON.stringify(runs.shift()); };
+    expect((await watching([1, 0], shortage, read)).status).toBe(0);
+    expect(calls).toEqual(["view", "view"]);
+  });
+
+  it("ends the watch when the second look at the same attempt shows a failed step", async () => {
+    const runs: unknown[] = [shortage, { ...shortage, jobs: [unplaced, failed] }];
+    const calls: string[] = [];
+    const read = (args: string[]) => { calls.push(args[1]!); return JSON.stringify(runs.shift()); };
+    expect((await watching([6, 0], shortage, read)).status).toBe(6);
+    expect(calls).toEqual(["view", "view"]);
+  });
+
+  it("keeps the failure when GitHub can't be asked", async () => {
+    for (const error of [new Error("HTTP 502"), "offline"]) {
+      const read = vi.fn(() => { throw error; });
+      const { status, lines } = await watching([3], shortage, read);
+      expect({ status, lines }).toEqual({ status: 3, lines: [`Could not start the run again: ${error instanceof Error ? error.message : error}`] });
+    }
+  });
+
+  it("follows and restarts the run through gh itself, and counts a watch that was killed as failed", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    transport.spawnSync.mockReturnValueOnce({ status: null }).mockReturnValueOnce({ status: 0 });
+    transport.execFileSync.mockReturnValue(JSON.stringify(shortage));
+    expect(await watchReleaseRun({ runId: "42" })).toBe(0);
+    expect(timers.setTimeout.mock.calls).toEqual([[RUNNER_RETRY_DELAY_MS], [20_000]]);
+    expect(transport.spawnSync.mock.calls.map(([command, args]) => [command, args])).toEqual(Array.from({ length: 2 }, () => ["gh", ["run", "watch", "42", "--compact", "--exit-status", "--interval", "30"]]));
+    expect(transport.execFileSync.mock.calls.map(([command, args]) => [command, (args as string[]).slice(0, 3).join(" ")])).toEqual([["gh", "run view 42"], ["gh", "run view 42"], ["gh", "run rerun 42"]]);
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses anything but a run id", async () => {
+    for (const runId of [undefined, "", "--repo", "42x"]) await expect(watchReleaseRun({ runId } as never)).rejects.toThrow("Usage: watch-release-run.mjs <run id>");
+  });
+
+  it.skipIf(process.platform === "win32")("passes the real gh status through as a command", async () => {
+    const { spawnSync } = await vi.importActual<typeof ChildProcess>("node:child_process");
+    const root = mkdtempSync(path.join(tmpdir(), "pm-watch-release-"));
+    try {
+      const gh = path.join(root, "gh");
+      writeFileSync(gh, `#!/bin/sh\necho "$@" >> "${root}/calls"\nif [ "$2" = view ]; then echo '${JSON.stringify({ ...shortage, jobs: [failed] })}'; exit 0; fi\nexit 5\n`);
+      chmodSync(gh, 0o755);
+      const result = spawnSync(process.execPath, [path.resolve("scripts/release/watch-release-run.mjs"), "42"], { encoding: "utf8", env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}` } });
+      expect(result.status).toBe(5);
+      expect(readFileSync(path.join(root, "calls"), "utf8").trim().split("\n")).toEqual(["run watch 42 --compact --exit-status --interval 30", "run view 42 --json attempt,status,conclusion,jobs"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

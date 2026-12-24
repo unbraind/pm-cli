@@ -2,11 +2,13 @@ id: pm-dhe0wm
 title: A stored schema field whose flag a built-in option already owns stops create and update with raw parser text and unknown_error
 description: "pm schema add-field refuses a flag that a built-in option owns, but schema/fields.json can also be written by hand, by an import or by a merge. With a field keyed estimate for create and update, both commands fail while their options are registered, before anything runs: the output is the option parser's own message with the code unknown_error, and the error is reported to Sentry as a crash. Reads still work, pm validate --check-metadata names the collision, and pm schema remove-field repairs it, but the failing command mentions none of that. Reproduced on release 2026.12.23."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[5]: create,errors,fields,schema,update
 created_at: "2026-12-24T02:12:32.127Z"
-updated_at: "2026-12-24T02:12:32.127Z"
+updated_at: "2026-12-24T10:29:59.763Z"
+closed_at: "2026-12-24T10:29:59.740Z"
+completed_at: "2026-12-24T10:29:59.740Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "A stored field whose flag or alias collides with a built-in option of a command never fails that command with an untyped error; The answer names the field, the colliding flag, and pm schema remove-field or a new cli_flag as the repair; A configuration mistake of this kind is not reported to Sentry as a crash; Specs cover a hand-written colliding flag and a colliding alias on create and update"
@@ -14,9 +16,23 @@ parent: pm-doxj
 risk: low
 confidence: high
 severity: medium
-expected_result: "The command runs without the colliding flag and warns, or refuses with a typed code that names the field, the flag and the repair"
-actual_result: Every create and update fails with raw parser text and the code unknown_error
+resolution: "A flag or alias is registered only when the option parser accepts it and no option of the command has it. Otherwise the command runs without it, and pm validate names the field, the flag and the repair."
+expected_result: "The command runs, and the field, the flag and the repair are named"
+actual_result: "create, update, list and health run with colliding and malformed flags; pm validate reports the field"
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-8patuh,related,"2026-12-24T02:12:32.127Z","harness:claude-code","cli:create:dep",detected
   pm-pta8um,related,"2026-12-24T02:12:32.127Z","harness:claude-code","cli:create:dep",detected
+files[3]{path,scope,note}:
+  src/cli/extension-command-help.ts,project,commandHasOption and the option an extension flag may add
+  src/cli/main.ts,project,stored field options skip a taken name
+  tests/unit/cli/stored-field-flag-collision.spec.ts,project,every built-in name of every command with stored fields
+close_reason: A field or extension flag that collides or cannot be parsed no longer stops commands
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-dhe0wm
+  gate_id: stored-field-flag-collision
+  negative_control: "Registering a flag a command already owns, or one the parser refuses, makes stored-field-flag-collision.spec.ts fail"
+  local_checks[2]: stored-field-flag-collision.spec.ts passed,"16,143 tests passed with every changed line covered"
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: Seen while replaying review claims for GitHub pull request 1892. Field flags are registered on the create and update commands at startup.

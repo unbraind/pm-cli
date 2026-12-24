@@ -497,6 +497,8 @@ async function loadDerivedIndexDelta(pmRoot: string): Promise<{
       parsed.version !== CACHE_VERSION ||
       typeof parsed.base_source_cursor !== "string" ||
       typeof parsed.source_cursor !== "string" ||
+      typeof parsed.directory_signatures !== "object" ||
+      parsed.directory_signatures === null ||
       typeof parsed.changes !== "object" ||
       parsed.changes === null
     ) {
@@ -803,8 +805,7 @@ function directorySignaturesMatch(
   return Object.entries(right).every(([folder, signature]) => {
     const previous = left[folder];
     return (
-      previous !== undefined &&
-      previous.exists === signature.exists &&
+      previous?.exists === signature.exists &&
       statMatches(
         previous,
         signature.mtime_ms,
@@ -1231,6 +1232,44 @@ async function persistCollectionsCacheIfNeeded(params: {
   }).catch(() => {});
 }
 
+/** The generation readers see: the manifest, or the delta a mutation published onto it. */
+function publishedGeneration(manifest: DerivedIndexManifest, delta: DerivedIndexDeltaEnvelope | null): Pick<DerivedIndexManifest, "source_cursor" | "directory_signatures"> {
+  return delta?.context_fingerprint === manifest.context_fingerprint && delta.base_source_cursor === manifest.source_cursor ? delta : manifest;
+}
+
+/**
+ * Withdraw the published index. The next read checks each file again, parses only what changed and publishes anew.
+ * The item is already stored when a mutation withdraws, so a failure is a warning like that of a failed refresh.
+ */
+export async function withdrawItemMetadataDerivedIndex(pmRoot: string): Promise<string[]> {
+  try {
+    for (const cachePath of [getManifestCachePath(pmRoot), getDeltaCachePath(pmRoot)]) {
+      await fs.rm(cachePath, { force: true });
+      envelopeMemo.delete(cachePath);
+    }
+    await removeItemMetadataQueryIndex(pmRoot);
+    return [];
+  } catch {
+    return ["metadata_derived_index_refresh_failed"];
+  }
+}
+
+/**
+ * Read the published index generation when the item folders still match it, else null. Call it under the lock, right
+ * before the item is stored, and hand the result to {@link publishItemMetadataDerivedIndex}: folders a git pull
+ * changed, or an index another process publishes meanwhile, may hold what this write never saw (pm-dt6atk).
+ */
+export async function readVerifiedItemMetadataGeneration(pmRoot: string): Promise<string | null> {
+  const manifest = await loadDerivedIndexManifest(pmRoot);
+  if (manifest === null) return null;
+  const delta = await loadDerivedIndexDelta(pmRoot);
+  if (delta.invalid) return null;
+  const { source_cursor: cursor, directory_signatures: recorded } = publishedGeneration(manifest, delta.envelope);
+  const folders = Object.keys(recorded);
+  // A scan the folders changed under records none.
+  return folders.length > 0 && directorySignaturesMatch(recorded, await readDirectorySignatures(pmRoot, folders)) ? cursor : null;
+}
+
 /** Acquire the cross-process derived-index writer lock when an index exists. */
 export async function acquireItemMetadataDerivedIndexLock(
   pmRoot: string,
@@ -1320,26 +1359,17 @@ export async function readItemMetadataDerivedIndexStateUnder(
     await removeDerivedIndexFiles(pmRoot);
     return null;
   }
-  const effectiveCursor =
-    delta.envelope?.context_fingerprint === manifest.context_fingerprint &&
-    delta.envelope.base_source_cursor === manifest.source_cursor
-      ? delta.envelope.source_cursor
-      : manifest.source_cursor;
-  const effectiveDirectorySignatures =
-    delta.envelope?.context_fingerprint === manifest.context_fingerprint &&
-    delta.envelope.base_source_cursor === manifest.source_cursor
-      ? delta.envelope.directory_signatures
-      : manifest.directory_signatures;
+  const published = publishedGeneration(manifest, delta.envelope);
   if (
     folders &&
     !directorySignaturesMatch(
-      effectiveDirectorySignatures,
+      published.directory_signatures,
       await readDirectorySignatures(pmRoot, folders),
     )
   ) {
     return null;
   }
-  return { source_cursor: effectiveCursor, entry_count: manifest.entry_count };
+  return { source_cursor: published.source_cursor, entry_count: manifest.entry_count };
 }
 
 function relativeIndexPath(pmRoot: string, itemPath: string): string | null {
@@ -1414,9 +1444,12 @@ function selectDerivedIndexDeltaChanges(
  * atomic delta carries the shared source cursor and all tier projections, so
  * mutation cost is bounded by changed items instead of total workspace size.
  * Any refresh failure deletes the rebuildable cache so the next read scans.
+ * The write is published only onto `startedFrom`, what {@link readVerifiedItemMetadataGeneration} returned right
+ * before the item was stored; any other generation is withdrawn. Left out, the caller vouches for the item folders.
  */
-export async function refreshItemMetadataDerivedIndex(
+export async function publishItemMetadataDerivedIndex(
   mutation: ItemMetadataDerivedIndexMutation,
+  startedFrom?: string | null,
 ): Promise<string[]> {
   const relativePath = relativeIndexPath(mutation.pmRoot, mutation.itemPath);
   const previousRelativePath = mutation.previousItemPath
@@ -1451,11 +1484,8 @@ export async function refreshItemMetadataDerivedIndex(
       contextFingerprint,
       baseSourceCursor,
     );
-    const expectedSourceCursor =
-      delta.envelope?.context_fingerprint === contextFingerprint &&
-      delta.envelope.base_source_cursor === baseSourceCursor
-        ? delta.envelope.source_cursor
-        : baseSourceCursor;
+    const expectedSourceCursor = publishedGeneration(existingCache, delta.envelope).source_cursor;
+    if (startedFrom !== undefined && startedFrom !== expectedSourceCursor) return withdrawItemMetadataDerivedIndex(mutation.pmRoot);
     if (previousRelativePath !== undefined) {
       changes[previousRelativePath] = {
         entry: null,
@@ -1501,6 +1531,13 @@ export async function refreshItemMetadataDerivedIndex(
     await removeDerivedIndexFiles(mutation.pmRoot).catch(() => {});
     return ["metadata_derived_index_refresh_failed"];
   }
+}
+
+/** Publish one item commit of a host that knows nothing outside pm changed the item folders since the index was built. */
+export async function refreshItemMetadataDerivedIndex(
+  mutation: ItemMetadataDerivedIndexMutation,
+): Promise<string[]> {
+  return publishItemMetadataDerivedIndex(mutation);
 }
 
 function sortedCachedDocumentCandidates(

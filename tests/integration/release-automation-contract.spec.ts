@@ -452,7 +452,7 @@ describe("release automation contract", () => {
     };
     try {
       await mkdir(path.join(root, "scripts/release"), { recursive: true });
-      for (const file of ["scripts/temp-lifecycle.mjs", "scripts/smoke-cleanup.mjs", ...["utils", "version-manifests", "release-relevance", "release-tag-provenance", "run-release-pipeline", "release-failure-record"].map((name) => `scripts/release/${name}.mjs`)]) await copyFile(path.join(repoRoot, file), path.join(root, file));
+      for (const file of ["scripts/temp-lifecycle.mjs", "scripts/smoke-cleanup.mjs", ...["utils", "version-manifests", "release-relevance", "release-tag-provenance", "run-release-pipeline", "release-failure-record", "watch-release-run"].map((name) => `scripts/release/${name}.mjs`)]) await copyFile(path.join(repoRoot, file), path.join(root, file));
       git(["init", "--initial-branch=trunk", "--object-format=sha1"]);
       git(["commit", "--allow-empty", "-m", "Reviewed source"]);
       const sourceSha = git(["rev-parse", "HEAD"]);

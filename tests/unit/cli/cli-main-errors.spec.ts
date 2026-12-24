@@ -1986,10 +1986,7 @@ describe("CLI main bootstrap helper coverage", () => {
     expect(command.options.find((option) => option.long === "--segment")?.description).toBe("Segment (repeatable)");
     expect(command.options.find((option) => option.short === "-u")?.description).toBe("Runtime schema field (-u)");
     expect(command.options.find((option) => option.short === "-r")?.description).toBe("Reviewer (repeatable)");
-    expect(_testOnly.commandHasLongOption(command, "--score")).toBe(true);
-    expect(_testOnly.commandHasShortOption(command, "-u")).toBe(true);
-    expect(_testOnly.commandHasLongOption(command, "--missing")).toBe(false);
-    expect(_testOnly.commandHasShortOption(command, "-x")).toBe(false);
+    for (const [flag, present] of [["--score", true], ["-u", true], ["--missing", false], ["-x", false]] as const) expect(_testOnly.commandHasOption(command, flag)).toBe(present);
   });
 
   it("loads runtime schema loose flag definitions and registers command options from settings", async () => {

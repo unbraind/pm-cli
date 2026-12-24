@@ -385,12 +385,12 @@ async function autoUnblockResolvedDependents(
   releasedClaim: ReleasedClaimReceipt | undefined,
 ): Promise<string[]> {
   const candidates = findAutoUnblockCandidates(items, closedId, statusRegistry);
-  /** The blockers of the dependent as locked that are open now, whichever side names the link, by the rule every read surface uses. */
-  const openBlockers = async (metadata: ItemMetadata): Promise<string[]> => {
+  /** The blockers of the dependent as locked and their state now, whichever side names the link, by the rule every read surface uses. */
+  const currentBlockers = async (metadata: ItemMetadata): Promise<ReturnType<typeof resolveItemBlockers>> => {
     const current = await listAllItemMetadataLight(pmRoot, settings.item_format, typeToFolder, undefined, settings.schema);
-    // The locked item speaks for itself: the read can hold an older copy of it when a storage service changed what was stored.
+    // The locked item speaks for itself: a caller can have changed the in-process copy the tracker read returns.
     const itemsById = new Map([...current, metadata].map((item) => [item.id.trim().toLowerCase(), item]));
-    return resolveItemBlockers(metadata, itemsById, statusRegistry).filter((blocker) => !blocker.resolved).map((blocker) => blocker.id);
+    return resolveItemBlockers(metadata, itemsById, statusRegistry);
   };
   const warnings: string[] = [];
   const unblockedIds: string[] = [];
@@ -413,12 +413,12 @@ async function autoUnblockResolvedDependents(
         skipNoop: true,
         async mutate(document) {
           // Another writer can have changed the dependent or its blockers since the candidates were read, so the locked item and a fresh read decide (pm-knqs5f).
-          const added = collectBlockedByIds(document.metadata).filter((id) => !candidate.blocker_ids.includes(id));
-          const unresolved = await openBlockers(document.metadata);
+          const blockers = await currentBlockers(document.metadata);
+          const unresolved = blockers.filter((blocker) => !blocker.resolved).map((blocker) => blocker.id);
           if (!statusRegistry.blocked_statuses.has(document.metadata.status)) skipped = `status=${document.metadata.status}`;
           else if (unresolved.length > 0) skipped = `unresolved_blockers=${unresolved.join(",")}`;
           if (skipped !== undefined) return { changedFields: [] };
-          blockerIds = [...candidate.blocker_ids, ...added];
+          blockerIds = [...new Set([...candidate.blocker_ids, ...blockers.map((blocker) => blocker.id)])];
           /* c8 ignore start -- normal auto-unblock candidates carry dependency metadata; fallback preserves hand-edited scalar-only blockers. */
           const dependencies = document.metadata.dependencies ?? [];
           /* c8 ignore stop */

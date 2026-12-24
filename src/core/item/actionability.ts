@@ -12,6 +12,7 @@
 import { isTerminalStatus, normalizeStatusForRegistry } from "./status.js";
 import type { RuntimeStatusRegistry } from "../schema/runtime-schema.js";
 import type { ItemMetadata, ItemStatus } from "../../types/index.js";
+import { normalizeRawItemId } from "./id.js";
 import { BUILTIN_ITEM_EXECUTION_ROLES, resolveTypeDefinition, type ItemTypeRegistry } from "./type-registry.js";
 import { resolveCanonicalRelationshipKind } from "../../sdk/relationships.js";
 
@@ -92,16 +93,49 @@ export function collectBlockedByIds(
   return [...ids.values()].sort((left, right) => left.localeCompare(right));
 }
 
+/** The part of an id after its last dash, which every shorter spelling of the id shares. */
+function lastIdSegment(id: string): string {
+  return id.slice(id.lastIndexOf("-") + 1);
+}
+
+/**
+ * True when the scalar only repeats, without the prefix, an item that one of the item's own local rows names in full.
+ * `--blocked-by 1234` stores that text beside the row for `pm-1234`; no item has the id `1234`, so the text alone would
+ * block for good (pm-ahymte). It gives way only when that item is the one stored item in the tracker the text could name, under
+ * any prefix or none, and carries the item's own prefix; in every other case it keeps blocking.
+ */
+function scalarRepeatsRow(item: ItemMetadata, itemId: string, idsByLastSegment: ReadonlyMap<string, readonly string[]>): boolean {
+  if (typeof item.blocked_by !== "string") return false;
+  const short = normalizeRawItemId(item.blocked_by);
+  const meant = (idsByLastSegment.get(lastIdSegment(short)) ?? []).filter((id) => `-${normalizeRawItemId(id)}`.endsWith(`-${short}`));
+  if (meant.length !== 1) return false;
+  const [named] = meant as [string];
+  const prefix = named.slice(0, -short.length);
+  const localRows = (item.dependencies ?? []).filter((row) => !isExternalDependencySourceKind(row.source_kind));
+  return itemId.startsWith(prefix) && !short.startsWith(prefix) && collectBlockedByIds({ dependencies: localRows }).includes(named);
+}
+
+/** Every item's own blockers, by normalized item id. */
+function indexDeclaredBlockers(corpus: readonly ItemMetadata[]): Map<string, Set<string>> {
+  const items = corpus.map((item) => [normalizeItemId(item.id), item] as const).filter(([itemId]) => itemId.length > 0);
+  const idsByLastSegment = new Map<string, string[]>();
+  for (const [itemId] of items) {
+    const segment = lastIdSegment(normalizeRawItemId(itemId));
+    const ids = idsByLastSegment.get(segment);
+    if (ids === undefined) idsByLastSegment.set(segment, [itemId]);
+    else ids.push(itemId);
+  }
+  return new Map(items.map(([itemId, item]) => [
+    itemId,
+    new Set(collectBlockedByIds(scalarRepeatsRow(item, itemId, idsByLastSegment) ? { dependencies: item.dependencies } : item)),
+  ]));
+}
+
 /** Build every forward and reverse blocker set in one corpus pass. */
 export function indexBlockedByIds(
   corpus: readonly ItemMetadata[],
 ): Map<string, string[]> {
-  const idsByItem = new Map<string, Set<string>>();
-  for (const item of corpus) {
-    const itemId = normalizeItemId(item.id);
-    if (itemId.length === 0) continue;
-    idsByItem.set(itemId, new Set(collectBlockedByIds(item)));
-  }
+  const idsByItem = indexDeclaredBlockers(corpus);
   for (const candidate of corpus) {
     const candidateId = normalizeItemId(candidate.id);
     if (candidateId.length === 0) continue;

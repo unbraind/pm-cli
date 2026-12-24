@@ -11,7 +11,9 @@
 export {
   acquireItemMetadataDerivedIndexLock,
   DEFAULT_DERIVED_INDEX_MINIMUM_ITEMS,
+  publishItemMetadataDerivedIndex,
   readItemMetadataDerivedIndexState,
+  readVerifiedItemMetadataGeneration,
   refreshItemMetadataDerivedIndex,
   type ItemMetadataDerivedIndexState,
   type ItemMetadataDerivedIndexMutation,

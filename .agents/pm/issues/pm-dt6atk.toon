@@ -1,0 +1,54 @@
+id: pm-dt6atk
+title: Items added or changed by git pull stay missing from pm list and pm search when the next pm command writes
+description: "In a tracker of 500 or more items, pm list, its filters and pm search read the derived metadata index while the recorded folder signatures match. A pull changes the folders, so a read that comes first notices and scans. When the next command writes, the write publishes the changed folder signatures with only its own item, so the pulled files are taken as seen and stay invisible until pm reindex or another scan."
+type: Issue
+status: closed
+priority: 1
+tags[4]: data-visibility,git,list,metadata-index
+created_at: "2026-12-24T08:37:04.939Z"
+updated_at: "2026-12-24T10:29:53.167Z"
+closed_at: "2026-12-24T10:29:53.132Z"
+completed_at: "2026-12-24T10:29:53.132Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "A write that finds the item folders changed since the index was recorded withdraws the index, so the next read sees every file; a write a storage service answered does the same; an undisturbed write keeps the index published."
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: high
+repro_steps: "In a tracker with 500 or more items run pm list twice. Add an item file, or replace one, the way git pull does (a new file renamed or created in the type folder). Run any pm write, for example pm update of another item. Run pm list --ids for the new item."
+resolution: "Each write reads the published index state that matches the item folders right before it stores the item, and publishes only onto that state. Any other state, and any write a storage service answered, withdraws the index, so the next read checks every file and publishes it again. SDK hosts get the same two steps as additions."
+expected_result: "A new or replaced item file is listed after a pull, and an undisturbed write keeps the index"
+actual_result: On a copy of this tracker the first list after pull and write shows the item in about two seconds; later lists are as fast as on the release
+affected_version: 2026.12.24
+component: core/store/item-metadata-cache
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-801d,related,"2026-12-24T08:37:04.939Z","harness:claude-code","cli:create:dep",detected
+  pm-bl8x,related,"2026-12-24T08:37:04.939Z","harness:claude-code","cli:create:dep",detected
+  pm-wi4n97,related,"2026-12-24T08:37:04.939Z","harness:claude-code","cli:create:dep",detected
+notes[3]{created_at,author,text}:
+  "2026-12-24T08:41:39.925Z","harness:claude-code","Replayed on a copy of this repository's tracker: on 2026.12.24 a pulled item is never listed after the next pm write; with the fix the first read lists it after one scan of about two seconds and the following reads are as fast as before."
+  "2026-12-24T09:25:39.530Z","harness:claude-code","Decision: each write reads the index generation that matches the item folders right before it stores, and passes it to its own publish. A first version kept that state per tracker inside the lock; it could be borrowed or erased by a second writer, so it was removed. SDK hosts keep refreshItemMetadataDerivedIndex unchanged and get publishItemMetadataDerivedIndex and readVerifiedItemMetadataGeneration as additions."
+  "2026-12-24T09:25:40.240Z","harness:claude-code","Known limit, the same before the fix: below 500 items writers take no index lock. Two processes that create the items crossing that threshold at the same moment, with no read since, can publish one change over the other; the next write from outside or pm reindex repairs it."
+files[9]{path,scope,note}:
+  src/core/store/item-metadata-cache.ts,project,the lock withdraws an index whose folders changed
+  src/core/store/item-store.ts,project,"update, delete and storage service writes"
+  src/sdk/history-redact.ts,project,publishes only onto the index it verified
+  src/sdk/item-metadata-index.ts,project,public exports
+  src/sdk/lifecycle/copy.ts,project,publishes only onto the index it verified
+  src/sdk/lifecycle/create.ts,project,publishes only onto the index it verified
+  src/sdk/lifecycle/restore.ts,project,publishes only onto the index it verified
+  tests/unit/core/item/item-metadata-derived-index.spec.ts,project,"pull before a write, with and without the lock"
+  tests/unit/sdk/lifecycle/metadata-index-writes.spec.ts,project,every write path undisturbed and after a pull
+docs[1]{path,scope,note}:
+  docs/PERFORMANCE.md,project,when a mutation withdraws the index
+close_reason: Pulled items are listed whichever pm command runs first
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-dt6atk
+  gate_id: metadata-index-writes
+  negative_control: "Publishing without the verified index state, on any of the six write paths, makes metadata-index-writes.spec.ts or item-metadata-derived-index.spec.ts fail"
+  local_checks[2]: "metadata-index-writes.spec.ts, item-metadata-derived-index.spec.ts passed","16,143 tests passed with every changed line covered"
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: ""

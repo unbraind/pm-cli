@@ -140,6 +140,11 @@ export async function readRoutedItemMetadata(
   return document.metadata;
 }
 
+/** The options that write the fields beside a repeated terminal state: the update's own, without the state. */
+export function companionUpdateOptions(options: UpdateCommandOptions): UpdateCommandOptions {
+  return transferMutationStdinTokenPolicy(options, { ...options, status: undefined, closeReason: undefined, completedAt: undefined });
+}
+
 /**
  * Apply the non-terminal fields of an update whose close status, reason and
  * completion time already match the stored item. The closure clocks and the
@@ -171,13 +176,7 @@ export async function applyRepeatedTerminalStateUpdate(
       ],
     };
   }
-  const remainingOptions = transferMutationStdinTokenPolicy(context.options, {
-    ...context.options,
-    status: undefined,
-    closeReason: undefined,
-    completedAt: undefined,
-  });
-  const result = await runUpdate(context.id, remainingOptions, context.global);
+  const result = await runUpdate(context.id, companionUpdateOptions(context.options), context.global);
   // Recheck under the write's own result: another writer may have reopened
   // the item or changed its reason or completion time since classification.
   if (

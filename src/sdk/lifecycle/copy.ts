@@ -43,7 +43,8 @@ import {
 } from "../similarity.js";
 import {
   acquireItemMetadataDerivedIndexLock,
-  refreshItemMetadataDerivedIndex,
+  publishItemMetadataDerivedIndex,
+  readVerifiedItemMetadataGeneration,
 } from "../item-metadata-index.js";
 import { enforceWorkflowMutation } from "../../core/policy/workflow-policy-store.js";
 import type { ItemDocument, ItemMetadata } from "../../types/index.js";
@@ -290,6 +291,7 @@ export async function runCopy(
         author,
         sdk: createMutationGuardSdk({ pmRoot, settings, typeToFolder: typeRegistry.type_to_folder }),
       });
+      const startedFrom = await readVerifiedItemMetadataGeneration(pmRoot);
       // Policies and guards may outlast the lock TTL: a lease taken over meanwhile refuses instead of overwriting.
       await lease.fence(async () => {
         await writeFileAtomic(
@@ -316,14 +318,14 @@ export async function runCopy(
           throw error;
         }
       });
-      derivedIndexWarnings = await refreshItemMetadataDerivedIndex({
+      derivedIndexWarnings = await publishItemMetadataDerivedIndex({
         pmRoot,
         preferredFormat: settings.item_format,
         typeToFolder: typeRegistry.type_to_folder,
         schema: settings.schema,
         itemPath,
         document: copiedDocument,
-      });
+      }, startedFrom);
     } finally {
       await releaseDerivedIndexLock();
     }

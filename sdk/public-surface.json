@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2224,
+    "covered_symbols": 2226,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2225
+    "required_symbols": 2227
   },
   "breaking_acknowledgements": [
     {
@@ -18229,6 +18229,12 @@
         {
           "classification": "supported",
           "kind": "function",
+          "name": "publishItemMetadataDerivedIndex",
+          "signature": "(mutation: ItemMetadataDerivedIndexMutation, startedFrom?: string | null) => Promise<string[]> | calls: (mutation: ItemMetadataDerivedIndexMutation, startedFrom?: string | null) => Promise<string[]>"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
           "name": "putAssuranceDeclaration",
           "signature": "(pmRoot: string, kind: AssuranceDeclarationKind, definition: AssuranceDeclaration, options?: AssuranceMutationOptions) => Promise<AssuranceMutationReceipt> | calls: (pmRoot: string, kind: AssuranceDeclarationKind, definition: AssuranceDeclaration, options?: AssuranceMutationOptions) => Promise<AssuranceMutationReceipt>"
         },
@@ -18675,6 +18681,12 @@
           "kind": "function",
           "name": "readVectorizationStatusLedger",
           "signature": "(pmRoot: string) => Promise<VectorizationStatusLedgerReadResult> | calls: (pmRoot: string) => Promise<VectorizationStatusLedgerReadResult>"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
+          "name": "readVerifiedItemMetadataGeneration",
+          "signature": "(pmRoot: string) => Promise<string | null> | calls: (pmRoot: string) => Promise<string | null>"
         },
         {
           "classification": "supported",
@@ -37164,6 +37176,12 @@
         },
         {
           "classification": "supported",
+          "kind": "function",
+          "name": "publishItemMetadataDerivedIndex",
+          "signature": "(mutation: ItemMetadataDerivedIndexMutation, startedFrom?: string | null) => Promise<string[]> | calls: (mutation: ItemMetadataDerivedIndexMutation, startedFrom?: string | null) => Promise<string[]>"
+        },
+        {
+          "classification": "supported",
           "kind": "value",
           "name": "QUERY_CURSOR_CONTRACT",
           "signature": "Readonly<{ version: 1; max_length: 4096; }>"
@@ -37233,6 +37251,12 @@
           "kind": "function",
           "name": "readRecentActivity",
           "signature": "(options: { limit: number; }, global: GlobalOptions) => Promise<RecentActivityResult> | calls: (options: { limit: number; }, global: GlobalOptions) => Promise<RecentActivityResult>"
+        },
+        {
+          "classification": "supported",
+          "kind": "function",
+          "name": "readVerifiedItemMetadataGeneration",
+          "signature": "(pmRoot: string) => Promise<string | null> | calls: (pmRoot: string) => Promise<string | null>"
         },
         {
           "classification": "supported",
@@ -42493,6 +42517,7 @@
     "retry_failed",
     "schema_field_flag_invalid",
     "schema_field_metadata_key_pm_owned",
+    "schema_field_metadata_key_type_mismatch",
     "schema_field_option_collision",
     "schema_field_option_pm_owned",
     "schema_field_status_conflict",
@@ -42670,7 +42695,7 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1386,
+      "checked_functions": 1388,
       "checked_values": 416,
       "exempt_test_seams": 15,
       "referenced_types": 1081
@@ -42712,7 +42737,7 @@
       "referenced_types": 25
     },
     "./sdk/query": {
-      "checked_functions": 121,
+      "checked_functions": 123,
       "checked_values": 28,
       "exempt_test_seams": 5,
       "referenced_types": 113
