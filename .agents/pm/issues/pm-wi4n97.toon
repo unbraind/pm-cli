@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[2]: "area:lifecycle",data-integrity
 created_at: "2026-12-24T07:58:33.793Z"
-updated_at: "2026-12-24T13:37:34.018Z"
+updated_at: "2026-12-24T14:55:05.739Z"
 closed_at: "2026-12-24T10:30:03.708Z"
 completed_at: "2026-12-24T10:30:03.708Z"
 author: "harness:claude-code"
@@ -25,7 +25,7 @@ dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-knqs5f,discovered_from,"2026-12-24T07:58:33.793Z","harness:claude-code","cli:create:dep",detected
   pm-zm2q04,discovered_from,"2026-12-24T07:58:33.793Z","harness:claude-code","cli:create:dep",detected
   pm-x6n4ug,related,"2026-12-24T11:33:11.128Z","harness:claude-code","cli:update:dep",detected
-notes[3]:
+notes[4]:
   - created_at: "2026-12-24T08:41:39.425Z"
     author: "harness:claude-code"
     text: "Reading the closed item from its file fixed one stale row only. A write a storage service answers now withdraws the metadata index, so every read, of any blocker and in any list, sees what was stored; the bulk rule judges the settled status and each row before and after its schema fields are written."
@@ -36,6 +36,9 @@ notes[3]:
   - created_at: "2026-12-24T13:37:34.018Z"
     author: "harness:claude-code"
     text: "Review follow-up: the close reason check of a bulk update ended the whole update when one matched item stored its reason as a number, through a schema field. The number is now compared as text. Contents pm made are judged in pm's own format, wherever a storage service puts them. A storage service that passes on a refused write still leaves the history stream the policy created, which is the correct first entry of the item and the one the next write would create."
+  - created_at: "2026-12-24T14:55:05.738Z"
+    author: "harness:claude-code"
+    text: "A close reason of zero or false, which a schema field can store, was dropped when the item was written. It is a value now, as for the deadline, the times and the author. Reasons of other types are compared by their JSON, so the list of the text [2] and the list of the number 2 are not the same reason."
 files[5]{path,scope,note}:
   src/core/extensions/index.ts,project,a pass-through handler answers nothing
   src/core/store/item-store.ts,project,judged before the history policy creates a stream

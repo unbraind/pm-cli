@@ -1708,8 +1708,9 @@ function normalizeSeverityValue(
   return undefined;
 }
 
+/** Leave out an empty text. A schema field can store a zero or false here, which is a value. */
 function emptyStringToUndefined(value: string | undefined): string | undefined {
-  return value || undefined;
+  return (value ?? "") === "" ? undefined : value;
 }
 
 function copyExtensionItemMetadataFields(

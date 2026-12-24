@@ -2,13 +2,17 @@
  * Watch the publish run and start again the jobs GitHub gave no runner (pm-2ispk7).
  *
  * A hosted runner shortage makes GitHub cancel a job it could not place within
- * about 15 minutes. The run then fails although no step of it ran, so nothing
- * about the candidate was judged. This script re-runs exactly those jobs of the
+ * about 15 minutes. The run then fails although no step of that job ran, so the
+ * job judged nothing. This script re-runs exactly those jobs of the
  * run it is watching, a bounded number of times. Any other failure, and a run
- * somebody cancelled, ends the watch at once with the exit status `gh run
- * watch` reported, so the caller records it as before.
+ * somebody cancelled, ends the watch at once with exit status 1, so the caller
+ * records it.
+ *
+ * Every decision follows from one look at the run as GitHub shows it then.
+ * Nothing seen earlier is trusted except the number of the attempt this script
+ * asked for, because GitHub can go on showing the one before for a while.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -19,24 +23,21 @@ export const MAX_RUNNER_RETRIES = 3;
 /** Wait before starting again; a shortage rarely ends within a minute. */
 export const RUNNER_RETRY_DELAY_MS = 5 * 60_000;
 
+/** Time between two looks at the run. */
+export const LOOK_INTERVAL_MS = 30_000;
+
+/** Looks GitHub may refuse in a row before the watch gives up. */
+export const MAX_FAILED_LOOKS = 10;
+
 /**
  * How long one watch may take, restarts included. The Auto Release job ends after 305 minutes, of which preparation
  * may use 60 and recording the outcome 10; the jobs of the watched run and their queues fit into the rest.
  */
 export const WATCH_LIMIT_MS = 235 * 60_000;
 
-/** GitHub shows a requested attempt within seconds; look for it for at most five minutes. */
-const ATTEMPT_LOOK_DELAY_MS = 20_000;
-const MAX_ATTEMPT_LOOKS = 15;
-
 /** Run bounded, non-shell GitHub CLI calls. */
-function github(args) {
+function callGithub(args) {
   return execFileSync("gh", args, { encoding: "utf8", timeout: 60_000, maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "inherit"] });
-}
-
-/** Follow the run to its end in the job log, or until the time is up, and return the exit status. */
-function follow(runId, timeout) {
-  return spawnSync("gh", ["run", "watch", runId, "--compact", "--exit-status", "--interval", "30"], { stdio: "inherit", timeout }).status ?? 1;
 }
 
 /**
@@ -58,54 +59,94 @@ export function failedOnlyWithoutRunner(run) {
   return unsuccessful.length > 0 && unsuccessful.every(endedWithoutRunner);
 }
 
-/** Wait until GitHub shows the requested attempt; before that, a watch would return the result of the one before. */
-async function awaitNewAttempt(view, attempt, { wait, timeLeft }) {
-  for (let looks = 0; looks < MAX_ATTEMPT_LOOKS && timeLeft() > ATTEMPT_LOOK_DELAY_MS && view().attempt === attempt; looks += 1) await wait(ATTEMPT_LOOK_DELAY_MS);
+/** The text of a failed call. */
+function reasonOf(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** What one look says about the watched run: it goes on, passed, failed, or lacks only a runner and may start again. */
+function judge(run, { requestedAttempt, restarts }) {
+  if (run?.status !== "completed" || run.attempt < requestedAttempt) return "going on";
+  if (run.conclusion === "success") return "passed";
+  return failedOnlyWithoutRunner(run) && restarts < MAX_RUNNER_RETRIES ? "unplaced" : "failed";
+}
+
+/** One line for the job log about an attempt and its unfinished jobs. */
+function describe({ attempt, status, conclusion, jobs }) {
+  const unfinished = (jobs ?? []).filter((job) => job?.status !== "completed").map((job) => `${job?.name} (${job?.status})`);
+  return [`Attempt ${attempt}: ${conclusion || status}`, ...unfinished].join(", ");
+}
+
+/** The watch of one run: what it still has to remember between two looks. */
+class ReleaseRunWatch {
+  /** @param {{ runId: string, github: Function, clock: () => number, write: (line: string) => void }} host */
+  constructor(host) {
+    Object.assign(this, host, { requestedAttempt: 0, restarts: 0, failedLooks: 0, shortage: undefined, said: undefined });
+  }
+
+  /** Read the run once. A refused look says nothing about the run, so it changes nothing but the count of them. */
+  look() {
+    try {
+      const run = JSON.parse(this.github(["run", "view", this.runId, "--json", "attempt,status,conclusion,jobs"]));
+      this.failedLooks = 0;
+      this.say(describe(run));
+      return run;
+    } catch (error) {
+      this.failedLooks += 1;
+      this.say(`Could not read the run: ${reasonOf(error)}`);
+      return undefined;
+    }
+  }
+
+  /** Write a line unless it repeats the last one. */
+  say(line) {
+    if (line !== this.said) this.write(line);
+    this.said = line;
+  }
+
+  /** Start the jobs without a runner again once every look during the whole delay has found the same shortage. */
+  restartWhenDue(run) {
+    if (this.shortage?.attempt !== run.attempt) {
+      this.shortage = { attempt: run.attempt, due: this.clock() + RUNNER_RETRY_DELAY_MS };
+      const names = run.jobs.filter(endedWithoutRunner).map((job) => job.name).join(", ");
+      this.write(`No hosted runner for: ${names}. Starting them again after a wait (${this.restarts + 1} of ${MAX_RUNNER_RETRIES}).`);
+    } else if (this.clock() >= this.shortage.due) {
+      this.shortage = undefined;
+      this.restarts += 1;
+      this.restart(run.attempt);
+    }
+  }
+
+  /** Request the restart. A refused request counts too; the next looks show whether GitHub accepted it all the same. */
+  restart(attempt) {
+    try {
+      this.github(["run", "rerun", this.runId, "--failed"]);
+      this.requestedAttempt = attempt + 1;
+    } catch (error) {
+      this.write(`Could not start the run again: ${reasonOf(error)}`);
+    }
+  }
 }
 
 /**
- * Start the jobs without a runner again after a wait. Somebody may start the
- * run again during it, and a first look can miss a job, so the run is judged
- * again right before the request. Returns the restarts requested: none when a
- * newer attempt is there to watch, undefined when the run failed for good or
- * the time is up.
+ * Watch one run, start jobs without a runner again, and return 0 when it
+ * passed or 1. The last look is at the very end of the time, and nothing
+ * starts again from then on, so the caller can still record what happened
+ * before its own job ends.
  */
-async function startAgain({ runId, restart, read, wait, write, timeLeft }) {
-  const view = () => JSON.parse(read(["run", "view", runId, "--json", "attempt,status,conclusion,jobs"]));
-  const run = view();
-  if (!failedOnlyWithoutRunner(run)) return undefined;
-  const names = run.jobs.filter(endedWithoutRunner).map((job) => job.name).join(", ");
-  write(`No hosted runner for: ${names}. Starting them again after a wait (${restart} of ${MAX_RUNNER_RETRIES}).`);
-  await wait(RUNNER_RETRY_DELAY_MS);
-  const again = view();
-  if (again.attempt !== run.attempt) return 0;
-  if (timeLeft() <= 0 || !failedOnlyWithoutRunner(again)) return undefined;
-  read(["run", "rerun", runId, "--failed"]);
-  await awaitNewAttempt(view, again.attempt, { wait, timeLeft });
-  return 1;
-}
-
-/**
- * Watch one run, start jobs without a runner again, and return the last exit
- * status. Nothing starts again once the time is up, so the caller can still
- * record what happened before its own job ends.
- */
-export async function watchReleaseRun({ runId, read = github, watch = follow, wait = sleep, clock = Date.now, write = (line) => console.log(line) }) {
+export async function watchReleaseRun({ runId, github = callGithub, wait = sleep, clock = Date.now, write = (line) => console.log(line) }) {
   if (!/^\d+$/u.test(runId ?? "")) throw new Error("Usage: watch-release-run.mjs <run id>");
   const endsAt = clock() + WATCH_LIMIT_MS;
-  const timeLeft = () => endsAt - clock();
-  let restarts = 0;
+  const watch = new ReleaseRunWatch({ runId, github, clock, write });
   for (;;) {
-    const status = watch(runId, Math.max(1, timeLeft()));
-    if (status === 0 || restarts === MAX_RUNNER_RETRIES || timeLeft() <= RUNNER_RETRY_DELAY_MS) return status;
-    try {
-      const requested = await startAgain({ runId, restart: restarts + 1, read, wait, write, timeLeft });
-      if (requested === undefined) return status;
-      restarts += requested;
-    } catch (error) {
-      write(`Could not start the run again: ${error instanceof Error ? error.message : String(error)}`);
-      return status;
-    }
+    const run = watch.look();
+    const verdict = judge(run, watch);
+    if (verdict === "passed") return 0;
+    const timeLeft = endsAt - clock();
+    if (verdict === "failed" || watch.failedLooks === MAX_FAILED_LOOKS || timeLeft <= 0) return 1;
+    if (verdict === "unplaced") watch.restartWhenDue(run);
+    else if (run !== undefined) watch.shortage = undefined;
+    await wait(Math.min(LOOK_INTERVAL_MS, timeLeft));
   }
 }
 

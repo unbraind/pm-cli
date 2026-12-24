@@ -93,9 +93,17 @@ export function collectBlockedByIds(
   return [...ids.values()].sort((left, right) => left.localeCompare(right));
 }
 
-/** The part of an id after its last dash, which every shorter spelling of the id shares. */
-function lastIdSegment(id: string): string {
-  return id.slice(id.lastIndexOf("-") + 1);
+/** The stored item each id, and each end of an id after a dash, names; null when it could name several. */
+function indexIdSpellings(itemIds: readonly string[]): Map<string, string | null> {
+  const spellings = new Map<string, string | null>();
+  for (const itemId of itemIds) {
+    const parts = normalizeRawItemId(itemId).split("-");
+    for (let first = 0; first < parts.length; first += 1) {
+      const spelling = parts.slice(first).join("-");
+      spellings.set(spelling, spellings.has(spelling) ? null : itemId);
+    }
+  }
+  return spellings;
 }
 
 /**
@@ -104,12 +112,11 @@ function lastIdSegment(id: string): string {
  * block for good (pm-ahymte). It gives way only when that item is the one stored item in the tracker the text could name, under
  * any prefix or none, and carries the item's own prefix; in every other case it keeps blocking.
  */
-function scalarRepeatsRow(item: ItemMetadata, itemId: string, idsByLastSegment: ReadonlyMap<string, readonly string[]>): boolean {
+function scalarRepeatsRow(item: ItemMetadata, itemId: string, spellings: ReadonlyMap<string, string | null>): boolean {
   if (typeof item.blocked_by !== "string") return false;
   const short = normalizeRawItemId(item.blocked_by);
-  const meant = (idsByLastSegment.get(lastIdSegment(short)) ?? []).filter((id) => `-${normalizeRawItemId(id)}`.endsWith(`-${short}`));
-  if (meant.length !== 1) return false;
-  const [named] = meant as [string];
+  const named = spellings.get(short);
+  if (typeof named !== "string") return false;
   const prefix = named.slice(0, -short.length);
   const localRows = (item.dependencies ?? []).filter((row) => !isExternalDependencySourceKind(row.source_kind));
   return itemId.startsWith(prefix) && !short.startsWith(prefix) && collectBlockedByIds({ dependencies: localRows }).includes(named);
@@ -118,16 +125,10 @@ function scalarRepeatsRow(item: ItemMetadata, itemId: string, idsByLastSegment: 
 /** Every item's own blockers, by normalized item id. */
 function indexDeclaredBlockers(corpus: readonly ItemMetadata[]): Map<string, Set<string>> {
   const items = corpus.map((item) => [normalizeItemId(item.id), item] as const).filter(([itemId]) => itemId.length > 0);
-  const idsByLastSegment = new Map<string, string[]>();
-  for (const [itemId] of items) {
-    const segment = lastIdSegment(normalizeRawItemId(itemId));
-    const ids = idsByLastSegment.get(segment);
-    if (ids === undefined) idsByLastSegment.set(segment, [itemId]);
-    else ids.push(itemId);
-  }
+  const spellings = indexIdSpellings(items.map(([itemId]) => itemId));
   return new Map(items.map(([itemId, item]) => [
     itemId,
-    new Set(collectBlockedByIds(scalarRepeatsRow(item, itemId, idsByLastSegment) ? { dependencies: item.dependencies } : item)),
+    new Set(collectBlockedByIds(scalarRepeatsRow(item, itemId, spellings) ? { dependencies: item.dependencies } : item)),
   ]));
 }
 

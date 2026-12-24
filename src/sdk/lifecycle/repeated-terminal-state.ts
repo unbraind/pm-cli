@@ -26,9 +26,10 @@ import type { CloseRouteContext, UpdateCommandOptions, UpdateResult } from "./up
 /** Receipt for an update that repeats the item's current terminal state, so no closure clock is re-stamped (GH-1628). */
 export const TERMINAL_STATE_UNCHANGED_WARNING = "terminal_state_unchanged";
 
-/** The text of a reason; a schema field may have stored a value of another type. */
+/** The text of a reason; a schema field may have stored a value of another type, which JSON tells apart from every other. */
 function normalizeTerminalReasonInput(value: unknown): string | undefined {
-  const trimmed = value === undefined || value === null ? "" : String(value).trim();
+  if (value === undefined || value === null) return undefined;
+  const trimmed = (typeof value === "string" ? value : JSON.stringify(value)).trim();
   return trimmed.length > 0 ? trimmed : undefined;
 }
 

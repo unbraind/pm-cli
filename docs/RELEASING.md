@@ -276,9 +276,10 @@ publication. Tracked by [pm-gh1694](https://github.com/unbraind/pm-cli/blob/main
   started again by the Auto Release run that pushed its tag, up to three times
   with five minutes in between and within the 235 minutes that run may watch.
   GitHub cancels such a job before its first step, so
-  nothing about the candidate was judged. Only the unfinished jobs of that same
-  run start again, so this never makes a second release; any other failure, and
-  a run somebody cancelled, is reported at once
+  that job judged nothing. Only the unfinished jobs of that same run start
+  again, for example the acceptance after a successful publish, so this never
+  makes a second release; any other failure, and a run somebody cancelled, is
+  reported at once
   ([pm-2ispk7](../.agents/pm/issues/pm-2ispk7.toon)).
 - after a scheduled run publishes a tag and the downstream release workflow succeeds, auto-release closes any open `Auto Release blocked` issue so the GitHub tracker reflects current release health
 - workflow concurrency can leave a delayed schedule queued behind another

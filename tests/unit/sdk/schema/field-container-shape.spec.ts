@@ -7,6 +7,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { CORE_KEY_FIELD_TYPES, inspectRuntimeFieldDefinition, resolveRuntimeFieldRegistry } from "../../../../src/core/schema/runtime-schema.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
+import { readSettings } from "../../../../src/core/store/settings.js";
+import { scanFieldDefinitionLosses } from "../../../../src/sdk/schema/field-definition-losses.js";
 import { assertFieldDefinitionOptionsAvailable } from "../../../../src/sdk/schema/field-option-collisions.js";
 import { ITEM_METADATA_KEY_ORDER } from "../../../../src/core/shared/constants.js";
 import { parseItemDocument, serializeItemDocument } from "../../../../src/core/item/item-format.js";
@@ -157,11 +159,14 @@ describe("a field stored under a core key", () => {
       mapped = { ...(await read()).find(({ key }) => key === "story_points")!, metadata_key: "sprint" };
     });
     // The profile adds its other field and sorts the file around the mapped one, which it leaves alone.
-    await applying([{ key: "gamma" }, { key: "beta" }, mapped], async (client, read) => {
-      expect((await client.profileApply("agile", { dryRun: true })).fields.added).toEqual(["acceptance_owner"]);
-      expect((await client.profileApply("agile")).fields.added).toEqual(["acceptance_owner"]);
-      expect(await read()).toEqual([expect.objectContaining({ key: "acceptance_owner" }), { key: "beta" }, { key: "gamma" }, mapped]);
-    });
+    // The second copy a merge can leave behind says nothing else, so dropping it changes nothing.
+    for (const copies of [[mapped], [mapped, mapped]]) {
+      await applying([{ key: "gamma" }, { key: "beta" }, ...copies], async (client, read) => {
+        expect((await client.profileApply("agile", { dryRun: true })).fields.added).toEqual(["acceptance_owner"]);
+        expect((await client.profileApply("agile")).fields.added).toEqual(["acceptance_owner"]);
+        expect(await read()).toEqual([expect.objectContaining({ key: "acceptance_owner" }), { key: "beta" }, { key: "gamma" }, mapped]);
+      });
+    }
     // The profile keeps one definition of a key, so it would drop the second one here, the only one that works.
     for (const fields of [[{ ...mapped, description: "Old" }], [mapped, { ...mapped, metadata_key: "effort" }]]) {
       await applying(fields, async (client) => {
@@ -220,7 +225,10 @@ describe("a field stored under a core key", () => {
       const validated = await context.runCliInProcess(["validate", "--check-metadata", "--full", "--json"], { expectJson: true });
       const { details } = (validated.json as { checks: Array<{ name: string; details: Record<string, unknown> }> }).checks.find((check) => check.name === "metadata")!;
       expect(details.schema_field_definition_losses).toHaveLength(WRONG.length);
-      expect(details.schema_field_definition_losses).toContainEqual({ source: "schema/fields.json", index: 0, key: "shape_0", dropped: "metadata_key_type_mismatch" });
+      // Each names the core key and the types that fit it.
+      const named = await scanFieldDefinitionLosses(context.pmPath, (await readSettings(context.pmPath)).schema, WRONG.length);
+      expect(named.details.schema_field_definition_losses).toEqual(details.schema_field_definition_losses);
+      expect(details.schema_field_definition_losses).toEqual(WRONG.map(([metadata_key, compatible_types], index) => ({ source: "schema/fields.json", index, key: `shape_${index}`, dropped: "metadata_key_type_mismatch", metadata_key, compatible_types })));
     });
   });
 

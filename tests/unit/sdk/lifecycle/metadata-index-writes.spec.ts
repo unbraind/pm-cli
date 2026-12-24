@@ -80,10 +80,12 @@ it("lists what a git pull brought, whichever write comes first, and keeps the in
     const [manifest, delta] = ["metadata-cache-manifest.json", "metadata-cache-delta.json"].map((name) => path.join(context.pmPath, "runtime", name)) as [string, string];
     await renamed();
     expect(await readFile(delta, "utf8")).toContain(id);
+    expect(await readdir(path.dirname(delta))).toContain("metadata-query-index.sqlite");
     await rm(manifest);
     await mkdir(path.join(manifest, "held"), { recursive: true });
     expect(await withdrawItemMetadataDerivedIndex(context.pmPath)).toEqual(["metadata_derived_index_refresh_failed"]);
     await expect(readFile(delta)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readdir(path.dirname(delta))).not.toContain("metadata-query-index.sqlite");
     await rm(manifest, { recursive: true });
     // The duplicate check of a strict create or copy builds the index before the item is stored, and it stays.
     await writeFile(settingsFile, JSON.stringify({ ...settings, governance: { ...settings.governance, preset: "custom", duplicate_detection_mode: "strict" } }));

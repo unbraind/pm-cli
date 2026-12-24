@@ -182,6 +182,15 @@ describe("collectBlockedByIds", () => {
     ]);
   });
 
+  it("reads many items that share the end of their ids without comparing every pair", () => {
+    const corpus = Array.from({ length: 12_000 }, (_, index) => ({ id: `pm-${index}-common`, blocked_by: index % 2 === 0 ? `${index + 1}-common` : `pm-${index - 1}-common` })) as unknown as ItemMetadata[];
+    const started = performance.now();
+    const blockers = indexBlockedByIds(corpus);
+    // Pairs would take tens of seconds, spellings take milliseconds.
+    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(blockers.get("pm-1-common")).toEqual(["pm-0-common"]);
+  });
+
   it("takes a short scalar for the item a row names in full, unless an item has that exact id (pm-ahymte)", () => {
     const ids = (blocked_by: unknown, rows: string[], others: string[], id = "pm-d", extra: Partial<Dependency> = {}) =>
       indexBlockedByIds([item({ id, blocked_by, dependencies: rows.map((row) => ({ ...blockedByDep(row), ...extra })) }), ...others.map((other) => item({ id: other }))]).get(id);

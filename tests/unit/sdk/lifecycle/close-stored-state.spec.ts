@@ -251,13 +251,21 @@ describe("closure evidence of a bulk update", () => {
       // Nor does a field storing status whose flag is another option's name, once the state itself is left out.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("status", "status"), cli_flag: "new-state", cli_aliases: ["priority"] }] }));
       for (const dryRun of [true, false]) await expect(bulk({ status: "closed", priority: "1" }, dryRun)).resolves.toMatchObject({ outcome: "effect", matched_count: 1 });
-      // A field may have stored the reason as a number, which a bulk update compares like the text it reads as.
-      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("cause", "close_reason"), type: "number" }] }));
+      // A field may have stored the reason as a value of another type, which is compared like its JSON. A repeated one
+      // keeps the closure and its time, and another one, down to a zero, is a new closure.
       const worded = await readFile(itemFile(context, id), "utf8");
-      await writeFile(itemFile(context, id), worded.replace(/^close_reason: done$/mu, "close_reason: 5"));
-      for (const dryRun of [true, false]) await expect(bulk({ status: "closed", closeReason: "5", priority: "4" }, dryRun)).resolves.toMatchObject({ outcome: "effect", matched_count: 1 });
-      expect((await client.get(id)).item).toMatchObject({ close_reason: 5, priority: 4 });
-      await writeFile(itemFile(context, id), worded);
+      const closedAt = (await client.get(id)).item.closed_at;
+      for (const [type, stored, spelled, repeated, other, another] of [["number", "close_reason: 5", 5, "5", "0", 0], ["array", 'close_reason[1]: "[2]"', ["[2]"], '["[2]"]', "[2]", [2]]] as const) {
+        await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("cause", "close_reason"), type }] }));
+        await writeFile(itemFile(context, id), worded.replace(/^close_reason: done$/mu, stored));
+        for (const dryRun of [true, false]) await expect(bulk({ status: "closed", closeReason: repeated, priority: "4" }, dryRun)).resolves.toMatchObject({ outcome: "effect", matched_count: 1 });
+        expect((await client.get(id)).item).toMatchObject({ close_reason: spelled, priority: 4, closed_at: closedAt });
+        await client.update(id, { status: "closed", closeReason: other, force: true });
+        const { item } = await client.get(id);
+        expect(item).toMatchObject({ close_reason: another });
+        expect(item.closed_at).not.toBe(closedAt);
+        await writeFile(itemFile(context, id), worded);
+      }
       // An update without a status asks for none, whatever a tracker calls its statuses.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [] }));
       const statuses = path.join(context.pmPath, "schema", "statuses.json");
