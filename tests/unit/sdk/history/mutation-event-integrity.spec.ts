@@ -254,34 +254,50 @@ describe("authoritative mutation event integrity", () => {
     });
   });
 
-  it("continues a cursor of an earlier release at the event it stands for (pm-gh1894)", async () => {
+  it("continues a verified cursor of an earlier release at the event it stands for (pm-gh1894)", async () => {
     await withTempPmPath(async (context) => {
       const history = path.join(context.pmPath, "history");
       const raw = await fs.readFile(path.join(history, `${createTestItemId(context, { title: "Same instant", createMode: "progressive" })}.jsonl`), "utf8");
-      // Verified pages have always ordered events of one instant by language, which puts the underscore before digits.
-      const item = ["pm-same_1", "pm-same1"];
+      // Those pages ordered events of one instant by language, which puts the underscore before digits.
+      const item = ["pm-same_1", "pm-same1", "pm-same2"];
       for (const id of item) await fs.writeFile(path.join(history, `${id}.jsonl`), raw);
-      for (const strict of [{ verify: true }, { verify: true, full: true, recorded: true }]) {
-        const read = async (since?: string) => await listMutationEvents({ pmRoot: context.pmPath, item, limit: 1, since, ...strict });
-        const first = await read();
-        const second = await read(first.next_cursor);
-        expect([first, second].flatMap(({ events }) => events.map((event) => event.item_id))).toEqual(item);
+      const read = async (options: Record<string, unknown>) => await listMutationEvents({ pmRoot: context.pmPath, item, limit: 1, verify: true, ...options });
+      const decode = (cursor: string | undefined) => JSON.parse(Buffer.from(cursor!, "base64url").toString("utf8")) as Record<string, unknown>;
+      const encode = (envelope: Record<string, unknown>) => Buffer.from(JSON.stringify(envelope)).toString("base64url");
+      const { order, ...envelope } = decode((await read({})).next_cursor);
+      expect([order, envelope.stream_id]).toEqual(["bytes", "pm-same1"]);
+      const older = encode({ ...envelope, stream_id: "pm-same_1" });
+      for (const projection of [{}, { full: true, recorded: true }, { cursorMode: "row" }]) {
+        const second = await read({ since: older, ...projection });
+        expect(decode(second.next_cursor)).not.toHaveProperty("order");
+        const third = await read({ since: second.events[0]!.cursor ?? second.next_cursor, ...projection });
+        expect([second, third].map(({ events, has_more }) => [events[0]!.item_id, has_more])).toEqual([["pm-same1", true], ["pm-same2", false]]);
       }
+      // Pages of the index ordered by bytes then as well, and an order this release does not know is refused.
+      expect((await read({ since: older, verify: false })).count).toBe(0);
+      await expect(read({ since: encode({ ...envelope, order: "other" }) })).rejects.toMatchObject({ code: "event_cursor_query_mismatch" });
     });
   });
 
-  it("continues a page of recorded entries and one of the index with each other's cursor (pm-gh1894)", async () => {
+  it("continues any page with the cursor of any other, wherever its events come from (pm-gh1894)", async () => {
     await withTempPmPath(async (context) => {
       const history = path.join(context.pmPath, "history");
       const raw = await fs.readFile(path.join(history, `${createTestItemId(context, { title: "Same instant", createMode: "progressive" })}.jsonl`), "utf8");
       // Languages order these ids differently from each other and from the index, which compares bytes.
       const item = ["1-task", "_workspace", "pm-ch00", "pm-d000", "pm-same1", "pm-same_1", "pm-\uFF5E", "pm-\u{1F600}"];
       for (const id of item) await fs.writeFile(path.join(history, `${id}.jsonl`), raw);
-      for (const first of [0, 1]) {
+      const read = async (since: string | undefined, kind: "index" | "recorded" | "fallback" | "verified") => {
+        const restore = kind === "fallback" ? _testOnly.setDatabaseSync(null) : () => {};
+        try {
+          return await listMutationEvents({ pmRoot: context.pmPath, item, full: true, limit: 1, since, recorded: kind === "recorded", verify: kind === "verified" });
+        } finally { restore(); }
+      };
+      for (const kinds of [["index", "recorded"], ["recorded", "fallback"], ["fallback", "index"], ["index", "verified"], ["verified", "fallback"]] as const) {
         const found: string[] = [];
-        for (let since: string | undefined, turn = first; found.length < item.length; turn += 1) {
-          const page = await listMutationEvents({ pmRoot: context.pmPath, item, full: true, limit: 1, since, recorded: turn % 2 === 0 });
-          expect(page.source).toBe(turn % 2 === 0 ? "authoritative_history" : "derived_index");
+        for (let since: string | undefined, turn = 0; found.length < item.length; turn += 1) {
+          const kind = kinds[turn % 2]!;
+          const page = await read(since, kind);
+          expect(page.source).toBe(kind === "index" ? "derived_index" : "authoritative_history");
           found.push(...page.events.map((event) => event.item_id));
           since = page.next_cursor;
         }

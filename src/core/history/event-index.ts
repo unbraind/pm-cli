@@ -100,6 +100,8 @@ export interface HistoryEventIndexQuery {
   after_stream_id?: string;
   /** Offset tie-breaker paired with `after_ts` and `after_stream_id`. */
   after_stream_offset?: number;
+  /** Continue a verified cursor whose release ordered events of one instant by the language of the host. */
+  language_order?: boolean;
   /** Inclusive timestamp lower bound used when no cursor is supplied. */
   since_ts?: string;
   /** Include only these operation names. */
@@ -753,15 +755,15 @@ function matchesSet(
   return !accepted || accepted.length === 0 || accepted.includes(value);
 }
 
-/** How pages read from the history files have always ordered text, so their saved cursors keep their meaning. */
-const compareByLanguage = (left: string, right: string): number => left.localeCompare(right);
-/** How the SQLite index orders text: by its UTF-8 bytes. */
+/** How the SQLite index orders text, and with it every page: by its UTF-8 bytes. */
 const compareByBytes = (left: string, right: string): number => Buffer.compare(Buffer.from(left), Buffer.from(right));
+/** How earlier releases ordered verified pages. Only their saved cursors, which name no order, still mean it. */
+const compareByLanguage = (left: string, right: string): number => left.localeCompare(right);
 
 function compareHistoryEventPosition(
   left: IndexedHistoryEvent,
   right: IndexedHistoryEvent,
-  compareText = compareByLanguage,
+  compareText = compareByBytes,
 ): number {
   return (
     compareText(left.entry.ts, right.entry.ts) ||
@@ -780,7 +782,7 @@ function canonicalHistoryQueryTimestamp(value: string): string {
 function isInsideHistoryEventWindow(
   event: IndexedHistoryEvent,
   query: HistoryEventIndexQuery,
-  compareText: typeof compareByLanguage,
+  compareText: typeof compareByBytes,
 ): boolean {
   if (
     query.after_ts !== undefined &&
@@ -823,7 +825,7 @@ function matchesHistoryEventHarness(
 function matchesHistoryEventQuery(
   event: IndexedHistoryEvent,
   query: HistoryEventIndexQuery,
-  compareText: typeof compareByLanguage,
+  compareText: typeof compareByBytes,
 ): boolean {
   if (
     !isInsideHistoryEventWindow(event, query, compareText) ||
@@ -853,10 +855,10 @@ export async function queryHistoryEventStreams(
   const limit = Math.max(0, Math.floor(query.limit));
   const { verify, recorded } = query;
   const snapshot = await readAuthoritativeHistorySnapshot(pmRoot, query.stream_ids, verify, verify || recorded);
-  // Recorded entries are the ordinary ones in another form, so their pages share the order and the cursors of the index.
-  const compareText = recorded && !verify ? compareByBytes : compareByLanguage;
+  // The events come in the order of the index, so any page continues any other. Only an older cursor needs its own order.
+  const compareText = query.language_order ? compareByLanguage : compareByBytes;
   const matching = snapshot.events.filter((event) => matchesHistoryEventQuery(event, query, compareText));
-  if (compareText === compareByBytes) matching.sort((left, right) => compareHistoryEventPosition(left, right, compareByBytes));
+  if (query.language_order) matching.sort((left, right) => compareHistoryEventPosition(left, right, compareByLanguage));
   const rows = matching.slice(0, limit + 1);
   return {
     events: rows.slice(0, query.limit).map(copyParsedJson),

@@ -49,6 +49,8 @@ interface MutationEventCursorEnvelope {
   ts: string;
   stream_id: string;
   stream_offset: number;
+  /** How the page ordered events of one instant. Earlier releases wrote no order, and compared verified pages by language. */
+  order?: "bytes";
 }
 
 /** Workspace and filtering controls for mutation-event reads. */
@@ -187,6 +189,7 @@ function eventQueryFingerprint(options: ListMutationEventsOptions): string {
 function encodeMutationEventCursor(
   event: IndexedHistoryEvent,
   fingerprint: string,
+  languageOrder: boolean,
 ): string {
   const envelope: MutationEventCursorEnvelope = {
     version: MUTATION_EVENT_CURSOR_VERSION,
@@ -194,6 +197,7 @@ function encodeMutationEventCursor(
     ts: event.entry.ts,
     stream_id: event.stream_id,
     stream_offset: event.stream_offset,
+    ...(languageOrder ? {} : { order: "bytes" }),
   };
   return Buffer.from(JSON.stringify(envelope), "utf8").toString("base64url");
 }
@@ -212,6 +216,7 @@ function isMutationEventCursorEnvelope(
     typeof candidate.stream_offset === "number",
     Number.isSafeInteger(candidate.stream_offset),
     Number(candidate.stream_offset) >= 0,
+    candidate.order === undefined || candidate.order === "bytes",
   ].every(Boolean);
 }
 
@@ -388,6 +393,8 @@ export async function listMutationEvents(
   );
   const query = {
     verify: options.verify === true,
+    // The pages of an older verified cursor keep its order to the end, so none of them skips or repeats an event.
+    language_order: options.verify === true && cursor !== undefined && cursor.order === undefined,
     recorded: options.recorded === true,
     ...(cursor
       ? {
@@ -417,7 +424,7 @@ export async function listMutationEvents(
   const indexed = await resolveIndexedMutationEvents(pmRoot, query);
   const events = indexed.events.map((event) => ({
     ...(cursorMode === "row"
-      ? { cursor: encodeMutationEventCursor(event, fingerprint) }
+      ? { cursor: encodeMutationEventCursor(event, fingerprint, query.language_order) }
       : {}),
     item_id: event.stream_id,
     version: event.stream_offset + 1,
@@ -451,6 +458,7 @@ export async function listMutationEvents(
           next_cursor: encodeMutationEventCursor(
             indexed.events[indexed.events.length - 1],
             fingerprint,
+            query.language_order,
           ),
         }),
     source: indexed.source,

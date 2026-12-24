@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: "area:sdk","gh:1894",history,integrity,performance
 created_at: "2026-12-24T02:42:51.293Z"
-updated_at: "2026-12-24T21:42:46.342Z"
+updated_at: "2026-12-24T22:28:47.846Z"
 closed_at: "2026-12-24T19:15:03.234Z"
 completed_at: "2026-12-24T19:15:03.234Z"
 author: "harness:claude-code"
@@ -22,13 +22,14 @@ actual_result: "10,458 events in 11 verified pages take 5.1 s instead of 38.9 s.
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1593,related,"2026-12-24T02:42:51.293Z","harness:claude-code","cli:create:dep",detected
   pm-gh1830,related,"2026-12-24T02:42:51.293Z","harness:claude-code","cli:create:dep",detected
-notes[6]{created_at,author,text}:
+notes[7]{created_at,author,text}:
   "2026-12-24T11:38:49.019Z","harness:claude-code","Design: the reader already kept each parsed stream with the hash of its bytes, for unverified reads. It now also remembers whether this process verified exactly those bytes. A verified read hashes every selected file again and verifies only a stream whose bytes it has not verified itself, so evidence cannot be older than the file and never comes from a caller or another process. An accepted digest from the caller, as the report suggests, would have certified whatever the caller claims."
   "2026-12-24T11:38:49.522Z","harness:claude-code","Every verified page names its state in verified_state, a digest over the selected stream ids and their content hashes. Equal values certify the same bytes; an append, a rewrite and a removal all change it. The recorded option returns full entries as recorded without verification, read from the authoritative streams because the index stores normalized timestamps. The command line gets no flag for it: only a caller that checks hashes through the SDK needs it, and the events command has no room for another flag."
   "2026-12-24T11:38:50.039Z","harness:claude-code","Measured on 400 streams of this repository's history, 10,458 events in 11 verified pages: 38.9 s on main, 5.1 s now. The first page takes 3.8 s on both; each later one takes 0.14 s instead of 3.5 s."
   "2026-12-24T20:36:56.385Z","harness:claude-code","Review round of 2026-12-24: pages read from the history files keep the order they always had for events of one instant. A change to the order of the SQLite index was withdrawn, because a cursor saved by an earlier release would then have skipped an event. Callers get copies of the remembered rows, so changing a returned entry changes no later verified answer, and every verified page reports each file it reads to onRead hooks. Compared with main over 8,347 events and streams that share every instant: verified, complete and plain pages are identical, and a cursor of main continues at the same event."
   "2026-12-24T21:00:16.906Z","harness:claude-code","Second review round of 2026-12-24: a cursor now belongs to reads with or without recorded, because the files and the index order events of one instant differently; the other kind of read refuses it instead of skipping an event. Returned entries are copied through JSON, which has no nesting limit below the one of verification, while structuredClone failed at 2,510 levels. A stream removed between the listing and its read is no longer counted as an empty file, so verified_state never names a file that was not there."
   "2026-12-24T21:42:46.342Z","harness:claude-code","Third review round of 2026-12-24, replacing two decisions of the second: pages with recorded alone now order events of one instant like the SQLite index, by bytes, so both continue each other's cursors and no host language changes them; verified pages keep the order their saved cursors mean. The reader itself hands out copies of its rows, made level by level, which keeps numbers such as -0 and 1e400 and has no nesting limit. The trip through JSON text had changed them."
+  "2026-12-24T22:28:47.846Z","harness:claude-code","Fourth review round of 2026-12-24, final decision about the order: all pages order events of one instant by the bytes of their stream ids, like the SQLite index, and a cursor names that order. So a verified page, a page of recorded entries, the index and the fallback for an unusable index continue each other without skipping an event. A verified cursor without the mark comes from release 2026.12.24 or earlier, which compared by the language of the host; its pages keep that order to the end. Compared with main over 8,347 events with streams that share every instant: the same events, and a read begun by main and continued here gives the exact sequence of main."
 files[4]{path,scope,note}:
   src/cli/register-list-query.ts,project,Trailer names the verified state
   src/core/history/event-index.ts,project,Keeps which bytes this process verified

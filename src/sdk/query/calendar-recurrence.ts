@@ -7,6 +7,8 @@ import { RECURRENCE_WEEKDAY_VALUES, weekdayOrderIndex, type RecurrenceRule } fro
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SHORTEST_MONTH_DAYS = 28;
+/** As many days as dates reach to either side of 1970. A longer interval has no second period, and its product may overflow. */
+const LONGEST_INTERVAL = 100_000_000;
 
 type Weekday = (typeof RECURRENCE_WEEKDAY_VALUES)[number];
 
@@ -86,7 +88,7 @@ function monthPeriods(start: Date, interval: number, monthDays: readonly number[
 
 /** An omitted filter means the day the series starts on; an explicit empty one matches nothing. */
 function recurrencePeriods(start: Date, rule: RecurrenceRule): RecurrencePeriods {
-  const interval = rule.interval ?? 1;
+  const interval = Math.min(rule.interval ?? 1, LONGEST_INTERVAL);
   if (rule.freq === "daily") return dayPeriods(start.getTime(), interval);
   if (rule.freq === "weekly") return weekPeriods(start, interval, rule.by_weekday ?? [utcWeekday(start)]);
   return monthPeriods(start, rule.freq === "yearly" ? interval * 12 : interval, rule.by_month_day ?? [start.getUTCDate()]);

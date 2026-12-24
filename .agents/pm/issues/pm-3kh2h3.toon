@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: calendar,data-visibility,recurrence,sdk
 created_at: "2026-12-24T10:59:37.456Z"
-updated_at: "2026-12-24T19:15:02.062Z"
+updated_at: "2026-12-24T22:08:21.329Z"
 closed_at: "2026-12-24T19:15:02.034Z"
 completed_at: "2026-12-24T19:15:02.034Z"
 author: "harness:claude-code"
@@ -18,8 +18,9 @@ confidence: high
 resolution: "The expansion starts at the period of the window unless the rule has a count, and the occurrence limit counts only occurrences inside the window."
 expected_result: "A series of any age shows its occurrences in the window, and the limit counts only those"
 actual_result: "Daily events that began thousands of days ago appear again, and 1,500 generated rules match a plain day-by-day reading"
-notes[1]{created_at,author,text}:
+notes[2]{created_at,author,text}:
   "2026-12-24T11:38:57.565Z","harness:claude-code","The expansion stopped after a fixed number of steps counted from the start of the series, so a daily event that began long before the window had used them up. It now starts at the period of the window, unless the rule has a count, and the limit counts only occurrences inside the window. 1,500 generated rules give the same result as a plain day-by-day reading of the rule."
+  "2026-12-24T22:08:21.328Z","harness:claude-code","Review of 2026-12-24: an interval that reaches past every date shows the first occurrence only. Its product with days or months overflowed, which hid that one as well. Exclusion dates are compared to the millisecond, as occurrences are computed."
 files[2]{path,scope,note}:
   src/sdk/query/calendar-recurrence.ts,project,Expansion from the window
   tests/unit/sdk/query/calendar-recurrence.spec.ts,project,Day-by-day reference over generated rules

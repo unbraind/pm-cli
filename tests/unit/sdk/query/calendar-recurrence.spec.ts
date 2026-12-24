@@ -83,6 +83,18 @@ describe("the occurrences of a recurring event in a calendar window", () => {
     }
   });
 
+  it("shows the first occurrence of a rule whose interval reaches past every date", () => {
+    const start = "2026-12-24T11:00:00.000Z";
+    for (const freq of ["daily", "weekly", "monthly", "yearly"] as const) {
+      for (const interval of [1e8, 1e15, 1e308]) {
+        for (const count of [undefined, 1, 5]) {
+          expect([freq, interval, expandRecurringOccurrences(start, { freq, interval, count }, { start: "2026-12-24T00:00:00.000Z", end: "2100-01-01T00:00:00.000Z" }, 9)]).toEqual([freq, interval, [start]]);
+          expect(expandRecurringOccurrences(start, { freq, interval, count }, { start: "2027-01-01T00:00:00.000Z", end: "2100-01-01T00:00:00.000Z" }, 9)).toEqual([]);
+        }
+      }
+    }
+  });
+
   it("starts with the stored text of the start, and ends a rule that can never match", () => {
     expect(expandRecurringOccurrences("2026-12-25T08:00:00Z", { freq: "daily", interval: 7 }, window, 2)).toEqual(["2026-12-25T08:00:00Z", "2027-01-01T08:00:00.000Z"]);
     for (const freq of ["daily", "weekly", "monthly", "yearly"] as const) {
