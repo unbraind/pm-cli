@@ -705,11 +705,23 @@ export function missingRequiredSchemaFields(
   return definitions.filter((definition) => record[definition.metadata_key] === undefined && runtimeFieldRequiredForType(definition, itemType));
 }
 
+/** The closure evidence a terminal item holds and a return to active work clears. */
+export const TERMINAL_EVIDENCE_METADATA_KEYS = [
+  "closed_at",
+  "completed_at",
+  "close_reason",
+  "resolution",
+  "expected_result",
+  "actual_result",
+  "fixed_version",
+] as const;
+
 /**
- * Metadata a lifecycle step clears by itself: a release and a close end the claim, an unblock ends the blocker, and a
- * reopen drops the close reason. An item goes on without them, so a field storing one is required only on create.
+ * Metadata a lifecycle step clears by itself: a release and a close end the claim, an unblock ends the blocker and
+ * its edges, and a reopen drops the closure evidence. An item goes on without them, so a field storing one is required
+ * only on create.
  */
-const LIFECYCLE_CLEARED_KEYS: ReadonlySet<string> = new Set(["assignee", "claim_principal", "blocked_by", "blocked_reason", "close_reason"]);
+const LIFECYCLE_CLEARED_KEYS: ReadonlySet<string> = new Set(["assignee", "claim_principal", "blocked_by", "blocked_reason", "dependencies", ...TERMINAL_EVIDENCE_METADATA_KEYS]);
 
 /** True when a stored item of this type can't be read without the field's value. */
 function storedSchemaFieldRequired(definition: RuntimeFieldRegistry["definitions"][number], itemType: string): boolean {

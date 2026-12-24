@@ -7,20 +7,10 @@
  * names what it cleared so the caller can use `pm item reopen`, which keeps the
  * closure as recurrence evidence instead (GH-1853).
  */
+import { TERMINAL_EVIDENCE_METADATA_KEYS } from "../../core/item/item-format.js";
 import { isTerminalStatus } from "../../core/item/status.js";
 import type { RuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
 import type { ItemMetadata } from "../../types/index.js";
-
-/** The closure evidence a terminal item holds and a return to active work clears. */
-const TERMINAL_EVIDENCE_METADATA_KEYS = [
-  "closed_at",
-  "completed_at",
-  "close_reason",
-  "resolution",
-  "expected_result",
-  "actual_result",
-  "fixed_version",
-] as const;
 
 /**
  * Name the closure evidence an ordinary update cleared when it moved a

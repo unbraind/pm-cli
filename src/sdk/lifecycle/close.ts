@@ -385,11 +385,12 @@ async function autoUnblockResolvedDependents(
   releasedClaim: ReleasedClaimReceipt | undefined,
 ): Promise<string[]> {
   const candidates = findAutoUnblockCandidates(items, closedId, statusRegistry);
-  /** The blockers the dependent itself names that are open now, by the rule every read surface uses. */
+  /** The blockers of the dependent as locked that are open now, whichever side names the link, by the rule every read surface uses. */
   const openBlockers = async (metadata: ItemMetadata): Promise<string[]> => {
     const current = await listAllItemMetadataLight(pmRoot, settings.item_format, typeToFolder, undefined, settings.schema);
-    return resolveItemBlockers({ blocked_by: metadata.blocked_by, dependencies: metadata.dependencies }, new Map(current.map((item) => [item.id.trim().toLowerCase(), item])), statusRegistry)
-      .filter((blocker) => !blocker.resolved).map((blocker) => blocker.id);
+    // The locked item speaks for itself: the read can hold an older copy of it when a storage service changed what was stored.
+    const itemsById = new Map([...current, metadata].map((item) => [item.id.trim().toLowerCase(), item]));
+    return resolveItemBlockers(metadata, itemsById, statusRegistry).filter((blocker) => !blocker.resolved).map((blocker) => blocker.id);
   };
   const warnings: string[] = [];
   const unblockedIds: string[] = [];

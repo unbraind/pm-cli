@@ -5,12 +5,20 @@
 ### Changed
 
 - Bulk close bypasses require_close_reason: update-many passes its generated history message as the closure evidence ([pm-zm2q04](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-zm2q04.toon))
-- A schema field that stores status overrides the core status after update and preflight judged it ([pm-tjj008](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-tjj008.toon))
 
 ### Fixed
 
 - Closing a blocker can reopen a dependent that gained another blocker meanwhile: the auto-unblock write judges a snapshot, not the item it holds ([pm-knqs5f](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-knqs5f.toon))
 - Closing an item whose required schema field stores the assignee leaves an item no read accepts ([pm-6gb5ea](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6gb5ea.toon))
+
+## 2026.12.24 - 2026-12-24
+
+### Changed
+
+- A schema field that stores status overrides the core status after update and preflight judged it ([pm-tjj008](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-tjj008.toon))
+
+### Fixed
+
 - GH-1893: commitItemMutations rewrites the whole journal twice per step, so the bytes written grow with the square of the batch ([pm-gh1893](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1893.toon))
 - The release ledger exceptions still call eight versions undocumented although the changelog has their sections, so every daily reconciliation fails ([pm-o0h914](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-o0h914.toon))
 - A schema field keyed id or \_id routes item-document values into the create id option ([pm-ee77pc](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-ee77pc.toon))

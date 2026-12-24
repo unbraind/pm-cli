@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: close,concurrency,data-integrity,dependencies,lifecycle
 created_at: "2026-12-24T01:41:04.991Z"
-updated_at: "2026-12-24T04:42:08.734Z"
+updated_at: "2026-12-24T06:13:06.755Z"
 closed_at: "2026-12-24T03:38:35.436Z"
 completed_at: "2026-12-24T03:38:35.436Z"
 author: "harness:claude-code"
@@ -23,6 +23,8 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1812,related,"2026-12-24T01:41:04.991Z","harness:claude-code","cli:create:dep",detected
   pm-tjj008,discovered_from,"2026-12-24T01:41:04.991Z","harness:claude-code","cli:create:dep",detected
   pm-ahymte,related,"2026-12-24T04:03:10.850Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-24T06:13:06.755Z","harness:claude-code","The unblocking write now also counts an open item that blocks the dependent from its own side, and it lets the locked dependent speak for itself when a storage service stored something else than the tracker read holds. Both have a spec that fails without the change. A folder the tracker read cannot list still hides its items, as on main."
 notes[2]{created_at,author,text}:
   "2026-12-24T04:03:10.094Z","harness:claude-code","Review follow-up: open blockers are judged by the resolver every read surface uses, against a fresh read of the tracker when the first one leaves any open. An external blocker with the name of a closed local item stays open, and a blocker that closed meanwhile no longer strands the dependent. A blocker stored without its id prefix counts as open there as everywhere, filed as pm-ahymte."
   "2026-12-24T04:42:08.734Z","harness:claude-code","Decision: the locked write always reads the tracker again, instead of deciding when the first read still holds. That covers an added blocker, one that closed or was deleted meanwhile, and one the dependent already had. On this repository's tracker of 3519 items a close with two dependents takes as long as on the release (about 0.8 s)."

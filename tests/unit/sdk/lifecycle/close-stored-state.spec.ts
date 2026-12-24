@@ -57,13 +57,30 @@ describe("required schema fields", () => {
     });
   });
 
-  it("keeps a reopened item readable without the close reason a field requires", async () => {
+  // closed_at is missing here because only pm writes it, so no field can store it.
+  it.each(["completed_at", "close_reason", "resolution", "expected_result", "actual_result", "fixed_version"])("reopens an item whose %s a field requires, and keeps it readable", async (metadataKey) => {
     await withTempPmPath(async (context) => {
       const id = await create(await requiring(context, ""));
-      const client = await requiring(context, "close_reason");
-      await client.close(id, "done");
+      await (await requiring(context, "")).close(id, "done", { resolution: "r", expectedResult: "e", actualResult: "a" });
+      await (await requiring(context, "")).update(id, { fixedVersion: "1" });
+      const client = await requiring(context, metadataKey);
+      expect((await client.get(id)).item).toHaveProperty(metadataKey);
+      await expect(create(client)).rejects.toThrow(/needed/u);
       await client.update(id, { status: "open" });
-      expect((await client.get(id)).item).not.toHaveProperty("close_reason");
+      expect((await client.get(id)).item).toMatchObject({ status: "open" });
+      expect((await client.get(id)).item).not.toHaveProperty(metadataKey);
+    });
+  });
+
+  it("unblocks an item whose links a field requires, and keeps it readable", async () => {
+    await withTempPmPath(async (context) => {
+      const blocker = await create(await requiring(context, ""));
+      const id = await create(await requiring(context, ""), { status: "blocked", blockedBy: blocker, dep: [`id=${blocker},kind=blocked_by`] });
+      const client = await requiring(context, "dependencies", { type: "array", required_types: ["Task"], commands: ["update"] });
+      expect((await client.get(id)).item).toHaveProperty("dependencies");
+      await client.close(blocker, "done");
+      expect((await client.get(id)).item).toMatchObject({ status: "open" });
+      expect((await client.get(id)).item).not.toHaveProperty("dependencies");
     });
   });
 
@@ -281,6 +298,31 @@ describe("the dependents a close unblocks", () => {
     expect(dependent.dependencies).toHaveLength(2);
     expect(untouched).toBe(true);
     expect(other).toMatchObject({ status: "open" });
+  });
+
+  it("leaves a dependent an open item started to block from its own side", async () => {
+    let added = "";
+    const { warnings, dependent, dependentId } = await closeWhileChanging(async () => undefined, async (client) => {
+      const blocked = (await client.list({ status: "blocked" } as never)).items.map((item) => (item as { id: string }).id);
+      added = await create(client, { dep: blocked.map((id) => `id=${id},kind=blocks`) });
+    });
+    expect(warnings).toContain(`auto_unblock_skipped:${dependentId}:unresolved_blockers=${added}`);
+    expect(dependent).toMatchObject({ status: "blocked", blocked_reason: "waiting" });
+  });
+
+  it("takes the locked dependent's own blocker over an older copy the tracker read holds", async () => {
+    await withTempPmPath(async (context) => {
+      const client = await requiring(context, "");
+      const [blocker, stored] = [await create(client), await create(client)];
+      const dependent = await create(client, { status: "blocked", blockedBy: blocker, dep: [`id=${blocker},kind=blocked_by`] });
+      await client.list();
+      setActiveExtensionServices({ overrides: [{ layer: "project", name: "storage", service: "item_store_write", run: (call) => ({ contents: (call.payload as { contents: string }).contents.replace(`blocked_by: ${blocker}`, `blocked_by: ${stored}`) }) }] });
+      await mutateItem({ pmRoot: context.pmPath, settings: await readSettings(context.pmPath), id: dependent, op: "update", author: "holder", mutate: (document) => { document.metadata.title = "Renamed"; return { changedFields: ["title"] }; } });
+      clearActiveExtensionHooks();
+      expect(await readFile(itemFile(context, dependent), "utf8")).toContain(`blocked_by: ${stored}`);
+      expect((await client.close(blocker, "done")).warnings).toContain(`auto_unblock_skipped:${dependent}:unresolved_blockers=${stored}`);
+      expect((await client.get(dependent)).item).toMatchObject({ status: "blocked" });
+    });
   });
 
   it("unblocks a dependent whose added blocker is already closed, and clears that edge too", async () => {

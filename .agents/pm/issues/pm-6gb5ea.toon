@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[5]: close,data-integrity,fields,lifecycle,schema
 created_at: "2026-12-23T11:09:14.489Z"
-updated_at: "2026-12-24T04:17:47.672Z"
+updated_at: "2026-12-24T06:13:06.215Z"
 closed_at: "2026-12-24T03:38:33.745Z"
 completed_at: "2026-12-24T03:38:33.745Z"
 author: "harness:claude-code"
@@ -22,9 +22,10 @@ expected_result: Closing or canceling never stores a document the schema refuses
 actual_result: "Close, cancel, release, unset, reopen and unblock leave readable items, and dropping another required value is refused with nothing stored"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-tjj008,discovered_from,"2026-12-23T11:09:14.489Z","harness:claude-code","cli:create:dep",detected
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-12-24T00:46:05.150Z","harness:claude-code","Review of the status-field change named two more ways an item reaches this state, both also on the previous release: a blank value for a required field that stores the assignee is trimmed away on write, so the item is unreadable, on any update and not only on a cancel; and an assignee kept without a claim principal is read as the holder, so after a cancel that names another assignee the canceler's next update is refused under strict ownership. A single rule on the write path covers the first: refuse a mutation whose stored form lacks a field every read requires."
   "2026-12-24T01:12:37.206Z","harness:claude-code","A third way, reproduced on release 2026.12.23: a required field that stores the assignee and is repeatable. An update that changes the type to one requiring the field, cancels the item and supplies the value stores a list, which the write drops, so the next read reports the missing field. The write-path rule above covers it as well."
+  "2026-12-24T06:13:06.215Z","harness:claude-code","Review of pull request 1897 found two more keys of the same kind: a reopen clears all closure evidence (completed_at, resolution, expected_result, actual_result, fixed_version), and an unblock removes dependencies. A required field storing one of them made the reopen or the close fail. Both steps and the reader now share one list, with a spec for each key."
 notes[3]{created_at,author,text}:
   "2026-12-24T03:38:30.713Z","harness:claude-code","The defect was wider than a close. On release 2026.12.23 a cancel, a release, an unset, a reopen and an unblocking close exit 0 and leave an item no read accepts when a required field stores what they clear, and so does pm update --unset for any required field. Decision: values a lifecycle step clears by itself are required only on create, since refusing would make such items impossible to close; every other write that would drop a required value is refused in the store, for all writers at once, and in restore."
   "2026-12-24T04:03:07.442Z","harness:claude-code","Review follow-up: the store and restore judge the serialized contents, the record a reader takes from them, instead of the document in memory. That also covers a value storing drops, a field stored under the body key, and contents an extension's storage service changed. Contents that hold no item record are left to the extension."
