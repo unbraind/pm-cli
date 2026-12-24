@@ -121,6 +121,8 @@ describe("the rows a calendar builds (pm-gh1898)", () => {
       expect(asked.sort()).toEqual([`${ids[0]} Event open`, `${ids[1]} Event open`, `${ids[2]} Event canceled`].sort());
       expect(new Set(events.map((event) => event.item_id))).toEqual(new Set([ids[1]]));
       expect((await readCalendarAgenda(query, { path: context.pmPath })).events).toEqual(before.events);
+      // A filter that answers nothing about an item leaves it out, as Array.filter does.
+      expect((await readCalendarAgenda(query, { path: context.pmPath }, () => undefined as never)).events).toEqual([]);
     });
   });
 

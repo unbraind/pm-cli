@@ -106,6 +106,16 @@ describe("storage errors of the lock folder", () => {
     });
   });
 
+  it("takes a gate that vanished before its owner was written for a peer's, and leaves what replaced it", async () => {
+    await withTempDir("pm-lock-storage-", async (pmRoot) => {
+      const gate = path.join(pmRoot, "pm-a.lock.stale-cleanup");
+      // A peer reclaimed the slow gate and made its own, which may even have the same inode.
+      refuse("writeFile", (target) => target.startsWith(gate), () => fileError("ENOENT"));
+      expect(await _testOnly.tryCreateStaleCleanupGate(gate, undefined)).toBeNull();
+      expect(await fs.readdir(pmRoot)).toEqual([path.basename(gate)]);
+    });
+  });
+
   it("still reports a conflict for a lock or a gate a peer holds", async () => {
     await withTempDir("pm-lock-storage-", async (pmRoot) => {
       const release = await acquireLock(pmRoot, "pm-a", 60, "peer");

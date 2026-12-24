@@ -74,6 +74,25 @@ function sortObjectKeys(value: unknown): JsonValue {
   return sortPlainObjectKeys(value as Record<string, unknown>);
 }
 
+/**
+ * Copy a value that JSON.parse returned, however deep it is nested. Unlike a trip through text it keeps numbers such
+ * as -0 and 1e400, and unlike structuredClone it has no nesting limit.
+ */
+export function copyParsedJson<T>(value: T): T {
+  const root = { value };
+  const holders: Record<string, unknown>[] = [root];
+  // The list grows while it is read, so no nesting level takes up stack.
+  for (const holder of holders) {
+    for (const [key, member] of Object.entries(holder)) {
+      if (typeof member !== "object" || member === null) continue;
+      const copy = (Array.isArray(member) ? [...member] : { ...member }) as Record<string, unknown>;
+      holder[key] = copy;
+      holders.push(copy);
+    }
+  }
+  return root.value;
+}
+
 /** Implements stable stringify for the public runtime surface of this module. */
 export function stableStringify(value: unknown): string {
   return JSON.stringify(sortObjectKeys(value));

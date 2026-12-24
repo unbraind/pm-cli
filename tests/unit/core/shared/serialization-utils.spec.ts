@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { orderObject, sha256Hex, stableStringify, stableValueEquals } from "../../../../src/core/shared/serialization.js";
+import { copyParsedJson, orderObject, sha256Hex, stableStringify, stableValueEquals } from "../../../../src/core/shared/serialization.js";
 
 class ToJsonValue {
   public readonly marker = "ignored";
@@ -126,6 +126,23 @@ describe("core/shared/serialization", () => {
       z: 26,
     });
     expect(Object.keys(ordered)).toEqual(["keep", "a", "b", "z"]);
+  });
+
+  it("copies parsed JSON at any depth, with every number and key it holds", () => {
+    const parsed = JSON.parse('{"list":[1,{"a":-0,"b":1e400}],"none":null,"__proto__":{"own":true}}') as Record<string, unknown>;
+    const copy = copyParsedJson(parsed);
+    expect(copy).toEqual(parsed);
+    expect(Object.keys(copy)).toEqual(["list", "none", "__proto__"]);
+    expect(copy.list).toEqual([1, { a: -0, b: Number.POSITIVE_INFINITY }]);
+    ((copy.list as unknown[])[1] as { a: number }).a = 5;
+    (copy.__proto__ as { own: boolean }).own = false;
+    expect(parsed).toEqual(JSON.parse('{"list":[1,{"a":-0,"b":1e400}],"none":null,"__proto__":{"own":true}}'));
+    for (const scalar of ["text", 0, null, true]) expect(copyParsedJson(scalar)).toBe(scalar);
+    const depth = 100_000;
+    let level: unknown = copyParsedJson(JSON.parse("[".repeat(depth) + "]".repeat(depth)));
+    let levels = 0;
+    for (; Array.isArray(level); level = level[0]) levels += 1;
+    expect(levels).toBe(depth);
   });
 
   it("sha256Hex is deterministic and returns lowercase hex", () => {

@@ -1340,7 +1340,7 @@ async function readCalendarWindow(
   return {
     inputs,
     recurringWindow,
-    entries: collectCalendarEntries(filteredItems.filter(({ id, type, status }) => selection?.includes?.({ id, type, status }) ?? true), recurringWindow, inputs, mostOccurrences),
+    entries: collectCalendarEntries(filteredItems.filter(({ id, type, status }) => !selection?.includes || selection.includes({ id, type, status })), recurringWindow, inputs, mostOccurrences),
     filters: buildCalendarFiltersResult(options, runtimeFieldFilters),
     pmRoot,
     warnings: [...new Set(listWarnings)].sort((left, right) => left.localeCompare(right)),

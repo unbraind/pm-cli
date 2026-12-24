@@ -79,9 +79,8 @@ read in. The evidence never leaves the process: each `pm events --verify` comman
 verifies everything it selects
 ([pm-gh1894](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1894.toon)).
 Pass `full: true, recorded: true` to receive entries exactly as recorded without
-that verification, for example to check them with `verifyHistoryEntries`. Follow
-these pages with their own cursors: reads with and without `recorded` refuse each
-other's, because they order events of the same instant differently. A full
+that verification, for example to check them with `verifyHistoryEntries`. These
+pages share the order and the cursors of ordinary ones. A full
 read without `recorded` normalizes each timestamp to UTC, which changes the hash
 of an entry recorded with another offset. Subscriptions verify each yielded
 batch with the same options. MCP `pm_events` accepts `verify: true` too.

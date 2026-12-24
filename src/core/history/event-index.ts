@@ -22,6 +22,7 @@ import {
 } from "../lock/lock.js";
 import { EXIT_CODE } from "../shared/constants.js";
 import { PmCliError } from "../shared/errors.js";
+import { copyParsedJson } from "../shared/serialization.js";
 import { isMillisecondPrecisionRfc3339DateTime } from "../shared/time.js";
 import { readHistorySnapshot } from "./read.js";
 import { verifyHistoryChainWithVersion } from "./replay.js";
@@ -425,7 +426,7 @@ async function readAuthoritativeHistorySnapshot(
   if (changed) {
     orderedEvents = [...streams.values()]
       .flatMap((stream) => stream.events)
-      .sort(compareHistoryEventPosition);
+      .sort((left, right) => compareHistoryEventPosition(left, right));
   }
   const cached: AuthoritativeHistoryCache = { streams, ordered_events: orderedEvents };
   authoritativeHistoryCaches.delete(pmRoot);
@@ -752,13 +753,19 @@ function matchesSet(
   return !accepted || accepted.length === 0 || accepted.includes(value);
 }
 
+/** How pages read from the history files have always ordered text, so their saved cursors keep their meaning. */
+const compareByLanguage = (left: string, right: string): number => left.localeCompare(right);
+/** How the SQLite index orders text: by its UTF-8 bytes. */
+const compareByBytes = (left: string, right: string): number => Buffer.compare(Buffer.from(left), Buffer.from(right));
+
 function compareHistoryEventPosition(
   left: IndexedHistoryEvent,
   right: IndexedHistoryEvent,
+  compareText = compareByLanguage,
 ): number {
   return (
-    left.entry.ts.localeCompare(right.entry.ts) ||
-    left.stream_id.localeCompare(right.stream_id) ||
+    compareText(left.entry.ts, right.entry.ts) ||
+    compareText(left.stream_id, right.stream_id) ||
     left.stream_offset - right.stream_offset
   );
 }
@@ -773,6 +780,7 @@ function canonicalHistoryQueryTimestamp(value: string): string {
 function isInsideHistoryEventWindow(
   event: IndexedHistoryEvent,
   query: HistoryEventIndexQuery,
+  compareText: typeof compareByLanguage,
 ): boolean {
   if (
     query.after_ts !== undefined &&
@@ -787,7 +795,7 @@ function isInsideHistoryEventWindow(
           ...event.entry,
           ts: canonicalHistoryQueryTimestamp(query.after_ts),
         },
-      }) <= 0
+      }, compareText) <= 0
     ) {
       return false;
     }
@@ -815,9 +823,10 @@ function matchesHistoryEventHarness(
 function matchesHistoryEventQuery(
   event: IndexedHistoryEvent,
   query: HistoryEventIndexQuery,
+  compareText: typeof compareByLanguage,
 ): boolean {
   if (
-    !isInsideHistoryEventWindow(event, query) ||
+    !isInsideHistoryEventWindow(event, query, compareText) ||
     !matchesSet(event.entry.op, query.ops) ||
     !matchesSet(event.entry.author, query.authors) ||
     !matchesSet(event.entry.agent_instance ?? "", query.agent_instances) ||
@@ -835,21 +844,22 @@ function matchesHistoryEventQuery(
 /**
  * Query authoritative history streams when the optional SQLite accelerator is
  * unavailable. The result preserves the index contract at higher read cost.
- * Its rows stay cached as evidence: a caller only reads them, and copies what
- * it hands on.
+ * Its rows stay cached as evidence, so every caller gets a copy.
  */
 export async function queryHistoryEventStreams(
   pmRoot: string,
   query: HistoryEventIndexQuery,
 ): Promise<HistoryEventIndexQueryResult> {
   const limit = Math.max(0, Math.floor(query.limit));
-  const { verify } = query;
-  const snapshot = await readAuthoritativeHistorySnapshot(pmRoot, query.stream_ids, verify, verify || query.recorded);
-  const rows = snapshot.events
-    .filter((event) => matchesHistoryEventQuery(event, query))
-    .slice(0, limit + 1);
+  const { verify, recorded } = query;
+  const snapshot = await readAuthoritativeHistorySnapshot(pmRoot, query.stream_ids, verify, verify || recorded);
+  // Recorded entries are the ordinary ones in another form, so their pages share the order and the cursors of the index.
+  const compareText = recorded && !verify ? compareByBytes : compareByLanguage;
+  const matching = snapshot.events.filter((event) => matchesHistoryEventQuery(event, query, compareText));
+  if (compareText === compareByBytes) matching.sort((left, right) => compareHistoryEventPosition(left, right, compareByBytes));
+  const rows = matching.slice(0, limit + 1);
   return {
-    events: rows.slice(0, query.limit),
+    events: rows.slice(0, query.limit).map(copyParsedJson),
     has_more: rows.length > query.limit,
     ...(verify ? { verified_streams: snapshot.stream_receipts.size, verified_state: historyStateDigest(snapshot.stream_receipts) } : {}),
   };

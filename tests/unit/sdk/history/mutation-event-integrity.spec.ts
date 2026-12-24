@@ -261,7 +261,7 @@ describe("authoritative mutation event integrity", () => {
       // Verified pages have always ordered events of one instant by language, which puts the underscore before digits.
       const item = ["pm-same_1", "pm-same1"];
       for (const id of item) await fs.writeFile(path.join(history, `${id}.jsonl`), raw);
-      for (const strict of [{ verify: true }, { full: true, recorded: true }]) {
+      for (const strict of [{ verify: true }, { verify: true, full: true, recorded: true }]) {
         const read = async (since?: string) => await listMutationEvents({ pmRoot: context.pmPath, item, limit: 1, since, ...strict });
         const first = await read();
         const second = await read(first.next_cursor);
@@ -270,30 +270,44 @@ describe("authoritative mutation event integrity", () => {
     });
   });
 
-  it("refuses a cursor of the index for recorded entries, which come in another order (pm-gh1894)", async () => {
+  it("continues a page of recorded entries and one of the index with each other's cursor (pm-gh1894)", async () => {
     await withTempPmPath(async (context) => {
-      for (const title of ["One", "Two"]) createTestItemId(context, { title, createMode: "progressive" });
-      const read = async (options: Record<string, unknown>) => await listMutationEvents({ pmRoot: context.pmPath, full: true, limit: 1, ...options });
-      const [plain, recorded] = [await read({}), await read({ recorded: true })];
-      await expect(read({ recorded: true, since: plain.next_cursor })).rejects.toMatchObject({ code: "event_cursor_query_mismatch" });
-      await expect(read({ since: recorded.next_cursor })).rejects.toMatchObject({ code: "event_cursor_query_mismatch" });
-      const pages = [recorded, await read({ recorded: true, since: recorded.next_cursor })];
-      expect(pages.map(({ count, has_more }) => [count, has_more])).toEqual([[1, true], [1, false]]);
+      const history = path.join(context.pmPath, "history");
+      const raw = await fs.readFile(path.join(history, `${createTestItemId(context, { title: "Same instant", createMode: "progressive" })}.jsonl`), "utf8");
+      // Languages order these ids differently from each other and from the index, which compares bytes.
+      const item = ["1-task", "_workspace", "pm-ch00", "pm-d000", "pm-same1", "pm-same_1", "pm-\uFF5E", "pm-\u{1F600}"];
+      for (const id of item) await fs.writeFile(path.join(history, `${id}.jsonl`), raw);
+      for (const first of [0, 1]) {
+        const found: string[] = [];
+        for (let since: string | undefined, turn = first; found.length < item.length; turn += 1) {
+          const page = await listMutationEvents({ pmRoot: context.pmPath, item, full: true, limit: 1, since, recorded: turn % 2 === 0 });
+          expect(page.source).toBe(turn % 2 === 0 ? "authoritative_history" : "derived_index");
+          found.push(...page.events.map((event) => event.item_id));
+          since = page.next_cursor;
+        }
+        expect(found).toEqual(item);
+      }
     });
   });
 
-  it("returns an entry nested as deeply as a chain can verify (pm-gh1894)", async () => {
+  it("returns the numbers a record holds, and no row a caller can change (pm-gh1894)", async () => {
     await withTempPmPath(async (context) => {
-      const id = createTestItemId(context, { title: "Deep", createMode: "progressive" });
+      const id = createTestItemId(context, { title: "Numbers", createMode: "progressive" });
       const historyPath = path.join(context.pmPath, "history", `${id}.jsonl`);
       const entry = JSON.parse(await fs.readFile(historyPath, "utf8")) as HistoryEntry;
-      const depth = 2_600;
-      const context_ = JSON.parse(`${'{"a":'.repeat(depth)}1${"}".repeat(depth)}`) as unknown;
-      expect(() => structuredClone(context_)).toThrow(RangeError);
-      await fs.writeFile(historyPath, `${JSON.stringify(sealHistoryRecord({ ...entry, context: context_ } as unknown as HistoryEntry))}\n`);
-      for (const projection of [{}, { full: true }, { provenance: true }]) {
-        expect(await listMutationEvents({ pmRoot: context.pmPath, item: id, verify: true, ...projection })).toMatchObject({ count: 1, integrity: "verified" });
-      }
+      const context_ = JSON.parse('{"delta":-0,"scale":1e400}') as Record<string, unknown>;
+      const message = { text: "original" } as unknown as string;
+      const sealed = JSON.stringify(sealHistoryRecord({ ...entry, message, context: context_ } as unknown as HistoryEntry));
+      await fs.writeFile(historyPath, `${sealed.replace('"delta":0', '"delta":-0').replace('"scale":null', '"scale":1e400')}\n`);
+      const read = async () => (await listMutationEvents({ pmRoot: context.pmPath, item: id, verify: true, full: true })).events[0]!;
+      const row = await read();
+      expect(row.entry!.context).toEqual({ delta: -0, scale: Number.POSITIVE_INFINITY });
+      Object.assign(row.message as unknown as object, { text: "changed" });
+      Object.assign(row.entry!.context!, { delta: 1 });
+      expect(await read()).toMatchObject({ message: { text: "original" }, entry: { message: { text: "original" }, context: { delta: -0 } } });
+      const [event] = (await queryHistoryEventIndex(context.pmPath, { verify: true, limit: 1, stream_ids: [id] }))!.events;
+      event!.entry.message = "changed";
+      expect((await read()).message).toEqual({ text: "original" });
     });
   });
 
