@@ -25292,6 +25292,7 @@
         "cli/error-guidance.ts",
         "core/item/priority.ts",
         "core/shared/url-credentials.ts",
+        "core/store/item-store.ts",
         "core/telemetry/observability.ts",
         "sdk/config.ts",
         "sdk/context-intent-contracts.ts",
@@ -28109,6 +28110,23 @@
       ],
       "exit_code": 2,
       "meaning": "Schema field metadata key pm owned condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/schema/field-option-collisions.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
+      "canonical_code": "schema_field_metadata_key_type_mismatch",
+      "class": "usage",
+      "code": "schema_field_metadata_key_type_mismatch",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 2,
+      "meaning": "Schema field metadata key type mismatch condition.",
       "owned_states": [],
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [

@@ -1,0 +1,21 @@
+id: pm-oc6n9r
+title: "After a change of the id prefix, pm next offers an item whose start is refused over a short blocker"
+description: "blocked_by keeps a blocker as written, for example 1234. The tracker index takes that text for the closed pm-1234 when the item's own link names it in full, whatever the current prefix is. The start check looks the text up under the configured prefix only. When a project changes its prefix from pm- to task- and then closes pm-1234, pm next recommends the dependent, and starting it is refused with start_blocked_by_open_dependency for 1234. The refusal names the command that clears the blocker. On release 2026.12.24 the dependent is not recommended and stays blocked for good."
+type: Issue
+status: open
+priority: 3
+tags[3]: "area:cli","area:sdk",lifecycle
+created_at: "2026-12-24T13:37:28.478Z"
+updated_at: "2026-12-24T13:37:28.478Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "pm next, pm context and the start check resolve a short blocker to the same item, also after the project changed its id prefix; a text that could mean two stored items keeps blocking in all of them"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: low
+expected_result: An item pm next recommends can be started
+actual_result: The start is refused over the short text of a closed blocker
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-ahymte,discovered_from,"2026-12-24T13:37:28.478Z","harness:claude-code","cli:create:dep",detected
+body: ""

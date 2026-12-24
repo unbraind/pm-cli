@@ -90,6 +90,18 @@ directory signatures, and the next cursor before releasing the lock. Mutation
 cost for this metadata projection therefore follows changed items rather than total workspace size. A torn,
 corrupt, or base-mismatched delta is rejected and rebuilt from source.
 
+A mutation publishes only what it knows. Right before the item is stored it
+compares the item folders with the signatures the index was recorded under. When
+they differ, as after a `git pull` or a branch switch, or when another index was
+published by the time the item is stored, the mutation withdraws the index
+instead of publishing changes it never saw as seen
+([pm-dt6atk](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-dt6atk.toon);
+repository tracker record, excluded from npm). A write or delete that a storage
+service answers itself withdraws it too. The next read then checks every item
+file, parses only the changed ones, and publishes the index again. An item file
+edited in place, without a new file replacing it, changes no folder: run
+`pm reindex` after such an edit.
+
 Large indexes also carry `runtime/metadata-query-index.sqlite`, a rebuildable
 row/index projection with the same context fingerprint and effective
 `source_cursor`. Source scans replace it atomically; supported mutations update
@@ -130,7 +142,10 @@ See [SDK Context Coordination](SDK_CONTEXT_COORDINATION.md).
 SDK hosts that commit authoritative item documents outside the stock mutation
 commands use `acquireItemMetadataDerivedIndexLock` and
 `refreshItemMetadataDerivedIndex` from `@unbrained/pm-cli/sdk` around the same
-commit boundary. Repeated writes collapse by item path in the delta instead of
+commit boundary. A host whose item folders can also change outside pm calls
+`readVerifiedItemMetadataGeneration` with what the lock returned, right before it
+stores the item, and hands the result to `publishItemMetadataDerivedIndex` instead of
+refreshing, as pm's own commands do. Repeated writes collapse by item path in the delta instead of
 growing an event log; a later source scan compacts the projection into fresh
 base tiers. Projection failure removes the rebuildable tiers, delta, and
 manifest and returns a warning; it never rolls back or outranks the

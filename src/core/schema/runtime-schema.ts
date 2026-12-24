@@ -22,6 +22,7 @@ import {
   STATUS_VALUES,
 } from "../../types/index.js";
 import type {
+  ItemMetadata,
   ItemTypeDefinition,
   RuntimeFieldCommand,
   RuntimeFieldDefinition,
@@ -559,6 +560,7 @@ export type RuntimeFieldDefinitionDropReason =
   | "key_empty"
   | "metadata_key_empty"
   | "metadata_key_pm_owned"
+  | "metadata_key_type_mismatch"
   | "cli_flag_empty"
   | "value_schema_invalid";
 
@@ -580,6 +582,44 @@ export const PM_OWNED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "test_runs",
   "deferred_fields",
 ]);
+
+/** Core keys that keep a value of another type than their own, so a project may store a list under `acceptance_criteria`. */
+type FlexibleCoreKey = "author" | "estimated_minutes" | "acceptance_criteria" | "order" | "risk" | "close_reason" | "duplicate_of";
+
+/** Every other core key a project may store a field under, read off the item type, so that a new one cannot be missed. */
+type TypedCoreKey = Exclude<keyof {
+  [Key in keyof ItemMetadata as string extends Key ? never : Key]: true;
+}, FlexibleCoreKey | "id" | "created_at" | "updated_at" | "closed_at" | "pm_format_version" | "claim_principal" | "test_runs" | "deferred_fields">;
+
+const TEXT: readonly RuntimeFieldType[] = ["string"];
+const ROWS: readonly RuntimeFieldType[] = ["array"];
+
+/**
+ * The field types that can hold the value of a core metadata key. A value of any other type never survives there: it
+ * crashes the command, is dropped without a word, or leaves an item no read accepts, and some types make every stored
+ * item unreadable. The registry drops such a definition and `pm validate --check-metadata` names it (pm-d3eruu).
+ */
+export const CORE_KEY_FIELD_TYPES: Readonly<Record<TypedCoreKey, readonly RuntimeFieldType[]>> = {
+  priority: ["number"], confidence: ["string", "number"], regression: ["boolean"], tags: ["string_array", "array"], type_options: ["object"],
+  reminders: ROWS, events: ROWS, dependencies: ROWS, comments: ROWS, notes: ROWS, learnings: ROWS, files: ROWS, tests: ROWS, docs: ROWS,
+  plan_steps: ROWS, plan_decisions: ROWS, plan_discoveries: ROWS, plan_validation: ROWS,
+  title: TEXT, description: TEXT, type: TEXT, status: TEXT, deadline: TEXT, completed_at: TEXT, design: TEXT, external_ref: TEXT,
+  severity: TEXT, source_type: TEXT, source_owner: TEXT, assignee: TEXT, parent: TEXT, reviewer: TEXT, reporter: TEXT, sprint: TEXT,
+  release: TEXT, definition_of_ready: TEXT, goal: TEXT, objective: TEXT, value: TEXT, impact: TEXT, outcome: TEXT, why_now: TEXT,
+  blocked_by: TEXT, blocked_reason: TEXT, unblock_note: TEXT, environment: TEXT, repro_steps: TEXT, resolution: TEXT,
+  expected_result: TEXT, actual_result: TEXT, affected_version: TEXT, fixed_version: TEXT, component: TEXT, customer_impact: TEXT,
+  plan_mode: TEXT, plan_scope: TEXT, plan_harness: TEXT, plan_resume_context: TEXT,
+};
+
+/** The core key a definition would store values of another shape under, with the types that fit it. */
+export function resolveFieldTypeMismatch(definition: RuntimeFieldDefinition): { metadata_key: string; types: readonly RuntimeFieldType[] } | undefined {
+  const metadataKey = resolveRuntimeFieldMetadataKey(definition, normalizeStatusToken(definition.key));
+  const types = new Map<string, readonly RuntimeFieldType[]>(Object.entries(CORE_KEY_FIELD_TYPES)).get(metadataKey);
+  const type = resolveRuntimeFieldType(definition);
+  // A repeatable text, number or boolean stores a list of them, as string_array does.
+  const stored = definition.repeatable === true && ["string", "number", "boolean"].includes(type) ? `${type}_array` : type;
+  return types === undefined || types.includes(stored as RuntimeFieldType) ? undefined : { metadata_key: metadataKey, types };
+}
 
 /**
  * What the field registry discards from one stored definition (pm-x9r2h3):
@@ -772,6 +812,10 @@ export function inspectRuntimeFieldDefinition(definition: unknown): {
   if (definition.value_schema !== undefined && valueSchema === undefined) {
     return drop("value_schema_invalid");
   }
+  // Judged last, so that this reason means a definition that would otherwise be registered.
+  if (resolveFieldTypeMismatch(definition) !== undefined) {
+    return drop("metadata_key_type_mismatch");
+  }
   const type = resolveRuntimeFieldType(definition);
   const description =
     typeof definition.description === "string"
@@ -846,9 +890,12 @@ function normalizeRuntimeFieldDefinitions(
 ): RuntimeFieldDefinitionResolved[] {
   const dedupedByKey = new Map<string, RuntimeFieldDefinitionResolved>();
   for (const definition of fieldsSource ?? []) {
-    const normalized = normalizeRuntimeFieldDefinition(definition);
-    if (normalized) {
-      dedupedByKey.set(normalized.key, normalized);
+    const { resolved, loss } = inspectRuntimeFieldDefinition(definition);
+    if (resolved) {
+      dedupedByKey.set(resolved.key, resolved);
+    } else if (loss.dropped === "metadata_key_type_mismatch") {
+      // It still replaces an earlier definition of its key, whose requirements would otherwise come back.
+      dedupedByKey.delete(normalizeStatusToken(definition.key));
     }
   }
   return [...dedupedByKey.values()].sort((left, right) =>

@@ -221,9 +221,9 @@ function publicationJobCandidates(pages, runId) {
   return candidates;
 }
 
-/** Accept an explicitly skipped empty job; otherwise require a known publication stage with complete step evidence. */
+/** Accept an empty job GitHub skipped, or cancelled for want of a runner; otherwise require a known publication stage with complete step evidence. */
 function validPublicationSteps(job) {
-  if (job.status === "completed" && job.conclusion === "skipped" && Array.isArray(job.steps) && job.steps.length === 0) return true;
+  if (job.status === "completed" && ["skipped", "cancelled"].includes(job.conclusion) && Array.isArray(job.steps) && job.steps.length === 0) return true;
   return Array.isArray(job.steps) && job.steps.some((step) => step?.name === "Publish to npm") &&
     job.steps.every((step) => step && text(step.name) !== "" &&
       ["queued", "in_progress", "completed"].includes(step.status) &&

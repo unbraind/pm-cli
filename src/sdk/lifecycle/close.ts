@@ -20,6 +20,7 @@ import {
   locateItem,
   readLocatedItem,
   mutateItem,
+  normalizeItemMetadata,
   resolvePmRoot,
   readSettings,
   resolveAuthor,
@@ -385,12 +386,12 @@ async function autoUnblockResolvedDependents(
   releasedClaim: ReleasedClaimReceipt | undefined,
 ): Promise<string[]> {
   const candidates = findAutoUnblockCandidates(items, closedId, statusRegistry);
-  /** The blockers of the dependent as locked that are open now, whichever side names the link, by the rule every read surface uses. */
-  const openBlockers = async (metadata: ItemMetadata): Promise<string[]> => {
+  /** The blockers of the dependent as locked and their state now, whichever side names the link, by the rule every read surface uses. */
+  const currentBlockers = async (metadata: ItemMetadata): Promise<ReturnType<typeof resolveItemBlockers>> => {
     const current = await listAllItemMetadataLight(pmRoot, settings.item_format, typeToFolder, undefined, settings.schema);
-    // The locked item speaks for itself: the read can hold an older copy of it when a storage service changed what was stored.
+    // The locked item speaks for itself: a caller can have changed the in-process copy the tracker read returns.
     const itemsById = new Map([...current, metadata].map((item) => [item.id.trim().toLowerCase(), item]));
-    return resolveItemBlockers(metadata, itemsById, statusRegistry).filter((blocker) => !blocker.resolved).map((blocker) => blocker.id);
+    return resolveItemBlockers(metadata, itemsById, statusRegistry);
   };
   const warnings: string[] = [];
   const unblockedIds: string[] = [];
@@ -413,12 +414,12 @@ async function autoUnblockResolvedDependents(
         skipNoop: true,
         async mutate(document) {
           // Another writer can have changed the dependent or its blockers since the candidates were read, so the locked item and a fresh read decide (pm-knqs5f).
-          const added = collectBlockedByIds(document.metadata).filter((id) => !candidate.blocker_ids.includes(id));
-          const unresolved = await openBlockers(document.metadata);
+          const blockers = await currentBlockers(document.metadata);
+          const unresolved = blockers.filter((blocker) => !blocker.resolved).map((blocker) => blocker.id);
           if (!statusRegistry.blocked_statuses.has(document.metadata.status)) skipped = `status=${document.metadata.status}`;
           else if (unresolved.length > 0) skipped = `unresolved_blockers=${unresolved.join(",")}`;
           if (skipped !== undefined) return { changedFields: [] };
-          blockerIds = [...candidate.blocker_ids, ...added];
+          blockerIds = [...new Set([...candidate.blocker_ids, ...blockers.map((blocker) => blocker.id)])];
           /* c8 ignore start -- normal auto-unblock candidates carry dependency metadata; fallback preserves hand-edited scalar-only blockers. */
           const dependencies = document.metadata.dependencies ?? [];
           /* c8 ignore stop */
@@ -969,6 +970,11 @@ function mutateCloseMetadata(
   };
 }
 
+/** The completion time a closure stores: the one it was given, or the time of the closure. */
+function resolveCompletedAt(completedAt: string | undefined, closedAt: string): string {
+  return completedAt === undefined ? closedAt : resolveIsoOrRelative(completedAt, new Date(closedAt), "completed-at");
+}
+
 /** What an update routed to close asks of the closure, judged on the item its other edits would leave (pm-tjj008). */
 export interface RoutedCloseRequest {
   /** The routed update: its options, tracker and settings. */
@@ -988,7 +994,7 @@ export interface RoutedCloseRequest {
  * a bare close would drop the edits it never wrote.
  */
 export async function assertRoutedCloseAdmitted(request: RoutedCloseRequest): Promise<void> {
-  const { metadata, context: { pmRoot, settings, statusRegistry, typeRegistry, global, options: { author, force } } } = request;
+  const { metadata, context: { pmRoot, settings, statusRegistry, typeRegistry, global, options: { author, completedAt, force } } } = request;
   const validateCloseMode = settings.governance.close_validation_default;
   // Only a strict close refuses over open children, so only it needs the tracker read.
   const activeChildIds = validateCloseMode === "strict"
@@ -1005,24 +1011,27 @@ export async function assertRoutedCloseAdmitted(request: RoutedCloseRequest): Pr
   }
   const now = nowIso();
   try {
-    mutateCloseMetadata(structuredClone(metadata), {
+    const closed = structuredClone(metadata);
+    mutateCloseMetadata(closed, {
       pmRoot,
       commandScope: resolvePmCommandScopeArgs(global),
       statusRegistry,
       force,
       // Only the terminal refusal reads a revision, and it was judged above.
       observedRevision: String,
-      options: { author, force },
+      options: { author, completedAt, force },
       duplicateOf: undefined,
       validateCloseMode,
       activeChildIds,
       closeReason: request.closeReason,
       closedAt: now,
-      completedAt: now,
+      completedAt: resolveCompletedAt(completedAt, now),
       lifecyclePolicy: { requireCloseReason: settings.governance.require_close_reason, orderingEdges: "preserve" },
       claimPrincipal: "",
       onReleasedClaim: () => undefined,
     });
+    // A schema field may store the reason as a type that cannot hold it. Unknown members are for the write to judge.
+    normalizeItemMetadata(closed, { schema: { ...settings.schema, unknown_field_policy: "allow" } });
   } catch (error: unknown) {
     const { message, exitCode, context } = error as PmCliError;
     const code = context?.code;
@@ -1158,14 +1167,7 @@ async function closeItemObservingOwnership(
   );
 
   const closedAt = nowIso();
-  const completedAt =
-    options.completedAt === undefined
-      ? closedAt
-      : resolveIsoOrRelative(
-          options.completedAt,
-          new Date(closedAt),
-          "completed-at",
-        );
+  const completedAt = resolveCompletedAt(options.completedAt, closedAt);
   let completion: CloseCompletionReceipt = {
     timestamp: completedAt,
     source: options.completedAt === undefined ? "close_time" : "asserted",

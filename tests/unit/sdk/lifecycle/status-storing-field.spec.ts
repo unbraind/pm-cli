@@ -287,9 +287,9 @@ describe("a schema field that stores status", () => {
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...FIELD, key: "phase", cli_flag: "new-state" }, { ...FIELD, key: "label", metadata_key: "phase_label", cli_aliases: ["phase"] }] }));
       await runTemplatesSave("labelled", { phase: "open", label: "review" } as never, { path: context.pmPath });
       expect((await client.create({ title: "T", type: "Task", template: "labelled", status: "blocked", createMode: "progressive" } as never)).item).toMatchObject({ status: "blocked", phase_label: "review" });
-      // A container names no status.
+      // A container can hold no status, so its definition is not registered.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...FIELD, type: "array" }] }));
-      await expect(client.create({ title: "T", type: "Task", newState: '["closed"]', createMode: "progressive" } as never)).rejects.toMatchObject({ context: { code: "invalid_argument_value", field: "status" } });
+      await expect(client.create({ title: "T", type: "Task", newState: '["closed"]', createMode: "progressive" } as never)).rejects.toMatchObject({ context: { code: "invalid_argument_value", field: "newState" } });
     });
   });
 
@@ -330,7 +330,7 @@ describe("a schema field that stores status", () => {
       await expect(client.create({ title: "T", type: "Task", newState: "[]", createMode: "progressive" } as never)).rejects.toMatchObject({ exitCode: 2 });
       for (const [type, newState] of [["string_array", ["blocked"]], ["number", "1"], ["boolean", "yes"]] as const) {
         await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...FIELD, type }] }));
-        await expect(client.create({ title: "T", type: "Task", newState, createMode: "progressive" } as never)).rejects.toMatchObject({ context: { code: "invalid_argument_value", field: "status" } });
+        await expect(client.create({ title: "T", type: "Task", newState, createMode: "progressive" } as never)).rejects.toMatchObject({ context: { code: "invalid_argument_value", field: "newState" } });
       }
       expect(await readdir(path.join(context.pmPath, "tasks"))).toEqual(stored);
     });

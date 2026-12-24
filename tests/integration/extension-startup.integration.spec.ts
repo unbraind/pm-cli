@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { readSettings, writeSettings } from "../../src/core/store/settings.js";
 import { writeTestExtension } from "../helpers/extensions.js";
+import { createTestItemId } from "../helpers/itemFactory.js";
 import {
   withTempPmPath,
   type TempPmContext,
@@ -558,6 +559,22 @@ describe("extension startup activation", () => {
         query: "Scoped",
       });
       expect(await readOptionalFile(logPath)).toBe("import\nactivate\n");
+    });
+  });
+});
+
+describe("the modules a command loads", () => {
+  it("loads no HTTP client for a command that sends nothing itself (pm-lbq9sm)", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Work", createMode: "progressive" });
+      const report = "process.on('exit', () => process.stderr.write('LOADED ' + process.moduleLoadList.map((entry) => entry.split(' ')[1]).join(' ') + ' END'))";
+      for (const args of [["list"], ["get", id], ["context"], ["next"], ["search", "Work"], ["update", id, "--priority", "2"], ["create", "Task", "More", "--create-mode", "progressive"]]) {
+        const ran = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(report)}`, path.resolve("dist/cli.js"), ...args], { env: context.env, encoding: "utf8" });
+        expect(ran.status, ran.stderr).toBe(0);
+        const loaded = /LOADED (.*) END/su.exec(ran.stderr)![1]!.split(" ");
+        expect(loaded).toContain("fs");
+        expect([args[0], ...loaded.filter((name) => /^https?$|^http2$|undici/u.test(name))]).toEqual([args[0]]);
+      }
     });
   });
 });

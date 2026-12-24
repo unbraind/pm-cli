@@ -588,19 +588,42 @@ function formatDynamicExtensionOptionDescription(
   return `${description}${markerSuffix}${defaultSuffix}`;
 }
 
-function commandAlreadyHasOption(
-  command: Command,
-  definition: FlagDefinition,
-): boolean {
+/** True when an option of the command answers to the flag, under either of its names: `--estimate` stands beside `--estimated-minutes` (pm-dhe0wm). */
+export function commandHasOption(command: Command, flag: string): boolean {
+  return command.options.some((option) => option.long === flag || option.short === flag);
+}
+
+/** The option whose second name the flag takes, as `--estimate` is of `--estimated-minutes`. It keeps the value under its own key. */
+export function optionBySecondName(command: Command, definition: Pick<FlagDefinition, "long">): Option | undefined {
   const longName = resolveExtensionLongFlagName(definition.long);
-  const shortName = toNonEmptyFlagString(definition.short);
-  return command.options.some((option) => {
-    const optionWithNames = option as { long?: string; short?: string };
-    return (
-      (longName !== null && optionWithNames.long === longName) ||
-      (shortName !== null && optionWithNames.short === shortName)
-    );
-  });
+  return longName === null ? undefined : command.options.find((option) => option.short === longName);
+}
+
+/** The option an extension flag declares, read by the parser that will hold it; undefined when that refuses the spelling. */
+function parseExtensionOption(definition: FlagDefinition): Option | undefined {
+  const flags = formatDynamicExtensionParseOptionFlags(definition);
+  if (!flags) return undefined;
+  try {
+    const option = new Option(flags, formatDynamicExtensionOptionDescription(definition));
+    // Extension contracts declare their exact keys (for example noNotes).
+    // Treat an absence filter as that declared switch, rather than inventing
+    // a positive notes=true default when the caller supplied no filter.
+    option.negate = false;
+    // The parser derives this key while adding the option, and fails on a name such as `--size-`.
+    option.attributeName();
+    return option;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The option an extension flag adds to the command. A flag whose spelling the parser refuses, or that takes a name the
+ * command already answers to, adds none: the command must still start.
+ */
+function availableExtensionOption(command: Command, definition: FlagDefinition): Option | undefined {
+  const option = parseExtensionOption(definition);
+  return option === undefined || [option.short, option.long].some((name) => name != null && commandHasOption(command, name)) ? undefined : option;
 }
 
 /** Implements apply dynamic extension flag options for the public runtime surface of this module. */
@@ -609,19 +632,10 @@ export function applyDynamicExtensionFlagOptions(
   definitions: FlagDefinition[],
 ): void {
   for (const definition of definitions) {
-    if (commandAlreadyHasOption(command, definition)) {
+    const option = availableExtensionOption(command, definition);
+    if (option === undefined) {
       continue;
     }
-    const flags = formatDynamicExtensionParseOptionFlags(definition);
-    if (!flags) {
-      continue;
-    }
-    const description = formatDynamicExtensionOptionDescription(definition);
-    const option = new Option(flags, description);
-    // Extension contracts declare their exact keys (for example noNotes).
-    // Treat an absence filter as that declared switch, rather than inventing
-    // a positive notes=true default when the caller supplied no filter.
-    option.negate = false;
     if (definition.list !== true) {
       command.addOption(option);
       continue;
@@ -654,7 +668,7 @@ export function buildResidualDynamicExtensionFlagHelp(
 ): string | null {
   return buildDynamicExtensionFlagHelp(
     definitions.filter(
-      (definition) => !commandAlreadyHasOption(command, definition),
+      (definition) => availableExtensionOption(command, definition) !== undefined,
     ),
   );
 }
@@ -778,9 +792,10 @@ export function buildExtensionInheritedFlagHelp(
   ].join("\n");
 }
 
-/** Implements build dynamic extension help option summaries for the public runtime surface of this module. */
+/** Summarize the flags of an extension for structured help, without those the command had to skip. */
 export function buildDynamicExtensionHelpOptionSummaries(
   descriptor: ExtensionCommandHelpDescriptor | undefined,
+  command?: Command,
 ): HelpOptionSummary[] {
   if (!descriptor) {
     return [];
@@ -788,6 +803,7 @@ export function buildDynamicExtensionHelpOptionSummaries(
   const summaries: HelpOptionSummary[] = [];
   const seen = new Set<string>();
   for (const definition of descriptor.flags) {
+    if (command !== undefined && (parseExtensionOption(definition) === undefined || optionBySecondName(command, definition) !== undefined)) continue;
     const summary = buildDynamicExtensionHelpOptionSummary(definition);
     if (!summary || seen.has(summary.flags)) {
       continue;

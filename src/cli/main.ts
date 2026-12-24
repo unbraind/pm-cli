@@ -154,6 +154,7 @@ import {
   collectDynamicExtensionFlagHelpByCommand,
   collectExtensionCommandHelpDescriptors,
   collectSafeExtensionCommandPaths,
+  commandHasOption,
   ensureCommandPath,
   extensionFlagTakesValueForInvocation,
   findCommandByPath,
@@ -694,14 +695,6 @@ function toLooseFieldDefinitionType(fieldType: string): "string" | "number" | "b
   return "string";
 }
 
-function commandHasLongOption(command: Command, longFlag: string): boolean {
-  return command.options.some((option) => option.long === longFlag);
-}
-
-function commandHasShortOption(command: Command, shortFlag: string): boolean {
-  return command.options.some((option) => option.short === shortFlag);
-}
-
 function addRuntimeFieldOption(command: Command, flagToken: string, description: string, repeatable: boolean): void {
   // A stored spelling the parser would split, or the implicit help option, must not stop the command from
   // starting or take over help; validate reports such a definition (pm-8patuh). Unknown-option recovery
@@ -712,7 +705,7 @@ function addRuntimeFieldOption(command: Command, flagToken: string, description:
   }
   const helpText = description.length > 0 ? description : `Runtime schema field (${flagToken})`;
   if (spelling.kind === "short") {
-    if (commandHasShortOption(command, spelling.flag)) {
+    if (commandHasOption(command, spelling.flag)) {
       return;
     }
     if (repeatable) {
@@ -723,7 +716,7 @@ function addRuntimeFieldOption(command: Command, flagToken: string, description:
     return;
   }
   const longFlag = spelling.flag;
-  if (commandHasLongOption(command, longFlag)) {
+  if (commandHasOption(command, longFlag)) {
     return;
   }
   if (repeatable) {
@@ -2436,8 +2429,7 @@ export const _testOnly = {
   collectLeadingCommandArgs,
   collectParsedActivationCommandArgs,
   collectRuntimeFieldLooseFlagDefinitionsForCommand,
-  commandHasLongOption,
-  commandHasShortOption,
+  commandHasOption,
   commandPathNeedsSearchExtensions,
   commandPathNeedsTemplateExtensions,
   describeUnknownError,

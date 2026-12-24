@@ -3,7 +3,7 @@
  *
  * Implements the pm update many command surface and its agent-facing runtime behavior.
  */
-import { settleRequestedStatus } from "./requested-status.js";
+import { settleRequestedStatus, settleUpdateStatus } from "./requested-status.js";
 import { itemRevisionConflictRowFields, type ItemRevisionConflictRowFields } from "./item-revision.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { withCheckpointMutation } from "../../core/checkpoint/mutation-context.js";
@@ -11,6 +11,7 @@ import { resolveCheckpointRollbackId } from "../../core/checkpoint/mutation-chec
 import { rollbackMutationCheckpoint } from "./checkpoint-rollback.js";
 import { committedCloseDependentConflict, type DependentRevisionConflict } from "./close.js";
 import { requireTerminalReason, type ReleasedClaimReceipt } from "../lifecycle-policy.js";
+import { assertRoutedCloseKeepsRequiredReason, companionUpdateOptions, describesCurrentTerminalState } from "./repeated-terminal-state.js";
 import {
   createCheckpointId,
   loadMutationCheckpoint,
@@ -50,7 +51,7 @@ import {
   resolveAuthor,
 } from "../runtime-primitives.js";
 import { assertDependencyTargetsResolvable } from "../dependency-flag-validation.js";
-import type { ItemStatus, PmSettings } from "../../types/index.js";
+import type { ItemMetadata, ItemStatus, PmSettings } from "../../types/index.js";
 import { parseStatusFilterCsv } from "../../core/item/status-filter.js";
 import { hasListFilters } from "../query/list-filter-shared.js";
 import {
@@ -1165,9 +1166,25 @@ const applyUpdateManyRows = async (params: {
 
 /** Refuse a plan that closes a row without the reason the governance requires, in a preview as in an apply (pm-zm2q04). */
 const assertBulkCloseReason = (plan: UpdateManyPlan, update: UpdateCommandOptions, { settings, statusRegistry, runtimeFieldRegistry }: UpdateManyRuntimeContext): void => {
-  const closes = (status: unknown): boolean => normalizeStatusInput(String(status), statusRegistry) === statusRegistry.close_status;
-  if (!plan.actionable.some((row) => row.changes.some((change) => change.field === "status" && closes(change.after) && !closes(change.before)))) return;
-  const { close_reason: fieldCloseReason } = collectRuntimeUpdateFieldValues(update as Record<string, unknown>, runtimeFieldRegistry, ["update_many"]);
+  const requested = settledBulkStatus(update, runtimeFieldRegistry, statusRegistry);
+  if (requested === undefined || normalizeStatusInput(requested, statusRegistry) !== statusRegistry.close_status) return;
+  // The reason the update gives serves every row, whether that closes it or not.
+  if (update.closeReason?.trim()) return;
+  const runtimeFieldCommands = ["update_many" as const];
+  const acted = new Map(plan.actionable.map((row) => [row.id, row.changes]));
+  const describes = (state: ItemMetadata): boolean => describesCurrentTerminalState(state, update, { statusRegistry, settings });
+  // The update's own rule: a row needs no reason while the request repeats its closed state, before the fields beside
+  // it are written and after. Another completion time is a new closure. Neither that nor a bare repeat writes any.
+  const repeats = (item: ListedItem, changes: readonly PlannedChange[]): boolean =>
+    describes(item) &&
+    (changes.every(({ field }) => field === "status" || field === "close_reason") || describes({ ...item, ...settleUpdateStatus({ ...companionUpdateOptions(update), runtimeFieldCommands }, runtimeFieldRegistry, statusRegistry, true).runtimeFieldUpdates }));
+  if (acted.size > 0) assertRoutedCloseKeepsRequiredReason({ options: update, settings });
+  const needsReason = plan.listed.items.some((item) => {
+    const changes = acted.get(item.id);
+    return changes !== undefined && !repeats(item, changes);
+  });
+  if (!needsReason) return;
+  const { close_reason: fieldCloseReason } = collectRuntimeUpdateFieldValues(update as Record<string, unknown>, runtimeFieldRegistry, runtimeFieldCommands);
   requireTerminalReason({ explicit: typeof fieldCloseReason === "string" && fieldCloseReason.trim().length > 0 ? fieldCloseReason : update.closeReason, message: update.message }, settings.governance.require_close_reason);
 };
 

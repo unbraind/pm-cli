@@ -272,6 +272,16 @@ publication. Tracked by [pm-gh1694](https://github.com/unbraind/pm-cli/blob/main
   day is refused
   before release mutation and reported as `retry_already_attempted`, and
   workflow cleanup closures by `github-actions[bot]` are ignored.
+- a publish run that fails only because GitHub gave a job no hosted runner is
+  started again by the Auto Release run that pushed its tag, up to three times
+  with five minutes in between and within the 235 minutes that run may watch.
+  It starts nothing in the last hour of them, because it could not follow it.
+  GitHub cancels such a job before its first step, so
+  that job judged nothing. Only the unfinished jobs of that same run start
+  again, for example the acceptance after a successful publish, so this never
+  makes a second release; any other failure, and a run somebody cancelled, is
+  reported at once
+  ([pm-2ispk7](../.agents/pm/issues/pm-2ispk7.toon)).
 - after a scheduled run publishes a tag and the downstream release workflow succeeds, auto-release closes any open `Auto Release blocked` issue so the GitHub tracker reflects current release health
 - workflow concurrency can leave a delayed schedule queued behind another
   production run. The queued schedule resolves the current UTC-day immutable
@@ -1117,11 +1127,12 @@ never move a published tag or mint a second automatic version for the same UTC d
 - GitHub Release creation
 - GitHub Release metadata verification through the same local verification script
 
-The Auto Release parent has a 290-minute orchestration limit: 60 minutes for
+The Auto Release parent has a 305-minute orchestration limit: 60 minutes for
 preparation and gates, 30 for aggregate runner queue delays, the serial
-60-minute build-and-publish, 110-minute publication verification, 15-minute
+12-minute Bun bootstrap, 60-minute build-and-publish, 110-minute publication verification, 15-minute
 acceptance and 5-minute advertisement job limits, and 10 minutes for
-orchestration overhead. Runner queue time consumes
+orchestration overhead. The watch of the publish run, restarts included, ends
+after the 235 minutes between, so the parent still records the outcome. Runner queue time consumes
 the waiting parent's wall time even when no child job is executing. The
 reserve accommodates delays without extending a child job or changing a
 quality gate. Extreme queue delays can still exhaust the parent; recover the

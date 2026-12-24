@@ -61,10 +61,11 @@ jobs:
       queue: max
     runs-on: ubuntu-latest
     # Reserve 60 minutes for preparation and gates, 30 for shared-runner
-    # queues, and the serial child limits: 60 publish + 110 publication
-    # verification (pm-0jzl5t) + 15 acceptance + 5 advertisement. Retain 10
-    # minutes for orchestration.
-    timeout-minutes: 290
+    # queues, and the serial child limits: 12 Bun bootstrap + 60 publish + 110
+    # publication verification (pm-0jzl5t) + 15 acceptance + 5 advertisement.
+    # Retain 10 minutes for orchestration. watch-release-run.mjs ends its watch,
+    # restarts included, after 235 minutes, so the outcome is still recorded here.
+    timeout-minutes: 305
     permissions:
       # Blocker-closure recovery dispatches the reviewed current workflow for
       # the immutable tag; it never reruns historical code or creates a
@@ -474,7 +475,7 @@ jobs:
             node scripts/release/release-failure-record.mjs "${RELEASE_FAILURE_RECORD}" >> "${GITHUB_OUTPUT}"
             exit 1
           fi
-          if gh run watch "${RELEASE_RUN_ID}" --compact --exit-status --interval 30; then
+          if node scripts/release/watch-release-run.mjs "${RELEASE_RUN_ID}"; then
             echo "Exact-tag publication completed."
           else
             watch_status=$?

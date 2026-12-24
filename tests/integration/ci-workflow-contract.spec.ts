@@ -13,6 +13,7 @@ import {
 } from "../../scripts/release/static-quality-gate.mts";
 import { withTempPmPath } from "../helpers/withTempPmPath.js";
 import { withTempDir } from "../helpers/temp.js";
+import { WATCH_LIMIT_MS } from "../../scripts/release/watch-release-run.mjs";
 
 const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -389,6 +390,12 @@ describe("GitHub workflow contract", () => {
     const verifier = aggregate.steps.find((step: { id?: string }) => step.id === "codecov_cli");
     expect(artifact.if).toContain("steps.shard_admission.outcome == 'success'");
     expect(verifier.if).toContain("steps.shard_admission.outcome == 'success'");
+  });
+
+  it("gives both gates a third more time than their slowest finished run took (pm-4pviqr)", async () => {
+    const workflow = parse(await readFile(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8"));
+    expect(workflow.jobs.gates.strategy.matrix.gate).toEqual(["static", "smokes"]);
+    expect(workflow.jobs.gates["timeout-minutes"]).toBeGreaterThanOrEqual(28);
   });
 
   it("retains bounded advisory receipts after failed and successful static gates", async () => {
@@ -1349,6 +1356,7 @@ describe("GitHub workflow contract", () => {
     ) as {
       jobs?: { "auto-release"?: { "timeout-minutes"?: unknown } };
     };
+    const bootstrapTimeout = releaseWorkflow.jobs["prepublication-bun"]["timeout-minutes"];
     const releaseTimeout = releaseWorkflow.jobs.release["timeout-minutes"];
     const publicationTimeout =
       releaseWorkflow.jobs.publication["timeout-minutes"];
@@ -1368,11 +1376,12 @@ describe("GitHub workflow contract", () => {
     const preparationReserve = 60;
     const runnerQueueReserve = 30;
     const orchestrationReserve = 10;
-    expect(autoReleaseTimeout).toBeGreaterThanOrEqual(
-      releaseTimeout + publicationTimeout + acceptanceTimeout + advertisementTimeout + preparationReserve + runnerQueueReserve + orchestrationReserve,
-    );
+    // The watch of the publish run ends on its own, restarts included, while the parent can still record the outcome (pm-2ispk7).
+    const watchLimit = WATCH_LIMIT_MS / 60_000;
+    expect(watchLimit).toBeGreaterThanOrEqual(bootstrapTimeout + releaseTimeout + publicationTimeout + acceptanceTimeout + advertisementTimeout + runnerQueueReserve);
+    expect(autoReleaseTimeout).toBeGreaterThanOrEqual(preparationReserve + watchLimit + orchestrationReserve);
     // GitHub-hosted jobs stop at 360 minutes; keep the parent well inside it.
-    expect(autoReleaseTimeout).toBeLessThanOrEqual(300);
+    expect(autoReleaseTimeout).toBeLessThanOrEqual(310);
   });
 
   it("rejects the unclaimed npm scope from production workflows, scripts, and source", async () => {
@@ -1571,7 +1580,10 @@ describe("GitHub workflow contract", () => {
         /watch_release_workflow "\$\{RELEASE_RUN_ID\}" \|\| exit "\$\?"/gu,
       ),
     ).toHaveLength(2);
-    expect(autoReleaseWorkflow).toContain('gh run watch "${RELEASE_RUN_ID}" --compact --exit-status --interval 30');
+    expect(autoReleaseWorkflow).toContain('if node scripts/release/watch-release-run.mjs "${RELEASE_RUN_ID}"; then');
+    // Only the run whose tag this job just pushed is started again for want of a runner (pm-2ispk7). A run a recovery
+    // finds may be of an older workflow, which recovery never runs again.
+    expect(autoReleaseWorkflow.match(/gh run watch|watch-release-run\.mjs "/gu)).toEqual(["gh run watch", 'watch-release-run.mjs "']);
     expect(autoReleaseWorkflow.indexOf("name: Setup Bun")).toBeLessThan(
       autoReleaseWorkflow.indexOf("name: Run auto release pipeline"),
     );

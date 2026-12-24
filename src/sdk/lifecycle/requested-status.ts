@@ -50,12 +50,8 @@ export function settleRequestedStatus(
   );
 }
 
-/**
- * The status a field input names: a repeated one names its last value, as create stores it. A status is one text, so a
- * field of any other type names none: the write would turn the settled status into that type, which no read accepts.
- */
-function storedFieldStatus(definition: RuntimeFieldDefinitionResolved, value: unknown): unknown {
-  if (definition.type !== "string" || definition.repeatable) return undefined;
+/** The status a field input names: a repeated one names its last value, as create stores it. */
+function storedFieldStatus(value: unknown): unknown {
   return Array.isArray(value) ? value[value.length - 1] : value;
 }
 
@@ -76,13 +72,13 @@ export function settleCreateStatus(
   let status = stated.status as string | undefined;
   for (const definition of statusFields) {
     const value = readRuntimeFieldOptionValue(stated, definition);
-    if (value !== undefined) status = settleRequestedStatus(status, { status: storedFieldStatus(definition, value) }, registry);
+    if (value !== undefined) status = settleRequestedStatus(status, { status: storedFieldStatus(value) }, registry);
   }
   if (status !== undefined) return normalizeStatusInput(status, registry);
   // The template alone names the status, which is judged like any other. The last field stands, as it does on the write.
   for (const definition of statusFields) {
     const value = readRuntimeFieldOptionValue(resolved, definition);
-    if (value !== undefined) status = settleRequestedStatus(undefined, { status: storedFieldStatus(definition, value) }, registry);
+    if (value !== undefined) status = settleRequestedStatus(undefined, { status: storedFieldStatus(value) }, registry);
   }
   return status;
 }

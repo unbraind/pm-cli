@@ -8,7 +8,9 @@ import {
   clearItemMetadataEnvelopeMemo,
   DEFAULT_DERIVED_INDEX_MINIMUM_ITEMS,
   listAllDocumentCandidatesCached,
+  publishItemMetadataDerivedIndex,
   readItemMetadataDerivedIndexState,
+  readVerifiedItemMetadataGeneration,
   refreshItemMetadataDerivedIndex,
 } from "../../../../src/core/store/item-metadata-cache.js";
 import { queryItemMetadataIndex } from "../../../../src/core/store/item-metadata-query-index.js";
@@ -408,6 +410,145 @@ describe("item metadata derived-index transactions", () => {
       expect(
         await readItemMetadataDerivedIndexState(pmRoot, ["tasks"]),
       ).toBeNull();
+    });
+  });
+
+  /** A workspace whose items are replaced as pm and git replace them, and read as a new process reads them. */
+  async function withIndexedTasks(run: (tasks: {
+    pmRoot: string;
+    write: (id: string, title?: string) => Promise<string>;
+    titles: () => Promise<string[]>;
+    startedFrom: () => Promise<string | null>;
+    publish: (id: string, title: string, startedFrom: string | null) => Promise<string[]>;
+    published: () => Promise<boolean>;
+  }) => Promise<void>): Promise<void> {
+    await withTempPmRoot(async (pmRoot) => {
+      const tasksDir = path.join(pmRoot, "tasks");
+      await fs.mkdir(tasksDir, { recursive: true });
+      const documentOf = (id: string, title = id) => ({ metadata: makeTaskMetadata({ id, title }), body: "" });
+      await run({
+        pmRoot,
+        write: async (id, title) => {
+          const itemPath = path.join(tasksDir, `${id}.toon`);
+          await fs.writeFile(`${itemPath}.tmp`, serializeItemDocument(documentOf(id, title), { format: "toon" }), "utf8");
+          await fs.rename(`${itemPath}.tmp`, itemPath);
+          return itemPath;
+        },
+        titles: async () => {
+          clearItemMetadataEnvelopeMemo();
+          return (await listAllDocumentCandidatesCached(pmRoot, "toon", { Task: "tasks" }, [], undefined, { derivedIndexMinimumItems: 1 })).map(({ metadata }) => metadata.title);
+        },
+        startedFrom: () => readVerifiedItemMetadataGeneration(pmRoot, async () => {}),
+        publish: (id, title, startedFrom) => publishItemMetadataDerivedIndex({ pmRoot, preferredFormat: "toon", typeToFolder: { Task: "tasks" }, schema: undefined, itemPath: path.join(tasksDir, `${id}.toon`), document: documentOf(id, title) }, startedFrom),
+        published: async () => (await readItemMetadataDerivedIndexState(pmRoot, ["tasks"])) !== null,
+      });
+    });
+  }
+
+  it("publishes a write onto the index its folders matched, and withdraws one that missed a pull (pm-dt6atk)", async () => {
+    await withIndexedTasks(async ({ pmRoot, write, titles, startedFrom, publish, published }) => {
+      await write("pm-a");
+      expect(await startedFrom()).toBeNull();
+      expect(await titles()).toEqual(["pm-a"]);
+      // The second write is judged by what the first one published.
+      for (const id of ["pm-b", "pm-c"]) {
+        const start = await startedFrom();
+        expect(start).toEqual(expect.any(String));
+        await write(id);
+        expect(await publish(id, id, start)).toEqual([]);
+        expect(await published()).toBe(true);
+      }
+      expect(await titles()).toEqual(["pm-a", "pm-b", "pm-c"]);
+      const { source_cursor: expectedSourceCursor } = (await readItemMetadataDerivedIndexState(pmRoot))!;
+      await write("pm-pulled");
+      await write("pm-a", "replaced");
+      const start = await startedFrom();
+      expect(start).toBeNull();
+      await write("pm-b", "new b");
+      expect(await publish("pm-b", "new b", start)).toEqual([]);
+      expect(await readItemMetadataDerivedIndexState(pmRoot)).toBeNull();
+      // Nor does the query index answer a caller that kept the cursor.
+      expect(await queryItemMetadataIndex({ pmRoot, expectedSourceCursor, query: { limit: 10 } })).toBeNull();
+      expect(await titles()).toEqual(["replaced", "new b", "pm-c", "pm-pulled"]);
+      expect(await published()).toBe(true);
+    });
+  });
+
+  it("publishes no write onto an index a reader published after the write began (pm-dt6atk)", async () => {
+    await withIndexedTasks(async ({ pmRoot, write, titles, startedFrom, publish }) => {
+      await write("pm-a");
+      await write("pm-b");
+      await titles();
+      // Both writers start; the first one's item and a pulled one reach a reader, which publishes another index.
+      const starts = [await startedFrom(), await startedFrom()];
+      expect(starts).not.toContain(null);
+      await write("pm-a", "new a");
+      await write("pm-pulled");
+      await titles();
+      await write("pm-b", "new b");
+      expect(await publish("pm-a", "new a", starts[0]!)).toEqual([]);
+      // Withdrawn, not only outdated.
+      expect(await readItemMetadataDerivedIndexState(pmRoot)).toBeNull();
+      expect(await publish("pm-b", "new b", starts[1])).toEqual([]);
+      expect(await titles()).toEqual(["new a", "new b", "pm-pulled"]);
+    });
+  });
+
+  it("takes an index recorded while the folders changed for no starting point (pm-dt6atk)", async () => {
+    await withIndexedTasks(async ({ write, titles, startedFrom, publish, published }) => {
+      const itemPath = await write("pm-a");
+      await write("pm-b");
+      // Another process replaces an item this scan has already read.
+      const read = fs.readFile;
+      const reads = vi.spyOn(fs, "readFile").mockImplementation((async (...args: Parameters<typeof read>) => {
+        const content = await read(...args);
+        if (args[0] === itemPath) {
+          reads.mockRestore();
+          await write("pm-a", "new a");
+        }
+        return content;
+      }) as typeof read);
+      expect(await titles()).toEqual(["pm-a", "pm-b"]);
+      const start = await startedFrom();
+      expect(start).toBeNull();
+      await write("pm-b", "new b");
+      await publish("pm-b", "new b", start);
+      expect(await titles()).toEqual(["new a", "new b"]);
+      expect(await published()).toBe(true);
+    });
+  });
+
+  it("reads a damaged change log as no starting point, and warns when an index cannot be withdrawn (pm-dt6atk)", async () => {
+    await withIndexedTasks(async ({ pmRoot, write, titles, startedFrom, publish, published }) => {
+      await write("pm-a");
+      await write("pm-b");
+      await titles();
+      // The folders still match the manifest, so only the damage itself can be the reason.
+      await publish("pm-b", "pm-b", await startedFrom());
+      const delta = path.join(pmRoot, "runtime", "metadata-cache-delta.json");
+      const { directory_signatures: _signatures, ...damaged } = JSON.parse(await fs.readFile(delta, "utf8")) as Record<string, unknown>;
+      for (const signatures of [{}, { directory_signatures: null }]) {
+        await fs.writeFile(delta, JSON.stringify({ ...damaged, ...signatures }));
+        clearItemMetadataEnvelopeMemo();
+        expect(await startedFrom()).toBeNull();
+      }
+      await fs.rm(delta);
+      expect(await startedFrom()).toEqual(expect.any(String));
+      const manifest = path.join(pmRoot, "runtime", "metadata-cache-manifest.json");
+      const stored = await fs.readFile(manifest, "utf8");
+      await fs.writeFile(manifest, JSON.stringify({ ...JSON.parse(stored) as object, directory_signatures: { tasks: null } }));
+      clearItemMetadataEnvelopeMemo();
+      expect(await startedFrom()).toBeNull();
+      expect(await published()).toBe(false);
+      expect(await titles()).toEqual(["pm-a", "pm-b"]);
+      await write("pm-pulled");
+      const start = await startedFrom();
+      await write("pm-a", "new a");
+      const removal = vi.spyOn(fs, "rm").mockRejectedValue(new Error("read-only runtime folder"));
+      expect(await publish("pm-a", "new a", start)).toEqual(["metadata_derived_index_refresh_failed"]);
+      removal.mockRestore();
+      expect(await published()).toBe(false);
+      expect(await titles()).toEqual(["new a", "pm-b", "pm-pulled"]);
     });
   });
 });

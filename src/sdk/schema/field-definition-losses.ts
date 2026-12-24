@@ -20,12 +20,13 @@ import {
   filePathForSchemaSection,
   inspectRuntimeFieldDefinition,
   readFieldsFromSchemaFile,
+  resolveFieldTypeMismatch,
   type RuntimeFieldDefinitionDropReason,
 } from "../../core/schema/runtime-schema.js";
 import { readOptionalRegularFile } from "../../core/fs/fs-utils.js";
 import { getSettingsPath } from "../../core/store/paths.js";
 import { validateSettings } from "../../core/store/settings-validator.js";
-import type { RuntimeSchemaSettings } from "../../types/index.js";
+import type { RuntimeFieldDefinition, RuntimeFieldType, RuntimeSchemaSettings } from "../../types/index.js";
 
 /** One stored field definition the registry drops whole or reads only in part. */
 export interface FieldDefinitionLossRow {
@@ -39,6 +40,10 @@ export interface FieldDefinitionLossRow {
   dropped?: RuntimeFieldDefinitionDropReason;
   /** Members the registry ignores while it keeps the definition. */
   ignored?: string[];
+  /** The core key whose values the field's type cannot hold, when that is why the definition is dropped. */
+  metadata_key?: string;
+  /** The types that can hold them. */
+  compatible_types?: readonly RuntimeFieldType[];
 }
 
 /**
@@ -131,7 +136,12 @@ export function collectDefinitionLosses<Member extends string>(
 
 /** Judge each stored field definition with the field registry's own inspection. */
 function collectLosses(source: string, definitions: readonly unknown[]): FieldDefinitionLossRow[] {
-  return collectDefinitionLosses(source, definitions, "key", (definition) => inspectRuntimeFieldDefinition(definition).loss) as FieldDefinitionLossRow[];
+  const rows = collectDefinitionLosses(source, definitions, "key", (definition) => inspectRuntimeFieldDefinition(definition).loss) as FieldDefinitionLossRow[];
+  return rows.map((row) => {
+    if (row.dropped !== "metadata_key_type_mismatch") return row;
+    const { metadata_key, types } = resolveFieldTypeMismatch(definitions[row.index] as RuntimeFieldDefinition)!;
+    return { ...row, metadata_key, compatible_types: types };
+  });
 }
 
 /**

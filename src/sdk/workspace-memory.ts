@@ -140,8 +140,10 @@ function finalizeRollup(rollup: MutableRollup): WorkspaceMemoryRollup {
   const outcomes = new Set<string>();
   let knowledgeEntries = 0;
   for (const { item } of ordered) {
-    const outcome = item.resolution ?? item.close_reason;
-    if (outcome?.trim()) outcomes.add(outcome.trim());
+    // A schema field may store the close reason as a value of another type.
+    const recorded: unknown = item.resolution ?? item.close_reason ?? "";
+    const outcome = (typeof recorded === "string" ? recorded : stableStringify(recorded)).trim();
+    if (outcome) outcomes.add(outcome);
     knowledgeEntries +=
       (item.notes?.length ?? 0) + (item.learnings?.length ?? 0);
   }

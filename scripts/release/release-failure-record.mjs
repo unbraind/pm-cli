@@ -21,6 +21,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { endedWithoutRunner } from "./watch-release-run.mjs";
 
 /** Schema tag stored on every document so a reader can reject foreign shapes. */
 export const RECORD_SCHEMA = "release-failure-record/1";
@@ -94,11 +95,16 @@ export function collectWorkflowFailureSummaries(run) {
   const summaries = [];
   const jobs = Array.isArray(run?.jobs) ? run.jobs : [];
   for (const job of jobs) {
-    if (job === null || typeof job !== "object" || job.conclusion !== "failure") {
+    const neverStarted = endedWithoutRunner(job);
+    if (job === null || typeof job !== "object" || (job.conclusion !== "failure" && !neverStarted)) {
       continue;
     }
     const jobName = trimmedString(job.name);
     if (jobName === "") {
+      continue;
+    }
+    if (neverStarted) {
+      summaries.push({ job: jobName, step: "", never_started: true });
       continue;
     }
     const failedSteps = (Array.isArray(job.steps) ? job.steps : []).filter(
@@ -348,6 +354,7 @@ function describeWorkflowFailureRecord(document, stage, exit) {
       const job = trimmedString(row?.job);
       const step = trimmedString(row?.step);
       if (job === "") return "";
+      if (row.never_started === true) return `${job} (cancelled before its first step)`;
       return step === "" ? job : `${job} / ${step}`;
     })
     .filter((row) => row !== "")

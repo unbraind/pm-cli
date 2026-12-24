@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -452,7 +452,7 @@ describe("release automation contract", () => {
     };
     try {
       await mkdir(path.join(root, "scripts/release"), { recursive: true });
-      for (const file of ["scripts/temp-lifecycle.mjs", "scripts/smoke-cleanup.mjs", ...["utils", "version-manifests", "release-relevance", "release-tag-provenance", "run-release-pipeline", "release-failure-record"].map((name) => `scripts/release/${name}.mjs`)]) await copyFile(path.join(repoRoot, file), path.join(root, file));
+      for (const file of ["scripts/temp-lifecycle.mjs", "scripts/smoke-cleanup.mjs", ...["utils", "version-manifests", "release-relevance", "release-tag-provenance", "run-release-pipeline", "release-failure-record", "watch-release-run"].map((name) => `scripts/release/${name}.mjs`)]) await copyFile(path.join(repoRoot, file), path.join(root, file));
       git(["init", "--initial-branch=trunk", "--object-format=sha1"]);
       git(["commit", "--allow-empty", "-m", "Reviewed source"]);
       const sourceSha = git(["rev-parse", "HEAD"]);
@@ -475,8 +475,7 @@ if(args[0]==="api") {
  process.stdout.write(JSON.stringify(responses[args[1]]));
 } else if(args[1]==="download") copyFileSync(process.env.BINDING_SOURCE,path.join(args[args.indexOf("--dir")+1],"producer-binding.json"));
 else if(args[1]==="list") process.stdout.write(JSON.stringify([{databaseId:99,status:"queued",headBranch:process.env.RELEASE_TAG}]));
-else if(args[1]==="watch") process.exit(Number(process.env.WATCH_STATUS));
-else if(args[1]==="view") process.stdout.write(JSON.stringify({databaseId:99,status:"completed",conclusion:"failure",jobs:[{name:"Publish",conclusion:"failure",steps:[{name:"Consumer acceptance",conclusion:"failure"}]}]}));
+else if(args[1]==="view") { const conclusion=process.env.RUN_CONCLUSION; process.stdout.write(JSON.stringify({databaseId:99,attempt:1,status:"completed",conclusion,jobs:[{name:"Publish",status:"completed",conclusion,steps:[{name:"Consumer acceptance",conclusion}]}]})); }
 else process.exit(98);
 process.exit(0);
 }
@@ -512,7 +511,7 @@ process.exit(0);
       };
       // pm-td81nb: the fourth remote's default branch advanced past the sealed source.
       const advancedSha = git(["commit-tree", git(["rev-parse", `${sourceSha}^{tree}`]), "-p", sourceSha, "-m", "Merged while preparing"]);
-      for (const [index, scenario] of [{ object: sourceSha, watch: "0", status: 1 }, { object: tagObject, watch: "73", status: 73 }, { object: tagObject, watch: "0", status: 0 }, { object: tagObject, watch: "0", status: 1 }].entries()) {
+      for (const [index, scenario] of [{ object: sourceSha, concluded: "success", status: 1 }, { object: tagObject, concluded: "failure", status: 1 }, { object: tagObject, concluded: "success", status: 0 }, { object: tagObject, concluded: "success", status: 1 }].entries()) {
         const remote = path.join(root, `remote-${index}.git`);
         git(["init", "--bare", "--initial-branch=trunk", remote]);
         git(index === 0 ? ["remote", "add", "origin", remote] : ["remote", "set-url", "origin", remote]);
@@ -520,7 +519,7 @@ process.exit(0);
         await writeFile(bindingFile, JSON.stringify({ schema: "pm-release-producer-binding/1", tag: releaseTag, tag_sha: targetSha, tag_object_sha: scenario.object, provenance }));
         await writeFile(outputFile, "");
         await writeFile(logFile, "");
-        const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", prependFakeBinForBash(script)], { cwd: root, encoding: "utf8", env: { ...gitEnv, FAKE_BIN: root, NODE_OPTIONS: `--import=${pathToFileURL(providerFile).href}`, PROVIDER_LOG: logFile, PROVIDER_RESPONSES: JSON.stringify(responses), BINDING_SOURCE: bindingFile, WATCH_STATUS: scenario.watch, RELEASE_TAG: releaseTag, GITHUB_REPOSITORY: "owner/project", RELEASE_PROVENANCE_OUTPUT: path.join(root, "origin.json"), RELEASE_FAILURE_RECORD: failureFile, GITHUB_OUTPUT: outputFile, RELEASE_PUSH_TOKEN: "" } });
+        const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", prependFakeBinForBash(script)], { cwd: root, encoding: "utf8", env: { ...gitEnv, FAKE_BIN: root, NODE_OPTIONS: `--import=${pathToFileURL(providerFile).href}`, PROVIDER_LOG: logFile, PROVIDER_RESPONSES: JSON.stringify(responses), BINDING_SOURCE: bindingFile, RUN_CONCLUSION: scenario.concluded, RELEASE_TAG: releaseTag, GITHUB_REPOSITORY: "owner/project", RELEASE_PROVENANCE_OUTPUT: path.join(root, "origin.json"), RELEASE_FAILURE_RECORD: failureFile, GITHUB_OUTPUT: outputFile, RELEASE_PUSH_TOKEN: "" } });
         expect(result.status, result.stderr).toBe(scenario.status);
         const refs = git(["--git-dir", remote, "for-each-ref", "--format=%(objectname)", "refs/tags"]).split("\n").filter(Boolean);
         const refused = index === 0 || index === 3;
@@ -529,6 +528,33 @@ process.exit(0);
         await expectPublishOutcome(index, scenario.status, { failureFile, outputFile, remote });
         await rm(failureFile, { force: true });
       }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps every module a reviewed release control imports beside it, outside the checkout (pm-2ispk7)", async () => {
+    const workflow = (await readFile(path.join(repoRoot, ".github/workflows/release.yml"), "utf8")).replaceAll("\r\n", "\n");
+    const block = workflow.match(/ {6}- name: Preserve reviewed package artifact controls[\s\S]*? {8}run: \|\n([\s\S]*?)(?=\n {6}- name:)/u)![1]!;
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-release-controls-"));
+    try {
+      const environment = { ...process.env, RUNNER_TEMP: root.replaceAll("\\", "/"), GITHUB_ENV: path.join(root, "environment").replaceAll("\\", "/") };
+      const kept = spawnSync("bash", ["-c", block.split("\n").map((line) => line.slice(10)).join("\n")], { cwd: repoRoot, encoding: "utf8", env: environment });
+      expect(kept.status, kept.stderr).toBe(0);
+      const modules = (await readdir(path.join(root, "release-controls"), { recursive: true })).filter((file) => file.endsWith(".mjs")).map((file) => path.join(root, "release-controls", file));
+      expect(modules.map((file) => path.basename(file))).toEqual(expect.arrayContaining(["release-run-selection.mjs", "package-artifact-gate.mjs", "utils.mjs"]));
+      const missing: string[] = [];
+      // Later steps run the controls from the paths this step exports.
+      const controls = Object.entries({ PACKAGE_ARTIFACT_GATE: "package-artifact-gate", PACKAGE_DISTRIBUTION: "package-distribution", EXTENSION_FLAG_ACCEPTANCE: "extension-flag-acceptance", RELEASE_PUBLICATION_ADMISSION: "release-run-selection", WORKSPACE_COMPATIBILITY: "workspace-compatibility" })
+        .map(([name, module]) => [name, path.join(root, "release-controls/scripts/release", `${module}.mjs`)] as const);
+      expect(modules).toEqual(expect.arrayContaining(controls.map(([, file]) => file)));
+      expect((await readFile(path.join(root, "environment"), "utf8")).trim().split("\n").sort()).toEqual(controls.map(([name, file]) => `${name}=${file.replaceAll("\\", "/")}`).sort());
+      for (const file of modules) {
+        for (const [, target] of (await readFile(file, "utf8")).matchAll(/^(?:import|export|\}).* from "(\.{1,2}\/[^"]+)"/gmu)) {
+          if (!modules.includes(path.resolve(path.dirname(file), target!))) missing.push(`${path.basename(file)} -> ${target}`);
+        }
+      }
+      expect(missing).toEqual([]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

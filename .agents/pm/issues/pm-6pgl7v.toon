@@ -1,0 +1,24 @@
+id: pm-6pgl7v
+title: An extension flag that is skipped because its spelling is unusable or taken is never reported
+description: "Extension registration accepts a flag the parser cannot hold, such as a trailing dash, a value inside the short spelling or more than one letter after a single dash, and a flag whose name a built-in option already has. The command skips such a flag so that it still starts, but neither the extension author nor the user is told why the flag does not exist."
+type: Issue
+status: open
+priority: 3
+tags[3]: "area:extensions",cli,diagnostics
+created_at: "2026-12-24T07:07:50.702Z"
+updated_at: "2026-12-24T07:40:28.625Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "pm health and pm extension doctor name the extension, the command, the flag and the reason for every skipped flag; pm extension commands that validate a manifest report it before install; a flag that works is never reported; both reasons, unusable spelling and taken name, are covered; a skipped flag declared required either accepts the built-in option that holds its name or is reported as the reason the command refuses"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: low
+repro_steps: "Activate an extension that calls api.registerFlags('create', [{ long: '--size-' }]) and run pm health and pm create --help."
+expected_result: "pm health names the flag, the command and the reason it was skipped."
+actual_result: "Nothing reports the flag. On 2026.12.23 every command that builds the affected parser, pm list and pm health included, crashed instead; the crash is fixed with the collision fix this was discovered from."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-dhe0wm,discovered_from,"2026-12-24T07:07:50.702Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-24T07:40:28.624Z","harness:claude-code","A required flag makes the gap worse: with api.registerFlags('create', [{ long: '--estimate', value_type: 'string', required: true }]) every pm create refuses with a missing --estimate, also when --estimate 30 is given, because the built-in option stores it as estimatedMinutes. The released version crashed in that case. Mapping the built-in value onto the declared key was tried and dropped: the declared default, the negated spellings and folded short keys each need their own rule, so the mapping belongs in one place that also reports the flag."
+body: ""

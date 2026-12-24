@@ -116,6 +116,19 @@ describe("recordWorkflowFailure", () => {
     ).toEqual([{ job: "Publish", step: "" }]);
   });
 
+  it("names a job GitHub cancelled before its first step, and leaves out one cancelled while it ran (pm-2ispk7)", () => {
+    const run = {
+      databaseId: 51519426732,
+      jobs: [
+        { name: "Bun (macos-latest)", conclusion: "cancelled", steps: [] },
+        { name: "Bun (windows-latest)", conclusion: "cancelled", steps: [{ name: "Setup Bun", conclusion: "cancelled" }] },
+      ],
+    };
+    expect(collectWorkflowFailureSummaries(run)).toEqual([{ job: "Bun (macos-latest)", step: "", never_started: true }]);
+    const record = { schema: "release-failure-record/1", kind: "workflow", stage: "release-workflow", status: 1, workflow_run: { database_id: run.databaseId, failed_steps: collectWorkflowFailureSummaries(run) } };
+    expect(describeFailureRecord(record)?.cause).toBe("Workflow release-workflow run 51519426732 failed with status 1. Failed: Bun (macos-latest) (cancelled before its first step).");
+  });
+
   it("ignores success, skipped, malformed, and prose-only fields", () => {
     expect(
       collectWorkflowFailureSummaries({

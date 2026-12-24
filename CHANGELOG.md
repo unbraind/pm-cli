@@ -4,10 +4,18 @@
 
 ### Changed
 
+- A stored schema field whose flag a built-in option already owns stops create and update with raw parser text and unknown_error ([pm-dhe0wm](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-dhe0wm.toon))
 - Bulk close bypasses require_close_reason: update-many passes its generated history message as the closure evidence ([pm-zm2q04](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-zm2q04.toon))
 
 ### Fixed
 
+- The static gate is cancelled at its 20-minute limit on a slow hosted runner ([pm-4pviqr](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-4pviqr.toon))
+- Every command loads Node's HTTP and fetch client for telemetry it never sends itself ([pm-lbq9sm](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-lbq9sm.toon))
+- Three rare paths past the checks that keep closed and blocked items consistent ([pm-wi4n97](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-wi4n97.toon))
+- A release run whose job never gets a hosted runner counts as a failed release and waits for a manual re-run ([pm-2ispk7](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-2ispk7.toon))
+- A stored schema field whose type does not fit the core value it stores crashes create, or stores an item no read accepts ([pm-d3eruu](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-d3eruu.toon))
+- A blocker named without the id prefix keeps its dependent blocked forever ([pm-ahymte](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-ahymte.toon))
+- Items added or changed by git pull stay missing from pm list and pm search when the next pm command writes ([pm-dt6atk](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-dt6atk.toon))
 - Closing a blocker can reopen a dependent that gained another blocker meanwhile: the auto-unblock write judges a snapshot, not the item it holds ([pm-knqs5f](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-knqs5f.toon))
 - Closing an item whose required schema field stores the assignee leaves an item no read accepts ([pm-6gb5ea](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6gb5ea.toon))
 

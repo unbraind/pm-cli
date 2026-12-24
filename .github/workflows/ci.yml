@@ -299,8 +299,9 @@ jobs:
     needs: build-foundation
     runs-on: ubuntu-latest
     # The smokes leg (about 12 minutes) reserves room for the shell
-    # provisioning fallback when the apt mirrors are down (pm-vo4p8i).
-    timeout-minutes: ${{ matrix.gate == 'smokes' && 30 || 20 }}
+    # provisioning fallback when the apt mirrors are down (pm-vo4p8i). The
+    # static leg takes 13 to 20 minutes, depending on the runner (pm-4pviqr).
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       # pm-m6ig79: typecheck runs with the other static analysis and the

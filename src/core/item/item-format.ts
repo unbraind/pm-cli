@@ -833,6 +833,19 @@ function assertValidItemMetadata(
   assertRuntimeUnknownItemMetadataFields(record, runtimeContext);
 }
 
+/**
+ * Normalize one core collection. A schema field can store any JSON there, so an entry pm cannot process is refused by
+ * the collection's name instead of ending in a TypeError. Nothing pm can process is judged here.
+ */
+function readCollection<T>(key: string, normalize: () => T): T {
+  try {
+    return normalize();
+  } catch (error: unknown) {
+    assertItemMetadataCondition(!(error instanceof TypeError), `${key} holds an entry pm cannot read, because a member it needs is missing or has another type`);
+    throw error;
+  }
+}
+
 /** Validate supplied timestamps and order legacy rows without fabricating missing provenance. */
 function sortDependencies(
   values: Dependency[] | undefined,
@@ -1695,8 +1708,9 @@ function normalizeSeverityValue(
   return undefined;
 }
 
+/** Leave out an empty text. A schema field can store a zero or false here, which is a value. */
 function emptyStringToUndefined(value: string | undefined): string | undefined {
-  return value || undefined;
+  return (value ?? "") === "" ? undefined : value;
 }
 
 function copyExtensionItemMetadataFields(
@@ -1811,23 +1825,23 @@ export function normalizeItemMetadataWithStatusRegistry(
       itemMetadata.pm_format_version,
     ),
     source_type: trimStringOrUndefined(itemMetadata.source_type),
-    type_options: normalizeTypeOptions(itemMetadata.type_options),
+    type_options: readCollection("type_options", () => normalizeTypeOptions(itemMetadata.type_options)),
     status: normalizedStatus,
     priority: itemMetadata.priority,
     tags,
     created_at: itemMetadata.created_at,
     updated_at: itemMetadata.updated_at,
-    dependencies: sortDependencies(itemMetadata.dependencies),
+    dependencies: readCollection("dependencies", () => sortDependencies(itemMetadata.dependencies)),
     comments: sortLogValues(itemMetadata.comments),
     notes: sortLogValues(itemMetadata.notes),
     learnings: sortLogValues(itemMetadata.learnings),
-    files: normalizeFiles(itemMetadata.files),
-    tests: sortTests(itemMetadata.tests),
+    files: readCollection("files", () => normalizeFiles(itemMetadata.files)),
+    tests: readCollection("tests", () => sortTests(itemMetadata.tests)),
     test_runs: normalizeTestRunSummaries(itemMetadata.test_runs),
-    docs: sortDocs(itemMetadata.docs),
+    docs: readCollection("docs", () => sortDocs(itemMetadata.docs)),
     deadline: emptyStringToUndefined(itemMetadata.deadline),
-    reminders: sortReminders(itemMetadata.reminders),
-    events: sortEvents(itemMetadata.events),
+    reminders: readCollection("reminders", () => sortReminders(itemMetadata.reminders)),
+    events: readCollection("events", () => sortEvents(itemMetadata.events)),
     closed_at: emptyStringToUndefined(itemMetadata.closed_at),
     completed_at: emptyStringToUndefined(itemMetadata.completed_at),
     assignee: trimStringOrUndefined(itemMetadata.assignee),

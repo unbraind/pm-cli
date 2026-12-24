@@ -23,7 +23,8 @@ import {
 import { extractProvidedOptionFlags } from "../argv-utils.js";
 import {
   type ExtensionCommandHelpDescriptor,
-  normalizeExtensionCommandPath
+  normalizeExtensionCommandPath,
+  optionBySecondName
 } from "../extension-command-help.js";
 import {
   type ArgvCommandOption,
@@ -237,10 +238,16 @@ function forwardReadOutputIncludeModes(actionCommand: Command, commandPath: stri
 function extractCommandScopedOptions(
   command: Command,
   commandArgs: string[],
-  extensionFlagDefinitions: LooseCommandFlagDefinition[] = [],
+  declaredFlagDefinitions: LooseCommandFlagDefinition[] = [],
   refusalListing?: LooseOptionRefusalListing,
 ): Record<string, unknown> {
   const allOptions = collectCommandInvocationOptions(command);
+  // A flag that takes the second name of an option gives way to the value the user gave that option: it is not missing
+  // then, and its default does not count.
+  const extensionFlagDefinitions = declaredFlagDefinitions.filter((definition) => {
+    const option = optionBySecondName(command, definition);
+    return option === undefined || allOptions[option.attributeName()] === undefined;
+  });
   const scoped: Record<string, unknown> = { ...allOptions };
   copyReadOutputInvocationProvenance(command, scoped);
   delete scoped.json;
