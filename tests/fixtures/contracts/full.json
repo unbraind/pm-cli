@@ -25301,6 +25301,7 @@
         "sdk/governance/assurance-mutation-error.ts",
         "sdk/history-redact.ts",
         "sdk/lifecycle/create.ts",
+        "sdk/lifecycle/requested-status.ts",
         "sdk/lifecycle/strict-create-clear-refusal.ts",
         "sdk/lifecycle/task-composition.ts",
         "sdk/lifecycle/update-many.ts",
@@ -28112,6 +28113,42 @@
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [
         "sdk/schema/field-option-collisions.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
+      "canonical_code": "schema_field_option_pm_owned",
+      "class": "usage",
+      "code": "schema_field_option_pm_owned",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 2,
+      "meaning": "Schema field option pm owned condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/schema/field-document-option.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
+      "canonical_code": "schema_field_status_conflict",
+      "class": "usage",
+      "code": "schema_field_status_conflict",
+      "emitting_commands": [
+        "create",
+        "update",
+        "update-many"
+      ],
+      "exit_code": 2,
+      "meaning": "Schema field status conflict condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/lifecycle/requested-status.ts"
       ],
       "stability": "provisional"
     },

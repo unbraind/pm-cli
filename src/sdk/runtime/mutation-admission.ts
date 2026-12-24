@@ -5,9 +5,9 @@ import { readSettings } from "../../core/store/settings.js";
 import { resolvePmRoot } from "../../core/store/paths.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { levenshteinDistanceWithinLimit } from "../../core/shared/levenshtein.js";
-import { CREATE_COMMANDER_OPTION_REGISTRATION_CONTRACTS, UPDATE_COMMANDER_OPTION_REGISTRATION_CONTRACTS } from "../cli-contracts/commander-mutation-options.js";
+import { declaredMutationOptionKeys, OUTPUT_OPTION_KEYS } from "../cli-contracts/mutation-option-keys.js";
 import { LIST_COMMANDER_STRING_OPTION_CONTRACTS } from "../cli-contracts/commander-types.js";
-import { CREATE_FLAG_CONTRACTS, LIST_FILTER_FLAG_CONTRACTS, UPDATE_FLAG_CONTRACTS } from "../cli-contracts/flag-contracts.js";
+import { LIST_FILTER_FLAG_CONTRACTS } from "../cli-contracts/flag-contracts.js";
 import { isMcpMutationTransportInput, isRuntimeRecord, UPDATE_MANY_FLAT_CONTROL_KEYS } from "../runtime-input.js";
 
 /** Refuse a key with a bounded nearest-name hint and an explicit no-write guarantee. */
@@ -20,16 +20,6 @@ function refuseKey(action: string, key: string, allowed: Set<string>, misplaced 
     code: "invalid_argument_value", reason: "unknown_mutation_option", changed: false, field: key,
     required: correction, nextSteps: [correction],
   });
-}
-
-const OUTPUT_KEYS = ["outputInclude", "outputLimit", "outputBudget", "outputFormat", "outputSession", "outputCursor"];
-
-/** Every declared option spelling of a native create or update, including its aliases and run controls. */
-function declaredMutationOptionKeys(action: "create" | "update"): Set<string> {
-  const contracts = action === "create" ? CREATE_COMMANDER_OPTION_REGISTRATION_CONTRACTS : UPDATE_COMMANDER_OPTION_REGISTRATION_CONTRACTS;
-  const flags = action === "create" ? CREATE_FLAG_CONTRACTS : UPDATE_FLAG_CONTRACTS;
-  const flagKeys = flags.map(({ flag }) => flag.slice(2).replace(/-([a-z])/gu, (_match, letter: string) => letter.toUpperCase()));
-  return new Set([...contracts.flatMap((contract) => [contract.target, ...contract.keys]), ...flagKeys, "author", "message", "force", "fullChangedFields", "idOnly", ...OUTPUT_KEYS]);
 }
 
 /** Refuse a caller's options value that is present but not a record. */
@@ -67,7 +57,7 @@ export async function assertNativeMutationOptions(
 ): Promise<void> {
   if (isMcpMutationTransportInput(args)) return;
   const allowed = declaredMutationOptionKeys(action);
-  const topLevel = new Set(["action", "options", "path", "cwd", "author", "force", "noExtensions", "no_extensions", "fullChangedFields", "idOnly", ...OUTPUT_KEYS, ...hoistedKeys, ...(action === "update" ? ["id"] : [])]);
+  const topLevel = new Set(["action", "options", "path", "cwd", "author", "force", "noExtensions", "no_extensions", "fullChangedFields", "idOnly", ...OUTPUT_OPTION_KEYS, ...hoistedKeys, ...(action === "update" ? ["id"] : [])]);
   for (const key of Object.keys(args)) if (!topLevel.has(key)) refuseKey(action, key, allowed, allowed.has(key));
   const rawOptions = args.options;
   assertOptionsRecord(rawOptions);
@@ -198,13 +188,13 @@ export async function assertNativeUpdateManyOptions(
   const rawOptions = args.options;
   assertOptionsRecord(rawOptions);
   const fields = updateManyFieldKeys();
-  const controls = new Set([...UPDATE_MANY_FLAT_CONTROL_KEYS, "author", "message", "force", "fullChangedFields", "idOnly", ...OUTPUT_KEYS]);
+  const controls = new Set([...UPDATE_MANY_FLAT_CONTROL_KEYS, "author", "message", "force", "fullChangedFields", "idOnly", ...OUTPUT_OPTION_KEYS]);
   const everyOption = new Set([...fields, ...controls]);
   // A top-level force is not read by the bulk handler; it is refused with its options.force placement.
-  const topLevel = new Set(["action", "options", "path", "cwd", "author", "noExtensions", "no_extensions", "fullChangedFields", "idOnly", ...OUTPUT_KEYS]);
+  const topLevel = new Set(["action", "options", "path", "cwd", "author", "noExtensions", "no_extensions", "fullChangedFields", "idOnly", ...OUTPUT_OPTION_KEYS]);
   for (const key of Object.keys(args)) if (!topLevel.has(key)) refuseKey("update-many", key, everyOption, everyOption.has(key));
   // Only output controls are read under a snake_case spelling; a selection key spelled that way would select nothing.
-  const outerKeys = new Set([...Object.keys(rawOptions ?? {}), ...Object.keys(options)].map((key) => (OUTPUT_KEYS.includes(camelKey(key)) ? camelKey(key) : key)));
+  const outerKeys = new Set([...Object.keys(rawOptions ?? {}), ...Object.keys(options)].map((key) => (OUTPUT_OPTION_KEYS.includes(camelKey(key)) ? camelKey(key) : key)));
   assertBulkContainers(options);
   if (isRuntimeRecord(options.list)) await assertListRecord(options.list, outerKeys, pmRoot);
   if (!isRuntimeRecord(options.update)) {

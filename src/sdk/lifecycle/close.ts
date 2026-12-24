@@ -44,6 +44,7 @@ import { hashDocument } from "../../core/history/history.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
 import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, type ClaimOwnership } from "./released-claim.js";
 import { nowIso } from "../../core/shared/time.js";
+import type { CloseRouteContext } from "./update.js";
 import { isPmCliErrorDetails } from "../../core/shared/error-details.js";
 import { unicodeSafePrefix } from "../../core/shared/text-normalization.js";
 import type { PmCliErrorDetails, PmCliErrorDetailValue } from "../../core/shared/errors.js";
@@ -944,6 +945,71 @@ function mutateCloseMetadata(
     changedFields,
     ...(mutationWarnings.length > 0 ? { warnings: mutationWarnings } : {}),
   };
+}
+
+/** What an update routed to close asks of the closure, judged on the item its other edits would leave (pm-tjj008). */
+export interface RoutedCloseRequest {
+  /** The routed update: its options, tracker and settings. */
+  context: CloseRouteContext;
+  /** The item as the update's other edits would leave it. */
+  metadata: ItemMetadata;
+  /** Storage id children name as their parent. */
+  storageId: string;
+  /** Close reason the closure stores. */
+  closeReason: string | undefined;
+}
+
+/**
+ * Refuse an update routed to close before its other edits are written, by running the closure on a copy of the item
+ * those edits would leave: its evidence, its open children and its current status. What the store alone judges
+ * (ownership, workflow policies, guards) is judged by the closing write itself. The refusal says to repeat the update:
+ * a bare close would drop the edits it never wrote.
+ */
+export async function assertRoutedCloseAdmitted(request: RoutedCloseRequest): Promise<void> {
+  const { metadata, context: { pmRoot, settings, statusRegistry, typeRegistry, global, options: { author, force } } } = request;
+  const validateCloseMode = settings.governance.close_validation_default;
+  // Only a strict close refuses over open children, so only it needs the tracker read.
+  const activeChildIds = validateCloseMode === "strict"
+    ? findActiveChildIds(
+        (await listAllItemMetadataLight(pmRoot, settings.item_format, typeRegistry.type_to_folder, undefined, settings.schema)).map((item) => (item.id === metadata.id ? { ...metadata, parent: metadata.parent?.trim() } : item)),
+        request.storageId,
+        statusRegistry,
+      )
+    : [];
+  if (isTerminalStatus(metadata.status, statusRegistry) && !force) {
+    // No command is offered: only the caller's own update carries every edit that was not written.
+    const required = "Repeat the same update without the close status and reason to store its other edits. No changes were made.";
+    throw new PmCliError(`Item ${metadata.id} is already terminal, so this update cannot close it.`, EXIT_CODE.CONFLICT, { required, nextSteps: [required, "Use --force only for an intentional repeat closure."] });
+  }
+  const now = nowIso();
+  try {
+    mutateCloseMetadata(structuredClone(metadata), {
+      pmRoot,
+      commandScope: resolvePmCommandScopeArgs(global),
+      statusRegistry,
+      force,
+      // Only the terminal refusal reads a revision, and it was judged above.
+      observedRevision: String,
+      options: { author, force },
+      duplicateOf: undefined,
+      validateCloseMode,
+      activeChildIds,
+      closeReason: request.closeReason,
+      closedAt: now,
+      completedAt: now,
+      lifecyclePolicy: { requireCloseReason: settings.governance.require_close_reason, orderingEdges: "preserve" },
+      claimPrincipal: "",
+      onReleasedClaim: () => undefined,
+    });
+  } catch (error: unknown) {
+    const { message, exitCode, context } = error as PmCliError;
+    const code = context?.code;
+    if (code !== "close_validation_missing_fields" && code !== "close_validation_deferred_fields") throw error;
+    const missing = context!.recovery!.missing!;
+    const required = `No changes were made. Repeat the same update so that it stores a value for ${missing.join(", ")}, and drop any unset or schema field input that clears one.`;
+    // The refusal's own advice, a close option update does not take, gives way to the update that carries every edit.
+    throw new PmCliError(`${message.slice(0, message.indexOf(". "))}. ${required}`, exitCode, { code, required, recovery: { missing }, nextSteps: [required] });
+  }
 }
 
 /** Public contract for test only close command, shared by SDK and presentation-layer consumers. */

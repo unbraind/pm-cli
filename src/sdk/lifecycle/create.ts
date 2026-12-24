@@ -3,6 +3,7 @@
  *
  * Implements the pm create command surface and its agent-facing runtime behavior.
  */
+import { settleCreateStatus, withSettledStatus } from "./requested-status.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { createExtensionCommandError } from "../error-runtime.js";
 import { isLiteralMutationInput, mutationInputAudience, mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
@@ -2829,6 +2830,7 @@ export async function runCreate(
     settings,
     getActiveExtensionRegistrations(),
   );
+  const callerOptions = { ...resolvedOptions } as Record<string, unknown>;
   const typeSelection = await resolveCreateTypeSelection(
     resolvedOptions,
     global,
@@ -2837,6 +2839,7 @@ export async function runCreate(
     typeRegistry,
   );
   resolvedOptions = typeSelection.resolvedOptions;
+  const settledStatus = settleCreateStatus(callerOptions, resolvedOptions as Record<string, unknown>, runtimeFieldRegistry.definitions, statusRegistry);
   const { typeDefinition, type, createMode } = typeSelection;
   const unsetTargets = parseCreateUnsetTargets(
     resolvedOptions.unset,
@@ -2854,7 +2857,7 @@ export async function runCreate(
   const extensionRegistrations = getActiveExtensionRegistrations();
   const extensionFieldNames = collectRegisteredItemFieldNames(extensionRegistrations);
   const registeredItemFieldValues = parseRegisteredItemFieldAssignments(resolvedOptions.field, extensionRegistrations, resolveCoreFieldRecovery, createSchemaFieldRecoveryResolver(runtimeFieldRegistry, "create", resolvedOptions as Record<string, unknown>));
-  const runtimeCreateFieldValues = collectRuntimeCreateFieldValues(resolvedOptions as Record<string, unknown>, runtimeFieldRegistry, type);
+  const runtimeCreateFieldValues = withSettledStatus(collectRuntimeCreateFieldValues(resolvedOptions as Record<string, unknown>, runtimeFieldRegistry, type), settledStatus);
   // Every contradiction in the option input (a template's included) refuses before the strict contract, so no strict
   // refusal offers a retry that meets one: the retry would carry it unchanged (pm-u3f7di).
   const { tags, order } = withTemplateConflictHint(templateName, () => {

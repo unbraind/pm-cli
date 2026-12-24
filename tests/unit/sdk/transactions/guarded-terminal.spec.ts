@@ -3,9 +3,26 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PmClient, WorkspaceTransactionInterruptedError, _testOnlyItemTransaction, commitItemMutations } from "../../../../src/sdk/index.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
+import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
+import { PmCliError } from "../../../../src/core/shared/errors.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+/** The failure the next routed close raises in place of its write, after the update's other edits are stored. */
+const closeFailure = vi.hoisted(() => ({ next: undefined as Error | undefined }));
+vi.mock("../../../../src/sdk/lifecycle/close.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../../../src/sdk/lifecycle/close.js")>();
+  return {
+    ...original,
+    runCloseObservingOwnership: async (...args: Parameters<typeof original.runCloseObservingOwnership>) => {
+      const failure = closeFailure.next;
+      closeFailure.next = undefined;
+      if (failure !== undefined) throw failure;
+      return original.runCloseObservingOwnership(...args);
+    },
+  };
+});
 
 describe("guarded transaction lifecycle continuity (pm-pllp78)", () => {
   it("restores the exact captured version when completed writes share one timestamp", async () => {
@@ -150,17 +167,32 @@ describe("guarded transaction lifecycle continuity (pm-pllp78)", () => {
     });
   });
 
-  it.each([{ frozenClock: false, priorStep: false }, { frozenClock: true, priorStep: false }, { frozenClock: true, priorStep: true }])("compensates attributed partial scalar writes with clock=$frozenClock and sibling=$priorStep", async ({ frozenClock, priorStep }) => {
+  it("writes nothing for a step whose close the item's own evidence refuses", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
-      if (frozenClock) { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-25T12:00:00.000Z")); }
       const original = (await client.create({ title: "Original", type: "Task" })).item;
       const settings = await readSettings(pmPath);
       settings.governance.preset = "custom";
       settings.governance.close_validation_default = "strict";
       await writeSettings(pmPath, settings);
+      const historyPath = path.join(pmPath, "history", `${original.id}.jsonl`);
+      const history = await readFile(historyPath, "utf8");
+      await expect(commitItemMutations({ pmRoot: pmPath, author: "transaction-test", transactionId: "refused-terminal", mutations: [{ op: "update", id: original.id, options: { title: "Never written", status: "closed", closeReason: "Refused" } }] })).rejects.toMatchObject({ context: { code: "close_validation_missing_fields" } });
+      expect((await client.get(original.id)).item).toMatchObject({ title: "Original", status: "open" });
+      expect(await readFile(historyPath, "utf8")).toBe(history);
+      expect(JSON.parse(await readFile(path.join(pmPath, "transactions", "sdk", "refused-terminal.json"), "utf8"))).toMatchObject({ status: "compensated", startedStepIds: [], completedStepIds: [] });
+    });
+  });
+
+  it.each([{ frozenClock: false, priorStep: false }, { frozenClock: true, priorStep: false }, { frozenClock: true, priorStep: true }])("compensates attributed partial scalar writes with clock=$frozenClock and sibling=$priorStep", async ({ frozenClock, priorStep }) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
+      if (frozenClock) { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-25T12:00:00.000Z")); }
+      const original = (await client.create({ title: "Original", type: "Task" })).item;
+      // The closure's own checks run before the scalar write, so only a close that fails after it leaves a partial write.
+      closeFailure.next = new PmCliError("Another writer changed the item", EXIT_CODE.CONFLICT, { code: "item_revision_conflict" });
       const failure = await commitItemMutations({ pmRoot: pmPath, author: "transaction-test", transactionId: "partial-terminal", mutations: [...(priorStep ? [{ op: "update" as const, id: original.id, options: { title: "Earlier step" } }] : []), { op: "update", id: original.id, options: { title: "Partial write", status: "closed", closeReason: "Refused" } }] }).catch((error: unknown) => error);
-      expect(failure).toMatchObject({ context: { code: "close_validation_missing_fields" } });
+      expect(failure).toMatchObject({ context: { code: "item_revision_conflict" } });
       expect((await client.get(original.id)).item).toMatchObject({ title: "Original", status: "open" });
       const journal = JSON.parse(await readFile(path.join(pmPath, "transactions", "sdk", "partial-terminal.json"), "utf8"));
       expect(journal).toMatchObject({ status: "compensated", startedStepIds: [], completedStepIds: [], compensationData: {} });

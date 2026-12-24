@@ -1,0 +1,24 @@
+id: pm-somai8
+title: Schema fields that store completed_at or close_reason are written apart from the lifecycle change they describe
+description: "Since pm-tjj008 a schema field that stores status is settled with the status option before any lifecycle check. Fields storing completed_at or close_reason are not: a field-supplied completion time is written by the companion update before a routed close can be refused, stays on an item reopened in the same request, and closure metadata from a stdin document survives an explicit non-terminal status on create."
+type: Issue
+status: open
+priority: 2
+tags[4]: fields,lifecycle,schema,status
+created_at: "2026-12-23T10:28:42.816Z"
+updated_at: "2026-12-23T10:43:40.883Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "A field-supplied completed_at follows the same rules as --completed-at: terminal items only, stamped by the closure writer, and nothing written when the close is refused; a create whose settled status is not terminal stores no completed_at or close_reason from a schema field, or refuses with a typed code; an already closed item still accepts a corrected reason through the field without being closed again"
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "Fields new_state (status) and finished_on (completed_at); pm update <open id> --new-state closed --close-reason done --finished-on 2026-01-02T03:04:05Z on an item whose close is refused; read the item: open with completed_at"
+expected_result: Lifecycle metadata agrees with the stored status
+actual_result: An open item keeps a completion time
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-tjj008,discovered_from,"2026-12-23T10:28:42.816Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-23T10:43:40.883Z","harness:claude-code","Related bulk case left as is: an item created as canceled with an assignee keeps that claim when update-many repeats the canceled status, because an equal status plans no change and the row is skipped with no_effect. The plain status option is skipped the same way on 2026.12.23. Before the status-storing field was settled, naming the status in a second spelling through the option and the field together happened to make the row actionable and cleared the claim. A repeated cancellation could count a remaining claim as a change."
+body: ""

@@ -1,0 +1,24 @@
+id: pm-knqs5f
+title: "Closing a blocker can reopen a dependent that gained another blocker meanwhile: the auto-unblock write judges a snapshot, not the item it holds"
+description: "A close picks the dependents to unblock from one read of all items, then writes each dependent under its own lock. The write sets the open status and clears blocked_by, blocked_reason and the blocked_by edges it saw, without judging the locked document again. When another writer adds an unresolved blocker between the read and the write, the dependent is opened, its scalar blocker is cleared, the new edge stays, and the close reports it as unblocked. The code is the same on release 2026.12.23 for every ordinary close."
+type: Issue
+status: open
+priority: 2
+tags[5]: close,concurrency,data-integrity,dependencies,lifecycle
+created_at: "2026-12-24T01:41:04.991Z"
+updated_at: "2026-12-24T01:41:06.409Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "The unblock write judges the document it holds the lock on: it opens the dependent only when every blocker stored there is resolved, and otherwise leaves the item unchanged; The close reports such a dependent as still blocked and names the unresolved blockers; A spec adds a blocker between the candidate read and the dependent's write, and proves the item keeps its status, scalar blocker and edge; The other dependents of the same close are still unblocked"
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: medium
+expected_result: The dependent stays blocked while any blocker of the stored item is unresolved
+actual_result: The dependent is opened and its scalar blocker cleared although a new blocker edge is unresolved
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1812,related,"2026-12-24T01:41:04.991Z","harness:claude-code","cli:create:dep",detected
+  pm-tjj008,discovered_from,"2026-12-24T01:41:04.991Z","harness:claude-code","cli:create:dep",detected
+files[1]{path,scope}:
+  src/sdk/lifecycle/close.ts,project
+body: "Found in the review of the status-field change (GitHub pull request 1892), which lets a close through a schema field reach the same writer. The writer is autoUnblockResolvedDependents in src/sdk/lifecycle/close.ts."

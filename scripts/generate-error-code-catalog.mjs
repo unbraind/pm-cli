@@ -44,6 +44,8 @@ const FALLBACK_EXIT_CODES_BY_CODE = new Map([
 
 const ADDITIONAL_EMITTING_COMMANDS_BY_CODE = new Map([
   ["acceptance_criteria_mutation_conflict", ["update-many"]],
+  // pm-tjj008: one status is settled for create, update and update-many alike.
+  ["schema_field_status_conflict", ["update", "update-many"]],
   ["start_blocked_by_open_dependency", ["claim", "start-task"]],
 ]);
 
@@ -69,6 +71,7 @@ const LIFECYCLE_EMITTING_COMMAND_BY_MODULE = new Map([
   ["strict-create-clear-refusal", "create"],
   // pm-24v8le: create's missing-option refusal, moved out of create.ts, is emitted for the create command.
   ["create-missing-option-refusal", "create"],
+  ["requested-status", "create"],
 ]);
 
 const GENERATED_CATALOG_PART_COUNT = 2;

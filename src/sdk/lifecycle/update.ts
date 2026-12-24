@@ -8,12 +8,14 @@ import {
   assertRoutedCloseKeepsRequiredReason,
   describesCurrentTerminalState,
   readRoutedItemMetadata,
+  withFieldCloseReason,
 } from "./repeated-terminal-state.js";
 import { clearTerminalEvidence, clearedTerminalEvidenceWarnings, terminalEvidenceSnapshot } from "./terminal-evidence.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
-import type { ReleasedClaimReceipt } from "../lifecycle-policy.js";
-import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, routedReleasedClaim, type ClaimOwnership } from "./released-claim.js";
+import { requireTerminalReason, type ReleasedClaimReceipt } from "../lifecycle-policy.js";
+import { settleUpdateStatus } from "./requested-status.js";
+import { clearCanceledOwnership, releasedClaimByOther, releasedClaimWarning, routedReleasedClaim, type ClaimOwnership } from "./released-claim.js";
 import { applyRegisteredItemFieldDefaultsForWrite } from "../../core/extensions/item-fields.js";
 import { emptyMutationOptionMessage, isLiteralMutationInput, mutationInputAudience } from "../../core/item/literal-mutation-input.js";
 import { resolveMutationStdinTokenFields } from "../../core/item/parse.js";
@@ -49,7 +51,6 @@ import {
   resolvePriority,
   normalizeStatusInput,
   isTerminalStatus,
-  collectRuntimeUpdateFieldValues,
   resolveItemTypesFilePath,
   resolveRuntimeFieldRegistry,
   resolveRuntimeStatusRegistry,
@@ -74,7 +75,7 @@ import {
   resolveAuthor,
 } from "../runtime-primitives.js";
 import { mutateItemWithHistoryContextResolver } from "../../core/store/item-store.js";
-import { reconcilePostCloseReleasedClaim, runClose, runCloseObservingOwnership } from "./close.js";
+import { assertRoutedCloseAdmitted, reconcilePostCloseReleasedClaim, runClose, runCloseObservingOwnership, type RoutedCloseRequest } from "./close.js";
 import { enforceTypeWorkflowTransition } from "./workflow-transition.js";
 import { admitStartTransition, scalarClearRemovesDependency } from "./start-blockers.js";
 import {
@@ -276,7 +277,11 @@ export interface ReopenUpdateResult extends UpdateResult {
 }
 
 interface UpdateExecutionContext {
+  /** The routed close writes the status itself, so this field update stores neither the status option nor a field storing status (pm-tjj008). */
+  statusSettled?: boolean;
   recurrenceReason?: string;
+  /** Judges the item this update would leave, before it is written, so a refused routed close writes nothing (pm-tjj008). */
+  admit?: (prospective: Pick<RoutedCloseRequest, "metadata" | "storageId">) => Promise<void>;
   /** Told the ownership the locked update found, before it writes anything, so a routed close can judge the claim it releases (GH-1851). */
   onOwnershipFound?: (found: ClaimOwnership, claimPrincipal: string) => void;
 }
@@ -341,7 +346,8 @@ const UPDATE_LEGACY_NONE_COLLECTION_NORMALIZERS =
     docDisableFlagKey: "replaceDocs",
   });
 
-function normalizeLegacyNoneUpdateOptions(
+/** Turn every option spelling a legacy clear, such as `none`, into the clear it asks for, before anything else reads the options. */
+export function normalizeLegacyNoneUpdateOptions(
   options: UpdateCommandOptions,
 ): UpdateCommandOptions {
   if (isLiteralMutationInput(options)) return options;
@@ -412,7 +418,7 @@ function parseUpdateUnsetTargets(
   extensionFieldNames: readonly string[] = [],
   commands: UpdateCommandOptions["runtimeFieldCommands"] = ["update"],
 ): { metadataKeys: Set<string>; optionKeys: Set<string> } {
-  return parseCommandUnsetTargets({
+  const targets = parseCommandUnsetTargets({
     raw,
     supportedFields: UPDATE_UNSET_SUPPORTED_CANONICAL_FIELDS,
     resolveDefinition: (trimmed) => {
@@ -435,6 +441,17 @@ function parseUpdateUnsetTargets(
       return definition;
     },
   });
+  if (targets.metadataKeys.has("status")) {
+    const required = "Name the status the item should have instead of unsetting the field that stores it.";
+    throw new PmCliError("Cannot unset a schema field that stores status: every item holds one. No changes were made.", EXIT_CODE.USAGE, {
+      code: "invalid_argument_value",
+      reason: "schema_field_status_unset",
+      field: "status",
+      required,
+      nextSteps: [required],
+    });
+  }
+  return targets;
 }
 
 // Restricted append-style flags have dedicated commands with their own
@@ -1341,6 +1358,8 @@ interface UpdateMutationContext {
 
 /** Inputs shared by the close-status routing of an update and its repeated-terminal-state check. */
 export interface CloseRouteContext {
+  /** Close reason a schema field storing `close_reason` supplies: the evidence of a new closure, before the reason option. */
+  fieldCloseReason?: unknown;
   /** Normalized update options of the invocation. */
   options: UpdateCommandOptions;
   /** Which update fields the invocation set, keyed by option name. */
@@ -2094,6 +2113,7 @@ async function routeCloseStatusUpdate(
     )
     .map(([key]) => key);
   const currentMetadata = await readRoutedItemMetadata(context);
+  const routed = withFieldCloseReason(context);
   const observed = observeOwnershipFound();
   if (
     describesCurrentTerminalState(
@@ -2108,20 +2128,25 @@ async function routeCloseStatusUpdate(
       currentMetadata,
       otherFieldKeys,
       observed.update,
-      (fieldUpdate) => closeRoutedItem(context, fieldUpdate, observed.found, observed.principal),
+      (fieldUpdate) => closeRoutedItem(routed, fieldUpdate, observed.found, observed.principal),
     );
   }
+  // The closure writer's own input checks, run before the companion fields are written.
+  if (context.options.completedAt !== undefined) resolveIsoOrRelative(context.options.completedAt, new Date(), "completed-at");
+  const { closeReason } = requireTerminalReason({ explicit: routed.options.closeReason, message: context.options.message }, context.settings.governance.require_close_reason);
   let preUpdate: UpdateResult | undefined;
   if (otherFieldKeys.length > 0) {
     const preUpdateOptions = transferMutationStdinTokenPolicy(context.options, {
       ...context.options,
       status: undefined,
       closeReason: undefined,
+      // The closure writer stamps it; the item is not terminal yet.
+      completedAt: undefined,
       message: undefined,
     });
-    preUpdate = await observed.update(context.id, preUpdateOptions, context.global);
+    preUpdate = await observed.update(context.id, preUpdateOptions, context.global, (prospective) => assertRoutedCloseAdmitted({ ...prospective, context, closeReason }));
   }
-  return closeRoutedItem(context, preUpdate, observed.found, observed.principal);
+  return closeRoutedItem(routed, preUpdate, observed.found, observed.principal);
 }
 
 /**
@@ -2130,14 +2155,16 @@ async function routeCloseStatusUpdate(
  * close judges the claim it released from what this update found (GH-1851).
  */
 function observeOwnershipFound(): {
-  update: (id: string, options: UpdateOperationOptions, global: GlobalOptions) => Promise<UpdateResult>;
+  update: (id: string, options: UpdateOperationOptions, global: GlobalOptions, admit?: UpdateExecutionContext["admit"]) => Promise<UpdateResult>;
   readonly found: ClaimOwnership | undefined;
   readonly principal: string | undefined;
 } {
   let found: ClaimOwnership | undefined;
   let principal: string | undefined;
   return {
-    update: (id, options, global) => runUpdateWithContext(id, options, global, {
+    update: (id, options, global, admit) => runUpdateWithContext(id, options, global, {
+      statusSettled: true,
+      admit,
       onOwnershipFound: (ownership, claimPrincipal) => {
         found = ownership;
         principal = claimPrincipal;
@@ -3157,6 +3184,13 @@ function mutateUpdateDocument(
       document.metadata.dependencies,
     );
   }
+  applyScheduleMutations(document, context, changedFields);
+  applyRuntimeAndRegisteredFieldMutations(
+    metadataRecord,
+    context,
+    changedFields,
+  );
+  // After every field write, so a schema field storing the assignee cannot claim a canceled item again (pm-tjj008).
   if (
     normalizeStatusInput(document.metadata.status, context.statusRegistry) ===
     context.statusRegistry.canceled_status
@@ -3168,16 +3202,10 @@ function mutateUpdateDocument(
       context.onReleasedClaim(released);
       warnings.push(releasedClaimWarning(document.metadata.id, released));
     }
-    for (const field of clearClaimOwnership(document.metadata)) {
+    for (const field of clearCanceledOwnership(document.metadata, context.runtimeFieldUpdates.assignee, context.runtimeFieldRegistry.definitions)) {
       if (!changedFields.includes(field)) changedFields.push(field);
     }
   }
-  applyScheduleMutations(document, context, changedFields);
-  applyRuntimeAndRegisteredFieldMutations(
-    metadataRecord,
-    context,
-    changedFields,
-  );
   applyRegisteredItemFieldDefaultsForWrite(
     metadataRecord,
     context.extensionRegistrations,
@@ -3217,12 +3245,13 @@ async function runUpdateWithContext(
   execution: UpdateExecutionContext = {},
 ): Promise<UpdateResult & { lifecycle_transition?: ReopenUpdateReceipt }> {
   assertMutationStringOperand(id, "update", "id");
-  const options = await resolveUpdateTransportOptions(input);
+  const suppliedOptions = await resolveUpdateTransportOptions(input);
   const pmRoot = resolvePmRoot(process.cwd(), global.path);
   await assertInitializedTracker(pmRoot);
   const settings = await readSettings(pmRoot);
   const statusRegistry = resolveRuntimeStatusRegistry(settings.schema);
   const runtimeFieldRegistry = resolveRuntimeFieldRegistry(settings.schema);
+  const { options, runtimeFieldUpdates } = settleUpdateStatus(suppliedOptions, runtimeFieldRegistry, statusRegistry, execution.statusSettled === true);
   const extensionRegistrations = getActiveExtensionRegistrations();
   const extensionFieldNames = collectRegisteredItemFieldNames(
     extensionRegistrations,
@@ -3356,11 +3385,6 @@ async function runUpdateWithContext(
     ...blockedByResolutionWarnings(blockedByResolution),
   ];
 
-  const runtimeFieldUpdates = collectRuntimeUpdateFieldValues(
-    options as Record<string, unknown>,
-    runtimeFieldRegistry,
-    options.runtimeFieldCommands,
-  );
   const fieldFlags = buildUpdateFieldFlags(options, runtimeFieldUpdates);
   const changedFlags = Object.values(fieldFlags).some(Boolean);
 
@@ -3383,6 +3407,7 @@ async function runUpdateWithContext(
   );
   const routedClose = await routeCloseStatusUpdate({
     options,
+    fieldCloseReason: runtimeFieldUpdates.close_reason,
     fieldFlags,
     statusRegistry,
     workflowTransitionWarnings,
@@ -3438,7 +3463,7 @@ async function runUpdateWithContext(
         options.ownershipDependencyBypass === true,
       extensionFieldNames,
       skipNoop: true,
-      async mutate(document) {
+      async mutate(document, { storageId }) {
         releasedClaim = undefined;
         execution.onOwnershipFound?.({ assignee: document.metadata.assignee, claim_principal: document.metadata.claim_principal }, resolveClaimPrincipal(author));
         const fromStatus = document.metadata.status;
@@ -3490,6 +3515,7 @@ async function runUpdateWithContext(
           document,
           statusRegistry,
         });
+        await execution.admit?.({ metadata: document.metadata, storageId });
         // pm-urzubi: judged on the updated metadata, so a start that also drops its blocker is admitted.
         const startWarnings = await admitStartTransition({ pmRoot, settings, metadata: document.metadata, fromStatus, registry: statusRegistry, force: options.force === true });
         const evidenceWarnings = lifecycleTransition === undefined

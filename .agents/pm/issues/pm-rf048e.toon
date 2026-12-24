@@ -1,0 +1,22 @@
+id: pm-rf048e
+title: A stdin document that starts work skips the unclaimed-work warning
+description: "pm update <id> --status in_progress warns in_progress_item_unclaimed when nobody holds the item. The same status in a --stdin-json document does not, because the preflight reads only the parsed flags and the document is converted afterwards."
+type: Issue
+status: open
+priority: 3
+tags[3]: agent-ux,claims,update
+created_at: "2026-12-23T09:50:07.111Z"
+updated_at: "2026-12-23T09:50:07.111Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "A stdin document that moves an unassigned item to in-progress work prints the same warning exactly once; stdin is read once; a document that names an assignee, and a refused update, print none"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: low
+repro_steps: "echo '{\"status\":\"in_progress\"}' | pm update <unassigned id> --stdin-json"
+expected_result: "warning:in_progress_item_unclaimed, as for the flag"
+actual_result: No warning (released 2026.12.23)
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-tjj008,discovered_from,"2026-12-23T09:50:07.111Z","harness:claude-code","cli:create:dep",detected
+body: ""

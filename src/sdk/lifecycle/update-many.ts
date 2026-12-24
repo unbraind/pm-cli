@@ -3,6 +3,7 @@
  *
  * Implements the pm update many command surface and its agent-facing runtime behavior.
  */
+import { settleRequestedStatus } from "./requested-status.js";
 import { itemRevisionConflictRowFields, type ItemRevisionConflictRowFields } from "./item-revision.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { withCheckpointMutation } from "../../core/checkpoint/mutation-context.js";
@@ -614,6 +615,8 @@ const appendRuntimeFieldMutationPlans = (
     ["update_many"],
   );
   for (const [field, after] of Object.entries(runtimeFieldUpdates)) {
+    // The settled status is planned once, as the status option.
+    if (field === "status") continue;
     const before = row[field];
     if (!areValuesEqual(before, after)) {
       changes.push({ field, before, after });
@@ -651,6 +654,20 @@ const appendUnsetMutationPlans = (
   }
 };
 
+/** The status every row stores, from the status option or a schema field storing status, refusing two different ones (pm-tjj008). */
+const settledBulkStatus = (update: UpdateCommandOptions, runtimeFieldRegistry: RuntimeFieldRegistry, statusRegistry: RuntimeStatusRegistry): string | undefined =>
+  settleRequestedStatus(update.status, collectRuntimeUpdateFieldValues(update as Record<string, unknown>, runtimeFieldRegistry, ["update_many"]), statusRegistry);
+
+/**
+ * The status a bulk plan shows for one row: the option, which update keeps beside an equal field, else the value a field
+ * storing status supplies. Both are judged as spelled, so a row either one differs from is updated, with its other edits.
+ */
+const plannedBulkStatus = (row: Record<string, unknown>, update: UpdateCommandOptions, runtimeFieldRegistry: RuntimeFieldRegistry): string | undefined => {
+  const { status } = collectRuntimeUpdateFieldValues(update as Record<string, unknown>, runtimeFieldRegistry, ["update_many"]);
+  if (status === undefined || (update.status !== undefined && toComparablePreviewValue("status", update.status) !== row.status)) return update.status;
+  return String(status);
+};
+
 /** Builds the complete storage-shaped mutation preview for one item. */
 const buildPlannedItemDiff = (
   item: ListedItem,
@@ -663,7 +680,8 @@ const buildPlannedItemDiff = (
   if (tagPlan) {
     changes.push(tagPlan);
   }
-  appendScalarMutationPlans(changes, row, update);
+  // Only the scalar plan sees a status a field supplied: another field may read an option of that name.
+  appendScalarMutationPlans(changes, row, { ...update, status: plannedBulkStatus(row, update, runtimeFieldRegistry) });
   if (
     updateArrayValueCount(update.addAc) > 0 ||
     updateArrayValueCount(update.removeAc) > 0
@@ -760,18 +778,20 @@ const PLANNED_UPDATE_VALIDATORS: PlannedUpdateValidator[] = [
       );
     }
   },
-  ({ update, statusRegistry }) => {
+  ({ update, settings, statusRegistry }) => {
+    // Each row applies the settled status, so a preview refuses the same contradiction before any row is written (pm-tjj008).
+    const status = settledBulkStatus(update, resolveRuntimeFieldRegistry(settings.schema), statusRegistry);
     if (
-      update.status !== undefined &&
-      !normalizeStatusInput(update.status, statusRegistry)
+      status !== undefined &&
+      !normalizeStatusInput(status, statusRegistry)
     ) {
       const allowedStatuses = statusRegistry.definitions.map(
         (definition) => definition.id,
       );
       throw new PmCliError(
-        `Invalid status value "${update.status}". Allowed: ${allowedStatuses.join(", ")}`,
+        `Invalid status value "${status}". Allowed: ${allowedStatuses.join(", ")}`,
         EXIT_CODE.USAGE,
-        { code: "invalid_argument_value", field: "status", value: update.status, allowed: allowedStatuses },
+        { code: "invalid_argument_value", field: "status", value: status, allowed: allowedStatuses },
       );
     }
   },

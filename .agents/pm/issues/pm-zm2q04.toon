@@ -1,0 +1,24 @@
+id: pm-zm2q04
+title: "Bulk close bypasses require_close_reason: update-many passes its generated history message as the closure evidence"
+description: "With governance.require_close_reason enabled, pm update-many --status closed without a reason closes every row. The apply step fills a missing message with 'update-many apply <checkpoint>', and the routed close accepts any message as close reason, so the generated text is stored as close_reason. A single pm update refuses the same request with close_reason_required."
+type: Issue
+status: open
+priority: 1
+tags[4]: agent-ux,close,governance,update-many
+created_at: "2026-12-23T09:50:05.663Z"
+updated_at: "2026-12-23T10:01:53.610Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: update-many naming the close status without a reason or a caller message is refused with close_reason_required in preview and apply when the policy is on; a caller message still counts as closure evidence; with the policy off nothing changes; no generated message is ever stored as close_reason
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: high
+repro_steps: "1) Enable governance.require_close_reason. 2) pm update-many --ids <id> --status closed. 3) Read the item: close_reason is 'update-many apply update-many-...'."
+expected_result: Refused with close_reason_required before any row is written
+actual_result: The item closes with the generated checkpoint text as its reason (released 2026.12.23)
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-tjj008,discovered_from,"2026-12-23T09:50:05.663Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-23T10:01:53.609Z","harness:claude-code","Same policy, second route, also on main with the plain status option: updating a closed item with the close status and --unset of a schema field that stores close_reason removes the required reason, because assertRoutedCloseKeepsRequiredReason recognizes only built-in unset spellings. Judge the resolved unset metadata keys there."
+body: ""

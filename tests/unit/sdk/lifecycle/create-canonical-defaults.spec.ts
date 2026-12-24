@@ -233,7 +233,10 @@ describe("create canonical defaults", () => {
       ] }));
       await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({ open_status: "open", close_status: "done" }));
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "intake_state", metadata_key: "status", type: "string", commands: ["create"] }] }));
-      const created = await new PmClient({ pmRoot: context.pmPath }).create({ title: "Intake", type: "Task", status: "closed", intakeState: "cancelled", createMode: "progressive" } as never);
+      const client = new PmClient({ pmRoot: context.pmPath });
+      // Two statuses in one request are refused; the field's own value alone is judged as the status it stores (pm-tjj008).
+      await expect(client.create({ title: "Intake", type: "Task", status: "closed", intakeState: "cancelled", createMode: "progressive" } as never)).rejects.toMatchObject({ context: { code: "schema_field_status_conflict" } });
+      const created = await client.create({ title: "Intake", type: "Task", intakeState: "cancelled", createMode: "progressive" } as never);
       expect(created.item).toMatchObject({ status: "canceled" });
       expect(created.item).not.toHaveProperty("closed_at");
       expect(created.item).not.toHaveProperty("close_reason");
@@ -403,7 +406,7 @@ describe("create canonical defaults", () => {
       await writeFile(path.join(context.pmPath, "schema", "workflows.json"), JSON.stringify({}));
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "intake_state", metadata_key: "status", type: "string", commands: ["create"] }] }));
       // The write stores the built-in `open` the field gives, so no closure governance or stamps apply.
-      const created = await new PmClient({ pmRoot: context.pmPath }).create({ title: "Intake", type: "Task", status: "shipped", intakeState: "open", createMode: "progressive" } as never);
+      const created = await new PmClient({ pmRoot: context.pmPath }).create({ title: "Intake", type: "Task", intakeState: "open", createMode: "progressive" } as never);
       expect(created.item.status).toBe("open");
       expect(created.item).not.toHaveProperty("closed_at");
       expect(created.item).not.toHaveProperty("close_reason");
