@@ -255,6 +255,7 @@ describe("stored transaction journals", () => {
         "a repeated started step": edit({ startedStepIds: [FIRST, FIRST] }),
         "a lost timestamp": edit({ updatedAt: null }),
         "a lost plan": edit({ stepIds: null }),
+        "a form feed after the snapshot": `${snapshot}\f`,
         "a cut snapshot": snapshot.slice(0, -10),
         "an array": "[]",
         "no value": "null",

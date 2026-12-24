@@ -130,8 +130,8 @@ export async function readStoredJournal(file: string): Promise<StoredJournal | u
   }
   if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return { damage: "expected an object" };
   const rest = bytes.subarray(snapshotBytes.length);
-  // Blank space after a snapshot is no record; an editor can leave it, and it never mattered.
-  const records = rest.toString("latin1").trim() === "" ? [] : readRecords(rest, digestOf(snapshotBytes));
+  // What JSON allows after a value is no record; an editor can leave it, and it never mattered.
+  const records = /^[\t\n\r ]*$/u.test(rest.toString("latin1")) ? [] : readRecords(rest, digestOf(snapshotBytes));
   if (records === undefined) return { damage: "a step record does not follow what is stored before it" };
   return { journal: { ...(records.length === 0 ? snapshot : replaySteps(snapshot as WorkspaceTransactionJournal, records)) } };
 }
