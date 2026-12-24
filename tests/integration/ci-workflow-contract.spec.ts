@@ -392,6 +392,12 @@ describe("GitHub workflow contract", () => {
     expect(verifier.if).toContain("steps.shard_admission.outcome == 'success'");
   });
 
+  it("gives both gates a third more time than their slowest finished run took (pm-4pviqr)", async () => {
+    const workflow = parse(await readFile(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8"));
+    expect(workflow.jobs.gates.strategy.matrix.gate).toEqual(["static", "smokes"]);
+    expect(workflow.jobs.gates["timeout-minutes"]).toBeGreaterThanOrEqual(28);
+  });
+
   it("retains bounded advisory receipts after failed and successful static gates", async () => {
     const workflow = parse(await readFile(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8"));
     const steps = workflow.jobs.gates.steps as Array<{

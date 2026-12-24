@@ -970,6 +970,11 @@ function mutateCloseMetadata(
   };
 }
 
+/** The completion time a closure stores: the one it was given, or the time of the closure. */
+function resolveCompletedAt(completedAt: string | undefined, closedAt: string): string {
+  return completedAt === undefined ? closedAt : resolveIsoOrRelative(completedAt, new Date(closedAt), "completed-at");
+}
+
 /** What an update routed to close asks of the closure, judged on the item its other edits would leave (pm-tjj008). */
 export interface RoutedCloseRequest {
   /** The routed update: its options, tracker and settings. */
@@ -989,7 +994,7 @@ export interface RoutedCloseRequest {
  * a bare close would drop the edits it never wrote.
  */
 export async function assertRoutedCloseAdmitted(request: RoutedCloseRequest): Promise<void> {
-  const { metadata, context: { pmRoot, settings, statusRegistry, typeRegistry, global, options: { author, force } } } = request;
+  const { metadata, context: { pmRoot, settings, statusRegistry, typeRegistry, global, options: { author, completedAt, force } } } = request;
   const validateCloseMode = settings.governance.close_validation_default;
   // Only a strict close refuses over open children, so only it needs the tracker read.
   const activeChildIds = validateCloseMode === "strict"
@@ -1014,13 +1019,13 @@ export async function assertRoutedCloseAdmitted(request: RoutedCloseRequest): Pr
       force,
       // Only the terminal refusal reads a revision, and it was judged above.
       observedRevision: String,
-      options: { author, force },
+      options: { author, completedAt, force },
       duplicateOf: undefined,
       validateCloseMode,
       activeChildIds,
       closeReason: request.closeReason,
       closedAt: now,
-      completedAt: now,
+      completedAt: resolveCompletedAt(completedAt, now),
       lifecyclePolicy: { requireCloseReason: settings.governance.require_close_reason, orderingEdges: "preserve" },
       claimPrincipal: "",
       onReleasedClaim: () => undefined,
@@ -1162,14 +1167,7 @@ async function closeItemObservingOwnership(
   );
 
   const closedAt = nowIso();
-  const completedAt =
-    options.completedAt === undefined
-      ? closedAt
-      : resolveIsoOrRelative(
-          options.completedAt,
-          new Date(closedAt),
-          "completed-at",
-        );
+  const completedAt = resolveCompletedAt(options.completedAt, closedAt);
   let completion: CloseCompletionReceipt = {
     timestamp: completedAt,
     source: options.completedAt === undefined ? "close_time" : "asserted",

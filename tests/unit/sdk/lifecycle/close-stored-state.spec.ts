@@ -315,6 +315,20 @@ describe("a close repeated with a stored reason", () => {
       }
     });
   });
+
+  it("judges the completion time the closure was given, not the time it is judged at (pm-wi4n97)", async () => {
+    await withTempPmPath(async (context) => {
+      const { client, store } = await closedItem(context);
+      const [march, june] = ["2026-03-31T17:00:00.000Z", "2026-06-30T17:00:00.000Z"];
+      await store([{ ...field("delivery", "completed_at"), value_schema: { enum: [march, june] } }]);
+      const id = await create(client);
+      const before = await readFile(itemFile(context, id), "utf8");
+      await expect(client.update(id, { status: "closed", closeReason: "Shipped", completedAt: "2026-04-01T00:00:00.000Z", priority: "1" })).rejects.toThrow("completed_at");
+      expect(await readFile(itemFile(context, id), "utf8")).toBe(before);
+      await client.update(id, { status: "closed", closeReason: "Shipped", completedAt: march, priority: "1" });
+      expect((await client.get(id)).item).toMatchObject({ status: "closed", completed_at: march, priority: 1 });
+    });
+  });
 });
 
 describe("closure evidence of a bulk update", () => {

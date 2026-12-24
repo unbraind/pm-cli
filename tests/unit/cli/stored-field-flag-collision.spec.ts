@@ -82,24 +82,37 @@ it("the structured help of a command lists only the extension flags it took", ()
   expect(listed()).toEqual(["--estimate", "--size-", "--priority", "--area", null]);
 });
 
+/** Runs `pm create` with an extension that registers the given flags for it. */
+async function creatingWith(context: TempPmContext, flags: readonly Record<string, unknown>[]) {
+  const folder = path.join(context.pmPath, "extensions", "second-name");
+  await mkdir(folder, { recursive: true });
+  await writeFile(path.join(folder, "manifest.json"), JSON.stringify({ name: "second-name", version: "0.1.0", entry: "index.js", capabilities: ["schema"] }));
+  const declared = flags.map((flag) => ({ ...flag, value_type: "string" }));
+  await writeFile(path.join(folder, "index.js"), `module.exports = { activate(api) { api.registerFlags("create", ${JSON.stringify(declared)}); } };`);
+  return async (...options: string[]) => {
+    const result = await context.runCliInProcess(["create", "Task", "Work", "--description", "d", "--create-mode", "progressive", ...options, "--json"]);
+    if (result.code !== 0) return `${result.stdout}${result.stderr}`;
+    const { item } = JSON.parse(result.stdout) as { item: Record<string, unknown> };
+    return { estimate: item.estimated_minutes, priority: item.priority };
+  };
+}
+
 it("a skipped extension flag neither replaces a value the user gave nor appears in the structured help", async () => {
   await withTempPmPath(async (context) => {
-    const folder = path.join(context.pmPath, "extensions", "second-name");
-    await mkdir(folder, { recursive: true });
-    await writeFile(path.join(folder, "manifest.json"), JSON.stringify({ name: "second-name", version: "0.1.0", entry: "index.js", capabilities: ["schema"] }));
-    const flags = [{ long: "--estimate", value_type: "string", default: "99" }, { long: "--size-", value_type: "string" }, { long: "--priority", value_type: "string", default: "4" }, { long: "--area", value_type: "string" }];
-    await writeFile(path.join(folder, "index.js"), `module.exports = { activate(api) { api.registerFlags("create", ${JSON.stringify(flags)}); } };`);
-    const created = async (...options: string[]) => {
-      const result = await context.runCliInProcess(["create", "Task", "Work", "--description", "d", "--create-mode", "progressive", ...options, "--json"], { expectJson: true });
-      expect(result.code, result.stderr).toBe(0);
-      const { item } = result.json as { item: Record<string, unknown> };
-      return { estimate: item.estimated_minutes, priority: item.priority };
-    };
+    const created = await creatingWith(context, [{ long: "--estimate", default: "99" }, { long: "--size-" }, { long: "--priority", default: "4" }, { long: "--area" }]);
     // Without a value from the user, the default of either flag still counts, as before.
     expect(await created()).toEqual({ estimate: 99, priority: 4 });
     expect(await created("--estimate", "30", "--priority", "0")).toEqual({ estimate: 30, priority: 0 });
     for (const spelling of ["--estimated-minutes", "--estimated_minutes"]) expect(await created(spelling, "30")).toEqual({ estimate: 30, priority: 4 });
     const help = (await context.runCliInProcess(["create", "--help", "--json"], { expectJson: true })).json as { options: { long: string; owner?: string }[] };
     expect(help.options.filter(({ owner }) => owner === "extension").map(({ long }) => long).sort()).toEqual(["--area", "--priority"]);
+  });
+});
+
+it("the value the user gave an option is the one a required flag of its second name asks for", async () => {
+  await withTempPmPath(async (context) => {
+    const created = await creatingWith(context, [{ long: "--estimate", required: true }]);
+    for (const spelling of ["--estimate", "--estimated-minutes"]) expect(await created(spelling, "30")).toMatchObject({ estimate: 30 });
+    expect(await created()).toContain("missing_required_option");
   });
 });

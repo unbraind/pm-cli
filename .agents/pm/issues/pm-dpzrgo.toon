@@ -1,0 +1,18 @@
+id: pm-dpzrgo
+title: The default of an extension flag replaces a value given through --stdin-json
+description: "An extension that registers a flag with a default for a built-in option, for example --priority with default 4 on pm update, wins over the same value in a document read with --stdin-json. The default is filled in while the options are parsed, before the document is read, and then counts as an explicit option. pm update <id> --stdin-json with priority 1 stores 4. A value given as an option is kept. Found on 2026.12.24 for --priority, --estimated-minutes and --estimate."
+type: Issue
+status: open
+priority: 3
+tags[2]: "area:cli","area:extensions"
+created_at: "2026-12-24T19:28:46.611Z"
+updated_at: "2026-12-24T19:28:46.611Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: A default of an extension flag is used only when neither an option nor the document read from standard input gives the value; a specification covers create and update with a built-in and an extension field
+parent: pm-ugqx
+risk: low
+confidence: high
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-dhe0wm,related,"2026-12-24T19:28:46.611Z","harness:claude-code","cli:create:dep",detected
+body: ""
