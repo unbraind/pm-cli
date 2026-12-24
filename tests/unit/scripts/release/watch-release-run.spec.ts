@@ -26,12 +26,17 @@ interface Attempt { conclusion: string; jobs: unknown[]; takes?: number; started
 
 /** Watch a run on a GitHub with its own clock: each restart begins the next attempt, which may show late, and calls may fail or be slow. */
 async function watching(attempts: Attempt[], { shownAfter = 0, call = 0, fails = () => undefined }: { shownAfter?: number; call?: number; fails?: (action: string, time: number) => string | undefined } = {}) {
-  let time = 0;
+  let now = 0;
   const started = [0];
   const reruns: number[] = [];
   const lines: string[] = [];
-  const github = ([, action]: string[]): string => {
-    time += call;
+  const github = (args: string[]): string => {
+    const action = args[1];
+    // Without --failed, GitHub would repeat the jobs that passed too, the publish among them.
+    expect(args.join(" ")).toBe(action === "rerun" ? "run rerun 42 --failed" : VIEW);
+    // GitHub answers with the state at the beginning of a slow call.
+    const time = now;
+    now += call;
     if (action === "rerun") { reruns.push(time); }
     const refused = fails(action!, time);
     if (action === "rerun" && !refused?.startsWith("refused")) started.push(time);
@@ -44,8 +49,8 @@ async function watching(attempts: Attempt[], { shownAfter = 0, call = 0, fails =
     const done = time >= started[index]! + takes;
     return JSON.stringify({ attempt: index + 1, status: done ? "completed" : "in_progress", conclusion: done ? conclusion : "", jobs: done ? jobs : [{ name: "Publish", status: "in_progress", conclusion: "", steps: [] }] });
   };
-  const status = await watchReleaseRun({ runId: "42", github, wait: async (ms: number) => { time += ms; }, clock: () => time, write: (line: string) => { lines.push(line); } } as never);
-  return { status, reruns, lines, time };
+  const status = await watchReleaseRun({ runId: "42", github, wait: async (ms: number) => { now += ms; }, clock: () => now, write: (line: string) => { lines.push(line); } } as never);
+  return { status, reruns, lines, time: now };
 }
 
 describe("watch-release-run", () => {
@@ -75,12 +80,21 @@ describe("watch-release-run", () => {
   it("starts jobs without a runner again after the delay and follows the new attempt", async () => {
     const { status, reruns, lines } = await watching([shortage, success]);
     expect({ status, reruns }).toEqual({ status: 0, reruns: [MINUTE + RUNNER_RETRY_DELAY_MS] });
-    expect(lines).toContain("No hosted runner for: Bun (macos-latest). Starting them again after a wait (1 of 3).");
+    expect(lines.slice(1, 4)).toEqual(["Attempt 1: failure", "No hosted runner for: Bun (macos-latest)", "Starting them again (1 of 3)"]);
   });
 
   it("gives up after the last restart", async () => {
-    const { status, reruns } = await watching(Array.from({ length: MAX_RUNNER_RETRIES + 2 }, () => shortage));
-    expect({ status, restarts: reruns.length }).toEqual({ status: 1, restarts: MAX_RUNNER_RETRIES });
+    const { status, reruns, lines } = await watching(Array.from({ length: MAX_RUNNER_RETRIES + 2 }, () => shortage));
+    expect({ status, restarts: reruns.length, last: lines.at(-1) }).toEqual({ status: 1, restarts: MAX_RUNNER_RETRIES, last: "No restart is left." });
+  });
+
+  it("gives the last restart the same time to show, even if its answer was lost", async () => {
+    let requests = 0;
+    const { status, reruns } = await watching([shortage, success], { shownAfter: 3 * MINUTE, fails: (action) => (action !== "rerun" ? undefined : (requests += 1) < MAX_RUNNER_RETRIES ? "refused: HTTP 503" : "timed out") });
+    expect({ status, restarts: reruns.length }).toEqual({ status: 0, restarts: MAX_RUNNER_RETRIES });
+    // So does one just before the last hour, in which nothing else would start.
+    const late = await watching([{ ...shortage, takes: WATCH_LIMIT_MS - RESTART_NEEDS_MS - RUNNER_RETRY_DELAY_MS }, success], { shownAfter: 3 * MINUTE, fails: (action) => (action === "rerun" ? "timed out" : undefined) });
+    expect(late).toMatchObject({ status: 0, reruns: [WATCH_LIMIT_MS - RESTART_NEEDS_MS] });
   });
 
   it("never judges the old attempt again after a restart, however long GitHub shows it", async () => {
@@ -135,14 +149,16 @@ describe("watch-release-run", () => {
     // The run passes ten seconds before the end, between two looks.
     const late = await watching([{ ...success, takes: WATCH_LIMIT_MS - 10_000 }], { call: 7 });
     expect(late.status).toBe(0);
-    expect(late.time).toBeLessThanOrEqual(WATCH_LIMIT_MS + 7);
+    expect(late.time).toBeLessThanOrEqual(WATCH_LIMIT_MS + 14);
+    // A slow call that begins before the end and answers after it is not the last one.
+    for (const call of [31_000, 45_000, 59_000]) expect((await watching([{ ...success, takes: WATCH_LIMIT_MS }], { call })).status).toBe(0);
     const endless = await watching([{ ...success, takes: WATCH_LIMIT_MS + 1 }]);
     expect(endless).toMatchObject({ status: 1, time: WATCH_LIMIT_MS });
-    // Slow calls stretch neither the delay nor the looks past the end by more than the last call.
+    // Slow calls stretch neither the delay nor the looks past the end by more than the last two calls.
     for (const rest of [RUNNER_RETRY_DELAY_MS - MINUTE, RUNNER_RETRY_DELAY_MS + 1]) {
       const slow = await watching([{ ...shortage, takes: WATCH_LIMIT_MS - rest }, success], { call: 59_000 });
       expect(slow).toMatchObject({ status: 1, reruns: [] });
-      expect(slow.time).toBeLessThanOrEqual(WATCH_LIMIT_MS + 59_000);
+      expect(slow.time).toBeLessThanOrEqual(WATCH_LIMIT_MS + 118_000);
     }
   });
 
@@ -151,10 +167,10 @@ describe("watch-release-run", () => {
     // The last restart that still has its hour is followed to its end.
     const inTime = await watching([{ ...shortage, takes: WATCH_LIMIT_MS - RESTART_NEEDS_MS - RUNNER_RETRY_DELAY_MS }, { ...success, takes: RESTART_NEEDS_MS }]);
     expect(inTime).toMatchObject({ status: 0, reruns: [WATCH_LIMIT_MS - RESTART_NEEDS_MS], time: WATCH_LIMIT_MS });
-    // One look later the hour is no longer complete when the delay ends, and the caller hears it at once.
+    // One look later the hour is no longer complete when the delay ends.
     const late = await watching([{ ...shortage, takes: WATCH_LIMIT_MS - RESTART_NEEDS_MS - RUNNER_RETRY_DELAY_MS + 1 }, success]);
     expect(late).toMatchObject({ status: 1, reruns: [], time: WATCH_LIMIT_MS - RESTART_NEEDS_MS + LOOK_INTERVAL_MS });
-    expect(late.lines.at(-1)).toBe("No hosted runner, and too little time is left to follow another attempt.");
+    expect(late.lines.at(-1)).toBe("Too little time is left to follow another attempt.");
   });
 
   it("asks gh itself, bounded, and waits in real time between two looks", async () => {

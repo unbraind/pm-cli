@@ -255,7 +255,7 @@ describe("closure evidence of a bulk update", () => {
       // one keeps the closure and its time, and another one, down to a zero, is a new closure.
       const worded = await readFile(itemFile(context, id), "utf8");
       const closedAt = (await client.get(id)).item.closed_at;
-      for (const [type, stored, spelled, repeated, other, another] of [["number", "close_reason: 5", 5, "5", "0", 0], ["array", 'close_reason[1]: "[2]"', ["[2]"], '["[2]"]', "[2]", [2]], ["string_array", "close_reason[2]: a,b", ["a", "b"], "a,b", "a", ["a"]]] as const) {
+      for (const [type, stored, spelled, repeated, other, another] of [["number", "close_reason: 5", 5, "5", "0", 0], ["array", 'close_reason[1]: "[2]"', ["[2]"], '["[2]"]', "[2]", [2]], ["string_array", "close_reason[2]: a,b", ["a", "b"], "a,b", "a", ["a"]], ["boolean", "close_reason: true", true, "yes", "false", false]] as const) {
         await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("cause", "close_reason"), type }] }));
         await writeFile(itemFile(context, id), worded.replace(/^close_reason: done$/mu, stored));
         for (const dryRun of [true, false]) await expect(bulk({ status: "closed", closeReason: repeated, priority: "4" }, dryRun)).resolves.toMatchObject({ outcome: "effect", matched_count: 1 });
@@ -266,8 +266,23 @@ describe("closure evidence of a bulk update", () => {
         const { item } = await client.get(id);
         expect(item).toMatchObject({ close_reason: another });
         expect(item.closed_at).not.toBe(closedAt);
+        await expect(client.update(id, { status: "closed", closeReason: other })).resolves.toMatchObject({ warnings: expect.arrayContaining(["terminal_state_unchanged"]) });
         await writeFile(itemFile(context, id), worded);
       }
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [] }));
+      // Two fields may store the reason, and each converts what the one before it made.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("a-cause", "close_reason"), type: "string" }, { ...field("size", "size"), type: "array" }, { ...field("z-cause", "close_reason"), type: "number" }] }));
+      await writeFile(itemFile(context, id), worded.replace(/^close_reason: done$/mu, "close_reason: 5"));
+      await client.update(id, { status: "closed", closeReason: "5", force: true });
+      expect((await client.get(id)).item).toMatchObject({ close_reason: 5, closed_at: closedAt });
+      await writeFile(itemFile(context, id), worded);
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [field("cause", "close_reason")] }));
+      // A field that would take the reason away makes the repeat a new closure. It is refused before anything is lost.
+      await expect(client.update(id, { status: "closed", closeReason: "done", unset: ["cause"], priority: "2" } as never)).rejects.toMatchObject({ message: expect.stringContaining("already terminal") });
+      expect(await readFile(itemFile(context, id), "utf8")).toBe(worded);
+      await client.update(id, { status: "closed", closeReason: "done", unset: ["cause"], force: true } as never);
+      expect((await client.get(id)).item).toMatchObject({ status: "closed", close_reason: "done" });
+      await writeFile(itemFile(context, id), worded);
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [] }));
       // A first reason for an item closed without one repeats nothing either.
       await writeFile(itemFile(context, id), worded.replace(/^close_reason: done\n/mu, ""));

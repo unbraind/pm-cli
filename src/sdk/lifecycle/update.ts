@@ -2121,6 +2121,7 @@ async function routeCloseStatusUpdate(
   const currentMetadata = await readRoutedItemMetadata(context);
   const routed = withFieldCloseReason(context);
   const observed = observeOwnershipFound();
+  const requiredReason = () => requireTerminalReason({ explicit: routed.options.closeReason, message: context.options.message }, context.settings.governance.require_close_reason).closeReason;
   if (describesCurrentTerminalState(currentMetadata, context.options, context)) {
     return applyRepeatedTerminalStateUpdate(
       context,
@@ -2128,11 +2129,12 @@ async function routeCloseStatusUpdate(
       otherFieldKeys,
       observed.update,
       (fieldUpdate) => closeRoutedItem(routed, fieldUpdate, observed.found, observed.principal),
+      async (prospective) => assertRoutedCloseAdmitted({ ...prospective, context, closeReason: requiredReason() }),
     );
   }
   // The closure writer's own input checks, run before the companion fields are written.
   if (context.options.completedAt !== undefined) resolveIsoOrRelative(context.options.completedAt, new Date(), "completed-at");
-  const { closeReason } = requireTerminalReason({ explicit: routed.options.closeReason, message: context.options.message }, context.settings.governance.require_close_reason);
+  const closeReason = requiredReason();
   let preUpdate: UpdateResult | undefined;
   if (otherFieldKeys.length > 0) {
     const preUpdateOptions = transferMutationStdinTokenPolicy(context.options, {

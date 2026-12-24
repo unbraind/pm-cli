@@ -67,11 +67,11 @@ function reasonOf(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** What one look says about the watched run: it goes on, passed, failed, or lacks only a runner and may start again. */
-function judge(run, { requestedAttempt, restarts }) {
+/** What one look says about the watched run: it goes on, passed, failed, or lacks only a runner. */
+function judge(run, { requestedAttempt }) {
   if (run?.status !== "completed" || run.attempt < requestedAttempt) return "going on";
   if (run.conclusion === "success") return "passed";
-  return failedOnlyWithoutRunner(run) && restarts < MAX_RUNNER_RETRIES ? "unplaced" : "failed";
+  return failedOnlyWithoutRunner(run) ? "unplaced" : "failed";
 }
 
 /** One line for the job log about an attempt and its unfinished jobs. */
@@ -82,7 +82,7 @@ function describe({ attempt, status, conclusion, jobs }) {
 
 /** The watch of one run: what it still has to remember between two looks. */
 class ReleaseRunWatch {
-  /** @param {{ runId: string, github: Function, clock: () => number, write: (line: string) => void }} host */
+  /** @param {{ runId: string, github: Function, clock: () => number, write: (line: string) => void, endsAt: number }} host */
   constructor(host) {
     Object.assign(this, host, { requestedAttempt: 0, restarts: 0, failedLooks: 0, shortage: undefined, said: undefined });
   }
@@ -107,17 +107,33 @@ class ReleaseRunWatch {
     this.said = line;
   }
 
-  /** Start the jobs without a runner again once every look during the whole delay has found the same shortage. */
+  /** Why nothing may start again now, or undefined. */
+  exhausted() {
+    if (this.restarts === MAX_RUNNER_RETRIES) return "No restart is left.";
+    return this.endsAt - this.clock() < RESTART_NEEDS_MS ? "Too little time is left to follow another attempt." : undefined;
+  }
+
+  /**
+   * Start the jobs without a runner again once every look during the whole delay has found the same shortage. Return
+   * false if nothing may start again then: an accepted restart whose answer was lost has the same delay to show.
+   */
   restartWhenDue(run) {
     if (this.shortage?.attempt !== run.attempt) {
       this.shortage = { attempt: run.attempt, due: this.clock() + RUNNER_RETRY_DELAY_MS };
-      const names = run.jobs.filter(endedWithoutRunner).map((job) => job.name).join(", ");
-      this.write(`No hosted runner for: ${names}. Starting them again after a wait (${this.restarts + 1} of ${MAX_RUNNER_RETRIES}).`);
-    } else if (this.clock() >= this.shortage.due) {
-      this.shortage = undefined;
-      this.restarts += 1;
-      this.restart(run.attempt);
+      this.write(`No hosted runner for: ${run.jobs.filter(endedWithoutRunner).map((job) => job.name).join(", ")}`);
+      return true;
     }
+    if (this.clock() < this.shortage.due) return true;
+    const reason = this.exhausted();
+    if (reason !== undefined) {
+      this.write(reason);
+      return false;
+    }
+    this.shortage = undefined;
+    this.restarts += 1;
+    this.write(`Starting them again (${this.restarts} of ${MAX_RUNNER_RETRIES})`);
+    this.restart(run.attempt);
+    return true;
   }
 
   /** Request the restart. A refused request counts too; the next looks show whether GitHub accepted it all the same. */
@@ -133,27 +149,23 @@ class ReleaseRunWatch {
 
 /**
  * Watch one run, start jobs without a runner again, and return 0 when it
- * passed or 1. Nothing starts again within the last hour, and the last look is
- * at the very end of the time, so the caller can still record what happened
- * before its own job ends.
+ * passed or 1. Nothing starts again within the last hour, and the last look
+ * begins at the very end of the time, so the caller can still record what
+ * happened before its own job ends.
  */
 export async function watchReleaseRun({ runId, github = callGithub, wait = sleep, clock = Date.now, write = (line) => console.log(line) }) {
   if (!/^\d+$/u.test(runId ?? "")) throw new Error("Usage: watch-release-run.mjs <run id>");
   const endsAt = clock() + WATCH_LIMIT_MS;
-  const watch = new ReleaseRunWatch({ runId, github, clock, write });
+  const watch = new ReleaseRunWatch({ runId, github, clock, write, endsAt });
   for (;;) {
+    const lastLook = clock() >= endsAt;
     const run = watch.look();
     const verdict = judge(run, watch);
     if (verdict === "passed") return 0;
-    const timeLeft = endsAt - clock();
-    if (verdict === "failed" || watch.failedLooks === MAX_FAILED_LOOKS || timeLeft <= 0) return 1;
-    if (verdict === "unplaced" && timeLeft < RESTART_NEEDS_MS) {
-      write("No hosted runner, and too little time is left to follow another attempt.");
-      return 1;
-    }
-    if (verdict === "unplaced") watch.restartWhenDue(run);
-    else if (run !== undefined) watch.shortage = undefined;
-    await wait(Math.min(LOOK_INTERVAL_MS, timeLeft));
+    if (verdict === "failed" || watch.failedLooks === MAX_FAILED_LOOKS || lastLook) return 1;
+    if (verdict === "unplaced" && !watch.restartWhenDue(run)) return 1;
+    if (verdict === "going on" && run !== undefined) watch.shortage = undefined;
+    await wait(Math.max(0, Math.min(LOOK_INTERVAL_MS, endsAt - clock())));
   }
 }
 

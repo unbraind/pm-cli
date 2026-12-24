@@ -183,11 +183,13 @@ describe("collectBlockedByIds", () => {
   });
 
   it("reads many items that share the end of their ids without comparing every pair", () => {
-    const corpus = Array.from({ length: 12_000 }, (_, index) => ({ id: `pm-${index}-common`, blocked_by: index % 2 === 0 ? `${index + 1}-common` : `pm-${index - 1}-common` })) as unknown as ItemMetadata[];
+    // Each even item names the next one without its prefix, beside the row that names it in full.
+    const corpus = Array.from({ length: 12_000 }, (_, index) => item({ id: `pm-${index}-common`, ...(index % 2 === 0 ? { blocked_by: `${index + 1}-common`, dependencies: [{ id: `pm-${index + 1}-common`, kind: "blocked_by", created_at: "2026-06-25T00:00:00.000Z" }] } : { blocked_by: `pm-${index - 1}-common` }) } as never));
     const started = performance.now();
     const blockers = indexBlockedByIds(corpus);
     // Pairs would take tens of seconds, spellings take milliseconds.
     expect(performance.now() - started).toBeLessThan(5_000);
+    expect(blockers.get("pm-0-common")).toEqual(["pm-1-common"]);
     expect(blockers.get("pm-1-common")).toEqual(["pm-0-common"]);
   });
 
