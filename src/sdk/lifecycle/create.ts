@@ -2591,7 +2591,7 @@ async function writeCreatedItem(params: {
         }
         const contents = serializeItemDocument(afterDocument, { format: settings.item_format, schema: settings.schema, extensionFieldNames });
         assertStoredContentsReadable(id, itemPath, contents, { settings, extensionFieldNames, document: afterDocument });
-        const startedFrom = await readVerifiedItemMetadataGeneration(pmRoot);
+        const startedFrom = await readVerifiedItemMetadataGeneration(pmRoot, releaseDerivedIndexLock);
         // Policies, guards and governance may outlast the lock TTL: a lease taken over meanwhile refuses instead of overwriting.
         await lease.fence(async () => {
           await writeFileAtomic(itemPath, contents);

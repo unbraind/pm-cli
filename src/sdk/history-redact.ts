@@ -707,7 +707,7 @@ function createHistoryRedactTransaction(params: {
       }
       let rethrowReleaseFailure = (): void => {};
       try {
-        const startedFrom = await readVerifiedItemMetadataGeneration(params.pmRoot);
+        const startedFrom = await readVerifiedItemMetadataGeneration(params.pmRoot, releaseDerivedIndexLock);
         try {
           /* c8 ignore next -- item-write diff branch requires path and content divergence under lock races. */
           if (

@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { endedWithoutRunner, failedOnlyWithoutRunner, MAX_RUNNER_RETRIES, RUNNER_RETRY_DELAY_MS, watchReleaseRun } from "../../../../scripts/release/watch-release-run.mjs";
+import { endedWithoutRunner, failedOnlyWithoutRunner, MAX_RUNNER_RETRIES, RUNNER_RETRY_DELAY_MS, WATCH_LIMIT_MS, watchReleaseRun } from "../../../../scripts/release/watch-release-run.mjs";
 
 const transport = vi.hoisted(() => ({ execFileSync: vi.fn(), spawnSync: vi.fn() }));
 const timers = vi.hoisted(() => ({ setTimeout: vi.fn(async () => undefined) }));
@@ -18,19 +18,26 @@ const skipped = { name: "Publish", conclusion: "skipped", steps: [] };
 const failed = { name: "Publish", conclusion: "failure", steps: [{ name: "Publish to npm" }] };
 const shortage = { attempt: 1, status: "completed", conclusion: "failure", jobs: [unplaced, passed, skipped] };
 
-/** Run the watcher over scripted exit statuses and run states, recording every GitHub call and wait. */
-async function watching(statuses: number[], run: unknown = shortage, read?: (args: string[]) => string) {
+/** Run the watcher over scripted exit statuses and run states, recording every GitHub call and wait. One watch takes `took`. */
+async function watching(statuses: number[], run: unknown = shortage, read?: (args: string[]) => string, took = 0) {
   const calls: string[] = [];
   const waits: number[] = [];
   const lines: string[] = [];
+  const limits: number[] = [];
+  let [time, restarts] = [1_000, 0];
   const status = await watchReleaseRun({
     runId: "42",
-    watch: (id: string) => { calls.push(`watch ${id}`); return statuses.shift()!; },
-    read: read ?? ((args: string[]) => { calls.push(args.join(" ")); return JSON.stringify(run); }),
-    wait: async (ms: number) => { waits.push(ms); },
+    watch: (id: string, limit: number) => { calls.push(`watch ${id}`); limits.push(limit); time += took; return statuses.shift()!; },
+    read: read ?? ((args: string[]) => {
+      calls.push(args.join(" "));
+      restarts += Number(args[1] === "rerun");
+      return JSON.stringify({ ...(run as object), attempt: 1 + restarts });
+    }),
+    wait: async (ms: number) => { waits.push(ms); time += ms; },
+    clock: () => time,
     write: (line: string) => { lines.push(line); },
   } as never);
-  return { status, calls, waits, lines };
+  return { status, calls, waits, lines, limits };
 }
 
 describe("watch-release-run", () => {
@@ -49,15 +56,15 @@ describe("watch-release-run", () => {
   });
 
   it("leaves a run that passes alone", async () => {
-    expect(await watching([0])).toEqual({ status: 0, calls: ["watch 42"], waits: [], lines: [] });
+    expect(await watching([0])).toEqual({ status: 0, calls: ["watch 42"], waits: [], lines: [], limits: [WATCH_LIMIT_MS] });
   });
 
   it("starts jobs without a runner again and reports the run that follows", async () => {
     const { status, calls, waits, lines } = await watching([1, 0]);
     expect(status).toBe(0);
     const view = "run view 42 --json attempt,status,conclusion,jobs";
-    expect(calls).toEqual(["watch 42", view, view, "run rerun 42 --failed", "watch 42"]);
-    expect(waits[0]).toBe(RUNNER_RETRY_DELAY_MS);
+    expect(calls).toEqual(["watch 42", view, view, "run rerun 42 --failed", view, "watch 42"]);
+    expect(waits).toEqual([RUNNER_RETRY_DELAY_MS]);
     expect(lines).toEqual(["No hosted runner for: Bun (macos-latest). Starting them again after a wait (1 of 3)."]);
   });
 
@@ -65,6 +72,30 @@ describe("watch-release-run", () => {
     const { status, calls } = await watching(Array.from({ length: MAX_RUNNER_RETRIES + 1 }, () => 7));
     expect(status).toBe(7);
     expect(calls.filter((call) => call.startsWith("run rerun"))).toHaveLength(MAX_RUNNER_RETRIES);
+  });
+
+  it("watches again only once GitHub shows the new attempt, and gives up looking after five minutes", async () => {
+    for (const [hidden, looks] of [[3, 3], [99, 15]] as const) {
+      let since = -1;
+      const read = (args: string[]) => {
+        if (since >= 0 || args[1] === "rerun") since += 1;
+        return JSON.stringify({ ...shortage, attempt: since > hidden ? 2 : 1 });
+      };
+      const { status, waits } = await watching([1, 0], shortage, read);
+      expect({ status, waits }).toEqual({ status: 0, waits: [RUNNER_RETRY_DELAY_MS, ...Array.from({ length: looks }, () => 20_000)] });
+    }
+  });
+
+  it("starts nothing again once its time is up, and tells the watch what is left of it", async () => {
+    const minutes = 60_000;
+    const { status, calls, limits } = await watching([7, 7, 7, 7], shortage, undefined, 110 * minutes);
+    expect(status).toBe(7);
+    expect(limits).toEqual([WATCH_LIMIT_MS, WATCH_LIMIT_MS - 115 * minutes]);
+    expect(calls.filter((call) => call.startsWith("run rerun"))).toHaveLength(1);
+    // A restart that itself used up the time still leaves the watch a limit gh accepts.
+    let looked = 0;
+    const slow = (args: string[]) => { looked += 1; return JSON.stringify({ ...shortage, attempt: args[1] === "view" && looked > 17 ? 2 : 1 }); };
+    expect((await watching([7, 7], shortage, slow, WATCH_LIMIT_MS - RUNNER_RETRY_DELAY_MS - 1)).limits).toEqual([WATCH_LIMIT_MS, 1]);
   });
 
   it.each([
@@ -120,11 +151,16 @@ describe("watch-release-run", () => {
   it("follows and restarts the run through gh itself, and counts a watch that was killed as failed", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     transport.spawnSync.mockReturnValueOnce({ status: null }).mockReturnValueOnce({ status: 0 });
-    transport.execFileSync.mockReturnValue(JSON.stringify(shortage));
+    const views = [shortage, shortage, undefined, { ...shortage, attempt: 2 }];
+    transport.execFileSync.mockImplementation(() => JSON.stringify(views.shift() ?? {}));
     expect(await watchReleaseRun({ runId: "42" })).toBe(0);
-    expect(timers.setTimeout.mock.calls).toEqual([[RUNNER_RETRY_DELAY_MS], [20_000]]);
+    expect(timers.setTimeout.mock.calls).toEqual([[RUNNER_RETRY_DELAY_MS]]);
     expect(transport.spawnSync.mock.calls.map(([command, args]) => [command, args])).toEqual(Array.from({ length: 2 }, () => ["gh", ["run", "watch", "42", "--compact", "--exit-status", "--interval", "30"]]));
-    expect(transport.execFileSync.mock.calls.map(([command, args]) => [command, (args as string[]).slice(0, 3).join(" ")])).toEqual([["gh", "run view 42"], ["gh", "run view 42"], ["gh", "run rerun 42"]]);
+    for (const [, , options] of transport.spawnSync.mock.calls) {
+      expect((options as { timeout: number }).timeout).toBeGreaterThan(WATCH_LIMIT_MS - 60_000);
+      expect((options as { timeout: number }).timeout).toBeLessThanOrEqual(WATCH_LIMIT_MS);
+    }
+    expect(transport.execFileSync.mock.calls.map(([command, args]) => [command, (args as string[]).slice(0, 3).join(" ")])).toEqual([["gh", "run view 42"], ["gh", "run view 42"], ["gh", "run rerun 42"], ["gh", "run view 42"]]);
     expect(log).toHaveBeenCalledTimes(1);
   });
 

@@ -143,8 +143,8 @@ SDK hosts that commit authoritative item documents outside the stock mutation
 commands use `acquireItemMetadataDerivedIndexLock` and
 `refreshItemMetadataDerivedIndex` from `@unbrained/pm-cli/sdk` around the same
 commit boundary. A host whose item folders can also change outside pm calls
-`readVerifiedItemMetadataGeneration` under the lock, right before it stores the
-item, and hands the result to `publishItemMetadataDerivedIndex` instead of
+`readVerifiedItemMetadataGeneration` with what the lock returned, right before it
+stores the item, and hands the result to `publishItemMetadataDerivedIndex` instead of
 refreshing, as pm's own commands do. Repeated writes collapse by item path in the delta instead of
 growing an event log; a later source scan compacts the projection into fresh
 base tiers. Projection failure removes the rebuildable tiers, delta, and

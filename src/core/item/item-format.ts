@@ -833,18 +833,16 @@ function assertValidItemMetadata(
   assertRuntimeUnknownItemMetadataFields(record, runtimeContext);
 }
 
-/** The text pm needs from every entry of a core list. A schema field can store any JSON list there. */
-const REQUIRED_ROW_TEXT = { reminders: ["at", "text"], events: ["start_at"], dependencies: ["id"], files: ["path"], docs: ["path"], tests: [] } as const;
-
-/** Name an entry pm cannot read, instead of failing on the member it lacks. */
-function assertReadableRows(itemMetadata: ItemMetadata): void {
-  for (const [key, members] of Object.entries(REQUIRED_ROW_TEXT)) {
-    const rows = itemMetadata[key];
-    if (!Array.isArray(rows)) continue;
-    for (const [index, row] of rows.entries()) {
-      assertItemMetadataCondition(row !== null && row !== undefined, `${key}.${index} must be an object`);
-      for (const member of members) assertItemMetadataCondition(typeof (row as Record<string, unknown>)[member] === "string", `${key}.${index}.${member} must be a string`);
-    }
+/**
+ * Normalize one core collection. A schema field can store any JSON there, so an entry pm cannot process is refused by
+ * the collection's name instead of ending in a TypeError. Nothing pm can process is judged here.
+ */
+function readCollection<T>(key: string, normalize: () => T): T {
+  try {
+    return normalize();
+  } catch (error: unknown) {
+    assertItemMetadataCondition(!(error instanceof TypeError), `${key} holds an entry pm cannot read, because a member it needs is missing or has another type`);
+    throw error;
   }
 }
 
@@ -1649,7 +1647,6 @@ function normalizeTypeOptions(
   if (!values) {
     return undefined;
   }
-  assertItemMetadataCondition(Object.values(values).every((value) => typeof value === "string"), "type_options values must be strings");
   const normalizedEntries = Object.entries(values)
     .map(([key, value]) => [key.trim(), value.trim()] as const)
     .filter(([key, value]) => key.length > 0 && value.length > 0)
@@ -1806,7 +1803,6 @@ export function normalizeItemMetadataWithStatusRegistry(
   >,
   statusRegistry: RuntimeStatusRegistry | undefined,
 ): ItemMetadata {
-  assertReadableRows(itemMetadata);
   const runtimeContext = resolveRuntimeSchemaValidationContext(options);
   const normalizedStatus =
     normalizeStatusInput(itemMetadata.status, runtimeContext?.statusRegistry ?? statusRegistry) ??
@@ -1828,23 +1824,23 @@ export function normalizeItemMetadataWithStatusRegistry(
       itemMetadata.pm_format_version,
     ),
     source_type: trimStringOrUndefined(itemMetadata.source_type),
-    type_options: normalizeTypeOptions(itemMetadata.type_options),
+    type_options: readCollection("type_options", () => normalizeTypeOptions(itemMetadata.type_options)),
     status: normalizedStatus,
     priority: itemMetadata.priority,
     tags,
     created_at: itemMetadata.created_at,
     updated_at: itemMetadata.updated_at,
-    dependencies: sortDependencies(itemMetadata.dependencies),
+    dependencies: readCollection("dependencies", () => sortDependencies(itemMetadata.dependencies)),
     comments: sortLogValues(itemMetadata.comments),
     notes: sortLogValues(itemMetadata.notes),
     learnings: sortLogValues(itemMetadata.learnings),
-    files: normalizeFiles(itemMetadata.files),
-    tests: sortTests(itemMetadata.tests),
+    files: readCollection("files", () => normalizeFiles(itemMetadata.files)),
+    tests: readCollection("tests", () => sortTests(itemMetadata.tests)),
     test_runs: normalizeTestRunSummaries(itemMetadata.test_runs),
-    docs: sortDocs(itemMetadata.docs),
+    docs: readCollection("docs", () => sortDocs(itemMetadata.docs)),
     deadline: emptyStringToUndefined(itemMetadata.deadline),
-    reminders: sortReminders(itemMetadata.reminders),
-    events: sortEvents(itemMetadata.events),
+    reminders: readCollection("reminders", () => sortReminders(itemMetadata.reminders)),
+    events: readCollection("events", () => sortEvents(itemMetadata.events)),
     closed_at: emptyStringToUndefined(itemMetadata.closed_at),
     completed_at: emptyStringToUndefined(itemMetadata.completed_at),
     assignee: trimStringOrUndefined(itemMetadata.assignee),

@@ -13,6 +13,7 @@ import {
 } from "../../scripts/release/static-quality-gate.mts";
 import { withTempPmPath } from "../helpers/withTempPmPath.js";
 import { withTempDir } from "../helpers/temp.js";
+import { WATCH_LIMIT_MS } from "../../scripts/release/watch-release-run.mjs";
 
 const repoRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -1368,9 +1369,10 @@ describe("GitHub workflow contract", () => {
     const preparationReserve = 60;
     const runnerQueueReserve = 30;
     const orchestrationReserve = 10;
-    expect(autoReleaseTimeout).toBeGreaterThanOrEqual(
-      releaseTimeout + publicationTimeout + acceptanceTimeout + advertisementTimeout + preparationReserve + runnerQueueReserve + orchestrationReserve,
-    );
+    // The watch of the publish run ends on its own, restarts included, while the parent can still record the outcome (pm-2ispk7).
+    const watchLimit = WATCH_LIMIT_MS / 60_000;
+    expect(watchLimit).toBeGreaterThanOrEqual(releaseTimeout + publicationTimeout + acceptanceTimeout + advertisementTimeout + runnerQueueReserve);
+    expect(autoReleaseTimeout).toBeGreaterThanOrEqual(preparationReserve + watchLimit + orchestrationReserve);
     // GitHub-hosted jobs stop at 360 minutes; keep the parent well inside it.
     expect(autoReleaseTimeout).toBeLessThanOrEqual(300);
   });
@@ -1496,7 +1498,7 @@ describe("GitHub workflow contract", () => {
       "--telemetry-mode",
       "Waiting for tag-push Release workflow for ${NEW_TAG}.",
       'gh run list --workflow Release --event push --branch "${NEW_TAG}"',
-      'node scripts/release/watch-release-run.mjs "${run_id}"',
+      'gh run watch "${run_id}" --compact --exit-status --interval 30',
       "watch_release_workflow() {",
       'gh run view "${run_id}" --json databaseId,status,conclusion,headSha,headBranch,event,jobs',
       'release-failure-record.mjs record-workflow "${RELEASE_FAILURE_RECORD}" release-workflow "${watch_status}"',
@@ -1572,8 +1574,9 @@ describe("GitHub workflow contract", () => {
       ),
     ).toHaveLength(2);
     expect(autoReleaseWorkflow).toContain('if node scripts/release/watch-release-run.mjs "${RELEASE_RUN_ID}"; then');
-    // Every wait for the publish run starts jobs without a runner again (pm-2ispk7).
-    expect(autoReleaseWorkflow).not.toContain("gh run watch");
+    // Only the run whose tag this job just pushed is started again for want of a runner (pm-2ispk7). A run a recovery
+    // finds may be of an older workflow, which recovery never runs again.
+    expect(autoReleaseWorkflow.match(/gh run watch|watch-release-run\.mjs "/gu)).toEqual(["gh run watch", 'watch-release-run.mjs "']);
     expect(autoReleaseWorkflow.indexOf("name: Setup Bun")).toBeLessThan(
       autoReleaseWorkflow.indexOf("name: Run auto release pipeline"),
     );

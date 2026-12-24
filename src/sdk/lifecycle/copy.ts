@@ -291,7 +291,7 @@ export async function runCopy(
         author,
         sdk: createMutationGuardSdk({ pmRoot, settings, typeToFolder: typeRegistry.type_to_folder }),
       });
-      const startedFrom = await readVerifiedItemMetadataGeneration(pmRoot);
+      const startedFrom = await readVerifiedItemMetadataGeneration(pmRoot, releaseDerivedIndexLock);
       // Policies and guards may outlast the lock TTL: a lease taken over meanwhile refuses instead of overwriting.
       await lease.fence(async () => {
         await writeFileAtomic(

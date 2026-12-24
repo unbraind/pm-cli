@@ -450,7 +450,7 @@ export async function runRestore(
       );
       let derivedIndexWarnings: string[];
       try {
-        const startedFrom = await readVerifiedItemMetadataGeneration(pmRoot);
+        const startedFrom = await readVerifiedItemMetadataGeneration(pmRoot, releaseDerivedIndexLock);
         await writeFileAtomic(restoredItemPath, serializedRestore);
         if (existingItemPath && restoredItemPath !== existingItemPath) {
           await fs.rm(existingItemPath);

@@ -1242,26 +1242,30 @@ function publishedGeneration(manifest: DerivedIndexManifest, delta: DerivedIndex
  * The item is already stored when a mutation withdraws, so a failure is a warning like that of a failed refresh.
  */
 export async function withdrawItemMetadataDerivedIndex(pmRoot: string): Promise<string[]> {
-  try {
-    for (const cachePath of [getManifestCachePath(pmRoot), getDeltaCachePath(pmRoot)]) {
+  // Each part goes on its own: a change file or query index left behind by the first failure would still be read.
+  const removed = await Promise.allSettled([
+    ...[getManifestCachePath(pmRoot), getDeltaCachePath(pmRoot)].map(async (cachePath) => {
       await fs.rm(cachePath, { force: true });
       envelopeMemo.delete(cachePath);
-    }
-    await removeItemMetadataQueryIndex(pmRoot);
-    return [];
-  } catch {
-    return ["metadata_derived_index_refresh_failed"];
-  }
+    }),
+    removeItemMetadataQueryIndex(pmRoot),
+  ]);
+  return removed.every(({ status }) => status === "fulfilled") ? [] : ["metadata_derived_index_refresh_failed"];
 }
 
+/** What a writer gets while no index is large enough to need the lock. */
+const NO_DERIVED_INDEX_LOCK = async (): Promise<void> => {};
+
 /**
- * Read the published index generation when the item folders still match it, else null. Call it under the lock, right
- * before the item is stored, and hand the result to {@link publishItemMetadataDerivedIndex}: folders a git pull
- * changed, or an index another process publishes meanwhile, may hold what this write never saw (pm-dt6atk).
+ * Read the published index generation when the item folders still match it, else null. Call it right before the item is
+ * stored, with what {@link acquireItemMetadataDerivedIndexLock} returned, and hand the result to
+ * {@link publishItemMetadataDerivedIndex}: folders a git pull changed, or an index another process publishes meanwhile,
+ * may hold what this write never saw (pm-dt6atk). A writer that found no index to lock never vouches for one a read
+ * has built since, because writers holding the lock do not wait for it.
  */
-export async function readVerifiedItemMetadataGeneration(pmRoot: string): Promise<string | null> {
+export async function readVerifiedItemMetadataGeneration(pmRoot: string, releaseLock: () => Promise<void>): Promise<string | null> {
   const manifest = await loadDerivedIndexManifest(pmRoot);
-  if (manifest === null) return null;
+  if (manifest === null || (releaseLock === NO_DERIVED_INDEX_LOCK && manifest.entry_count >= DEFAULT_DERIVED_INDEX_MINIMUM_ITEMS)) return null;
   const delta = await loadDerivedIndexDelta(pmRoot);
   if (delta.invalid) return null;
   const { source_cursor: cursor, directory_signatures: recorded } = publishedGeneration(manifest, delta.envelope);
@@ -1281,7 +1285,7 @@ export async function acquireItemMetadataDerivedIndexLock(
     options.required !== true &&
     (cache === null || cache.entry_count < DEFAULT_DERIVED_INDEX_MINIMUM_ITEMS)
   ) {
-    return async () => {};
+    return NO_DERIVED_INDEX_LOCK;
   }
   return acquireLock(
     pmRoot,

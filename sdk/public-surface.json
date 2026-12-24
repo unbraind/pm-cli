@@ -18686,7 +18686,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "readVerifiedItemMetadataGeneration",
-          "signature": "(pmRoot: string) => Promise<string | null> | calls: (pmRoot: string) => Promise<string | null>"
+          "signature": "(pmRoot: string, releaseLock: () => Promise<void>) => Promise<string | null> | calls: (pmRoot: string, releaseLock: () => Promise<void>) => Promise<string | null>"
         },
         {
           "classification": "supported",
@@ -37256,7 +37256,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "readVerifiedItemMetadataGeneration",
-          "signature": "(pmRoot: string) => Promise<string | null> | calls: (pmRoot: string) => Promise<string | null>"
+          "signature": "(pmRoot: string, releaseLock: () => Promise<void>) => Promise<string | null> | calls: (pmRoot: string, releaseLock: () => Promise<void>) => Promise<string | null>"
         },
         {
           "classification": "supported",

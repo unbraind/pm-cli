@@ -26,11 +26,10 @@ import type { CloseRouteContext, UpdateCommandOptions, UpdateResult } from "./up
 /** Receipt for an update that repeats the item's current terminal state, so no closure clock is re-stamped (GH-1628). */
 export const TERMINAL_STATE_UNCHANGED_WARNING = "terminal_state_unchanged";
 
-function normalizeTerminalReasonInput(
-  value: string | undefined,
-): string | undefined {
-  const trimmed = value?.trim();
-  return trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined;
+/** The text of a reason; a schema field may have stored a value of another type. */
+function normalizeTerminalReasonInput(value: unknown): string | undefined {
+  const trimmed = value === undefined || value === null ? "" : String(value).trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 /** True when a stored or returned status is the registry's configured close status. */

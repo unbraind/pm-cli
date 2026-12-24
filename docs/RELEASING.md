@@ -273,8 +273,9 @@ publication. Tracked by [pm-gh1694](https://github.com/unbraind/pm-cli/blob/main
   before release mutation and reported as `retry_already_attempted`, and
   workflow cleanup closures by `github-actions[bot]` are ignored.
 - a publish run that fails only because GitHub gave a job no hosted runner is
-  started again by the Auto Release run that watches it, up to three times with
-  five minutes in between. GitHub cancels such a job before its first step, so
+  started again by the Auto Release run that pushed its tag, up to three times
+  with five minutes in between and within the 220 minutes that run may watch.
+  GitHub cancels such a job before its first step, so
   nothing about the candidate was judged. Only the unfinished jobs of that same
   run start again, so this never makes a second release; any other failure, and
   a run somebody cancelled, is reported at once
@@ -1128,7 +1129,8 @@ The Auto Release parent has a 290-minute orchestration limit: 60 minutes for
 preparation and gates, 30 for aggregate runner queue delays, the serial
 60-minute build-and-publish, 110-minute publication verification, 15-minute
 acceptance and 5-minute advertisement job limits, and 10 minutes for
-orchestration overhead. Runner queue time consumes
+orchestration overhead. The watch of the publish run, restarts included, ends
+after the 220 minutes between, so the parent still records the outcome. Runner queue time consumes
 the waiting parent's wall time even when no child job is executing. The
 reserve accommodates delays without extending a child job or changing a
 quality gate. Extreme queue delays can still exhaust the parent; recover the

@@ -438,7 +438,7 @@ describe("item metadata derived-index transactions", () => {
           clearItemMetadataEnvelopeMemo();
           return (await listAllDocumentCandidatesCached(pmRoot, "toon", { Task: "tasks" }, [], undefined, { derivedIndexMinimumItems: 1 })).map(({ metadata }) => metadata.title);
         },
-        startedFrom: () => readVerifiedItemMetadataGeneration(pmRoot),
+        startedFrom: () => readVerifiedItemMetadataGeneration(pmRoot, async () => {}),
         publish: (id, title, startedFrom) => publishItemMetadataDerivedIndex({ pmRoot, preferredFormat: "toon", typeToFolder: { Task: "tasks" }, schema: undefined, itemPath: path.join(tasksDir, `${id}.toon`), document: documentOf(id, title) }, startedFrom),
         published: async () => (await readItemMetadataDerivedIndexState(pmRoot, ["tasks"])) !== null,
       });

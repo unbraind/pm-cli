@@ -99,11 +99,11 @@ describe("a field stored under a core key", () => {
   /** Values of a type the key holds, which no read accepts all the same: each list entry lacks something, and each other value is out of range. */
   it.each([
     ["reminders", "array", ["[null]", '["example"]', "[{}]", '[{"text":"Wake up"}]', '[{"text":"Wake up","at":"soon"}]', '[{"text":"Wake up"},{"text":"Get up"}]']],
-    ["events", "array", ["[null]", '["example"]', "[{}]", '[{"start_at":"soon"}]', '[{"start_at":"soon"},{}]']],
-    ["dependencies", "array", ["[null]", '["example"]', "[{}]"]],
-    ["files", "array", ["[null]", '["example"]', "[{}]"]],
-    ["docs", "array", ["[null]", '["example"]', "[{}]"]],
-    ["tests", "array", ["[null]"]],
+    ["events", "array", ["[null]", '["example"]', "[{}]", '[{"start_at":"soon"}]', '[{"start_at":"soon"},{}]', '[{"start_at":"2027-01-01T00:00:00.000Z","title":5}]', '[{"start_at":"2027-01-01T00:00:00.000Z","recurrence":{"freq":"daily","by_weekday":5}}]']],
+    ["dependencies", "array", ["[null]", '["example"]', "[{}]", '[{"id":"pm-a"},{"id":"pm-a"}]', '[{"id":"pm-a","kind":"related","author":5}]']],
+    ["files", "array", ["[null]", '["example"]', "[{}]", '[{"path":5,"scope":"project"}]']],
+    ["docs", "array", ["[null]", '["example"]', "[{}]", '[{"path":"a.md"},{"path":"b.md"}]']],
+    ["tests", "array", ["[null]", '[{"command":"true","note":5}]']],
     ["priority", "number", ["5", "-1", "0.5"]],
     ["confidence", "number", ["101", "0.5"]],
     ["deadline", "string", ["soon"]],
@@ -120,11 +120,50 @@ describe("a field stored under a core key", () => {
       }));
       const before = await stored();
       for (const links of values) {
-        const refused = { message: expect.stringMatching(/Invalid item metadata: \S+ .*must be /u), context: { code: "item_document_invalid" } };
+        const refused = { message: expect.stringMatching(new RegExp(`Invalid item metadata: ${metadataKey.replace(/s$/u, "")}\\S* .*(?:must be |holds an entry pm cannot read, because )`, "u")), context: { code: "item_document_invalid" } };
         await expect(client.create({ title: "New", type: "Task", createMode: "progressive", links } as never), links).rejects.toMatchObject(refused);
         await expect(client.update(item.id, { links, force: true } as never), links).rejects.toMatchObject(refused);
         expect(await stored(), links).toEqual(before);
       }
+    });
+  });
+
+  it("still drops a blank reminder and keeps an entry that lacks only what pm can do without", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
+      const { item } = await client.create({ title: "Work", type: "Task", createMode: "progressive" } as never);
+      const at = "2027-01-01T00:00:00.000Z";
+      for (const [metadata_key, links, kept] of [["reminders", [{ text: " " }, { at, text: "Call" }], [{ at, text: "Call" }]], ["docs", [{ path: "a.md" }], [{ path: "a.md" }]]] as const) {
+        await storeFields(context, [{ key: "links", metadata_key, type: "array", commands: ["create", "update"] }]);
+        expect((await client.update(item.id, { links: JSON.stringify(links) } as never)).item).toMatchObject({ [metadata_key]: kept });
+      }
+      // An error of another kind keeps its own message.
+      const file = path.join(context.pmPath, "tasks", `${item.id}.toon`);
+      const document = parseItemDocument(await readFile(file, "utf8"), { format: "toon" });
+      expect(() => serializeItemDocument({ ...document, metadata: { ...document.metadata, dependencies: [{ id: "pm-a", kind: "related", created_at: "soon" }] } }, { format: "toon" })).toThrow("dependencies.0.created_at requires a valid timestamp");
+    });
+  });
+
+  it("stops a profile only when it would write the field, not when the field stays as it is", async () => {
+    const applying = async (fields: Array<Record<string, unknown>>, check: (client: PmClient, read: () => Promise<Array<Record<string, unknown>>>) => Promise<unknown>) => {
+      await withTempPmPath(async (context) => {
+        if (fields.length > 0) await storeFields(context, fields);
+        await check(new PmClient({ pmRoot: context.pmPath, author: "holder" }), async () => (JSON.parse(await readFile(path.join(context.pmPath, "schema", "fields.json"), "utf8")) as { fields: Array<Record<string, unknown>> }).fields);
+      });
+    };
+    let mapped: Record<string, unknown> = {};
+    await applying([], async (client, read) => {
+      await client.profileApply("agile");
+      mapped = { ...(await read()).find(({ key }) => key === "story_points")!, metadata_key: "sprint" };
+    });
+    // The profile adds its other field and sorts the file around the mapped one, which it leaves alone.
+    await applying([{ key: "gamma" }, { key: "beta" }, mapped], async (client, read) => {
+      expect((await client.profileApply("agile", { dryRun: true })).fields.added).toEqual(["acceptance_owner"]);
+      expect((await client.profileApply("agile")).fields.added).toEqual(["acceptance_owner"]);
+      expect(await read()).toEqual([expect.objectContaining({ key: "acceptance_owner" }), { key: "beta" }, { key: "gamma" }, mapped]);
+    });
+    await applying([{ ...mapped, description: "Old" }], async (client) => {
+      for (const dryRun of [true, false]) await expect(client.profileApply("agile", { dryRun })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_type_mismatch", field: "story_points" } });
     });
   });
 

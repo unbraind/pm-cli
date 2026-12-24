@@ -1,0 +1,21 @@
+id: pm-j2asya
+title: A list entry stored through a schema field can lack a member other commands need
+description: "A schema field with metadata_key dependencies, docs or files stores any JSON list. pm reads and lists such an item, but an entry without a member that another command needs still ends that command in a TypeError. One dependency without a kind stops pm deps for every item. A document or two files without a scope stop a keyword search with linked files. Replacing a stored dependency with one whose author is a number fails in the removal warning, and an entry of null fails while an update reads the blockers. Release 2026.12.24 does the same. Create and update already refuse entries the item format itself cannot process."
+type: Issue
+status: open
+priority: 3
+tags[3]: "area:schema","area:sdk",robustness
+created_at: "2026-12-24T13:37:27.450Z"
+updated_at: "2026-12-24T13:37:27.450Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "An entry a schema field supplies for a core list is judged when it comes in, by the same members the list's own option requires, and refused by name; items that already hold such an entry stay readable, and pm deps, pm search with linked files, update and next work beside them"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: low
+expected_result: "The entry is refused by name, or every command copes with it"
+actual_result: "pm deps, pm search with linked files and some updates end in a TypeError"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-d3eruu,discovered_from,"2026-12-24T13:37:27.450Z","harness:claude-code","cli:create:dep",detected
+body: ""

@@ -2,10 +2,10 @@
  * Every write path in a tracker large enough for the metadata index: an undisturbed write keeps the index published,
  * and a write that follows a git pull hides nothing the pull brought (pm-dt6atk).
  */
-import { readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, it } from "vitest";
-import { DEFAULT_DERIVED_INDEX_MINIMUM_ITEMS, readItemMetadataDerivedIndexState, readVerifiedItemMetadataGeneration } from "../../../../src/core/store/item-metadata-cache.js";
+import { acquireItemMetadataDerivedIndexLock, DEFAULT_DERIVED_INDEX_MINIMUM_ITEMS, readItemMetadataDerivedIndexState, readVerifiedItemMetadataGeneration, withdrawItemMetadataDerivedIndex } from "../../../../src/core/store/item-metadata-cache.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
@@ -36,7 +36,7 @@ it("lists what a git pull brought, whichever write comes first, and keeps the in
       manifest: await readFile(path.join(context.pmPath, "runtime", "metadata-cache-manifest.json"), "utf8").catch(() => undefined),
       cursor: (await readItemMetadataDerivedIndexState(context.pmPath))?.source_cursor,
     });
-    const published = async (): Promise<boolean> => (await readVerifiedItemMetadataGeneration(context.pmPath)) !== null;
+    const published = async (): Promise<boolean> => (await readVerifiedItemMetadataGeneration(context.pmPath, async () => {})) !== null;
     let step = 0;
     const nothing = async (): Promise<unknown> => undefined;
     const renamed = () => client.update(id, { title: `Renamed ${step}` });
@@ -66,6 +66,25 @@ it("lists what a git pull brought, whichever write comes first, and keeps the in
         await expectListed(`${name} ${pulled}`);
       }
     }
+    // A writer that starts while no index is published takes no lock, so it vouches for none a read builds meanwhile:
+    // another writer may hold the lock, and neither would see the other's item.
+    expect(await withdrawItemMetadataDerivedIndex(context.pmPath)).toEqual([]);
+    const unlocked = await acquireItemMetadataDerivedIndexLock(context.pmPath, "holder");
+    await expectListed("rebuilt");
+    expect(await published()).toBe(true);
+    expect(await readVerifiedItemMetadataGeneration(context.pmPath, unlocked)).toBeNull();
+    const locked = await acquireItemMetadataDerivedIndexLock(context.pmPath, "holder");
+    expect(await readVerifiedItemMetadataGeneration(context.pmPath, locked)).toEqual(expect.any(String));
+    await Promise.all([unlocked(), locked()]);
+    // What one failed removal leaves behind does not keep the other parts alive.
+    const [manifest, delta] = ["metadata-cache-manifest.json", "metadata-cache-delta.json"].map((name) => path.join(context.pmPath, "runtime", name)) as [string, string];
+    await renamed();
+    expect(await readFile(delta, "utf8")).toContain(id);
+    await rm(manifest);
+    await mkdir(path.join(manifest, "held"), { recursive: true });
+    expect(await withdrawItemMetadataDerivedIndex(context.pmPath)).toEqual(["metadata_derived_index_refresh_failed"]);
+    await expect(readFile(delta)).rejects.toMatchObject({ code: "ENOENT" });
+    await rm(manifest, { recursive: true });
     // The duplicate check of a strict create or copy builds the index before the item is stored, and it stays.
     await writeFile(settingsFile, JSON.stringify({ ...settings, governance: { ...settings.governance, preset: "custom", duplicate_detection_mode: "strict" } }));
     for (const write of [() => create("Entirely different subject"), () => client.copy(id, { title: "Another unrelated heading" } as never)]) {

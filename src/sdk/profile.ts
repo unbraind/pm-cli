@@ -11,6 +11,7 @@
  */
 import { assertInitializedTracker } from "./environment/tracker-preflight.js";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   readFileIfExists,
 } from "../core/fs/fs-utils.js";
@@ -21,6 +22,7 @@ import { PmCliError } from "../core/shared/errors.js";
 import { resolveAuthor } from "../core/shared/author.js";
 import { nowIso } from "../core/shared/time.js";
 import type { GlobalOptions } from "../core/shared/command-types.js";
+import type { RuntimeFieldDefinition } from "../types/index.js";
 import {resolvePmRoot } from "../core/store/paths.js";
 import {
   readSettings,
@@ -31,13 +33,14 @@ import {
   DEFAULT_RUNTIME_SCHEMA_FILE_PATHS,
   filePathForSchemaSection,
   normalizeRuntimeSchemaSettings,
+  resolveFieldTypeMismatch,
 } from "../core/schema/runtime-schema.js";
 import {
   normalizeAddTypeInput,
   serializeItemTypesFile,
 } from "../core/schema/item-types-file.js";
 import { serializeStatusDefsFile } from "../core/schema/status-defs-file.js";
-import { normalizeAddFieldInput, normalizeFieldKey, serializeFieldsFile } from "../core/schema/fields-file.js";
+import { normalizeAddFieldInput, normalizeFieldKey, parseFieldsFile, serializeFieldsFile } from "../core/schema/fields-file.js";
 import { assertFieldMetadataKeyWritable, assertFieldOptionsAvailable } from "./schema/field-option-collisions.js";
 import {
   resolveNestedSettingDescriptor,
@@ -699,10 +702,14 @@ function planProfile(
     );
   }
   // A profile field upsert keeps a stored metadata key, as schema add-field does; one pm owns would leave the
-  // advertised field dropped by the registry, so preview and apply refuse it alike (pm-oz8dx7).
+  // advertised field dropped by the registry, so preview and apply refuse it alike (pm-oz8dx7). A stored field whose
+  // type cannot hold its core value is refused only when the profile would write it (pm-d3eruu); pm validate names it.
+  const stored = parseFieldsFile(state.fieldsRaw).fields;
   for (const change of plan.fields.changes) {
-    const definition = plan.fields.file.fields.find((field) => normalizeFieldKey(field.key) === change.key);
-    if (definition !== undefined) assertFieldMetadataKeyWritable(definition);
+    const named = (field: RuntimeFieldDefinition): boolean => normalizeFieldKey(field.key) === change.key;
+    const definition = plan.fields.file.fields.find(named);
+    if (definition === undefined || (resolveFieldTypeMismatch(definition) !== undefined && isDeepStrictEqual(stored.find(named), definition))) continue;
+    assertFieldMetadataKeyWritable(definition);
   }
   return plan;
 }

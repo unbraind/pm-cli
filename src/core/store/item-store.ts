@@ -11,7 +11,7 @@ import { recordItemMetadataEnumeration } from "./item-metadata-read-work.js";
 import { isExactItemLookup, outsideExactItemLookup, runWithExactItemLookup } from "./exact-item-lookup-scope.js";
 import { advanceItemMutationPreconditions, assertItemMutationPreconditions, itemMutationPreconditionHistoryContext, transactionCompensationHistoryContext } from "./item-mutation-precondition.js";
 import { checkpointMutationHistoryContext, historyMessageOf } from "../checkpoint/mutation-context.js";
-import { assertStoredContentsReadable } from "./required-field-guard.js";
+import { assertStoredContentsReadable, type StoredContentsCandidate } from "./required-field-guard.js";
 import path from "node:path";
 import {
   getActiveExtensionRegistrations,
@@ -922,6 +922,12 @@ function refuseUnreadableBeforeHistory(...finished: Parameters<typeof assertStor
   if (!hasActiveService("item_store_write")) assertStoredContentsReadable(...finished);
 }
 
+/** Judge what a commit writes: contents pm made in pm's own format, wherever a storage service puts them, any other in the format of its path. */
+function refuseUnreadableCommit(id: string, made: { itemPath: string; contents: string }, stored: { itemPath: string; contents: string }, candidate: StoredContentsCandidate): void {
+  if (stored.contents === made.contents) assertStoredContentsReadable(id, made.itemPath, made.contents, candidate);
+  else assertStoredContentsReadable(id, stored.itemPath, stored.contents, { ...candidate, document: undefined });
+}
+
 /** Finish a commit. When a storage service has already stored it, a failure from here on leaves no index that would miss it. */
 async function finishCommit<T>(pmRoot: string, storedByService: boolean, finish: () => Promise<T>): Promise<T> {
   try {
@@ -1074,10 +1080,10 @@ async function mutateItemWithDeferredHistoryContext(
           );
           let derivedIndexWarnings: string[];
           try {
-            const startedFrom = await readVerifiedItemMetadataGeneration(params.pmRoot);
+            const startedFrom = await readVerifiedItemMetadataGeneration(params.pmRoot, releaseDerivedIndexLock);
             if (!skipItemWrite) {
               // A service can add or drop a value, so what the store is about to write is judged; one that stores the item itself answers for its own reads.
-              assertStoredContentsReadable(located.id, effectiveTargetItemPath, effectiveSerializedAfter, { ...params, document: effectiveSerializedAfter === serializedAfter ? afterDocument : undefined });
+              refuseUnreadableCommit(located.id, { itemPath: targetItemPath, contents: serializedAfter }, { itemPath: effectiveTargetItemPath, contents: effectiveSerializedAfter }, { ...params, document: afterDocument });
               await writeFileAtomic(
                 effectiveTargetItemPath,
                 effectiveSerializedAfter,
@@ -1398,7 +1404,7 @@ export async function deleteItem(params: {
           );
           let derivedIndexWarnings: string[];
           try {
-            const startedFrom = await readVerifiedItemMetadataGeneration(params.pmRoot);
+            const startedFrom = await readVerifiedItemMetadataGeneration(params.pmRoot, releaseDerivedIndexLock);
             if (!skipDelete) {
               await fs.rm(effectiveItemPath);
             }

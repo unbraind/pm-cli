@@ -63,7 +63,8 @@ jobs:
     # Reserve 60 minutes for preparation and gates, 30 for shared-runner
     # queues, and the serial child limits: 60 publish + 110 publication
     # verification (pm-0jzl5t) + 15 acceptance + 5 advertisement. Retain 10
-    # minutes for orchestration.
+    # minutes for orchestration. watch-release-run.mjs ends its watch, restarts
+    # included, after 220 minutes, so the outcome is still recorded here.
     timeout-minutes: 290
     permissions:
       # Blocker-closure recovery dispatches the reviewed current workflow for
@@ -226,7 +227,7 @@ jobs:
             local run_id="$1"
             local watch_status
             set +e
-            node scripts/release/watch-release-run.mjs "${run_id}"
+            gh run watch "${run_id}" --compact --exit-status --interval 30
             watch_status=$?
             set -e
             if [[ "${watch_status}" -eq 0 ]]; then
