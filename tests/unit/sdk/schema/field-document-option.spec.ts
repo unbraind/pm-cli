@@ -21,7 +21,7 @@ const owned = { context: expect.objectContaining({ code: "schema_field_option_pm
 describe("document options of schema fields", () => {
   it("refuses a field whose option pm owns, and keeps one that redefines the metadata its option writes", () => {
     // `_id` storing itself, a create control, an internal handler control and the history message are all pm's own.
-    const refused = [EXTERNAL, { ...EXTERNAL, key: "id" }, { ...EXTERNAL, key: "id_" }, { key: "_id", metadata_key: "_id" }, { key: "runtime_field_commands", metadata_key: "external_id" }, { key: "message" }, { key: "rank" }];
+    const refused = [EXTERNAL, { ...EXTERNAL, key: "id" }, { ...EXTERNAL, key: "id_" }, { key: "_id", metadata_key: "_id" }, { key: "runtime_field_commands", metadata_key: "external_id" }, { key: "message" }, { key: "runtime_field_commands", metadata_key: "title" }, { key: "rank" }];
     for (const definition of refused) {
       for (const mode of ["create", "update"] as const) expect(() => requireDocumentFieldOption(field(definition), mode)).toThrow(expect.objectContaining(owned));
     }
