@@ -31,6 +31,14 @@ describe("document options of schema fields", () => {
     // `rank` writes `order`, so a field storing `order` may read it.
     expect(itemDocumentToMutationOptions(JSON.stringify({ rank: 3 }), "update", {}, [field({ key: "position", metadata_key: "order", type: "number", cli_aliases: ["rank"] })])).toMatchObject({ rank: expect.anything() });
     expect(requireDocumentFieldOption(field({ key: "external_ref", metadata_key: "external_id" }), "create")).toBe("externalRef");
+    // Every declared spelling of an option writes what the option writes, and nothing else.
+    for (const [key, metadata_key] of [["ac", "acceptance_criteria"], ["estimate", "estimated_minutes"], ["expected", "expected_result"], ["actual", "actual_result"]]) {
+      for (const mode of ["create", "update"] as const) {
+        expect(requireDocumentFieldOption(field({ key, metadata_key }), mode)).toBe(key);
+        expect(() => requireDocumentFieldOption(field({ key, metadata_key: "external_id" }), mode)).toThrow(expect.objectContaining(owned));
+      }
+    }
+    expect(itemDocumentToMutationOptions(JSON.stringify({ acceptance_criteria: "Works" }), "create", {}, [field({ key: "ac", metadata_key: "acceptance_criteria" })])).toMatchObject({ ac: "Works" });
   });
 
   it("lets an explicit field value or status option override a document, and leaves other built-in options alone", () => {
@@ -48,6 +56,9 @@ describe("document options of schema fields", () => {
     // `--message` writes history, not a custom `message`, so the imported text is kept.
     expect(itemDocumentToMutationOptions(JSON.stringify({ message: "Imported" }), "update", { message: "why" }, [field({ key: "external_message", metadata_key: "message" })])).toMatchObject({ externalMessage: "Imported", message: "why" });
     expect(itemDocumentToMutationOptions(JSON.stringify({ links: { a: 1 } }), "create", {}, [field({ key: "links", type: "object" })])).toMatchObject({ links: '{"a":1}' });
+    // An explicit null under an alias overrides the document as one under the key does; a status option stands above it.
+    expect(itemDocumentToMutationOptions(JSON.stringify({ links: { a: 1 } }), "update", { refs: null }, [field({ key: "links", type: "object", cli_aliases: ["refs"] })])).toMatchObject({ links: null, refs: null });
+    expect(itemDocumentToMutationOptions(JSON.stringify({ status: "open" }), "update", { phase: null, status: "blocked" }, [field({ key: "new_state", metadata_key: "status", cli_aliases: ["phase"] })])).toMatchObject({ newState: "blocked" });
   });
 
   it("refuses a batch document before the transaction gives the row its own id", () => {

@@ -1312,7 +1312,9 @@ function carryDocumentField(
   const option = requireDocumentFieldOption(definition, mode);
   // The status option names the lifecycle change, so it overrides the document's status, through the field that stores it (pm-tjj008).
   const explicitStatus = definition.metadata_key === "status" ? explicitOptions.status : undefined;
-  const explicitValue = readRuntimeFieldOptionValue(explicitOptions, definition) ?? explicitStatus;
+  const fieldValue = readRuntimeFieldOptionValue(explicitOptions, definition);
+  // An explicit null is a value too: only a status option stands above it, never the document.
+  const explicitValue = fieldValue ?? explicitStatus ?? fieldValue;
   const documentValue = definition.type === "array" || definition.type === "object" ? JSON.stringify(value) : value;
   documentOptions[option] = explicitValue === undefined ? documentValue : explicitValue;
 }

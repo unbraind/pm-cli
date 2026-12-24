@@ -12,7 +12,7 @@ import { resolveCandidateOptionKeys } from "../../core/schema/runtime-field-valu
 import { runtimeFieldOptionTarget, type RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
-import { declaredMutationOptionKeys } from "../cli-contracts/mutation-option-keys.js";
+import { canonicalMutationOptionKey, declaredMutationOptionKeys } from "../cli-contracts/mutation-option-keys.js";
 import { CORE_ITEM_FIELD_KEYS } from "../lifecycle/core-item-fields.js";
 
 /** The two mutations an item document converts to. */
@@ -27,10 +27,10 @@ const OWNED_OPTION_KEYS: Readonly<Record<DocumentMutationMode, ReadonlySet<strin
   update: new Set([...declaredMutationOptionKeys("update"), ...INTERNAL_OPTION_KEYS, "id"]),
 };
 
-/** Whether a built-in option writes exactly this item metadata. `rank` is a second spelling of `order` and writes no `rank`. */
-function optionWrites(option: string, metadataKey: string): boolean {
+/** Whether a built-in option, in any declared spelling, writes exactly this item metadata. `rank` is a second spelling of `order` and writes no `rank`. */
+function optionWrites(option: string, metadataKey: string, mode: DocumentMutationMode): boolean {
   if (option === "rank") return metadataKey === "order";
-  return CORE_ITEM_FIELD_KEYS.has(metadataKey) && option === runtimeFieldOptionTarget({ key: metadataKey } as RuntimeFieldDefinitionResolved);
+  return CORE_ITEM_FIELD_KEYS.has(metadataKey) && canonicalMutationOptionKey(mode, option) === runtimeFieldOptionTarget({ key: metadataKey } as RuntimeFieldDefinitionResolved);
 }
 
 /**
@@ -38,7 +38,7 @@ function optionWrites(option: string, metadataKey: string): boolean {
  * redefines the very metadata the option writes (`component` storing `component`) shares it by design.
  */
 export function requireDocumentFieldOption(definition: RuntimeFieldDefinitionResolved, mode: DocumentMutationMode, option = runtimeFieldOptionTarget(definition)): string {
-  if (!OWNED_OPTION_KEYS[mode].has(option) || optionWrites(option, definition.metadata_key)) return option;
+  if (!OWNED_OPTION_KEYS[mode].has(option) || optionWrites(option, definition.metadata_key, mode)) return option;
   throw new PmCliError(
     `Schema field "${definition.key}" stores ${definition.metadata_key}, but it reads the ${mode} option "${option}" that pm owns, so the document's ${definition.metadata_key} cannot be stored safely. No changes were made.`,
     EXIT_CODE.USAGE,
