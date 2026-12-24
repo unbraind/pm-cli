@@ -1,0 +1,20 @@
+id: pm-nvzuj9
+title: A transaction row that closes an item without a reason stores its step marker as the close reason
+description: "commitItemMutations with an update row that sets the close status and gives no reason or message closes the item with the internal transaction marker as close_reason, also when the policy requires a reason."
+type: Issue
+status: open
+priority: 2
+tags[4]: governance,lifecycle,sdk,transactions
+created_at: "2026-12-24T04:02:04.922Z"
+updated_at: "2026-12-24T04:56:45.681Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "With the policy on, a batch whose update row closes an item without a reason or message is refused before anything is written; with it off the item stores no close_reason; a row's own message is its evidence; recovery and rollback still recognize the step"
+parent: pm-doxj
+risk: medium
+confidence: high
+expected_result: "The row is refused before the first write when the policy requires a reason, and otherwise stores none"
+actual_result: The item closes with the internal step marker as its close reason
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-zm2q04,discovered_from,"2026-12-24T04:02:04.922Z","harness:claude-code","cli:create:dep",detected
+body: "The step passes its marker as the message of the update, and a routed close takes the message as closure evidence. The marker also replaces a message the row itself gives, so the caller's words are lost. update-many and close-many had the same defect and now carry their text apart from the caller's message. A transaction needs more: history must keep the marker, since recovery finds an applied step by it, and a row without the required reason has to be refused before the first write, with the rows the batch checks up front. A close row always has a reason and is not affected."

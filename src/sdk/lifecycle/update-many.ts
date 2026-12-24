@@ -10,7 +10,7 @@ import { withCheckpointMutation } from "../../core/checkpoint/mutation-context.j
 import { resolveCheckpointRollbackId } from "../../core/checkpoint/mutation-checkpoint.js";
 import { rollbackMutationCheckpoint } from "./checkpoint-rollback.js";
 import { committedCloseDependentConflict, type DependentRevisionConflict } from "./close.js";
-import type { ReleasedClaimReceipt } from "../lifecycle-policy.js";
+import { requireTerminalReason, type ReleasedClaimReceipt } from "../lifecycle-policy.js";
 import {
   createCheckpointId,
   loadMutationCheckpoint,
@@ -1117,8 +1117,6 @@ const applyUpdateManyRows = async (params: {
 }): Promise<{ rows: UpdateManyApplyResultRow[]; updatedIds: string[] }> => {
   const rows: UpdateManyApplyResultRow[] = [];
   const updatedIds: string[] = [];
-  const updateMessage =
-    params.options.update.message ?? `update-many apply ${params.checkpointId}`;
   const actionableById = new Set(
     params.plans.filter((row) => row.changes.length > 0).map((row) => row.id),
   );
@@ -1133,11 +1131,10 @@ const applyUpdateManyRows = async (params: {
     try {
       const rowUpdateOptions = preserveMutationStdinTokenLiterals(transferMutationStdinTokenPolicy(params.options.update, {
         ...params.options.update,
-        message: updateMessage,
         runtimeFieldCommands: ["update_many" as const],
       }));
       const result = await withCheckpointMutation({
-        pmRoot: params.pmRoot, itemId: item.id, checkpointId: params.checkpointId,
+        pmRoot: params.pmRoot, itemId: item.id, checkpointId: params.checkpointId, historyMessage: `update-many apply ${params.checkpointId}`,
       }, () => runUpdate(item.id, rowUpdateOptions, params.global));
       rows.push({
         id: item.id,
@@ -1164,6 +1161,14 @@ const applyUpdateManyRows = async (params: {
     }
   }
   return { rows, updatedIds };
+};
+
+/** Refuse a plan that closes a row without the reason the governance requires, in a preview as in an apply (pm-zm2q04). */
+const assertBulkCloseReason = (plan: UpdateManyPlan, update: UpdateCommandOptions, { settings, statusRegistry, runtimeFieldRegistry }: UpdateManyRuntimeContext): void => {
+  const closes = (status: unknown): boolean => normalizeStatusInput(String(status), statusRegistry) === statusRegistry.close_status;
+  if (!plan.actionable.some((row) => row.changes.some((change) => change.field === "status" && closes(change.after) && !closes(change.before)))) return;
+  const { close_reason: fieldCloseReason } = collectRuntimeUpdateFieldValues(update as Record<string, unknown>, runtimeFieldRegistry, ["update_many"]);
+  requireTerminalReason({ explicit: typeof fieldCloseReason === "string" && fieldCloseReason.trim().length > 0 ? fieldCloseReason : update.closeReason, message: update.message }, settings.governance.require_close_reason);
 };
 
 /** Applies a prepared plan, checkpointing actionable rows when requested. */
@@ -1317,6 +1322,7 @@ export const runUpdateMany = async (
     })),
     schema: runtime.settings.schema,
   });
+  assertBulkCloseReason(plan, options.update, runtime);
   return options.dryRun === true
     ? buildUpdateManyDryRunResult(plan)
     : applyUpdateManyPlan({ runtime, options, global, plan });

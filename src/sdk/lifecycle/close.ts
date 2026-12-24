@@ -27,7 +27,7 @@ import {
   shouldCompletePlanOnClose,
   getActiveExtensionRegistrations,
 } from "../runtime-primitives.js";
-import { collectBlockedByIds, indexBlockedByIds } from "../actionability.js";
+import { collectBlockedByIds, indexBlockedByIds, resolveItemBlockers } from "../actionability.js";
 import {
   applyTerminalOrderingPolicy,
   requireTerminalReason,
@@ -380,10 +380,17 @@ async function autoUnblockResolvedDependents(
   closedId: string,
   author: string,
   statusRegistry: RuntimeStatusRegistry,
+  typeToFolder: Record<string, string>,
   commandScope: readonly string[],
   releasedClaim: ReleasedClaimReceipt | undefined,
 ): Promise<string[]> {
   const candidates = findAutoUnblockCandidates(items, closedId, statusRegistry);
+  /** The blockers the dependent itself names that are open now, by the rule every read surface uses. */
+  const openBlockers = async (metadata: ItemMetadata): Promise<string[]> => {
+    const current = await listAllItemMetadataLight(pmRoot, settings.item_format, typeToFolder, undefined, settings.schema);
+    return resolveItemBlockers({ blocked_by: metadata.blocked_by, dependencies: metadata.dependencies }, new Map(current.map((item) => [item.id.trim().toLowerCase(), item])), statusRegistry)
+      .filter((blocker) => !blocker.resolved).map((blocker) => blocker.id);
+  };
   const warnings: string[] = [];
   const unblockedIds: string[] = [];
   // Dependents the fan-out could not unblock; only another close would have retried them. Revision
@@ -392,6 +399,8 @@ async function autoUnblockResolvedDependents(
   const failed: Array<{ id: string; reason: string }> = [];
   let conflict: PmCliError | undefined;
   for (const candidate of candidates) {
+    let blockerIds = candidate.blocker_ids;
+    let skipped: string | undefined;
     try {
       const unblocked = await mutateItem({
         pmRoot,
@@ -400,7 +409,15 @@ async function autoUnblockResolvedDependents(
         op: "update",
         author,
         message: `Auto-unblocked after blocker ${closedId} closed`,
-        mutate(document) {
+        skipNoop: true,
+        async mutate(document) {
+          // Another writer can have changed the dependent or its blockers since the candidates were read, so the locked item and a fresh read decide (pm-knqs5f).
+          const added = collectBlockedByIds(document.metadata).filter((id) => !candidate.blocker_ids.includes(id));
+          const unresolved = await openBlockers(document.metadata);
+          if (!statusRegistry.blocked_statuses.has(document.metadata.status)) skipped = `status=${document.metadata.status}`;
+          else if (unresolved.length > 0) skipped = `unresolved_blockers=${unresolved.join(",")}`;
+          if (skipped !== undefined) return { changedFields: [] };
+          blockerIds = [...candidate.blocker_ids, ...added];
           /* c8 ignore start -- normal auto-unblock candidates carry dependency metadata; fallback preserves hand-edited scalar-only blockers. */
           const dependencies = document.metadata.dependencies ?? [];
           /* c8 ignore stop */
@@ -408,13 +425,13 @@ async function autoUnblockResolvedDependents(
             const dependencyId = dependency.id.trim().toLowerCase();
             return (
               dependency.kind !== "blocked_by" ||
-              !candidate.blocker_ids.includes(dependencyId)
+              !blockerIds.includes(dependencyId)
             );
           });
           document.metadata.status = statusRegistry.open_status;
           delete document.metadata.blocked_by;
           delete document.metadata.blocked_reason;
-          document.metadata.unblock_note = `Auto-unblocked after blocker ${closedId} closed; all blockers resolved (${candidate.blocker_ids.join(", ")}).`;
+          document.metadata.unblock_note = `Auto-unblocked after blocker ${closedId} closed; all blockers resolved (${blockerIds.join(", ")}).`;
           if (remainingDependencies.length > 0) {
             document.metadata.dependencies = remainingDependencies;
           } else {
@@ -434,8 +451,12 @@ async function autoUnblockResolvedDependents(
           };
         },
       });
+      if (skipped !== undefined) {
+        warnings.push(`auto_unblock_skipped:${unblocked.item.id}:${skipped}`);
+        continue;
+      }
       warnings.push(
-        `auto_unblocked:${unblocked.item.id}:resolved_blockers=${candidate.blocker_ids.join(",")}`,
+        `auto_unblocked:${unblocked.item.id}:resolved_blockers=${blockerIds.join(",")}`,
       );
       unblockedIds.push(unblocked.item.id);
       /* c8 ignore start -- defensive fan-out failure path; normal lock/claim state is auditable and still unblocks. The revision specs exercise the kept conflict through the typed refusal below. */
@@ -1210,6 +1231,7 @@ async function closeItemObservingOwnership(
         located.id,
         author,
         statusRegistry,
+        typeToFolder,
         commandScope,
         releasedClaim,
       )),

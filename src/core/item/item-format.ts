@@ -57,7 +57,7 @@ import { describeInvalidDeferredFields, normalizeDeferredFields } from "./deferr
 import { decodeToonItemContent } from "./toon-decode.js";
 import { EXIT_CODE, ITEM_METADATA_KEY_ORDER } from "../shared/constants.js";
 import { findFirstMergeConflictMarker } from "../shared/conflict-markers.js";
-import { PmCliError } from "../shared/errors.js";
+import { PmCliError, type PmCliErrorContext } from "../shared/errors.js";
 import { orderObject } from "../shared/serialization.js";
 import { compareTimestampStrings, isRfc3339DateTime, isTimestampLiteral } from "../shared/time.js";
 import { coerceFiniteNumber } from "../shared/primitives.js";
@@ -172,22 +172,22 @@ function runtimeFieldRequiredForType(
     .includes(typeName.trim().toLowerCase());
 }
 
-function validationError(message: string): never {
+function itemMetadataErrorContext(message: string): PmCliErrorContext {
   const field = message.match(/^([a-z_][\w.]*)\s/u)?.[1];
-  throw new PmCliError(
-    `Invalid item metadata: ${message}`,
-    EXIT_CODE.GENERIC_FAILURE,
-    {
-      code: "item_document_invalid",
-      reason: message.includes("required")
-        ? "missing_required_field"
-        : "schema_validation_error",
-      ...(field ? { field } : {}),
-      required:
-        "Provide an item document whose metadata satisfies the active runtime schema.",
-      why: message,
-    },
-  );
+  return {
+    code: "item_document_invalid",
+    reason: message.includes("required")
+      ? "missing_required_field"
+      : "schema_validation_error",
+    ...(field ? { field } : {}),
+    required:
+      "Provide an item document whose metadata satisfies the active runtime schema.",
+    why: message,
+  };
+}
+
+function validationError(message: string): never {
+  throw new PmCliError(`Invalid item metadata: ${message}`, EXIT_CODE.GENERIC_FAILURE, itemMetadataErrorContext(message));
 }
 
 function documentSyntaxError(format: ItemFormat, message: string): never {
@@ -694,9 +694,8 @@ function assertTypeOptionsField(record: Record<string, unknown>): void {
 }
 
 /**
- * The schema fields a stored item of this type must hold but the record leaves without a value: the fields reading the
- * item requires (see coerceRuntimeItemMetadataFields), whatever command declares them. A writer refuses such a record,
- * so it never persists an item its own read rejects.
+ * The schema fields an item of this type requires but the record leaves without a value, whatever command declares them.
+ * Creating an item needs all of them.
  */
 export function missingRequiredSchemaFields(
   record: Readonly<Record<string, unknown>>,
@@ -704,6 +703,30 @@ export function missingRequiredSchemaFields(
   itemType: string,
 ): RuntimeFieldRegistry["definitions"] {
   return definitions.filter((definition) => record[definition.metadata_key] === undefined && runtimeFieldRequiredForType(definition, itemType));
+}
+
+/**
+ * Metadata a lifecycle step clears by itself: a release and a close end the claim, an unblock ends the blocker, and a
+ * reopen drops the close reason. An item goes on without them, so a field storing one is required only on create.
+ */
+const LIFECYCLE_CLEARED_KEYS: ReadonlySet<string> = new Set(["assignee", "claim_principal", "blocked_by", "blocked_reason", "close_reason"]);
+
+/** True when a stored item of this type can't be read without the field's value. */
+function storedSchemaFieldRequired(definition: RuntimeFieldRegistry["definitions"][number], itemType: string): boolean {
+  return runtimeFieldRequiredForType(definition, itemType) && !LIFECYCLE_CLEARED_KEYS.has(definition.metadata_key);
+}
+
+/** A read refused an item only because it lacks values its schema requires; a writer asks for exactly this case (pm-6gb5ea). */
+export class MissingSchemaFieldsError extends PmCliError {
+  /** The fields without a value, in schema order. */
+  readonly missing: RuntimeFieldRegistry["definitions"];
+
+  /** Word the refusal as every reader does, by the first missing field. */
+  constructor(missing: RuntimeFieldRegistry["definitions"]) {
+    const why = `missing required schema field: ${missing[0]!.metadata_key}`;
+    super(`Invalid item metadata: ${why}`, EXIT_CODE.GENERIC_FAILURE, itemMetadataErrorContext(why));
+    this.missing = missing;
+  }
 }
 
 function coerceRuntimeItemMetadataFields(
@@ -714,13 +737,12 @@ function coerceRuntimeItemMetadataFields(
   if (!runtimeContext?.fieldRegistry) {
     return;
   }
-  for (const definition of runtimeContext.fieldRegistry.definitions) {
+  const { definitions } = runtimeContext.fieldRegistry;
+  for (const definition of definitions) {
     const fieldValue = record[definition.metadata_key];
     if (fieldValue === undefined) {
-      if (runtimeFieldRequiredForType(definition, itemType)) {
-        validationError(
-          `missing required schema field: ${definition.metadata_key}`,
-        );
+      if (storedSchemaFieldRequired(definition, itemType)) {
+        throw new MissingSchemaFieldsError(definitions.filter((field) => record[field.metadata_key] === undefined && storedSchemaFieldRequired(field, itemType)));
       }
       continue;
     }

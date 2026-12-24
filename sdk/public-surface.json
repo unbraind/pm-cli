@@ -42488,6 +42488,7 @@
     "reopen_target_status_invalid",
     "reported_zero_passes",
     "reported_zero_tests",
+    "required_schema_field_missing",
     "reserved_item_field",
     "retry_failed",
     "schema_field_flag_invalid",

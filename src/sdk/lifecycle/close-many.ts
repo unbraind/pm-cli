@@ -454,7 +454,7 @@ async function applyCloseManyRows(params: {
     }
     try {
       const result = await withCheckpointMutation({
-        pmRoot: params.pmRoot, itemId: item.id, checkpointId: params.checkpointId,
+        pmRoot: params.pmRoot, itemId: item.id, checkpointId: params.checkpointId, historyMessage: `close-many apply ${params.checkpointId}`,
       }, () => runClose(
         item.id,
         params.reason,
@@ -734,7 +734,7 @@ export async function runCloseMany(
 
   const closeOptions: CloseCommandOptions = {
     author: options.author,
-    message: options.message ?? `close-many apply ${checkpointId}`,
+    message: options.message,
     completedAt: options.completedAt,
     validateClose: context.validateCloseMode,
     force: context.force,

@@ -10,7 +10,8 @@ import { enforceWorkflowMutation } from "../policy/workflow-policy-store.js";
 import { recordItemMetadataEnumeration } from "./item-metadata-read-work.js";
 import { isExactItemLookup, outsideExactItemLookup, runWithExactItemLookup } from "./exact-item-lookup-scope.js";
 import { advanceItemMutationPreconditions, assertItemMutationPreconditions, itemMutationPreconditionHistoryContext, transactionCompensationHistoryContext } from "./item-mutation-precondition.js";
-import { checkpointMutationHistoryContext } from "../checkpoint/mutation-context.js";
+import { checkpointMutationHistoryContext, historyMessageOf } from "../checkpoint/mutation-context.js";
+import { assertRequiredFieldsStored } from "./required-field-guard.js";
 import path from "node:path";
 import {
   getActiveExtensionRegistrations,
@@ -953,7 +954,7 @@ async function mutateItemWithDeferredHistoryContext(
     }
     const historyContext = {
       ...params.resolveHistoryContext?.(),
-      ...checkpointMutationHistoryContext(params.pmRoot, located.id),
+      ...checkpointMutationHistoryContext(params.pmRoot, located.id, document.metadata.id),
       ...itemMutationPreconditionHistoryContext(params.pmRoot, [located.id, document.metadata.id]),
     };
     const requiredFormat = Math.max(requiredItemFormatVersion(beforeDocument.metadata), requiredItemFormatVersion(mutableDocument.metadata));
@@ -1042,6 +1043,8 @@ async function mutateItemWithDeferredHistoryContext(
         let derivedIndexWarnings: string[] = [];
         try {
           if (!skipItemWrite) {
+            // A service can add or drop a value, so what the store is about to write is judged; one that stores the item itself answers for its own reads.
+            assertRequiredFieldsStored(located.id, effectiveTargetItemPath, effectiveSerializedAfter, params.settings);
             await writeFileAtomic(
               effectiveTargetItemPath,
               effectiveSerializedAfter,
@@ -1056,7 +1059,7 @@ async function mutateItemWithDeferredHistoryContext(
             op: params.op,
             before: beforeDocument,
             after: afterDocument,
-            message: params.message,
+            message: historyMessageOf(params.message, params.pmRoot, located.id, document.metadata.id),
             context: historyContextOrUndefined({
               ...historyContext,
               ...(workflowPolicy.decisions.length === 0 ? {} : { workflow_policies: workflowPolicy.decisions }),
