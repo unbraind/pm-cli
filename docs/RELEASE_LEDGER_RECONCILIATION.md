@@ -31,6 +31,11 @@ An exception matches one identity and one exact missing-ledger signature.
 Additional missing evidence invalidates it. Correcting a historical gap makes
 its exception stale and requires removing or revising that policy entry in a
 reviewed change. A new discrepancy or stale exception fails the report.
+A spec checks what the exceptions say about the changelog without the registry,
+so a pull request that adds or drops one of those sections has to revise them.
+The regenerated changelog documents every version since 2026-12-09, and the
+remaining exceptions are abandoned publications
+([pm-o0h914](../.agents/pm/issues/pm-o0h914.toon)).
 Empty total inventories, incomplete populations, duplicate identities, malformed
 remote output, registry failures and missing exception evidence refuse evaluation.
 

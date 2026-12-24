@@ -1,0 +1,25 @@
+id: pm-c1mtxl
+title: An item document beats an explicit built-in flag when a schema field stores the same metadata under another key
+description: "A schema field keyed expected that stores expected_result carries a document's expected_result under its own option. The explicit flag for the same metadata, --expected-result, lives under another option, so the document's value is written last and the flag is lost without a message. A field keyed ac that stores acceptance_criteria does the same with --acceptance-criteria, on create and update. A field keyed by the canonical option name behaves correctly. Related: when one field is keyed expected and another is keyed expected_result but stores something else, a document's expected_result is written to both. Release 2026.12.23 behaves the same in every case."
+type: Issue
+status: open
+priority: 2
+tags[5]: create,fields,schema,stdin-json,update
+created_at: "2026-12-24T01:55:06.893Z"
+updated_at: "2026-12-24T01:55:14.501Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "An explicit built-in option overrides a document value for the same metadata on create and update, whatever key, flag or alias the schema field storing it has; A document value reaches only the fields that store its metadata, or the document is refused before any write; Specs cover the four option aliases ac, estimate, expected and actual, and a field with an unrelated key storing deadline"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: medium
+expected_result: "The explicit flag overrides the document for the metadata it names, whichever schema field stores it"
+actual_result: The document's value is stored and the flag's value is dropped without a message
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-ee77pc,discovered_from,"2026-12-24T01:55:06.893Z","harness:claude-code","cli:create:dep",detected
+  pm-tjj008,related,"2026-12-24T01:55:06.893Z","harness:claude-code","cli:create:dep",detected
+files[2]{path,scope}:
+  src/sdk/schema/field-document-option.ts,project
+  src/sdk/structured-mutations.ts,project
+body: Found in the review of GitHub pull request 1892. The conversion is itemDocumentToMutationOptions in src/sdk/structured-mutations.ts.

@@ -20,6 +20,7 @@ import { resolveItemTypeRegistry } from "../../../../src/core/item/type-registry
 import { _testOnlyItemTransaction } from "../../../../src/sdk/item-transaction.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { readHistoryEntries, verifyHistoryEntries } from "../../../../src/sdk/history-read.js";
+import { readJournalFile, writeJournalFile } from "../../../helpers/transactionJournal.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 import { writeTestExtension } from "../../../helpers/extensions.js";
 import { runInNewContext } from "node:vm";
@@ -74,18 +75,16 @@ async function aliasCaseInsensitively(target: string, alias: string): Promise<vo
 
 /** Run `inject` once, after inspection and before the apply of the row whose step id starts with `prefix`. */
 async function injectBeforeApply(pmPath: string, transactionId: string, prefix: string, inject: () => Promise<void>): Promise<void> {
-  const fsUtils = await import("../../../../src/core/fs/fs-utils.js");
-  const write = fsUtils.writeFileAtomic;
+  const store = await import("../../../../src/sdk/transactions/journal-store.js");
+  const record = store.recordJournalStep;
   let injected = false;
-  vi.spyOn(fsUtils, "writeFileAtomic").mockImplementation(async (...args) => {
-    if (!injected && args[0] === journalPath(pmPath, transactionId)) {
-      const receipt = JSON.parse(String(args[1])) as { status: string; startedStepIds: string[] };
-      if (receipt.status === "applying" && receipt.startedStepIds.some((stepId) => stepId.startsWith(prefix))) {
-        injected = true;
-        await inject();
-      }
+  vi.spyOn(store, "recordJournalStep").mockImplementation(async (...args) => {
+    const [journal, { step, state }] = args;
+    if (!injected && journal.transactionId === transactionId && state === "started" && step.startsWith(prefix)) {
+      injected = true;
+      await inject();
     }
-    return write(...args);
+    return record(...args);
   });
 }
 
@@ -770,9 +769,9 @@ describe("transaction create ownership (GH-1827)", () => {
       await expect(client.commitItemMutations({ transactionId: "emptied", mutations: rows, onTransition: (event) => {
         if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
       } })).rejects.toThrow("Crash");
-      const journal = JSON.parse(await readFile(journalPath(pmPath, "emptied"), "utf8")) as { recoveryData: { mutations: unknown[] } };
+      const journal = await readJournalFile<{ recoveryData: { mutations: unknown[] } }>(journalPath(pmPath, "emptied"));
       journal.recoveryData.mutations = [];
-      await writeFile(journalPath(pmPath, "emptied"), JSON.stringify(journal));
+      await writeJournalFile(journalPath(pmPath, "emptied"), journal);
       await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "task-" });
       // The supplied create row, which the coordinator matches to the journal's step id, decides that the prefix matters.
       await expect(client.commitItemMutations({ transactionId: "emptied", mutations: rows })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch" } });
@@ -833,11 +832,11 @@ describe("transaction create ownership (GH-1827)", () => {
     await expect(client.commitItemMutations({ transactionId, mutations, ...extra, onTransition: (event) => {
       if (event.transition === at) throw new WorkspaceTransactionInterruptedError("Crash");
     } })).rejects.toThrow("Crash");
-    const journal = JSON.parse(await readFile(journalPath(pmPath, transactionId), "utf8")) as { recoveryData: Record<string, unknown>; results: Record<string, Record<string, unknown>> };
+    const journal = await readJournalFile<{ recoveryData: Record<string, unknown>; results: Record<string, Record<string, unknown>> }>(journalPath(pmPath, transactionId));
     delete journal.recoveryData.idPrefix;
     delete journal.recoveryData.createConflict;
     for (const result of Object.values(journal.results)) delete result.disposition;
-    await writeFile(journalPath(pmPath, transactionId), JSON.stringify(journal));
+    await writeJournalFile(journalPath(pmPath, transactionId), journal);
   }
 
   it("adopts the live item a legacy resume chose although a peer deletes it right after the resolver reads it", async () => {
@@ -955,9 +954,9 @@ describe("transaction create ownership (GH-1827)", () => {
         await expect(client.commitItemMutations({ transactionId, mutations: [{ op: "update", id: "target", options: { title: `Imported ${transactionId}` } }], onTransition: (event) => {
           if (event.transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash");
         } })).rejects.toThrow("Crash");
-        const journal = JSON.parse(await readFile(journalPath(pmPath, transactionId), "utf8")) as { compensationData: Record<string, Record<string, unknown>> };
+        const journal = await readJournalFile<{ compensationData: Record<string, Record<string, unknown>> }>(journalPath(pmPath, transactionId));
         for (const receipt of Object.values(journal.compensationData)) receipt.target_id = damaged;
-        await writeFile(journalPath(pmPath, transactionId), JSON.stringify(journal));
+        await writeJournalFile(journalPath(pmPath, transactionId), journal);
         await expect(client.itemTransactions.abandon(transactionId, { reason: "Re-plan" })).rejects.toMatchObject({ context: { code: "transaction_journal_invalid" } });
         expect((await readItemTransaction(pmPath, transactionId))?.journal.status).toBe("compensating");
         await client.update("target", { title: "Original" });
@@ -1815,10 +1814,10 @@ describe("transaction create ownership (GH-1827)", () => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
       await writeSettings(pmPath, { ...(await readSettings(pmPath)), id_prefix: "team-" });
       await expect(client.commitItemMutations({ transactionId: "damaged", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }], onTransition: failAt("step_applied", new WorkspaceTransactionInterruptedError("Crash")) })).rejects.toThrow("Crash");
-      const journal = JSON.parse(await readFile(journalPath(pmPath, "damaged"), "utf8")) as { recoveryData: Record<string, unknown> };
+      const journal = await readJournalFile<{ recoveryData: Record<string, unknown> }>(journalPath(pmPath, "damaged"));
       expect(journal.recoveryData.idPrefix).toBe("team-");
       journal.recoveryData.idPrefix = recordedPrefix;
-      await writeFile(journalPath(pmPath, "damaged"), JSON.stringify(journal));
+      await writeJournalFile(journalPath(pmPath, "damaged"), journal);
       // An empty prefix would normalize to pm-, so abandoning would look for pm-alpha and retire the batch over team-alpha.
       expect((await readItemTransaction(pmPath, "damaged"))?.plan).toBeUndefined();
       await expect(client.itemTransactions.abandon("damaged", { reason: "Re-plan" })).rejects.toMatchObject({ context: { code: "transaction_recovery_plan_missing" } });
@@ -2986,9 +2985,9 @@ describe("recorded batch controls (GH-1827)", () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
       await expect(client.commitItemMutations({ ...strict, onTransition: interrupt })).rejects.toThrow("Crash");
-      const journal = JSON.parse(await readFile(journalPath(pmPath, "strict-resume"), "utf8")) as { recoveryData: Record<string, unknown> };
+      const journal = await readJournalFile<{ recoveryData: Record<string, unknown> }>(journalPath(pmPath, "strict-resume"));
       journal.recoveryData.createConflict = "merge";
-      await writeFile(journalPath(pmPath, "strict-resume"), JSON.stringify(journal));
+      await writeJournalFile(journalPath(pmPath, "strict-resume"), journal);
       await expect(client.commitItemMutations(strict)).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch", details: { recorded: null } } });
       await expect(client.get("alpha")).rejects.toThrow();
     });
@@ -2998,9 +2997,9 @@ describe("recorded batch controls (GH-1827)", () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
       await expect(client.commitItemMutations({ ...strict, onTransition: interrupt })).rejects.toThrow("Crash");
-      const journal = JSON.parse(await readFile(journalPath(pmPath, "strict-resume"), "utf8")) as Record<string, unknown>;
+      const journal = await readJournalFile<Record<string, unknown>>(journalPath(pmPath, "strict-resume"));
       delete journal.recoveryData;
-      await writeFile(journalPath(pmPath, "strict-resume"), JSON.stringify(journal));
+      await writeJournalFile(journalPath(pmPath, "strict-resume"), journal);
       expect(await client.commitItemMutations({ transactionId: strict.transactionId, mutations: strict.mutations })).toMatchObject({ status: "committed", recovered: true });
     });
   });

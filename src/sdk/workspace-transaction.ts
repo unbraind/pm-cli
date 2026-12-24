@@ -4,17 +4,15 @@
  * Coordinates crash-recoverable, compensating transactions across public SDK
  * mutation primitives without rewriting immutable item or relationship history.
  */
-import { mkdir, readFile } from "node:fs/promises";
-import path from "node:path";
 import { createHash } from "node:crypto";
 import { appendWorkspaceAuditEvent, getWorkspaceHistoryPath, WORKSPACE_HISTORY_ID } from "../core/history/workspace-history.js";
 import { readHistoryEntries } from "./history-read.js";
 import { acquireLock } from "../core/lock/lock.js";
-import { isFileMissingError, writeFileAtomic } from "../core/fs/fs-utils.js";
 import { nowIso } from "../core/shared/time.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { bindOptionalToReceiver } from "../core/shared/primitives.js";
+import { journalPath, readStoredJournal, recordJournalStep, writeJournal, type StoredJournal } from "./transactions/journal-store.js";
 import { runAsCoordinatorCompensation } from "../core/store/transaction-coordinator-scope.js";
 
 /** Durable state reported by a transaction step inspection. */
@@ -221,20 +219,6 @@ function positiveInteger(
   return resolved;
 }
 
-function journalPath(pmRoot: string, transactionId: string): string {
-  return path.join(pmRoot, "transactions", "sdk", `${transactionId}.json`);
-}
-
-async function writeJournal(
-  pmRoot: string,
-  journal: WorkspaceTransactionJournal,
-): Promise<void> {
-  journal.updatedAt = nowIso();
-  const target = journalPath(pmRoot, journal.transactionId);
-  await mkdir(path.dirname(target), { recursive: true });
-  await writeFileAtomic(target, `${JSON.stringify(journal, null, 2)}\n`);
-}
-
 /** Require attributable attempt metadata and a retirement receipt consistent with its schema version. */
 function hasValidJournalMetadata(
   journal: Partial<WorkspaceTransactionJournal>,
@@ -420,19 +404,12 @@ function matchesJournalSteps(journal: Partial<WorkspaceTransactionJournal>, reco
 
 /** Validate stored integrity independently of the caller's requested replay plan. */
 function parseJournal(
-  raw: string,
+  stored: StoredJournal,
   transactionId: string,
   stepIds?: readonly string[],
 ): WorkspaceTransactionJournal {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw) as unknown;
-  } catch {
-    throw invalidJournal(transactionId, "invalid JSON");
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-    throw invalidJournal(transactionId, "expected an object");
-  const journal = parsed as Partial<WorkspaceTransactionJournal>;
+  if (stored.damage !== undefined) throw invalidJournal(transactionId, stored.damage);
+  const journal = stored.journal as Partial<WorkspaceTransactionJournal>;
   const identityMatches =
     (journal.schemaVersion === 1 || journal.schemaVersion === 2) && journal.transactionId === transactionId;
   if (!identityMatches) throw invalidJournal(transactionId, "schema version or transaction id does not match the journal file");
@@ -514,7 +491,12 @@ async function applyPreparedTransaction(
         `Step ${step.id} result`,
       );
       if (inspection.state !== "applied") {
-        const compensationData = await step.prepareCompensation?.();
+        const compensationData = cloneOptionalJournalValue(
+          await step.prepareCompensation?.(),
+          `Step ${step.id} compensation data`,
+        );
+        // Until its start is stored the step owns nothing, so a failed record never leads to its compensation.
+        await recordJournalStep(journal, { step: step.id, state: "started", value: compensationData });
         setJournalEntry(
           journal.compensationData,
           step.id,
@@ -525,7 +507,6 @@ async function applyPreparedTransaction(
         journal.startedStepIds = options.steps
           .map((candidate) => candidate.id)
           .filter((stepId) => started.has(stepId));
-        await writeJournal(options.pmRoot, journal);
         const appliedResult = await step.apply();
         result = cloneOptionalJournalValue(
           appliedResult,
@@ -543,7 +524,7 @@ async function applyPreparedTransaction(
         result,
         `Step ${step.id} result`,
       );
-      await writeJournal(options.pmRoot, journal);
+      await recordJournalStep(journal, { step: step.id, state: "completed", value: journal.results[step.id] });
       await emitTransition(options, journal, "step_recorded", step.id);
     }
     await emitTransition(options, journal, "committing");
@@ -580,22 +561,8 @@ async function loadJournal(
   transactionId: string,
   stepIds?: readonly string[],
 ): Promise<WorkspaceTransactionJournal | undefined> {
-  try {
-    return parseJournal(
-      await readFile(journalPath(pmRoot, transactionId), "utf8"),
-      transactionId,
-      stepIds,
-    );
-  } catch (error) {
-    if (
-      error !== null &&
-      typeof error === "object" &&
-      "code" in error &&
-      isFileMissingError(error)
-    )
-      return undefined;
-    throw error;
-  }
+  const stored = await readStoredJournal(journalPath(pmRoot, transactionId));
+  return stored === undefined ? undefined : parseJournal(stored, transactionId, stepIds);
 }
 
 async function emitTransition(
@@ -672,7 +639,7 @@ async function compensateAppliedSteps(
       .filter((stepId) => started.has(stepId));
     delete journal.results[step.id];
     delete journal.compensationData[step.id];
-    await writeJournal(options.pmRoot, journal);
+    await recordJournalStep(journal, { step: step.id, state: "compensated" });
     await emitTransition(options, journal, "step_compensated", step.id);
   }
   journal.status = "compensated";

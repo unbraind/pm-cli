@@ -13,6 +13,7 @@
  * never breaks correctness.
  */
 import { isFileMissingError } from "../core/fs/fs-utils.js";
+import { readStoredJournal, type StoredJournal } from "./transactions/journal-store.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -67,20 +68,13 @@ export interface WorkspaceTransactionGcResult {
   entries: WorkspaceTransactionGcEntry[];
 }
 
-function readJournalStatusAndTimestamp(raw: string): {
+function readJournalStatusAndTimestamp(stored: StoredJournal | undefined): {
   status: string | null;
   updatedAt: string | null;
 } {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw) as unknown;
-  } catch {
-    return { status: null, updatedAt: null };
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return { status: null, updatedAt: null };
-  }
-  const record = parsed as Record<string, unknown>;
+  // A concurrent sweep can remove the journal first, which leaves nothing to judge.
+  if (stored === undefined || stored.damage !== undefined) return { status: null, updatedAt: null };
+  const record = stored.journal;
   return {
     status: record.abandonment !== undefined ? "abandoned" : (typeof record.status === "string" ? record.status : null),
     updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : null,
@@ -173,9 +167,7 @@ async function processWorkspaceTransactionJournal(
   const warnings = options.hooks?.onRead
     ? await options.hooks.onRead(absolutePath)
     : [];
-  const journal = readJournalStatusAndTimestamp(
-    await fs.readFile(absolutePath, "utf8"),
-  );
+  const journal = readJournalStatusAndTimestamp(await readStoredJournal(absolutePath));
   const decision = classifyWorkspaceTransactionJournal(
     relativePath,
     journal.status,

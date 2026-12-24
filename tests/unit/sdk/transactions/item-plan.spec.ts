@@ -9,6 +9,7 @@ import {
   type BulkItemMutation,
   type WorkspaceTransactionTransitionContext,
 } from "../../../../src/sdk/index.js";
+import { readJournalFile, writeJournalFile } from "../../../helpers/transactionJournal.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 const journalPath = (pmPath: string, id: string) => path.join(pmPath, "transactions", "sdk", `${id}.json`);
@@ -23,9 +24,9 @@ const fetched: BulkItemMutation[] = [
 ];
 
 async function rewriteJournal(pmPath: string, id: string, edit: (journal: Record<string, unknown> & { recoveryData: Record<string, unknown> }) => void): Promise<void> {
-  const journal = JSON.parse(await readFile(journalPath(pmPath, id), "utf8"));
+  const journal = await readJournalFile<Parameters<typeof edit>[0]>(journalPath(pmPath, id));
   edit(journal);
-  await writeFile(journalPath(pmPath, id), JSON.stringify(journal));
+  await writeJournalFile(journalPath(pmPath, id), journal);
 }
 
 describe("typed item-batch replay plan (GH-1828)", () => {

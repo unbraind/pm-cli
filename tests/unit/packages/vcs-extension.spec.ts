@@ -30,6 +30,7 @@ import vcsExtension, {
   manifest,
   vcsProfile,
 } from "../../../packages/pm-vcs/extensions/vcs/index.ts";
+import { readJournalFile, writeJournalFile } from "../../helpers/transactionJournal.js";
 import { withTempPmPath } from "../../helpers/withTempPmPath.js";
 
 /** Empty profile state used to prove the VCS archetype stages idempotently. */
@@ -710,29 +711,17 @@ describe("pm-vcs beyond-PM SDK exemplar", () => {
         "sdk",
         `vcs-merge-${crashConflict.id}-${ref.id}.json`,
       );
-      const invalidCompensationJournal = JSON.parse(
-        await readFile(crashJournalPath, "utf8"),
-      ) as { compensationData: Record<string, unknown> };
+      const invalidCompensationJournal = await readJournalFile<{ compensationData: Record<string, unknown> }>(crashJournalPath);
       invalidCompensationJournal.compensationData["merge-item"] = null;
-      await writeFile(
-        crashJournalPath,
-        `${JSON.stringify(invalidCompensationJournal, null, 2)}\n`,
-        "utf8",
-      );
+      await writeJournalFile(crashJournalPath, invalidCompensationJournal);
       await expect(
         invoke("vcs merge", [crashConflict.id], { ref: ref.id }),
       ).rejects.toThrow(/compensation data is invalid/);
-      const recoverableCompensationJournal = JSON.parse(
-        await readFile(crashJournalPath, "utf8"),
-      ) as { compensationData: Record<string, unknown> };
+      const recoverableCompensationJournal = await readJournalFile<{ compensationData: Record<string, unknown> }>(crashJournalPath);
       recoverableCompensationJournal.compensationData["merge-item"] = {
         originalRef: sourceRef.id,
       };
-      await writeFile(
-        crashJournalPath,
-        `${JSON.stringify(recoverableCompensationJournal, null, 2)}\n`,
-        "utf8",
-      );
+      await writeJournalFile(crashJournalPath, recoverableCompensationJournal);
       await expect(
         invoke("vcs merge", [crashConflict.id], { ref: ref.id }),
       ).rejects.toThrow(/event conflicts/);

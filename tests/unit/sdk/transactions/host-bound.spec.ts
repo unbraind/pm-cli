@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PmClient, WorkspaceTransactionInterruptedError, runWithActiveExtensions, runWorkspaceTransactionGc, type BulkItemMutation } from "../../../../src/sdk/index.js";
+import { readJournalFile, writeJournalFile } from "../../../helpers/transactionJournal.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -94,9 +95,9 @@ describe("host-bound item batches and recovery (pm-gh1597, pm-gh1598)", () => {
       await client.create({ id: "original", title: "Original", type: "Task" });
       await expect(client.commitItemMutations({ transactionId: "legacy", mutations: [{ op: "update", id: "original", options: { title: "Forward" } }], onTransition: stopAfterApply })).rejects.toThrow("Interrupted");
       const journalPath = path.join(pmPath, "transactions", "sdk", "legacy.json");
-      const journal = JSON.parse(await readFile(journalPath, "utf8"));
+      const journal = await readJournalFile<{ recoveryData?: unknown }>(journalPath);
       delete journal.recoveryData;
-      await writeFile(journalPath, JSON.stringify(journal));
+      await writeJournalFile(journalPath, journal);
       await expect(client.itemTransactions.abandon("legacy", { reason: "No plan" })).rejects.toMatchObject({ context: { code: "transaction_recovery_plan_missing" } });
       expect((await client.itemTransactions.status("legacy"))?.journal.status).toBe("applying");
       await writeFile(journalPath, "{");
@@ -120,14 +121,12 @@ describe("host-bound item batches and recovery (pm-gh1597, pm-gh1598)", () => {
       const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
       const options = { transactionId: "compensation", createCompensation, mutations: [{ op: "create", id: "compensated", options: { title: "Owned", type: "Task" } }] satisfies BulkItemMutation[], onTransition: stopAfterApply };
       await expect(client.commitItemMutations(options)).rejects.toThrow("Interrupted");
-      const fsUtils = await import("../../../../src/core/fs/fs-utils.js");
-      const write = fsUtils.writeFileAtomic;
-      vi.spyOn(fsUtils, "writeFileAtomic").mockImplementation(async (...args) => {
-        if (args[0] === path.join(pmPath, "transactions", "sdk", "compensation.json")) {
-          const receipt = JSON.parse(String(args[1]));
-          if (receipt.status === "compensating" && receipt.startedStepIds.length === 0) throw new Error("Stop compensation");
-        }
-        return write(...args);
+      // The step is rolled back, but the write that would record it fails (a step record since GH-1893).
+      const store = await import("../../../../src/sdk/transactions/journal-store.js");
+      const record = store.recordJournalStep;
+      vi.spyOn(store, "recordJournalStep").mockImplementation(async (...args) => {
+        if (args[1].state === "compensated") throw new Error("Stop compensation");
+        return record(...args);
       });
       await expect(client.itemTransactions.abandon("compensation", { reason: "Retire" })).rejects.toThrow("Stop compensation");
       vi.restoreAllMocks();
@@ -149,12 +148,12 @@ describe("host-bound item batches and recovery (pm-gh1597, pm-gh1598)", () => {
       await client.create({ id: "audit", title: "Original", type: "Task" });
       await expect(client.commitItemMutations({ transactionId: "audit", mutations: [{ op: "update", id: "audit", options: { title: "Forward" } }], onTransition: stopAfterApply })).rejects.toThrow("Interrupted");
       const file = path.join(pmPath, "transactions", "sdk", "audit.json");
-      const original = await readFile(file, "utf8");
-      const corrupt = JSON.parse(original);
+      const original = await readJournalFile<{ recoveryData: { mutations: Array<{ options: { title: string } }> } }>(file);
+      const corrupt = structuredClone(original);
       corrupt.recoveryData.mutations[0].options.title = "Wrong plan";
-      await writeFile(file, JSON.stringify(corrupt));
+      await writeJournalFile(file, corrupt);
       await expect(client.itemTransactions.abandon("audit", { reason: "Mismatch" })).rejects.toMatchObject({ context: { code: "transaction_plan_mismatch" } });
-      await writeFile(file, original);
+      await writeJournalFile(file, original);
       const fsUtils = await import("../../../../src/core/fs/fs-utils.js");
       const write = fsUtils.writeFileAtomic;
       vi.spyOn(fsUtils, "writeFileAtomic").mockImplementation(async (...args) => {
@@ -217,16 +216,19 @@ describe("host-bound item batches and recovery (pm-gh1597, pm-gh1598)", () => {
       const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
       await expect(client.commitItemMutations({ transactionId: "invalid-retirement", mutations: [{ op: "create", id: "created", options: { title: "Created", type: "Task" } }], onTransition: stopAfterApply })).rejects.toThrow("Interrupted");
       const file = path.join(pmPath, "transactions", "sdk", "invalid-retirement.json");
-      const journal = JSON.parse(await readFile(file, "utf8"));
+      const journal = await readJournalFile<{ stepIds: string[] }>(file);
+      // Unedited, the rewritten journal reads: each refusal below is about the edit it makes.
+      await writeJournalFile(file, journal);
+      expect((await client.itemTransactions.status("invalid-retirement"))?.journal.status).toBe("applying");
       for (const abandonment of [null, {}, { reason: "", author: "actor" }, { reason: "Reason", author: "" }, { reason: "Reason", author: "actor", supersededBy: "../bad" }, { reason: "Reason", author: "actor", supersededBy: "invalid-retirement" }]) {
-        await writeFile(file, JSON.stringify({ ...journal, schemaVersion: 2, abandonment }));
+        await writeJournalFile(file, { ...journal, schemaVersion: 2, abandonment });
         await expect(client.itemTransactions.status("invalid-retirement")).rejects.toMatchObject({ context: { code: "transaction_journal_invalid" } });
       }
-      await writeFile(file, JSON.stringify({ ...journal, schemaVersion: 2, status: "committed", completedStepIds: journal.stepIds, abandonment: { reason: "Invalid retirement", author: "actor" } }));
+      await writeJournalFile(file, { ...journal, schemaVersion: 2, status: "committed", completedStepIds: journal.stepIds, abandonment: { reason: "Invalid retirement", author: "actor" } });
       await expect(client.itemTransactions.status("invalid-retirement")).rejects.toMatchObject({ context: { code: "transaction_journal_invalid" } });
-      await writeFile(file, JSON.stringify({ ...journal, schemaVersion: 1, abandonment: { reason: "Downgraded retirement", author: "actor" } }));
+      await writeJournalFile(file, { ...journal, schemaVersion: 1, abandonment: { reason: "Downgraded retirement", author: "actor" } });
       await expect(client.itemTransactions.status("invalid-retirement")).rejects.toMatchObject({ context: { code: "transaction_journal_invalid" } });
-      await writeFile(file, JSON.stringify({ ...journal, status: "abandoned", startedStepIds: [], completedStepIds: [], compensationData: {} }));
+      await writeJournalFile(file, { ...journal, status: "abandoned", startedStepIds: [], completedStepIds: [], compensationData: {} });
       await expect(client.itemTransactions.status("invalid-retirement")).rejects.toMatchObject({ context: { code: "transaction_journal_invalid" } });
     });
   });

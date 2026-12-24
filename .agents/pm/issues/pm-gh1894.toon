@@ -1,0 +1,22 @@
+id: pm-gh1894
+title: "GH-1894: a verified read-through of SDK mutation events verifies every selected history chain again for each page"
+description: "listMutationEvents with verify true takes the authoritative read on every call and verifies each selected stream completely before it filters and pages, so a caller that follows the cursor pays the whole verification once per page. The report measured 30.1 s for 7 verified pages against 0.8 s unverified on 6,951 events in 318 streams. Confirmed in the code of 2026.12.23: a query with verify never uses the event index, and nothing in a page's receipt ties it to the state that was verified, so a caller cannot verify once and trust the other pages. The follow-up comment is confirmed too: recorded_entry is kept only on verified reads, so a full unverified page carries a normalized timestamp and cannot be verified by the caller when the recorded one has an offset."
+type: Issue
+status: open
+priority: 2
+tags[5]: "area:sdk","gh:1894",history,integrity,performance
+created_at: "2026-12-24T02:42:51.293Z"
+updated_at: "2026-12-24T02:42:51.293Z"
+author: "harness:claude-code"
+estimated_minutes: 300
+acceptance_criteria: "Reading an unchanged journal in N verified pages performs one full chain verification, proven by counting verified streams in a spec; A history file changed or rewritten between two pages is verified again or refused, never reported as verified on old evidence; The receipt of each page names the verified state it belongs to, so a caller can tell that all pages certify the same one; An unverified full read can return the recorded entry, so a caller can verify exactly what it received; The verify option documents its cost per call in the SDK reference and the types"
+parent: pm-9rgaal
+risk: medium
+confidence: high
+severity: medium
+expected_result: "One full verification for an unchanged journal, however many pages it is read in"
+actual_result: One full verification per page
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1593,related,"2026-12-24T02:42:51.293Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1830,related,"2026-12-24T02:42:51.293Z","harness:claude-code","cli:create:dep",detected
+body: ""
