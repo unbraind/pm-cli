@@ -1168,13 +1168,15 @@ const applyUpdateManyRows = async (params: {
 const assertBulkCloseReason = (plan: UpdateManyPlan, update: UpdateCommandOptions, { settings, statusRegistry, runtimeFieldRegistry }: UpdateManyRuntimeContext): void => {
   const requested = settledBulkStatus(update, runtimeFieldRegistry, statusRegistry);
   if (requested === undefined || normalizeStatusInput(requested, statusRegistry) !== statusRegistry.close_status) return;
+  // The reason the update gives serves every row, whether that closes it or not.
+  if (update.closeReason?.trim()) return;
   const runtimeFieldCommands = ["update_many" as const];
   const acted = new Map(plan.actionable.map((row) => [row.id, row.changes]));
-  const describes = (state: Record<string, unknown>): boolean => describesCurrentTerminalState(state as unknown as ItemMetadata, update, { statusRegistry, settings, fieldRegistry: runtimeFieldRegistry });
+  const describes = (state: ItemMetadata): boolean => describesCurrentTerminalState(state, update, { statusRegistry, settings });
   // The update's own rule: a row needs no reason while the request repeats its closed state, before the fields beside
   // it are written and after. Another completion time is a new closure. Neither that nor a bare repeat writes any.
   const repeats = (item: ListedItem, changes: readonly PlannedChange[]): boolean =>
-    describes(toItemRecord(item)) &&
+    describes(item) &&
     (changes.every(({ field }) => field === "status" || field === "close_reason") || describes({ ...item, ...settleUpdateStatus({ ...companionUpdateOptions(update), runtimeFieldCommands }, runtimeFieldRegistry, statusRegistry, true).runtimeFieldUpdates }));
   if (acted.size > 0) assertRoutedCloseKeepsRequiredReason({ options: update, settings });
   const needsReason = plan.listed.items.some((item) => {

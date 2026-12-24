@@ -10,17 +10,18 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   buildItemNotFoundError,
+  canonicalDocument,
   locateItem,
   normalizeStatusInput,
+  parseItemDocument,
   readLocatedItem,
   resolveIsoOrRelative,
+  serializeItemDocument,
   toItemRecord,
   transferMutationStdinTokenPolicy,
   type GlobalOptions,
-  type RuntimeFieldRegistry,
   type RuntimeStatusRegistry,
 } from "../runtime-primitives.js";
-import { coerceRuntimeFieldValue } from "../../core/schema/runtime-field-values.js";
 import type { ItemMetadata } from "../../types/index.js";
 import { requireTerminalReason } from "../lifecycle-policy.js";
 import { CLOSE_REASON_UNSET_ALIASES, expandUnsetFieldTokens } from "./shared-unset-fields.js";
@@ -39,22 +40,26 @@ function normalizeTerminalReasonInput(value: string | undefined): string | undef
 }
 
 /**
- * True when writing the requested reason would store what the item holds, or would hold once its other edits are
- * written. Schema fields may store the reason as another type, so both go through every conversion the writer applies;
- * a reason a field cannot hold repeats nothing.
+ * The item as the next read finds it after this state is written, or undefined when the writer refuses it. Schema
+ * fields may store a member as another type, so writer and reader themselves say what becomes of it.
  */
-function storesSameReason(requested: string, held: unknown, fieldRegistry: RuntimeFieldRegistry): boolean {
-  if (held === undefined) return false;
-  const definitions = fieldRegistry.definitions.filter(({ metadata_key }) => metadata_key === "close_reason");
-  const asStored = (reason: unknown): unknown => {
-    const value = definitions.reduce((converted, definition) => coerceRuntimeFieldValue(definition, converted, undefined, "metadata"), reason);
-    return typeof value === "string" ? value.trim() : value;
-  };
+function asReadBack(metadata: ItemMetadata, settings: CloseRouteContext["settings"]): ItemMetadata | undefined {
+  // Whether a member may be unknown or missing is for the write itself to judge: a storage service may still supply one.
+  const fields = settings.schema.fields.map((field) => ({ ...field, required: false }));
+  const options = { schema: { ...settings.schema, fields, unknown_field_policy: "allow" as const } };
   try {
-    return isDeepStrictEqual(asStored(requested), asStored(held));
+    return parseItemDocument(serializeItemDocument(canonicalDocument({ metadata, body: "" }, options), options), options).metadata;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+/** True when the item holds the requested reason: as the text pm shows for it, or as what writing that text would leave. */
+function holdsReason(metadata: ItemMetadata, requested: string, settings: CloseRouteContext["settings"]): boolean {
+  const held: unknown = metadata.close_reason;
+  if (held === undefined) return false;
+  if (typeof held === "string" && held.trim() === requested) return true;
+  return isDeepStrictEqual(asReadBack({ ...metadata, close_reason: requested }, settings)?.close_reason, held);
 }
 
 /** True when a stored or returned status is the registry's configured close status. */
@@ -95,12 +100,12 @@ export function assertRoutedCloseKeepsRequiredReason(context: Pick<CloseRouteCon
  * retry (GH-1628), while the same identical payload on an open item is a
  * no-op. A blank reason under `governance.require_close_reason` is not a
  * repetition either: the closure writer must refuse it exactly as it would on
- * an open item.
+ * an open item. `metadata` is the item as it is read.
  */
 export function describesCurrentTerminalState(
   metadata: ItemMetadata,
   options: UpdateCommandOptions,
-  { statusRegistry, fieldRegistry, settings }: Pick<CloseRouteContext, "statusRegistry" | "fieldRegistry" | "settings">,
+  { statusRegistry, settings }: Pick<CloseRouteContext, "statusRegistry" | "settings">,
 ): boolean {
   if (!isCloseStatus(metadata.status, statusRegistry)) {
     return false;
@@ -115,7 +120,7 @@ export function describesCurrentTerminalState(
   }
   if (
     requestedReason !== undefined &&
-    !storesSameReason(requestedReason, metadata.close_reason, fieldRegistry)
+    !holdsReason(metadata, requestedReason, settings)
   ) {
     return false;
   }
@@ -173,12 +178,12 @@ export function companionUpdateOptions(options: UpdateCommandOptions): UpdateCom
  * completion time already match the stored item. The closure clocks and the
  * terminal history stay untouched; the remaining fields take the ordinary
  * update path, which skips the write when nothing changes. The classification
- * read holds no item lock, so when the locked write returns an item another
- * writer has reopened, or whose reason or completion time changed meanwhile,
- * the request no longer repeats the stored state and `closeReopened` hands it
- * to the closure writer instead of reporting it unchanged. The locked write
- * itself asks `admitClose` first when the fields it would leave no longer
- * repeat that state, so a closure that will be refused loses nothing.
+ * read holds no item lock, so the locked write judges the state it will leave
+ * once more: another writer may have reopened the item or changed its reason or
+ * completion time, and so may the fields themselves. When it no longer repeats
+ * the request, `admitClose` first judges the closure, so one that is refused
+ * loses nothing, and `closeReopened` hands the written item to the closure
+ * writer instead of reporting it unchanged.
  */
 export async function applyRepeatedTerminalStateUpdate(
   context: CloseRouteContext,
@@ -203,13 +208,15 @@ export async function applyRepeatedTerminalStateUpdate(
       ],
     };
   }
-  const repeats = (state: ItemMetadata): boolean => describesCurrentTerminalState(state, context.options, context);
+  const repeatsState = (state: ItemMetadata): boolean => describesCurrentTerminalState(state, context.options, context);
+  let repeats: boolean | undefined;
   const result = await runUpdate(context.id, companionUpdateOptions(context.options), context.global, async (prospective) => {
-    if (!repeats(prospective.metadata)) await admitClose(prospective);
+    const left = asReadBack(prospective.metadata, context.settings);
+    repeats = left !== undefined && repeatsState(left);
+    if (!repeats) await admitClose(prospective);
   });
-  // Recheck under the write's own result: another writer may have reopened
-  // the item or changed its reason or completion time since classification.
-  if (!repeats(result.item as unknown as ItemMetadata)) return closeReopened(result);
+  // An update left with no field to write takes no lock and judges nothing, so the item it read decides.
+  if (!(repeats ?? repeatsState(result.item as unknown as ItemMetadata))) return closeReopened(result);
   return {
     item: result.item,
     changed_fields: result.changed_fields,

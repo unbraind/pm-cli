@@ -278,8 +278,44 @@ describe("closure evidence of a bulk update", () => {
       // One of them may write the same reason beside the repeat, before the other has converted it.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("a-cause", "close_reason"), type: "number" }, { ...field("z-cause", "close_reason"), type: "string" }] }));
       await writeFile(itemFile(context, id), worded.replace(/^close_reason: done$/mu, 'close_reason: "5"'));
-      await client.update(id, { status: "closed", closeReason: "5", aCause: "5", priority: "2" } as never);
-      expect((await client.get(id)).item).toMatchObject({ close_reason: "5", priority: 2, closed_at: closedAt });
+      for (const [spelled, priority] of [[{ aCause: "5" }, 2], [{ zCause: "05" }, 3]] as const) {
+        await client.update(id, { status: "closed", closeReason: "5", ...spelled, priority: String(priority) } as never);
+        expect((await client.get(id)).item).toMatchObject({ close_reason: "5", priority, closed_at: closedAt });
+      }
+      // The writer drops an empty reason before any conversion could make a zero of it, so that is no repeat.
+      await writeFile(itemFile(context, id), worded.replace(/^close_reason: done$/mu, 'close_reason: "0"'));
+      const zero = await readFile(itemFile(context, id), "utf8");
+      await expect(client.update(id, { status: "closed", closeReason: "00", zCause: "", priority: "1" } as never)).rejects.toThrow("is already terminal");
+      expect(await readFile(itemFile(context, id), "utf8")).toBe(zero);
+      // The reason as pm shows it repeats the state too, whatever writing that text again would make of it.
+      const once = JSON.stringify(["[]"]);
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("a-cause", "close_reason"), type: "array" }, { ...field("z-cause", "close_reason"), type: "string" }] }));
+      await writeFile(itemFile(context, id), worded.replace(/^close_reason: done$/mu, `close_reason: ${JSON.stringify(JSON.stringify([once]))}`));
+      expect((await client.get(id)).item).toMatchObject({ close_reason: "[]" });
+      const before = await readFile(itemFile(context, id), "utf8");
+      await client.update(id, { status: "closed", closeReason: "[]" });
+      expect(await readFile(itemFile(context, id), "utf8")).toBe(before);
+      // Beside it, a field may write a reason that the writer still turns into the held one, but the next read finds gone.
+      await expect(client.update(id, { status: "closed", closeReason: "[]", zCause: once, priority: "1" } as never)).rejects.toThrow("is already terminal");
+      expect(await readFile(itemFile(context, id), "utf8")).toBe(before);
+      // A field that shares its key with the reason adds nothing to write beside the state.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("close_reason", "close_reason"), type: "string", cli_flag: "cause" }] }));
+      await writeFile(itemFile(context, id), worded);
+      for (const force of [false, true]) await expect(client.update(id, { status: "closed", closeReason: "done", force })).resolves.toMatchObject({ item: { closed_at: closedAt }, changed_fields: [] });
+      // A field that stores no closing state has no say in this, whatever it asks of its own value.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("labels", "tags"), type: "string_array", value_schema: { min_items: 1 } }, { ...field("cause", "close_reason"), type: "number" }] }));
+      await writeFile(itemFile(context, id), worded.replace(/^close_reason: done$/mu, "close_reason: 5").replace(/^tags: \[\]$/mu, "tags[1]: x"));
+      expect((await client.get(id)).item).toMatchObject({ tags: ["x"], close_reason: 5 });
+      await client.update(id, { status: "closed", closeReason: "05" });
+      expect((await client.get(id)).item).toMatchObject({ close_reason: 5, closed_at: closedAt });
+      // A reason the fields make nothing of is not the missing one of an item closed without any.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ ...field("a-cause", "close_reason"), type: "array" }, { ...field("z-cause", "close_reason"), type: "string" }] }));
+      await writeFile(itemFile(context, id), worded.replace(/^close_reason: done\n/mu, ""));
+      await expect(client.update(id, { status: "closed", closeReason: "[]" })).rejects.toThrow("is already terminal");
+      // Space around a stored reason is no other reason.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [] }));
+      await writeFile(itemFile(context, id), worded.replace(/^close_reason: done$/mu, 'close_reason: " done "'));
+      await expect(client.update(id, { status: "closed", closeReason: "done" })).resolves.toMatchObject({ item: { close_reason: " done ", closed_at: closedAt } });
       await writeFile(itemFile(context, id), worded);
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [field("cause", "close_reason")] }));
       // A field that would take the reason away makes the repeat a new closure. It is refused before anything is lost.
