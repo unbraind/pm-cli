@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- GH-1893: commitItemMutations rewrites the whole journal twice per step, so the bytes written grow with the square of the batch ([pm-gh1893](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1893.toon))
+- The release ledger exceptions still call eight versions undocumented although the changelog has their sections, so every daily reconciliation fails ([pm-o0h914](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-o0h914.toon))
 - A schema field keyed id or \_id routes item-document values into the create id option ([pm-ee77pc](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-ee77pc.toon))
 - Remediation hints, upgrade commands and the backup recovery command omit the selected tracker ([pm-fnj5ah](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-fnj5ah.toon))
 
