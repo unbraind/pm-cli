@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2228,
+    "covered_symbols": 2229,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2229
+    "required_symbols": 2230
   },
   "breaking_acknowledgements": [
     {
@@ -4187,6 +4187,12 @@
           "kind": "interface",
           "name": "AfterCommandHookContext",
           "signature": "export interface AfterCommandHookContext extends BeforeCommandHookContext { ok: boolean; error?: string; result?: unknown; affected?: AfterCommandAffectedItem[]; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "AgendaItemFilter",
+          "signature": "export type AgendaItemFilter = (item: Pick<ItemMetadata, \"id\" | \"type\" | \"status\">) => boolean;"
         },
         {
           "classification": "supported",
@@ -18388,7 +18394,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "readCalendarAgenda",
-          "signature": "(options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: (item: ItemMetadata) => boolean) => Promise<CalendarAgenda> | calls: (options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: (item: ItemMetadata) => boolean) => Promise<CalendarAgenda>"
+          "signature": "(options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: AgendaItemFilter) => Promise<CalendarAgenda> | calls: (options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: AgendaItemFilter) => Promise<CalendarAgenda>"
         },
         {
           "classification": "contract_data",
@@ -35750,6 +35756,12 @@
         },
         {
           "classification": "supported",
+          "kind": "type",
+          "name": "AgendaItemFilter",
+          "signature": "export type AgendaItemFilter = (item: Pick<ItemMetadata, \"id\" | \"type\" | \"status\">) => boolean;"
+        },
+        {
+          "classification": "supported",
           "kind": "interface",
           "name": "AggregateOptions",
           "signature": "export interface AggregateOptions { groupBy?: string; setMode?: string; limit?: string | number; after?: string; count?: boolean; completion?: boolean; sum?: string; avg?: string; includeUnparented?: boolean; status?: string; type?: string; tag?: string; priority?: string; deadlineBefore?: string; deadlineAfter?: string; assignee?: string; assigneeFilter?: string; parent?: string; sprint?: string; release?: string; }"
@@ -37258,7 +37270,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "readCalendarAgenda",
-          "signature": "(options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: (item: ItemMetadata) => boolean) => Promise<CalendarAgenda> | calls: (options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: (item: ItemMetadata) => boolean) => Promise<CalendarAgenda>"
+          "signature": "(options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: AgendaItemFilter) => Promise<CalendarAgenda> | calls: (options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: AgendaItemFilter) => Promise<CalendarAgenda>"
         },
         {
           "classification": "supported",
@@ -37853,6 +37865,12 @@
           "kind": "interface",
           "name": "ActiveExtensionScopeOptions",
           "signature": "export interface ActiveExtensionScopeOptions { cwd?: string; path?: string; noExtensions?: boolean; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "type",
+          "name": "AgendaItemFilter",
+          "signature": "export type AgendaItemFilter = (item: Pick<ItemMetadata, \"id\" | \"type\" | \"status\">) => boolean;"
         },
         {
           "classification": "supported",
@@ -39958,7 +39976,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "readCalendarAgenda",
-          "signature": "(options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: (item: ItemMetadata) => boolean) => Promise<CalendarAgenda> | calls: (options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: (item: ItemMetadata) => boolean) => Promise<CalendarAgenda>"
+          "signature": "(options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: AgendaItemFilter) => Promise<CalendarAgenda> | calls: (options: CalendarOptions & { after?: undefined; }, global: GlobalOptions, includes?: AgendaItemFilter) => Promise<CalendarAgenda>"
         },
         {
           "classification": "advanced_export",
@@ -42743,7 +42761,7 @@
       "checked_functions": 1389,
       "checked_values": 416,
       "exempt_test_seams": 15,
-      "referenced_types": 1082
+      "referenced_types": 1083
     },
     "./sdk/authoring": {
       "checked_functions": 54,
@@ -42785,13 +42803,13 @@
       "checked_functions": 124,
       "checked_values": 28,
       "exempt_test_seams": 5,
-      "referenced_types": 114
+      "referenced_types": 115
     },
     "./sdk/runtime": {
       "checked_functions": 237,
       "checked_values": 34,
       "exempt_test_seams": 0,
-      "referenced_types": 225
+      "referenced_types": 226
     },
     "./sdk/testing": {
       "checked_functions": 48,

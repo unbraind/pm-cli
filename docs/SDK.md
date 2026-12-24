@@ -946,8 +946,9 @@ the series is. Only the returned page is built into rows.
 `readCalendarAgenda(options, global, includes)` returns the first `limit` of the
 same rows without totals or a cursor. It follows a recurring event only until it
 fills the limit, so its cost does not grow with the occurrences in the window.
-`includes` leaves items out before they take up rows. `pm context` builds its
-agenda with it.
+`includes` receives the `id`, `type` and `status` of an item and leaves it out
+before it takes up rows; every other condition has an option. `pm context`
+builds its agenda with it.
 Repository tracking (PM records are excluded from the npm package):
 [pm-gh1554](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1554.toon)
 and [pm-gh1562](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1562.toon).

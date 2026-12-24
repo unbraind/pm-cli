@@ -606,6 +606,7 @@ export {
   resolveCalendarOutputFormat,
   runCalendar,
   type CalendarAgenda,
+  type AgendaItemFilter,
   type CalendarOptions,
   type CalendarResult
 } from "./query/calendar.js";

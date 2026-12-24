@@ -84,6 +84,8 @@ it("lists what a git pull brought, whichever write comes first, and keeps the in
     const other = await import("../../../../src/core/store/item-metadata-cache.js");
     expect(other.acquireItemMetadataDerivedIndexLock).not.toBe(acquireItemMetadataDerivedIndexLock);
     expect(await other.readVerifiedItemMetadataGeneration(context.pmPath, unlocked)).toBeNull();
+    // All such writers share the marker, so none may take it off the others.
+    expect(Reflect.deleteProperty(unlocked, Symbol.for("pm-cli.derived-index.holds-no-lock"))).toBe(false);
     const locked = await acquireItemMetadataDerivedIndexLock(context.pmPath, "holder");
     expect(await readVerifiedItemMetadataGeneration(context.pmPath, locked)).toEqual(expect.any(String));
     await Promise.all([unlocked(), locked()]);

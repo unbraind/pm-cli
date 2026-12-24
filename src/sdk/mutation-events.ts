@@ -178,6 +178,8 @@ function eventQueryFingerprint(options: ListMutationEventsOptions): string {
         harness: normalizeFilter(options.harness),
         agent_instance: normalizeFilter(options.agentInstance),
         provenance: normalizeFilter(options.provenanceFilter),
+        // Recorded entries come from the files, which order events of one instant another way than the index.
+        ...(options.recorded === true ? { recorded: true } : {}),
       }),
     )
     .digest("hex")
@@ -345,6 +347,14 @@ function resolveMutationEventCursorMode(
   return cursorMode;
 }
 
+/**
+ * Give a caller its own copy of recorded data, so changing it never changes what a later verified read returns.
+ * structuredClone fails on nesting that a history chain may hold and verifies.
+ */
+function copyRecordedJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
 /** Refuse projections that exclude each other, and a recorded entry without the projection that holds it. */
 function assertMutationEventProjection(options: ListMutationEventsOptions): void {
   if (options.full === true && options.provenance === true) {
@@ -428,18 +438,18 @@ export async function listMutationEvents(
       ? {}
       : { message: event.entry.message }),
     patch_count: event.entry.patch.length,
-    ...(options.full === true ? { entry: structuredClone(event.recorded_entry ?? event.entry) } : {}),
+    ...(options.full === true ? { entry: copyRecordedJson(event.recorded_entry ?? event.entry) } : {}),
     ...(options.provenance === true
       ? {
-          provenance: projectHistoryProvenance(event.entry, vocabulary, {
+          provenance: copyRecordedJson(projectHistoryProvenance(event.entry, vocabulary, {
             itemId: event.stream_id,
             version: event.stream_offset + 1,
-          }),
+          })),
         }
       : {}),
   }));
   return {
-    integrity: options.verify === true ? "verified" : "unverified",
+    integrity: query.verify ? "verified" : "unverified",
     ...(indexed.verified_streams === undefined ? {} : { verified_streams: indexed.verified_streams, verified_state: indexed.verified_state }),
     events,
     count: events.length,

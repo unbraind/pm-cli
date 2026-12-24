@@ -1079,6 +1079,7 @@ export {
   type AppendResult,
   type BlockerEntry,
   type CalendarAgenda,
+  type AgendaItemFilter,
   type CalendarOptions,
   type CalendarResult,
   type ClaimResult,

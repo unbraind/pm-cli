@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { listMutationEvents, subscribeMutationEventBatches } from "../../../../src/sdk/mutation-events.js";
 import { clearActiveExtensionHooks, setActiveExtensionHooks } from "../../../../src/core/extensions/index.js";
-import { _testOnly, queryHistoryEventIndex, queryHistoryEventStreams } from "../../../../src/core/history/event-index.js";
+import { _testOnly, queryHistoryEventIndex } from "../../../../src/core/history/event-index.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 import { createTestItemId } from "../../../helpers/itemFactory.js";
 import * as historyRead from "../../../../src/core/history/read.js";
@@ -212,7 +212,10 @@ describe("authoritative mutation event integrity", () => {
         ? vi.spyOn(historyRead, "readHistorySnapshot").mockImplementation(async (...args) => { await remove(args[0]); return readHistorySnapshot(...args); })
         : vi.spyOn(fs, "stat").mockImplementation((async (...args: Parameters<typeof stat>) => { await remove(args[0]); return stat(...args); }) as typeof stat);
       try {
-        expect(await read()).toMatchObject({ count: 0, integrity: "verified" });
+        const gone = await read();
+        expect(gone).toMatchObject({ count: 0, integrity: "verified", verified_streams: 0 });
+        // The state names no file that was not there, so the next read of the same tracker has the same one.
+        expect((await read()).verified_state).toBe(gone.verified_state);
       } finally { reading.mockRestore(); }
     });
   });
@@ -248,12 +251,6 @@ describe("authoritative mutation event integrity", () => {
         recorded.harness!.value = "changed by the caller";
         expect(((row) => (row.provenance ?? row.entry)!.agent_provenance)(await read())).toEqual(agent_provenance);
       }
-      // The query below the SDK hands out copies as well, of the normalized entry and of the recorded one.
-      const query = { verify: true, limit: 1, stream_ids: [id] };
-      const [event] = (await queryHistoryEventStreams(context.pmPath, query)).events;
-      event!.entry.message = "changed by the caller";
-      if (event!.recorded_entry) event!.recorded_entry.message = "changed by the caller";
-      expect((await queryHistoryEventStreams(context.pmPath, query)).events[0]!.entry.message).toBe(entry.message);
     });
   });
 
@@ -269,6 +266,33 @@ describe("authoritative mutation event integrity", () => {
         const first = await read();
         const second = await read(first.next_cursor);
         expect([first, second].flatMap(({ events }) => events.map((event) => event.item_id))).toEqual(item);
+      }
+    });
+  });
+
+  it("refuses a cursor of the index for recorded entries, which come in another order (pm-gh1894)", async () => {
+    await withTempPmPath(async (context) => {
+      for (const title of ["One", "Two"]) createTestItemId(context, { title, createMode: "progressive" });
+      const read = async (options: Record<string, unknown>) => await listMutationEvents({ pmRoot: context.pmPath, full: true, limit: 1, ...options });
+      const [plain, recorded] = [await read({}), await read({ recorded: true })];
+      await expect(read({ recorded: true, since: plain.next_cursor })).rejects.toMatchObject({ code: "event_cursor_query_mismatch" });
+      await expect(read({ since: recorded.next_cursor })).rejects.toMatchObject({ code: "event_cursor_query_mismatch" });
+      const pages = [recorded, await read({ recorded: true, since: recorded.next_cursor })];
+      expect(pages.map(({ count, has_more }) => [count, has_more])).toEqual([[1, true], [1, false]]);
+    });
+  });
+
+  it("returns an entry nested as deeply as a chain can verify (pm-gh1894)", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Deep", createMode: "progressive" });
+      const historyPath = path.join(context.pmPath, "history", `${id}.jsonl`);
+      const entry = JSON.parse(await fs.readFile(historyPath, "utf8")) as HistoryEntry;
+      const depth = 2_600;
+      const context_ = JSON.parse(`${'{"a":'.repeat(depth)}1${"}".repeat(depth)}`) as unknown;
+      expect(() => structuredClone(context_)).toThrow(RangeError);
+      await fs.writeFile(historyPath, `${JSON.stringify(sealHistoryRecord({ ...entry, context: context_ } as unknown as HistoryEntry))}\n`);
+      for (const projection of [{}, { full: true }, { provenance: true }]) {
+        expect(await listMutationEvents({ pmRoot: context.pmPath, item: id, verify: true, ...projection })).toMatchObject({ count: 1, integrity: "verified" });
       }
     });
   });

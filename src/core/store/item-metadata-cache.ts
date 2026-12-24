@@ -1256,8 +1256,8 @@ export async function withdrawItemMetadataDerivedIndex(pmRoot: string): Promise<
 
 /** Marks a release that holds no lock. Each SDK entry point bundles its own copy of this module, and all share the key. */
 const HOLDS_NO_LOCK = Symbol.for("pm-cli.derived-index.holds-no-lock");
-/** What a writer gets while no index is large enough to need the lock. */
-const NO_DERIVED_INDEX_LOCK = Object.assign(async (): Promise<void> => {}, { [HOLDS_NO_LOCK]: true });
+/** What a writer gets while no index is large enough to need the lock. All writers share it, so none can change it. */
+const NO_DERIVED_INDEX_LOCK = Object.freeze(Object.assign(async (): Promise<void> => {}, { [HOLDS_NO_LOCK]: true }));
 
 /**
  * Read the published index generation when the item folders still match it, else null. Call it right before the item is

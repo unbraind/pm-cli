@@ -27,6 +27,18 @@ const CODEFACTOR_MAINTAINABILITY_RULES = {
   "unicorn/no-useless-spread": "error",
 };
 
+/** A raw NUL byte anywhere, also in a comment, makes git treat the file as binary, so no review shows its changes (pm-6m2ud3). */
+const NO_RAW_NUL = {
+  create: ({ sourceCode, report }) => ({
+    Program() {
+      const index = sourceCode.text.indexOf("\0");
+      if (index !== -1) {
+        report({ loc: sourceCode.getLocFromIndex(index), message: "Write the NUL character as an escape. The raw byte makes git treat the file as binary." });
+      }
+    },
+  }),
+};
+
 // Node-runtime globals shared by ESM scripts and TypeScript files (no type-aware
 // project service on the hot lint path; `pnpm typecheck` owns full type analysis).
 const NODE_GLOBALS = {
@@ -67,14 +79,11 @@ export default [
   {
     languageOptions: { globals: NODE_GLOBALS },
     linterOptions: { reportUnusedDisableDirectives: "error" },
-    plugins: { sonarjs, unicorn },
+    plugins: { sonarjs, unicorn, source: { rules: { "no-raw-nul": NO_RAW_NUL } } },
     rules: {
       ...CODEFACTOR_MAINTAINABILITY_RULES,
       // A raw NUL byte makes git treat the file as binary, so no review shows its changes (pm-6m2ud3).
-      "no-restricted-syntax": ["error", {
-        selector: String.raw`:matches(Literal[raw=/\u0000/], TemplateElement[value.raw=/\u0000/])`,
-        message: "Write the NUL character as an escape. The raw byte makes git treat the file as binary.",
-      }],
+      "source/no-raw-nul": "error",
     },
   },
   {

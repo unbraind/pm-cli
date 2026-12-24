@@ -187,9 +187,9 @@ describe("release automation contract", () => {
 
   it("refuses a raw NUL byte in source text, for which git shows no changes (pm-6m2ud3)", async () => {
     const eslint = new ESLint({ cwd: repoRoot });
-    const count = async (code: string): Promise<number> => (await eslint.lintText(code, { filePath: "src/probe.ts" }))[0]!.messages.filter(({ ruleId }) => ruleId === "no-restricted-syntax").length;
-    expect(await count('export const a = "x\u0000";\nexport const b = `y\u0000${a}`;\n')).toBe(2);
-    expect(await count('export const a = "x\\u0000";\nexport const b = `y\\0${a}`;\n')).toBe(0);
+    const count = async (code: string): Promise<number> => (await eslint.lintText(code, { filePath: "src/probe.ts" }))[0]!.messages.filter(({ ruleId }) => ruleId === "source/no-raw-nul").length;
+    for (const code of ['export const a = "x\u0000";', "export const a = `x\u0000`;", "export const a = /x\u0000/;", "// x\u0000", "/* x\u0000 */"]) expect(await count(`${code}\n`)).toBe(1);
+    expect(await count('export const a = "x\\u0000";\nexport const b = `y\\0${a}`; // \\0\n')).toBe(0);
   });
 
   it("keeps CommonJS-only globals out of the ESM lint surface", async () => {

@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[2]: "area:build",maintainability
 created_at: "2026-12-24T13:37:29.443Z"
-updated_at: "2026-12-24T19:15:05.529Z"
+updated_at: "2026-12-24T21:00:18.450Z"
 closed_at: "2026-12-24T19:15:05.508Z"
 completed_at: "2026-12-24T19:15:05.508Z"
 author: "harness:claude-code"
@@ -19,8 +19,9 @@ severity: low
 resolution: "The NUL character is written as an escape in both files, and a lint rule refuses the raw byte in string and template literals."
 expected_result: "Both files show their changes in a pull request, and a check refuses the raw byte"
 actual_result: "Git reads both files as text, the joined keys are unchanged, and ESLint reports the raw byte"
-notes[1]{created_at,author,text}:
+notes[2]{created_at,author,text}:
   "2026-12-24T19:14:58.952Z","harness:claude-code","Both files join keys with the NUL character. It is now written as an escape, so the values stay the same and git shows the files as text. The lint rule reads the raw text of every string and template literal, because that is where the byte came from."
+  "2026-12-24T21:00:18.450Z","harness:claude-code","Review of 2026-12-24: the lint rule reads the whole source text, so it also refuses a raw NUL byte in a comment, which makes git treat a file as binary just the same."
 files[4]{path,scope,note}:
   eslint.config.mjs,project,Refuses the raw byte in string and template literals
   src/core/governance/metadata-coverage.ts,project,The separator is written as an escape

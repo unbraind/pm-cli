@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: "area:calendar","area:context","gh:1898",performance
 created_at: "2026-12-24T07:58:33.012Z"
-updated_at: "2026-12-24T20:36:56.881Z"
+updated_at: "2026-12-24T21:00:17.404Z"
 closed_at: "2026-12-24T19:15:00.963Z"
 completed_at: "2026-12-24T19:15:00.963Z"
 author: "harness:claude-code"
@@ -23,11 +23,12 @@ actual_result: "3,360 generated queries give the same rows and totals as before.
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-0c0g,related,"2026-12-24T09:53:24.067Z","harness:claude-code","cli:update:dep",detected
   pm-vg5h,related,"2026-12-24T09:53:24.067Z","harness:claude-code","cli:update:dep",detected
-notes[4]{created_at,author,text}:
+notes[5]{created_at,author,text}:
   "2026-12-24T11:38:53.360Z","harness:claude-code","Design: the calendar first lists light entries, one time and its source each, and builds rows only for the page it returns. The cursor digest reads the identities of the entries, so cursors of 2026.12.24 stay valid. The context command asks for the agenda alone and no longer builds the full calendar around it."
   "2026-12-24T11:38:53.855Z","harness:claude-code","Compared with main: 3,360 generated queries with about 137,000 rows gave the same rows, totals and cursors, over ties, exclusions, count, until, closed items and time zones. pm context with 80 daily events took 2.0 s and 380 MB and now takes 0.4 s and 125 MB; with 960 events 22 to 26 s and 805 MB became 0.5 to 0.7 s and 140 MB, with the same output."
   "2026-12-24T16:15:47.129Z","harness:claude-code","Correction of the first note about cursors: a calendar cursor issued by 2026.12.24 stays valid only for a window without recurring events. Recurrences are now computed on instants, so the identities of their entries are different, and such a cursor is refused once as changed; the next call without it starts again at the first page. Cursors of windows without recurring events did not change in 3,360 compared queries."
   "2026-12-24T20:36:56.881Z","harness:claude-code","Review round of 2026-12-24: the bounds of the window are compared by instant, however either side is written. Main dropped an entry at the very start of a window when its offset made it sort first as text, and the limited agenda then showed nothing in its place. The list also takes more occurrences than one call takes arguments (146,097 in the test)."
+  "2026-12-24T21:00:17.404Z","harness:claude-code","Second review round of 2026-12-24: the filter of readCalendarAgenda receives a copy of the id, type and status of an item. It used to receive the object the process keeps for later reads, and changing it changed later calendars."
 learnings[1]{created_at,author,text}:
   "2026-12-24T19:14:59.878Z","harness:claude-code","A limit that is applied after rows are built does not bound the cost. List cheap entries first, sort and count those, and build rows only for the page."
 files[5]{path,scope,note}:

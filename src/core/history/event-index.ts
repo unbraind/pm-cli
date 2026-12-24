@@ -411,7 +411,9 @@ async function readAuthoritativeHistorySnapshot(
     if (!historyStreamIsSelected(streamId, requestedStreamIds)) continue;
     const stream = await readChangedHistoryStream(historyPath, streamId, streams.get(streamId), verify);
     if (stream === undefined) continue;
-    streams.set(streamId, stream);
+    // A stream removed since the listing is no empty one: no receipt may name a file that is not there.
+    if (stream === null) presentStreams.delete(streamId);
+    else streams.set(streamId, stream);
     changed = true;
   }
   for (const streamId of streams.keys()) {
@@ -454,8 +456,11 @@ function historyStreamIsSelected(streamId: string, requested: readonly string[] 
   return !requested?.length || requested.includes(streamId);
 }
 
-/** Reuse parsed rows only after validating every byte; a strict read reuses only what this process verified itself. */
-async function readChangedHistoryStream(historyPath: string, streamId: string, previous: AuthoritativeHistoryStreamCache | undefined, verify: boolean): Promise<AuthoritativeHistoryStreamCache | undefined> {
+/**
+ * Reuse parsed rows only after validating every byte; a strict read reuses only what this process verified itself.
+ * Answers undefined for an unchanged stream and null for one that no longer exists.
+ */
+async function readChangedHistoryStream(historyPath: string, streamId: string, previous: AuthoritativeHistoryStreamCache | undefined, verify: boolean): Promise<AuthoritativeHistoryStreamCache | null | undefined> {
   if (previous !== undefined && (previous.verified || !verify) && (await historyStreamIsUnchanged(historyPath, previous))) {
     // A strict read reports each stream it reads, also one whose rows it already has.
     if (verify) await runActiveOnReadHooks({ path: historyPath, scope: "project" });
@@ -475,9 +480,11 @@ async function historyStreamIsUnchanged(historyPath: string, previous: Authorita
   }
 }
 
-/** Capture rows and their complete byte receipt from the same authoritative read. */
-async function readIndexableHistoryStream(historyPath: string, streamId: string, verify: boolean): Promise<AuthoritativeHistoryStreamCache> {
+/** Capture rows and their complete byte receipt from the same authoritative read, or null when there is no such file. */
+async function readIndexableHistoryStream(historyPath: string, streamId: string, verify: boolean): Promise<AuthoritativeHistoryStreamCache | null> {
   const snapshot = await readHistorySnapshot(historyPath, streamId);
+  const raw = snapshot.raw_bytes;
+  if (raw === null) return null;
   if (verify) {
     const result = verifyHistoryChainWithVersion(snapshot.entries);
     if (!result.ok) throw new PmCliError(
@@ -487,7 +494,6 @@ async function readIndexableHistoryStream(historyPath: string, streamId: string,
         nextSteps: [`Run pm history ${streamId} --verify to inspect the authoritative chain before retrying.`] },
     );
   }
-  const raw = snapshot.raw_bytes ?? new Uint8Array();
   return {
     signature: createHash("sha256").update(raw).digest("hex"),
     byte_size: raw.byteLength,
@@ -829,21 +835,23 @@ function matchesHistoryEventQuery(
 /**
  * Query authoritative history streams when the optional SQLite accelerator is
  * unavailable. The result preserves the index contract at higher read cost.
+ * Its rows stay cached as evidence: a caller only reads them, and copies what
+ * it hands on.
  */
 export async function queryHistoryEventStreams(
   pmRoot: string,
   query: HistoryEventIndexQuery,
 ): Promise<HistoryEventIndexQueryResult> {
   const limit = Math.max(0, Math.floor(query.limit));
-  const snapshot = await readAuthoritativeHistorySnapshot(pmRoot, query.stream_ids, query.verify, query.verify || query.recorded);
+  const { verify } = query;
+  const snapshot = await readAuthoritativeHistorySnapshot(pmRoot, query.stream_ids, verify, verify || query.recorded);
   const rows = snapshot.events
     .filter((event) => matchesHistoryEventQuery(event, query))
     .slice(0, limit + 1);
   return {
-    // The rows stay cached as evidence, so a caller gets its own copy: changing it changes no later answer.
-    events: structuredClone(rows.slice(0, query.limit)),
+    events: rows.slice(0, query.limit),
     has_more: rows.length > query.limit,
-    ...(query.verify ? { verified_streams: snapshot.stream_receipts.size, verified_state: historyStateDigest(snapshot.stream_receipts) } : {}),
+    ...(verify ? { verified_streams: snapshot.stream_receipts.size, verified_state: historyStateDigest(snapshot.stream_receipts) } : {}),
   };
 }
 

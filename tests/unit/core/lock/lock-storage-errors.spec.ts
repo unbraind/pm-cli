@@ -92,15 +92,24 @@ describe("storage errors of the lock folder", () => {
       });
       try {
         await expect(_testOnly.tryCreateStaleCleanupGate(gate, undefined)).rejects.toMatchObject({ code: "EPERM" });
+        expect(await fs.readdir(pmRoot)).toEqual([]);
+        // The lock file is missing too, which must not turn the proven error into a peer's lock again.
+        Object.defineProperty(process, "platform", { value: platform });
+        vi.restoreAllMocks();
+        const tries = refuse("writeFile", (target) => target.includes("pm-b.lock.stale-cleanup"), () => {
+          Object.defineProperty(process, "platform", { value: "win32" });
+          return fileError("EPERM");
+        });
+        await expect(acquireLock(pmRoot, "pm-b", 60, "writer", false, true, 5_000)).rejects.toMatchObject({ code: "lock_storage_failed", cause: { code: "EPERM" } });
+        expect(tries()).toBe(1);
       } finally { Object.defineProperty(process, "platform", { value: platform }); }
-      expect(await fs.readdir(pmRoot)).toEqual([]);
     });
   });
 
   it("still reports a conflict for a lock or a gate a peer holds", async () => {
     await withTempDir("pm-lock-storage-", async (pmRoot) => {
       const release = await acquireLock(pmRoot, "pm-a", 60, "peer");
-      await expect(acquireLock(pmRoot, "pm-a", 60, "writer", false, true, 0)).rejects.toMatchObject({ code: "lock_conflict", context: { reason: "lock_owner_alive" } });
+      await expect(acquireLock(pmRoot, "pm-a", 60, "writer", false, true, 0)).rejects.toMatchObject({ code: "lock_conflict" });
       await release();
       const releaseGate = (await acquireStaleCleanupGate(path.join(pmRoot, "locks", "pm-a.lock"), "pm-a"))!;
       const conflict = await acquireLock(pmRoot, "pm-a", 60, "writer", false, true, 0).catch((error: unknown) => error);

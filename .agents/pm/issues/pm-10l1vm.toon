@@ -6,7 +6,7 @@ status: open
 priority: 1
 tags[7]: concurrency,history,merge,multi-agent,provenance,scale,storage
 created_at: "2026-07-26T10:46:07.190Z"
-updated_at: "2026-10-17T19:47:02.804Z"
+updated_at: "2026-12-24T21:00:19.562Z"
 author: "harness:claude-code"
 estimated_minutes: 720
 acceptance_criteria: "Every recorded entry carries an ordering identity that is independent of any host clock and is unique to the writer that produced it; The recorded data is sufficient to distinguish concurrent entries from causally ordered entries after an arbitrary merge, without consulting git or any external system; Replay, point-in-time reads, and restore resolve to the same item state regardless of the wall-clock skew present when the entries were written; A property suite generates skewed-clock, multi-branch interleavings and asserts that reconstructed order matches recorded causality, with the skew magnitude as an explicit parameter; The addition states its format_version implications and preserves the plain-text, git-diffable storage property; Existing streams remain verifiable, and legacy entries without ordering identity are handled by a declared rule rather than by assumption"
@@ -33,4 +33,6 @@ dependencies[10]{id,kind,created_at}:
   pm-9j2r3b,discovered_from,"2026-07-26T10:51:58.407Z"
 comments[1]{created_at,author,text}:
   "2026-10-17T19:47:02.804Z","harness:codex","New bounded workload observation while implementing pm-gh1485: 100 advancing version-1 mutation-event cursor readers with 10 mixed SDK/CLI writer lanes did not all observe all50 updates before the15-second post-writer deadline. Version-1 event cursors order by recorded timestamp/stream/offset, so a later committed event with an earlier timestamp is outside an advanced query. Baseline comparison and a dedicated causal-order regression are not claimed here. Preserve this canonical ordering owner; the contention benchmark will explicitly measure fixed-boundary snapshot readers, matching the original index-reader workload, and will not present that as proof of late-commit-safe advancing subscriptions."
+notes[1]{created_at,author,text}:
+  "2026-12-24T21:00:19.561Z","harness:claude-code","Found on 2026-12-24: verified pages and pages read without SQLite order events of one instant by language, the SQLite index orders them by code point. Stream ids such as pm-same1 and pm-same_1 therefore change places, and a cursor of one source that is continued in the other can skip such an event. Releases up to 2026.12.24 do this too. A common order changes what saved cursors mean, so it belongs into the next cursor version."
 body: ""

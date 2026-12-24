@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[3]: "area:sdk","area:storage",concurrency
 created_at: "2026-12-24T20:03:20.298Z"
-updated_at: "2026-12-24T20:04:51.938Z"
+updated_at: "2026-12-24T21:00:19.014Z"
 closed_at: "2026-12-24T20:04:51.908Z"
 completed_at: "2026-12-24T20:04:51.908Z"
 author: "harness:claude-code"
@@ -20,6 +20,8 @@ expected_result: "A writer without the lock never vouches for an index, whicheve
 actual_result: "The entry points sdk and sdk/query recognize each other's writers without a lock, and a real lock is accepted as before"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-dt6atk,related,"2026-12-24T20:03:20.298Z","harness:claude-code","cli:create:dep",detected
+notes[1]{created_at,author,text}:
+  "2026-12-24T21:00:19.014Z","harness:claude-code","Review of 2026-12-24: every writer without the index lock shares one marked function, so it is frozen. A caller that removed the marker would have disabled the check for all later writers."
 files[2]{path,scope,note}:
   src/core/store/item-metadata-cache.ts,project,Marks a release that holds no lock with a shared key
   tests/unit/sdk/lifecycle/metadata-index-writes.spec.ts,project,Checks a second copy of the module

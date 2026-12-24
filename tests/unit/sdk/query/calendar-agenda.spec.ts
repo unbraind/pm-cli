@@ -106,6 +106,24 @@ describe("the rows a calendar builds (pm-gh1898)", () => {
     });
   });
 
+  it("asks a filter about a copy of each item, which it cannot change", async () => {
+    await withTempPmPath(async (context) => {
+      const ids = await createEvents(context);
+      const query = { view: "agenda", from: NOW, limit: "3" } as const;
+      const before = await readCalendarAgenda(query, { path: context.pmPath });
+      const asked: string[] = [];
+      const { events } = await readCalendarAgenda(query, { path: context.pmPath }, (item) => {
+        asked.push([item.id, item.type, item.status].join(" "));
+        const own = item.id === ids[1];
+        Object.assign(item, { id: "changed", status: "changed", events: [] });
+        return own;
+      });
+      expect(asked.sort()).toEqual([`${ids[0]} Event open`, `${ids[1]} Event open`, `${ids[2]} Event canceled`].sort());
+      expect(new Set(events.map((event) => event.item_id))).toEqual(new Set([ids[1]]));
+      expect((await readCalendarAgenda(query, { path: context.pmPath })).events).toEqual(before.events);
+    });
+  });
+
   it("lists a window with more occurrences than a call takes arguments", async () => {
     await withTempPmPath(async (context) => {
       await new PmClient({ pmRoot: context.pmPath }).create({ title: "Long", type: "Event", event: ["start=1600-01-01T00:00:00.000Z,title=Long,recur_freq=daily"] });

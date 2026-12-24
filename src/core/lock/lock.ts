@@ -1142,6 +1142,9 @@ async function releaseStaleCleanupGate(
   await removeStaleCleanupGateDirectory(gatePath, guard);
 }
 
+/** File errors of a gate proven to be this process's own. No peer explains them, whatever a later look at the lock finds. */
+const ownGateFailures = new WeakSet<object>();
+
 async function tryCreateStaleCleanupGate(
   gatePath: string,
   guard: LockStepGuard,
@@ -1188,6 +1191,7 @@ async function tryCreateStaleCleanupGate(
     if (isErrno(error, "EEXIST") || !(await isRealSubdirectory(gatePath, guard, made))) return null;
     // Nobody else had this gate, so the storage refused the write. A refused guard leaves the gate where it was made.
     await removeStaleCleanupGateDirectory(gatePath, guard, made);
+    ownGateFailures.add(Object(error));
     throw error;
   }
   return owner;
@@ -1466,7 +1470,7 @@ async function assertLockCreateContention(
   // anything inspects the replacement.
   await directory.assertStepConfined();
   const entryPath = directory.entryPath(path.basename(lockPath));
-  if (!(await isLockCreateContention(error, entryPath))) {
+  if (ownGateFailures.has(Object(error)) || !(await isLockCreateContention(error, entryPath))) {
     throw acquisitionFailure(error);
   }
   // The classification probed by path; walk again before the next probe.

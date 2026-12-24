@@ -1294,7 +1294,7 @@ interface CalendarWindow {
 async function readCalendarWindow(
   options: CalendarOptions,
   global: GlobalOptions,
-  selection?: { includes?: (item: ItemMetadata) => boolean },
+  selection?: { includes?: AgendaItemFilter },
 ): Promise<CalendarWindow> {
   const pmRoot = resolvePmRoot(process.cwd(), global.path);
   await assertInitializedTracker(pmRoot);
@@ -1340,12 +1340,15 @@ async function readCalendarWindow(
   return {
     inputs,
     recurringWindow,
-    entries: collectCalendarEntries(selection?.includes ? filteredItems.filter(selection.includes) : filteredItems, recurringWindow, inputs, mostOccurrences),
+    entries: collectCalendarEntries(filteredItems.filter(({ id, type, status }) => selection?.includes?.({ id, type, status }) ?? true), recurringWindow, inputs, mostOccurrences),
     filters: buildCalendarFiltersResult(options, runtimeFieldFilters),
     pmRoot,
     warnings: [...new Set(listWarnings)].sort((left, right) => left.localeCompare(right)),
   };
 }
+
+/** Decides by a copy of an item's identity whether it may take up rows of an agenda. Other fields have options of their own. */
+export type AgendaItemFilter = (item: Pick<ItemMetadata, "id" | "type" | "status">) => boolean;
 
 /**
  * Read the first rows of a calendar window, as many as `options.limit` allows.
@@ -1357,7 +1360,7 @@ async function readCalendarWindow(
 export async function readCalendarAgenda(
   options: CalendarOptions & { after?: undefined },
   global: GlobalOptions,
-  includes?: (item: ItemMetadata) => boolean,
+  includes?: AgendaItemFilter,
 ): Promise<CalendarAgenda> {
   const { inputs, entries, filters, warnings } = await readCalendarWindow(options, global, { includes });
   return {
