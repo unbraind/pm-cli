@@ -593,13 +593,10 @@ export function commandHasOption(command: Command, flag: string): boolean {
   return command.options.some((option) => option.long === flag || option.short === flag);
 }
 
-/**
- * True when the flag's name is the second name of an option, as `--estimate` is of `--estimated-minutes`. That option
- * takes the value under its own key, so the flag holds none.
- */
-export function isSecondOptionName(command: Command, definition: Pick<FlagDefinition, "long">): boolean {
+/** The option whose second name the flag takes, as `--estimate` is of `--estimated-minutes`. It keeps the value under its own key. */
+export function optionBySecondName(command: Command, definition: Pick<FlagDefinition, "long">): Option | undefined {
   const longName = resolveExtensionLongFlagName(definition.long);
-  return longName !== null && command.options.some((option) => option.short === longName);
+  return longName === null ? undefined : command.options.find((option) => option.short === longName);
 }
 
 /** The option an extension flag declares, read by the parser that will hold it; undefined when that refuses the spelling. */
@@ -806,7 +803,7 @@ export function buildDynamicExtensionHelpOptionSummaries(
   const summaries: HelpOptionSummary[] = [];
   const seen = new Set<string>();
   for (const definition of descriptor.flags) {
-    if (command !== undefined && (parseExtensionOption(definition) === undefined || isSecondOptionName(command, definition))) continue;
+    if (command !== undefined && (parseExtensionOption(definition) === undefined || optionBySecondName(command, definition) !== undefined)) continue;
     const summary = buildDynamicExtensionHelpOptionSummary(definition);
     if (!summary || seen.has(summary.flags)) {
       continue;

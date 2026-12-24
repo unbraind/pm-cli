@@ -23,8 +23,8 @@ import {
 import { extractProvidedOptionFlags } from "../argv-utils.js";
 import {
   type ExtensionCommandHelpDescriptor,
-  isSecondOptionName,
-  normalizeExtensionCommandPath
+  normalizeExtensionCommandPath,
+  optionBySecondName
 } from "../extension-command-help.js";
 import {
   type ArgvCommandOption,
@@ -238,11 +238,9 @@ function forwardReadOutputIncludeModes(actionCommand: Command, commandPath: stri
 function extractCommandScopedOptions(
   command: Command,
   commandArgs: string[],
-  declaredFlagDefinitions: LooseCommandFlagDefinition[] = [],
+  extensionFlagDefinitions: LooseCommandFlagDefinition[] = [],
   refusalListing?: LooseOptionRefusalListing,
 ): Record<string, unknown> {
-  // The default of a flag that holds no value would replace what the user gave the option of that name.
-  const extensionFlagDefinitions = declaredFlagDefinitions.filter((definition) => definition.default === undefined || !isSecondOptionName(command, definition));
   const allOptions = collectCommandInvocationOptions(command);
   const scoped: Record<string, unknown> = { ...allOptions };
   copyReadOutputInvocationProvenance(command, scoped);
@@ -293,7 +291,13 @@ function extractCommandScopedOptions(
     validateLooseCommandOptionsWithFlagDefinitions(optionsToValidate, [...coreFlagDefinitions, ...extensionFlagDefinitions], getCommandPath(command), refusalListing);
     // A repeatable switch's bare and attached occurrences reach the handler in argv order (pm-g2zzus).
     const occurrenceSource = orderArgvRepeatableSwitchOccurrences(looseOptions, collectCommandOptionScopes(command), extensionFlagDefinitions);
-    const coerced = coerceLooseCommandOptionsWithFlagDefinitions(scoped, extensionFlagDefinitions, occurrenceSource, getCommandPath(command));
+    // The default of a flag that takes the second name of an option gives way to the value the user gave that option.
+    const givenBySecondName = (definition: LooseCommandFlagDefinition): boolean => {
+      const option = optionBySecondName(command, definition);
+      return option !== undefined && allOptions[option.attributeName()] !== undefined;
+    };
+    const defaulting = extensionFlagDefinitions.filter((definition) => definition.default === undefined || !givenBySecondName(definition));
+    const coerced = coerceLooseCommandOptionsWithFlagDefinitions(scoped, defaulting, occurrenceSource, getCommandPath(command));
     copyReadOutputInvocationProvenance(scoped, coerced);
     return coerced;
   }

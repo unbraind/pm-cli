@@ -16,6 +16,7 @@ import {
   parseItemDocument,
   readLocatedItem,
   resolveIsoOrRelative,
+  resolveRuntimeFieldRegistry,
   serializeItemDocument,
   toItemRecord,
   transferMutationStdinTokenPolicy,
@@ -42,28 +43,40 @@ function normalizeTerminalReasonInput(value: string | undefined): string | undef
 /** The members that decide whether an update repeats an item's closed state. */
 type TerminalState = Pick<ItemMetadata, "status" | "close_reason" | "completed_at">;
 
+/** An item without any other content, so that nothing else has a say in how a closed state reads. */
+const BARE_ITEM = {
+  id: "pm-state",
+  title: "State",
+  description: "",
+  type: "Task",
+  priority: 1,
+  tags: [],
+  created_at: "2026-01-01T00:00:00.000Z",
+  updated_at: "2026-01-01T00:00:00.000Z",
+} satisfies Partial<ItemMetadata>;
+
 /**
- * An item that was read, as the next read finds it with this closed state, or undefined when the writer refuses the
- * state. Schema fields may store its members as another type, so writer and reader themselves say what becomes of
- * them. All other members stay as they were read, because only the write itself judges what is made of those.
+ * A closed state as the next read finds it, or undefined when the writer refuses it. Schema fields may store its
+ * members as another type, so writer and reader themselves say what becomes of them. The rest of the item is for the
+ * write itself to judge, so neither its values nor the fields that store them take part.
  */
-function readBackWith(read: ItemMetadata, { status, close_reason, completed_at }: TerminalState, settings: CloseRouteContext["settings"]): ItemMetadata | undefined {
-  const metadata = { ...read, status, close_reason, completed_at };
-  // The item may hold a member that only an extension declares.
-  const options = { schema: { ...settings.schema, unknown_field_policy: "allow" as const } };
+function asReadBack({ status, close_reason, completed_at }: TerminalState, settings: CloseRouteContext["settings"]): TerminalState | undefined {
+  const state = { status, close_reason, completed_at };
+  const fields = resolveRuntimeFieldRegistry(settings.schema).definitions.filter(({ metadata_key }) => Object.hasOwn(state, metadata_key));
+  const options = { schema: { ...settings.schema, fields } };
   try {
-    return parseItemDocument(serializeItemDocument(canonicalDocument({ metadata, body: "" }, options), options), options).metadata;
+    return parseItemDocument(serializeItemDocument(canonicalDocument({ metadata: { ...BARE_ITEM, ...state }, body: "" }, options), options), options).metadata;
   } catch {
     return undefined;
   }
 }
 
 /** True when the item holds the requested reason: as the text pm shows for it, or as what writing that text would leave. */
-function holdsReason(metadata: ItemMetadata, requested: string, settings: CloseRouteContext["settings"]): boolean {
-  const held: unknown = metadata.close_reason;
+function holdsReason(state: TerminalState, requested: string, settings: CloseRouteContext["settings"]): boolean {
+  const held: unknown = state.close_reason;
   if (held === undefined) return false;
   if (typeof held === "string" && held.trim() === requested) return true;
-  return isDeepStrictEqual(readBackWith(metadata, { ...metadata, close_reason: requested }, settings)?.close_reason, held);
+  return isDeepStrictEqual(asReadBack({ ...state, close_reason: requested }, settings)?.close_reason, held);
 }
 
 /** True when a stored or returned status is the registry's configured close status. */
@@ -104,14 +117,14 @@ export function assertRoutedCloseKeepsRequiredReason(context: Pick<CloseRouteCon
  * retry (GH-1628), while the same identical payload on an open item is a
  * no-op. A blank reason under `governance.require_close_reason` is not a
  * repetition either: the closure writer must refuse it exactly as it would on
- * an open item. `metadata` is the item as it is read.
+ * an open item. `state` is the item as it is read.
  */
 export function describesCurrentTerminalState(
-  metadata: ItemMetadata,
+  state: TerminalState,
   options: UpdateCommandOptions,
   { statusRegistry, settings }: Pick<CloseRouteContext, "statusRegistry" | "settings">,
 ): boolean {
-  if (!isCloseStatus(metadata.status, statusRegistry)) {
+  if (!isCloseStatus(state.status, statusRegistry)) {
     return false;
   }
   const requestedReason = normalizeTerminalReasonInput(options.closeReason);
@@ -124,7 +137,7 @@ export function describesCurrentTerminalState(
   }
   if (
     requestedReason !== undefined &&
-    !holdsReason(metadata, requestedReason, settings)
+    !holdsReason(state, requestedReason, settings)
   ) {
     return false;
   }
@@ -133,7 +146,7 @@ export function describesCurrentTerminalState(
   return (
     options.completedAt === undefined ||
     resolveIsoOrRelative(options.completedAt, new Date(), "completed-at") ===
-      metadata.completed_at
+      state.completed_at
   );
 }
 
@@ -212,10 +225,10 @@ export async function applyRepeatedTerminalStateUpdate(
       ],
     };
   }
-  const repeatsState = (state: ItemMetadata): boolean => describesCurrentTerminalState(state, context.options, context);
+  const repeatsState = (state: TerminalState): boolean => describesCurrentTerminalState(state, context.options, context);
   let repeats: boolean | undefined;
   const result = await runUpdate(context.id, companionUpdateOptions(context.options), context.global, async (prospective) => {
-    const left = readBackWith(metadata, prospective.metadata, context.settings);
+    const left = asReadBack(prospective.metadata, context.settings);
     repeats = left !== undefined && repeatsState(left);
     if (!repeats) await admitClose(prospective);
   });

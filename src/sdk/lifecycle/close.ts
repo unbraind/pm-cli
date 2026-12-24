@@ -20,6 +20,7 @@ import {
   locateItem,
   readLocatedItem,
   mutateItem,
+  normalizeItemMetadata,
   resolvePmRoot,
   readSettings,
   resolveAuthor,
@@ -1005,7 +1006,8 @@ export async function assertRoutedCloseAdmitted(request: RoutedCloseRequest): Pr
   }
   const now = nowIso();
   try {
-    mutateCloseMetadata(structuredClone(metadata), {
+    const closed = structuredClone(metadata);
+    mutateCloseMetadata(closed, {
       pmRoot,
       commandScope: resolvePmCommandScopeArgs(global),
       statusRegistry,
@@ -1023,6 +1025,8 @@ export async function assertRoutedCloseAdmitted(request: RoutedCloseRequest): Pr
       claimPrincipal: "",
       onReleasedClaim: () => undefined,
     });
+    // A schema field may store the reason as a type that cannot hold it. Unknown members are for the write to judge.
+    normalizeItemMetadata(closed, { schema: { ...settings.schema, unknown_field_policy: "allow" } });
   } catch (error: unknown) {
     const { message, exitCode, context } = error as PmCliError;
     const code = context?.code;

@@ -76,10 +76,10 @@ it.each([
 
 it("the structured help of a command lists only the extension flags it took", () => {
   const command = new Command("create").option("--estimate, --estimated-minutes <value>").option("--priority <value>");
-  const flags = [{ long: "--estimate" }, { long: "--size-" }, { long: "--priority" }, { long: "--area" }].map((flag) => ({ ...flag, value_type: "string" }));
+  const flags = [{ long: "--estimate" }, { long: "--size-" }, { long: "--priority" }, { long: "--area" }, { short: "-z" }].map((flag) => ({ ...flag, value_type: "string" }));
   const listed = (target?: Command) => buildDynamicExtensionHelpOptionSummaries({ command: "create", flags } as never, target).map(({ long }) => long);
-  expect(listed(command)).toEqual(["--priority", "--area"]);
-  expect(listed()).toEqual(["--estimate", "--size-", "--priority", "--area"]);
+  expect(listed(command)).toEqual(["--priority", "--area", null]);
+  expect(listed()).toEqual(["--estimate", "--size-", "--priority", "--area", null]);
 });
 
 it("a skipped extension flag neither replaces a value the user gave nor appears in the structured help", async () => {
@@ -95,10 +95,10 @@ it("a skipped extension flag neither replaces a value the user gave nor appears 
       const { item } = result.json as { item: Record<string, unknown> };
       return { estimate: item.estimated_minutes, priority: item.priority };
     };
-    // A flag with the option's own name still gives its default, as before.
-    expect(await created()).toEqual({ estimate: undefined, priority: 4 });
+    // Without a value from the user, the default of either flag still counts, as before.
+    expect(await created()).toEqual({ estimate: 99, priority: 4 });
     expect(await created("--estimate", "30", "--priority", "0")).toEqual({ estimate: 30, priority: 0 });
-    expect(await created("--estimated-minutes", "30")).toEqual({ estimate: 30, priority: 4 });
+    for (const spelling of ["--estimated-minutes", "--estimated_minutes"]) expect(await created(spelling, "30")).toEqual({ estimate: 30, priority: 4 });
     const help = (await context.runCliInProcess(["create", "--help", "--json"], { expectJson: true })).json as { options: { long: string; owner?: string }[] };
     expect(help.options.filter(({ owner }) => owner === "extension").map(({ long }) => long).sort()).toEqual(["--area", "--priority"]);
   });
