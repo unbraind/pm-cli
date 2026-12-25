@@ -111,9 +111,10 @@ function firstPeriod(start: Date, rule: RecurrenceRule, reached: number): { inde
  *
  * The walk starts at the period the window begins in, so an old series costs no more than a new one. Only a rule
  * with a count is followed from its start, unless each of its periods holds one occurrence: the occurrences before
- * the window use up the count. Two instants are compared by when they are, however a stored one is written.
+ * the window use up the count. Two instants are compared by when they are, however a stored one is written. No
+ * occurrence after `latest`, in milliseconds, is asked for.
  */
-export function expandRecurringOccurrences(startAt: string, rule: RecurrenceRule, window: RecurrenceWindow, most: number): string[] {
+export function expandRecurringOccurrences(startAt: string, rule: RecurrenceRule, window: RecurrenceWindow, most: number, latest = Number.POSITIVE_INFINITY): string[] {
   const start = new Date(startAt);
   const periods = recurrencePeriods(start, rule);
   const excluded = new Set(rule.exdates?.map((exdate) => Date.parse(exdate)));
@@ -123,8 +124,8 @@ export function expandRecurringOccurrences(startAt: string, rule: RecurrenceRule
     (rule.by_month_day?.includes(new Date(at).getUTCDate()) ?? true) &&
     !excluded.has(at);
   const from = Date.parse(window.start);
-  // The rule's last instant may be an occurrence, the end of the window is none.
-  const end = Math.min(Date.parse(window.end), rule.until === undefined ? Number.POSITIVE_INFINITY : Date.parse(rule.until) + 1);
+  // The latest instant asked for and the rule's last one may be occurrences, the end of the window is none.
+  const end = Math.min(Date.parse(window.end), latest + 1, rule.until === undefined ? Number.POSITIVE_INFINITY : Date.parse(rule.until) + 1);
   const occurrences: string[] = [];
   let { index, remaining } = firstPeriod(start, rule, Math.max(0, periods.indexAt(from)));
   for (; remaining > 0 && occurrences.length < most && periods.begin(index) < end; index += 1) {

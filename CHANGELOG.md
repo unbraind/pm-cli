@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A writer without the index lock is not recognized by another SDK entry point ([pm-77b4fc](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-77b4fc.toon))
+- Two source files contain a raw NUL byte, so git and GitHub show no diff for them ([pm-6m2ud3](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6m2ud3.toon))
+- GH-1900: an unwritable locks folder is reported as a lock held by an unknown owner ([pm-gh1900](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1900.toon))
+- GH-1894: a verified read-through of SDK mutation events verifies every selected history chain again for each page ([pm-gh1894](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1894.toon))
+- A recurring event disappears from calendar and context when its series began long before the window ([pm-3kh2h3](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-3kh2h3.toon))
+- GH-1898: pm context builds a year of rows for every recurring event before it applies the agenda limit ([pm-gh1898](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1898.toon))
+
 ## 2026.12.25 - 2026-12-25
 
 ### Changed
@@ -9,13 +20,7 @@
 
 ### Fixed
 
-- A writer without the index lock is not recognized by another SDK entry point ([pm-77b4fc](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-77b4fc.toon))
 - The static gate is cancelled at its 20-minute limit on a slow hosted runner ([pm-4pviqr](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-4pviqr.toon))
-- Two source files contain a raw NUL byte, so git and GitHub show no diff for them ([pm-6m2ud3](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6m2ud3.toon))
-- GH-1900: an unwritable locks folder is reported as a lock held by an unknown owner ([pm-gh1900](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1900.toon))
-- GH-1894: a verified read-through of SDK mutation events verifies every selected history chain again for each page ([pm-gh1894](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1894.toon))
-- A recurring event disappears from calendar and context when its series began long before the window ([pm-3kh2h3](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-3kh2h3.toon))
-- GH-1898: pm context builds a year of rows for every recurring event before it applies the agenda limit ([pm-gh1898](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1898.toon))
 - Every command loads Node's HTTP and fetch client for telemetry it never sends itself ([pm-lbq9sm](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-lbq9sm.toon))
 - Three rare paths past the checks that keep closed and blocked items consistent ([pm-wi4n97](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-wi4n97.toon))
 - A release run whose job never gets a hosted runner counts as a failed release and waits for a manual re-run ([pm-2ispk7](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-2ispk7.toon))

@@ -625,6 +625,7 @@ function eventEntries(
   event: NonNullable<ItemMetadata["events"]>[number],
   window: RecurrenceWindow,
   mostOccurrences: number,
+  latest: number,
 ): CalendarEntry[] {
   const durationMs = recurringDurationMs(event.start_at, event.end_at);
   const source = calendarSource(
@@ -645,27 +646,38 @@ function eventEntries(
     (at) => eventOccurrenceEnd(at, event, durationMs),
   );
   const occurrences = event.recurrence
-    ? expandRecurringOccurrences(event.start_at, event.recurrence, window, mostOccurrences)
+    ? expandRecurringOccurrences(event.start_at, event.recurrence, window, mostOccurrences, latest)
     : [event.start_at];
   return occurrences.map((at) => ({ at, source }));
 }
 
-/** Collect what the selected items put on the calendar, in calendar order and without building a row. */
+/**
+ * Collect what the selected items put on the calendar, in calendar order and without building a row. With `most`, only
+ * the first entries are kept: once twice as many are found, the last one kept is the latest a later event is followed to.
+ */
 function collectCalendarEntries(
   items: ItemMetadata[],
   window: RecurrenceWindow,
   { includeSources, rangeBounds }: CalendarExecutionInputs,
   mostOccurrences: number,
+  most: number,
 ): CalendarEntry[] {
-  const entries = items.flatMap((item) => [
-    includeSources.has("deadlines") ? deadlineEntries(item) : [],
-    includeSources.has("reminders") ? reminderEntries(item) : [],
-    ...(includeSources.has("events") ? (item.events ?? []).map((event) => eventEntries(item, event, window, mostOccurrences)) : []),
-  ]);
-  return entries
-    .flat()
-    .filter(({ at }) => isInstantInWindow(at, rangeBounds.start, rangeBounds.end))
-    .sort((a, b) => compareTimestampStrings(a.at, b.at) || compareCalendarOrder(a.source.order, b.source.order));
+  let entries: CalendarEntry[] = [];
+  let latest = Number.POSITIVE_INFINITY;
+  const keepFirst = (): CalendarEntry[] =>
+    entries.sort((a, b) => compareTimestampStrings(a.at, b.at) || compareCalendarOrder(a.source.order, b.source.order)).slice(0, most);
+  const add = (found: CalendarEntry[]): void => {
+    for (const entry of found) if (isInstantInWindow(entry.at, rangeBounds.start, rangeBounds.end)) entries.push(entry);
+    if (most === 0 || entries.length < 2 * most) return;
+    entries = keepFirst();
+    latest = Date.parse(entries[most - 1].at);
+  };
+  for (const item of items) {
+    if (includeSources.has("deadlines")) add(deadlineEntries(item));
+    if (includeSources.has("reminders")) add(reminderEntries(item));
+    if (includeSources.has("events")) for (const event of item.events ?? []) add(eventEntries(item, event, window, mostOccurrences, latest));
+  }
+  return keepFirst();
 }
 
 function filterItems(
@@ -1336,11 +1348,12 @@ async function readCalendarWindow(
     inputs.recurrenceLookbackWindowDays,
     inputs.recurrenceLookaheadDays,
   );
-  const mostOccurrences = Math.min(inputs.occurrenceLimit ?? MAX_RECURRENCE_OCCURRENCES, selection ? (inputs.limit ?? Number.POSITIVE_INFINITY) : Number.POSITIVE_INFINITY);
+  const most = selection ? (inputs.limit ?? Number.POSITIVE_INFINITY) : Number.POSITIVE_INFINITY;
+  const mostOccurrences = Math.min(inputs.occurrenceLimit ?? MAX_RECURRENCE_OCCURRENCES, most);
   return {
     inputs,
     recurringWindow,
-    entries: collectCalendarEntries(filteredItems.filter(({ id, type, status }) => !selection?.includes || selection.includes({ id, type, status })), recurringWindow, inputs, mostOccurrences),
+    entries: collectCalendarEntries(filteredItems.filter(({ id, type, status }) => !selection?.includes || selection.includes({ id, type, status })), recurringWindow, inputs, mostOccurrences, most),
     filters: buildCalendarFiltersResult(options, runtimeFieldFilters),
     pmRoot,
     warnings: [...new Set(listWarnings)].sort((left, right) => left.localeCompare(right)),
@@ -1354,7 +1367,7 @@ export type AgendaItemFilter = (item: Pick<ItemMetadata, "id" | "type" | "status
  * Read the first rows of a calendar window, as many as `options.limit` allows.
  *
  * The rows are those of {@link runCalendar} with the same options, but a recurring event is followed only until it
- * fills the limit, so the cost does not depend on how often it takes place in the window. In return the result has no
+ * fills the limit or passes the rows found so far, so the cost does not depend on how often it takes place in the window. In return the result has no
  * totals and no cursor. Items can be left out before they take up rows.
  */
 export async function readCalendarAgenda(
@@ -1368,7 +1381,7 @@ export async function readCalendarAgenda(
     anchor: inputs.rangeBounds.anchor,
     range: buildCalendarRangeResult(options, inputs.rangeBounds),
     filters,
-    events: entries.slice(0, inputs.limit).map(({ at, source }) => source.row(at)),
+    events: entries.map(({ at, source }) => source.row(at)),
     ...(warnings.length > 0 ? { warnings } : {}),
   };
 }

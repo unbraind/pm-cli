@@ -84,6 +84,26 @@ describe("the rows a calendar builds (pm-gh1898)", () => {
     });
   });
 
+  it("follows later events no further than the rows already found, and still finds the earliest and every tie", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath });
+      const event = (index: number): string => `start=2026-12-01T${String(8 + (index % 5)).padStart(2, "0")}:00:00.000Z,title=E${index},recur_freq=daily`;
+      for (let item = 0; item < 6; item += 1) {
+        await client.create({ title: `Item ${item}`, type: "Event", priority: String(4 - (item % 5)), deadline: "2026-12-25T09:00:00.000Z", event: Array.from({ length: 10 }, (_, index) => event(item * 10 + index)) });
+      }
+      const global = { path: context.pmPath };
+      const full = await runCalendar({ view: "agenda", from: NOW }, global);
+      const instants = vi.spyOn(Date.prototype, "toISOString");
+      for (const limit of ["0", "1", "13", "24", "61", "200"]) {
+        instants.mockClear();
+        const { events } = await readCalendarAgenda({ view: "agenda", from: NOW, limit }, global);
+        expect(events).toEqual(full.events.slice(0, Number(limit)));
+        // Sixty events could each fill the limit, which would be sixty times as many occurrences.
+        expect(instants.mock.calls.length).toBeLessThan(10 * Number(limit) + 200);
+      }
+    });
+  });
+
   it("shows an event at the very start of the window however its offset is written, and none at the end", async () => {
     await withTempPmPath(async (context) => {
       const client = new PmClient({ pmRoot: context.pmPath });

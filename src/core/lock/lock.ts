@@ -1189,7 +1189,16 @@ async function tryCreateStaleCleanupGate(
   } catch (error: unknown) {
     // An owner already recorded there is someone else's, a gate that is gone was reclaimed, and one that replaced this
     // one has its own owner: contention.
-    if (isErrno(error, "EEXIST") || isFileMissingError(error) || !(await isRealSubdirectory(gatePath, guard, made))) return null;
+    if (isErrno(error, "EEXIST") || isFileMissingError(error)) return null;
+    await guard?.();
+    let current: BigIntStats;
+    try {
+      current = await fs.lstat(gatePath, { bigint: true });
+    } catch (lookup: unknown) {
+      // As above, a gate whose identity cannot be read is neither a peer's nor removed.
+      return contendedGate(lookup, gatePath);
+    }
+    if (current.dev !== made.dev || current.ino !== made.ino) return null;
     // Nobody else had this gate, so the storage refused the write. A refused guard leaves the gate where it was made.
     await removeStaleCleanupGateDirectory(gatePath, guard, made);
     ownGateFailures.add(Object(error));

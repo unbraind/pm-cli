@@ -82,6 +82,22 @@ describe("storage errors of the lock folder", () => {
     });
   });
 
+  it("names the storage error of a gate it can no longer identify, removes nothing, and waits when the gate is gone", async () => {
+    await withTempDir("pm-lock-storage-", async (pmRoot) => {
+      const gate = path.join(pmRoot, "pm-a.lock.stale-cleanup");
+      for (const [code, expected] of [["EIO", "refused"], ["ENOENT", "contention"]] as const) {
+        const failedWrites = refuse("writeFile", (target) => target.startsWith(gate), () => fileError("EIO", "EIO: write"));
+        refuse("lstat", (target) => target === gate && failedWrites() === 1, () => fileError(code, `${code}: look`));
+        const attempt = _testOnly.tryCreateStaleCleanupGate(gate, undefined);
+        if (expected === "refused") await expect(attempt).rejects.toThrow("EIO: look");
+        else await expect(attempt).resolves.toBeNull();
+        vi.restoreAllMocks();
+        expect(await fs.readdir(gate)).toEqual([]);
+        await fs.rmdir(gate);
+      }
+    });
+  });
+
   it("names the error of its own gate on Windows too, where the removed gate looks like one still being deleted", async () => {
     await withTempDir("pm-lock-storage-", async (pmRoot) => {
       const gate = path.join(pmRoot, "pm-a.lock.stale-cleanup");

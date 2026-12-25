@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: "area:locks","area:sdk",error-quality,"gh:1900"
 created_at: "2026-12-24T15:14:05.055Z"
-updated_at: "2026-12-24T21:42:47.043Z"
+updated_at: "2026-12-25T05:50:40.580Z"
 closed_at: "2026-12-24T19:15:04.451Z"
 completed_at: "2026-12-24T19:15:04.451Z"
 author: "harness:claude-code"
@@ -20,12 +20,13 @@ repro_steps: "Make the locks folder of a tracker read-only for the current user,
 resolution: "Only an entry that exists, one a peer took away, and on Windows one still being deleted count as contention. Every other file error ends the acquisition with lock_storage_failed, the path, a remedy and the original error as cause."
 expected_result: "lock_conflict is reported only when a lock or gate exists, and any other file error reaches the caller at once"
 actual_result: "A write on a read-only lock folder fails at once with lock_storage_failed instead of lock_conflict after three seconds, and 32 reads and previews answer as before"
-notes[5]{created_at,author,text}:
+notes[6]{created_at,author,text}:
   "2026-12-24T15:58:13.749Z","harness:claude-code","Cause: tryCreateStaleCleanupGate answered every failed mkdir, lstat and owner write with null, which means that a peer holds the gate, so the caller waited and reported a conflict. Now only an entry that exists, one a peer took away, and on Windows one that is still being deleted count as a peer. Any other file error ends the acquisition at once with lock_storage_failed: the message names the error and the path, details carry the lock path and the error code, required names the remedy, and the cause is the original error. The commit fence and the reclaim of an expired lock report it the same way. Releasing a lock after the work is done still never fails."
   "2026-12-24T15:58:14.158Z","harness:claude-code","Checked on a tracker with every folder read-only: 32 read commands and previews answer as in 2026.12.24, and get, next and context no longer spend three seconds on a lock they can do without. The event index treats the new code like a conflict and reads the history files instead. Folders of items or history that cannot be written still report unknown_error with the raw file error; that is a separate matter."
   "2026-12-24T20:36:57.478Z","harness:claude-code","Review round of 2026-12-24: once a gate is proven to be the caller's own, a failed write of its owner file is reported as the file error on every system. On Windows a denied step on a missing gate stays a conflict as long as the folder counts as writable, because the system answers the same for an entry it is still deleting."
   "2026-12-24T21:00:17.925Z","harness:claude-code","Second review round of 2026-12-24: the file error of a gate proven to be the caller's own is not judged a second time against the lock file. On Windows the missing lock file made it look like contention again, and the acquisition repeated without using up its wait budget."
   "2026-12-24T21:42:47.043Z","harness:claude-code","Third review round of 2026-12-24: a gate that vanished before its owner file was written was reclaimed by a peer. It counts as contention, and what replaced it is left alone."
+  "2026-12-25T05:50:40.580Z","harness:claude-code","The same review found one more storage error that looked like a lock. When the owner record of the cleanup gate cannot be written and the gate cannot be read afterwards either, for example on a failing disk, the attempt was taken for a peer's. It now ends with the storage error and removes nothing, because it cannot tell whose gate it is. A gate that is gone still counts as a peer's. Releasing a lock keeps retrying after a storage error, as before: giving up at once would leave the lock in place until it expires."
 learnings[1]{created_at,author,text}:
   "2026-12-24T19:14:59.433Z","harness:claude-code","An error that is answered as contention hides a storage fault: a file error counts as a peer only when an entry exists that a peer could have made."
 files[5]:
