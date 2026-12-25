@@ -100,8 +100,8 @@ export interface HistoryEventIndexQuery {
   after_stream_id?: string;
   /** Offset tie-breaker paired with `after_ts` and `after_stream_id`. */
   after_stream_offset?: number;
-  /** Continue a verified cursor whose release ordered events of one instant by the language of the host. Only a read of the streams can. */
-  language_order?: boolean;
+  /** The cursor does not say how its page ordered events of one instant, so those of every other stream follow it. */
+  after_whole_instant?: boolean;
   /** Inclusive timestamp lower bound used when no cursor is supplied. */
   since_ts?: string;
   /** Include only these operation names. */
@@ -757,17 +757,14 @@ function matchesSet(
 
 /** How the SQLite index orders text, and with it every page: by its UTF-8 bytes. */
 const compareByBytes = (left: string, right: string): number => Buffer.compare(Buffer.from(left), Buffer.from(right));
-/** How earlier releases ordered verified pages. Only the reads their saved cursors began still use it. */
-const compareByLanguage = (left: string, right: string): number => left.localeCompare(right);
 
 function compareHistoryEventPosition(
   left: IndexedHistoryEvent,
   right: IndexedHistoryEvent,
-  compareText = compareByBytes,
 ): number {
   return (
-    compareText(left.entry.ts, right.entry.ts) ||
-    compareText(left.stream_id, right.stream_id) ||
+    compareByBytes(left.entry.ts, right.entry.ts) ||
+    compareByBytes(left.stream_id, right.stream_id) ||
     left.stream_offset - right.stream_offset
   );
 }
@@ -782,22 +779,20 @@ function canonicalHistoryQueryTimestamp(value: string): string {
 function isInsideHistoryEventWindow(
   event: IndexedHistoryEvent,
   query: HistoryEventIndexQuery,
-  compareText: typeof compareByBytes,
 ): boolean {
   if (
     query.after_ts !== undefined &&
     query.after_stream_id !== undefined &&
     query.after_stream_offset !== undefined
   ) {
+    const afterTimestamp = canonicalHistoryQueryTimestamp(query.after_ts);
+    if (query.after_whole_instant && event.entry.ts === afterTimestamp && event.stream_id !== query.after_stream_id) return true;
     if (
       compareHistoryEventPosition(event, {
         stream_id: query.after_stream_id,
         stream_offset: query.after_stream_offset,
-        entry: {
-          ...event.entry,
-          ts: canonicalHistoryQueryTimestamp(query.after_ts),
-        },
-      }, compareText) <= 0
+        entry: { ...event.entry, ts: afterTimestamp },
+      }) <= 0
     ) {
       return false;
     }
@@ -825,10 +820,9 @@ function matchesHistoryEventHarness(
 function matchesHistoryEventQuery(
   event: IndexedHistoryEvent,
   query: HistoryEventIndexQuery,
-  compareText: typeof compareByBytes,
 ): boolean {
   if (
-    !isInsideHistoryEventWindow(event, query, compareText) ||
+    !isInsideHistoryEventWindow(event, query) ||
     !matchesSet(event.entry.op, query.ops) ||
     !matchesSet(event.entry.author, query.authors) ||
     !matchesSet(event.entry.agent_instance ?? "", query.agent_instances) ||
@@ -855,11 +849,8 @@ export async function queryHistoryEventStreams(
   const limit = Math.max(0, Math.floor(query.limit));
   const { verify, recorded } = query;
   const snapshot = await readAuthoritativeHistorySnapshot(pmRoot, query.stream_ids, verify, verify || recorded);
-  // The events come in the order of the index, so any page continues any other. Only an older cursor needs its own order.
-  const compareText = query.language_order ? compareByLanguage : compareByBytes;
-  const matching = snapshot.events.filter((event) => matchesHistoryEventQuery(event, query, compareText));
-  if (query.language_order) matching.sort((left, right) => compareHistoryEventPosition(left, right, compareByLanguage));
-  const rows = matching.slice(0, limit + 1);
+  // The events come in the order of the index, so any page continues any other.
+  const rows = snapshot.events.filter((event) => matchesHistoryEventQuery(event, query)).slice(0, limit + 1);
   return {
     events: rows.slice(0, query.limit).map(copyParsedJson),
     has_more: rows.length > query.limit,
@@ -1243,7 +1234,7 @@ export async function readHistoryEventIndexPage(
     query.after_stream_offset !== undefined
   ) {
     clauses.push(
-      "(ts > ? OR (ts = ? AND stream_id > ?) OR (ts = ? AND stream_id = ? AND stream_offset > ?))",
+      `(ts > ? OR (ts = ? AND stream_id ${query.after_whole_instant ? "<>" : ">"} ?) OR (ts = ? AND stream_id = ? AND stream_offset > ?))`,
     );
     const afterTimestamp = canonicalHistoryQueryTimestamp(query.after_ts);
     parameters.push(

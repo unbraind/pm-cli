@@ -653,7 +653,6 @@ describe("SDK mutation event stream", () => {
     const cursor = _testOnlyMutationEvents.encodeMutationEventCursor(
       event,
       fingerprint,
-      { verify: false, language_order: false },
     );
     expect(
       _testOnlyMutationEvents.resolveMutationEventStart(cursor, fingerprint),

@@ -941,11 +941,14 @@ returns counts without rows or a new cursor; repeat with `limit: "1"` or larger
 to fetch rows. Existing recurrence expansion limits remain separate from
 pagination, and calendar mutations affecting matching rows require a restart.
 A rule's `occurrenceLimit` counts the occurrences inside the window, however old
-the series is. Only the returned page is built into rows.
+the series is. Beside the rows of the returned page, a call builds one row for
+each matching source, such as an event or a deadline, however often it recurs:
+the cursor names the whole result by them, also at a zero limit.
 
 `readCalendarAgenda(options, global, includes)` returns the first `limit` of the
 same rows without totals or a cursor. It follows a recurring event only until it
-fills the limit, so its cost does not grow with the occurrences in the window.
+fills the limit, so its cost does not grow with the occurrences in the window,
+and builds only the rows it returns.
 `includes` receives the `id`, `type` and `status` of an item and leaves it out
 before it takes up rows; every other condition has an option. `pm context`
 builds its agenda with it.

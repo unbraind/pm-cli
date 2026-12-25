@@ -254,34 +254,33 @@ describe("authoritative mutation event integrity", () => {
     });
   });
 
-  it("continues a verified cursor of an earlier release at the event it stands for (pm-gh1894)", async () => {
+  it("skips nothing after a cursor of an earlier release, which does not say what its page ordered first (pm-gh1894)", async () => {
     await withTempPmPath(async (context) => {
       const history = path.join(context.pmPath, "history");
       const raw = await fs.readFile(path.join(history, `${createTestItemId(context, { title: "Same instant", createMode: "progressive" })}.jsonl`), "utf8");
-      // Those pages ordered events of one instant by language, which puts the underscore before digits.
-      const item = ["pm-same_1", "pm-same1", "pm-same2"];
+      const item = ["pm-same1", "pm-same2", "pm-same_1"];
       for (const id of item) await fs.writeFile(path.join(history, `${id}.jsonl`), raw);
-      const read = async (options: Record<string, unknown>) => await listMutationEvents({ pmRoot: context.pmPath, item, limit: 1, verify: true, ...options });
+      const read = async (options: Record<string, unknown>) => await listMutationEvents({ pmRoot: context.pmPath, item, ...options });
       const decode = (cursor: string | undefined) => JSON.parse(Buffer.from(cursor!, "base64url").toString("utf8")) as Record<string, unknown>;
       const encode = (envelope: Record<string, unknown>) => Buffer.from(JSON.stringify(envelope)).toString("base64url");
-      const { order, ...envelope } = decode((await read({})).next_cursor);
-      expect([order, envelope.stream_id]).toEqual(["bytes", "pm-same1"]);
-      // Those releases accept version 1 only. They would continue this page by language, and skip the one before it.
-      expect([envelope.version, decode((await read({ verify: false })).next_cursor).version]).toEqual([2, 1]);
-      const older = encode({ ...envelope, version: 1, stream_id: "pm-same_1" });
-      // The pages after it name that order, so a reader that stops verifying continues the same sequence.
-      for (const projection of [{}, { full: true, recorded: true }, { cursorMode: "row" }]) {
-        for (const verify of [true, false]) {
-          const second = await read({ since: older, ...projection });
-          expect(decode(second.next_cursor)).toMatchObject({ version: 1, order: "language" });
-          const third = await read({ since: second.events[0]!.cursor ?? second.next_cursor, ...projection, verify });
-          expect([second, third].map(({ events, has_more }) => [events[0]!.item_id, has_more])).toEqual([["pm-same1", true], ["pm-same2", false]]);
-          expect(third.source).toBe("authoritative_history");
+      const envelope = decode((await read({ limit: 1 })).next_cursor);
+      // Earlier releases accept version 1 only. Without SQLite they would continue by language and skip an event.
+      for (const verify of [true, false]) expect(decode((await read({ limit: 1, verify })).next_cursor).version).toBe(2);
+      for (const source of [{ verify: true }, { full: true, recorded: true }, {}]) {
+        for (const reached of item) {
+          const older = encode({ ...envelope, version: 1, stream_id: reached });
+          const others = item.filter((id) => id !== reached);
+          const page = await read({ ...source, since: older });
+          expect(page.events.map((event) => event.item_id)).toEqual(others);
+          // The page after that one is exact again.
+          expect((await read({ ...source, since: page.next_cursor })).count).toBe(others[1] === "pm-same_1" ? 0 : 1);
+          const first = await read({ ...source, since: older, limit: 1 });
+          expect([first.events[0]!.item_id, first.has_more]).toEqual([others[0], true]);
         }
+        const later = encode({ ...envelope, version: 1, ts: "9999-01-01T00:00:00.000Z" });
+        expect((await read({ ...source, since: later })).count).toBe(0);
       }
-      // Pages of the index ordered by bytes then as well, and an order this release does not know is refused.
-      expect((await read({ since: older, verify: false })).count).toBe(0);
-      for (const unknown of [{ order: "other" }, { version: 3 }]) await expect(read({ since: encode({ ...envelope, ...unknown }) })).rejects.toMatchObject({ code: "event_cursor_query_mismatch" });
+      await expect(read({ since: encode({ ...envelope, version: 3 }) })).rejects.toMatchObject({ code: "event_cursor_query_mismatch" });
     });
   });
 

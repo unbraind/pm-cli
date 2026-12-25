@@ -80,8 +80,9 @@ verifies everything it selects
 ([pm-gh1894](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1894.toon)).
 Pass `full: true, recorded: true` to receive entries exactly as recorded without
 that verification, for example to check them with `verifyHistoryEntries`. A full
-read without `recorded` normalizes each timestamp to UTC, which changes the hash
-of an entry recorded with another offset. Subscriptions verify each yielded
+read with neither option normalizes the timestamp in each `entry` to UTC, which
+changes the hash of an entry recorded with another offset. The `ts` of the event
+row beside it is always UTC. Subscriptions verify each yielded
 batch with the same options. MCP `pm_events` accepts `verify: true` too.
 Both strict reads and the authoritative fallback preserve typed history refusals
 and report other host read failures as `event_index_unavailable`. Cache receipts
@@ -92,12 +93,12 @@ has no trailer, so use JSON or batch mode when persisting page receipts.
 Cursor ordering uses recorded timestamps, stream ids, and offsets.
 Events of the same instant are ordered by the bytes of their stream ids, whether
 a page is verified, recorded, read from the index or from the files, so each page
-continues any other. New cursors name that order. Earlier releases ordered
-verified pages by the language of the host and named no order. The pages after a
-saved cursor of such a page keep that order and name it, and are read from the
-files, until the reader starts again without a cursor.
-Verified pages in byte order issue version-2 cursors, which an earlier release
-refuses with `event_cursor_query_mismatch` instead of skipping an event.
+continues any other. These cursors have version 2. Earlier releases ordered some
+pages by the language of the host, so they refuse such a cursor with
+`event_cursor_query_mismatch` instead of skipping an event. Their own version-1
+cursors remain accepted, but do not say which events of their instant were read.
+The first page after one starts with the events that other streams have at that
+instant, so it may repeat some and skips none.
 A fact committed later with an older timestamp falls before an advanced cursor.
 Clock-independent ordering and late-commit recovery remain tracked by
 [pm-10l1vm](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-10l1vm.toon). Hosts needing complete concurrent
