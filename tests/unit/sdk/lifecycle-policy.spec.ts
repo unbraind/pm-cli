@@ -102,6 +102,9 @@ describe("SDK terminal lifecycle policy", () => {
         }),
       }),
     );
+    expect(() => requireTerminalReasonWithRecovery({}, true, { operation: "update", status: "shipped" })).toThrow(
+      expect.objectContaining<PmCliError>({ context: expect.objectContaining({ examples: [expect.stringContaining("--status shipped"), expect.stringContaining("--status shipped")] }) }),
+    );
   });
 
   it("preserves predecessor edges while clearing transient blocked-state scalars", () => {

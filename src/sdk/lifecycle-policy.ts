@@ -118,7 +118,7 @@ export interface TerminalReasonResolution {
 export interface TerminalReasonRecoveryContext {
   /** Operation whose input failed terminal-reason governance. */
   operation: "close" | "create" | "update";
-  /** Terminal status requested by a create operation. */
+  /** Terminal status that a create or update asks for. */
   status?: string;
 }
 
@@ -186,15 +186,16 @@ export function requireTerminalReasonWithRecovery(
     return resolution;
   }
   const updates = recovery.operation === "update";
+  const status = recovery.status ?? "closed";
   const examples = updates
     ? [
-        'pm update <id> --status closed --close-reason "<closing summary>"',
-        'pm update <id> --status closed --message "<closing summary>"',
+        `pm update <id> --status ${status} --close-reason "<closing summary>"`,
+        `pm update <id> --status ${status} --message "<closing summary>"`,
       ]
     : recovery.operation === "create"
       ? [
-          `pm create --title "<title>" --type <type> --status ${recovery.status ?? "closed"} --close-reason "<closing summary>"`,
-          `pm create --title "<title>" --type <type> --status ${recovery.status ?? "closed"} --resolution "<resolution summary>"`,
+          `pm create --title "<title>" --type <type> --status ${status} --close-reason "<closing summary>"`,
+          `pm create --title "<title>" --type <type> --status ${status} --resolution "<resolution summary>"`,
           `pm create --stdin-json < item.json`,
         ]
       : [

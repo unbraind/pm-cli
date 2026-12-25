@@ -27,6 +27,7 @@ import {
   shouldCompletePlanOnClose,
   getActiveExtensionRegistrations,
 } from "../runtime-primitives.js";
+import { runWithExactItemLookup } from "../../core/store/item-store.js";
 import { collectBlockedByIds, indexBlockedByIds, resolveItemBlockers } from "../actionability.js";
 import {
   applyTerminalOrderingPolicy,
@@ -1022,8 +1023,8 @@ export interface ClosePlan {
   readonly options: CloseOperationOptions;
   /** Whether an update asked for this closure. */
   readonly routed: boolean;
-  /** Judges the transition an update asked for from the item as it is stored; throws where it is refused, else returns its warnings. */
-  readonly admitTransition?: (metadata: ItemMetadata) => string[];
+  /** Judges the closure from the status and type of the item it closes; throws where the workspace forbids it, else returns its warnings. */
+  readonly admitTransition?: ((item: Pick<ItemMetadata, "status" | "type">) => string[]) | undefined;
   /** Item this one duplicates, when the closure says so. */
   readonly duplicateOf: string | undefined;
   /** Terminal transition policy in effect. */
@@ -1149,7 +1150,7 @@ export async function planClose(
       message: options.message,
     },
     lifecyclePolicy.requireCloseReason,
-    { operation: routed ? "update" : "close" },
+    { operation: routed ? "update" : "close", status: statusRegistry.close_status },
   ).closeReason;
   const validateCloseMode =
     parseValidateCloseMode(options.validateClose) ??
@@ -1215,10 +1216,9 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
     releasedClaim = undefined;
     foundOwnership = { assignee: document.metadata.assignee, claim_principal: document.metadata.claim_principal };
     assertNotClosedYet(document, plan, edits !== undefined);
-    // Another writer can have moved the item since the update was judged, for example canceled it.
-    transitionWarnings = plan.admitTransition?.(document.metadata) ?? [];
   };
-  const result = await mutateItemWithHistoryContextResolver({
+  // The plan holds a storage id, which a second lookup could take for a spelling of another item.
+  const result = await runWithExactItemLookup(pmRoot, plan.id, () => mutateItemWithHistoryContextResolver({
     pmRoot,
     settings,
     typeToFolder: plan.typeToFolder,
@@ -1240,6 +1240,8 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
     async mutate(document) {
       if (edits === undefined) meetLockedItem(document);
       const { metadata } = document;
+      // The status is the one the lock found, which another writer can have changed, and the type is the one the edits store.
+      transitionWarnings = plan.admitTransition?.(metadata) ?? [];
       const activeChildIds = await activeChildrenAtWrite(plan, metadata);
       const dropped = dropOtherTerminalClosure(metadata, statusRegistry, edits?.suppliedKeys);
       completion = options.completedAt === undefined && metadata.completed_at !== undefined
@@ -1274,7 +1276,7 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
         warnings: closed.warnings,
       };
     },
-  });
+  }));
   return { result, completion, releasedClaim, transitionWarnings };
 }
 

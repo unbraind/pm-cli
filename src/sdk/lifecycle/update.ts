@@ -1363,6 +1363,9 @@ interface UpdateMutationContext {
   onReleasedClaim: (receipt: ReleasedClaimReceipt) => void;
 }
 
+/** Judges a requested status change for an item of this type in this status: throws where it is forbidden, else returns warnings. */
+type TransitionRule = (item: Pick<ItemMetadata, "status" | "type">) => string[];
+
 /** Inputs shared by the close-status routing of an update and its repeated-terminal-state check. */
 export interface CloseRouteContext {
   /** Close reason a schema field storing `close_reason` supplies: the evidence of a new closure, before the reason option. */
@@ -1376,7 +1379,7 @@ export interface CloseRouteContext {
   /** Workflow transition warnings collected before routing. */
   workflowTransitionWarnings: readonly string[];
   /** Judges the requested status change from an item's state; absent where the workspace has no rule for it. */
-  admitTransition?: ((metadata: ItemMetadata) => string[]) | undefined;
+  admitTransition?: TransitionRule | undefined;
   /** Global CLI options forwarded to nested commands. */
   global: GlobalOptions;
   /** Target item id. */
@@ -2045,37 +2048,32 @@ function blockedByResolutionWarnings(resolution: {
 
 /**
  * The rule the workspace has for the status change this update asks for, or
- * undefined where it has none. It is judged from the item it is given, so the
- * same rule serves the stored item and the locked one.
+ * undefined where it has none. It judges the status and type it is given: the
+ * stored ones before the update, and the locked ones when it is written.
  */
 function resolveTransitionRule(params: {
   options: UpdateCommandOptions;
-  runtimeFieldUpdates: Record<string, unknown>;
   fieldFlags: Record<string, boolean>;
   workflowEnforcement: GovernanceWorkflowEnforcement;
   typeWorkflows: NormalizedTypeWorkflow[];
   statusRegistry: RuntimeStatusRegistry;
-  typeRegistry: ReturnType<typeof resolveItemTypeRegistry>;
-}): ((metadata: ItemMetadata) => string[]) | undefined {
-  const { options, typeRegistry } = params;
+}): TransitionRule | undefined {
   if (
     params.workflowEnforcement === "off" ||
     params.typeWorkflows.length === 0 ||
     !params.fieldFlags.status ||
-    options.status === undefined
+    params.options.status === undefined
   ) {
     return undefined;
   }
-  const toStatus = options.status;
-  // A schema field that stores the type is written after the option.
-  const type = [params.runtimeFieldUpdates.type, options.type].find((value) => typeof value === "string");
-  return (metadata) => {
+  const toStatus = params.options.status;
+  return ({ status, type }) => {
     const warning = enforceTypeWorkflowTransition({
       enforcement: params.workflowEnforcement,
       typeWorkflows: params.typeWorkflows,
       statusRegistry: params.statusRegistry,
-      typeName: type === undefined ? metadata.type : (resolveTypeName(type, typeRegistry) ?? type),
-      fromStatus: metadata.status,
+      typeName: type,
+      fromStatus: status,
       toStatus,
     });
     return warning ? [warning] : [];
@@ -2084,7 +2082,8 @@ function resolveTransitionRule(params: {
 
 /** Judge the status change of an update from the item as it is stored. */
 async function collectWorkflowTransitionWarnings(params: {
-  admitTransition: ((metadata: ItemMetadata) => string[]) | undefined;
+  admitTransition: TransitionRule | undefined;
+  type: string | undefined;
   typeRegistry: ReturnType<typeof resolveItemTypeRegistry>;
   pmRoot: string;
   id: string;
@@ -2111,7 +2110,11 @@ async function collectWorkflowTransitionWarnings(params: {
   const { document } = await readLocatedItem(located, {
     schema: params.settings.schema,
   });
-  return params.admitTransition(document.metadata);
+  const { status, type } = document.metadata;
+  return params.admitTransition({
+    status,
+    type: params.type === undefined ? type : (resolveTypeName(params.type, params.typeRegistry) ?? params.type),
+  });
 }
 
 /** Route an update that asks for the close status to the closure writer, which stores its other fields in the same write. */
@@ -3341,9 +3344,9 @@ async function runUpdateWithContext(
     return buildNoopUpdateResult({ pmRoot, id, settings, typeRegistry });
   }
 
-  const admitTransition = resolveTransitionRule({ options, runtimeFieldUpdates, fieldFlags, workflowEnforcement, typeWorkflows, statusRegistry, typeRegistry });
+  const admitTransition = resolveTransitionRule({ options, fieldFlags, workflowEnforcement, typeWorkflows, statusRegistry });
   workflowTransitionWarnings.push(
-    ...(await collectWorkflowTransitionWarnings({ admitTransition, typeRegistry, pmRoot, id, settings })),
+    ...(await collectWorkflowTransitionWarnings({ admitTransition, type: options.type, typeRegistry, pmRoot, id, settings })),
   );
   const routedClose = await routeCloseStatusUpdate({
     options,

@@ -5,7 +5,7 @@
  * the workspace policy requires, before its first row is written (pm-nvzuj9).
  */
 import { normalizeItemId } from "../../core/item/id.js";
-import { isCloseStatus, normalizeStatusInput } from "../../core/item/status.js";
+import { isCloseStatus } from "../../core/item/status.js";
 import { resolveRuntimeFieldRegistry, resolveRuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
 import type { ItemMetadata, PmSettings } from "../../types/index.js";
 import type { BulkItemMutation, BulkItemUpdateMutation } from "../item-transaction.js";
@@ -25,9 +25,9 @@ interface StoredItems {
   readState(id: string): Promise<ClosedState | undefined>;
 }
 
-/** The options as the update takes them: a single value for a list, and a null as the unset of its field. */
-function asUpdateTakes({ options }: BulkItemUpdateMutation): UpdateCommandOptions {
-  const given = { ...options } as Record<string, unknown>;
+/** The options as the update takes them: by the author of the batch, a single value for a list, and a null as the unset of its field. */
+function asUpdateTakes({ options }: BulkItemUpdateMutation, author: string): UpdateCommandOptions {
+  const given = { ...options, author } as Record<string, unknown>;
   foldNullClearsIntoUnset("update", given);
   return normalizeMcpUpdateOptions(given) as UpdateCommandOptions;
 }
@@ -38,67 +38,38 @@ function suppliedReason(options: UpdateCommandOptions, fields: Readonly<Record<s
 }
 
 /**
- * The item a row's id reaches. Two spellings have one key only where the store
- * finds the same file for both. After a row that `creates` an item, a spelling
- * other than the stored id is uncertain: the new item can answer to it first.
- */
-async function reachedItem(id: string, creates: boolean, stored: StoredItems, settings: PmSettings): Promise<{ key: string; uncertain: boolean }> {
-  const found = await stored.locate(id);
-  return found === undefined ? { key: normalizeItemId(id, settings.id_prefix), uncertain: false } : { key: found.file, uncertain: creates && found.storageId !== id };
-}
-
-/** True when an update without a status can change why or when its closed item was closed. */
-function canCorrectClosure(options: UpdateCommandOptions, fields: Readonly<Record<string, unknown>>): boolean {
-  return [options.completedAt, options.closeReason, options.unset, fields.completed_at, fields.close_reason].some((value) => value !== undefined);
-}
-
-/**
  * Raise the refusal the update itself would raise under a policy that requires close reasons.
  *
- * A row is judged only where the state of its item is certain: as stored, or
- * as an earlier update row sets it. Any other row, such as one after a create
- * or a finalization of the same item, or one that repeats a closure an earlier
- * row edits, is refused by its own write, which undoes the rows before it.
+ * Only the first row of a batch that reaches an item is judged here, from the
+ * state the item is stored in. Any other row is refused by its own write, which
+ * undoes the rows before it. So is a row whose id can reach an item that an
+ * earlier row creates, unless the id is the stored one, which comes first.
  */
 export async function assertPlannedCloseReasons(
   mutations: readonly BulkItemMutation[],
-  settings: PmSettings,
+  { settings, author }: { settings: PmSettings; author: string },
   stored: StoredItems,
   forRow: (mutation: BulkItemMutation, index: number, judge: () => Promise<void>) => Promise<void>,
 ): Promise<void> {
   const statusRegistry = resolveRuntimeStatusRegistry(settings.schema);
   const fieldRegistry = resolveRuntimeFieldRegistry(settings.schema);
-  // An item whose status an earlier row changes, with its state when that row alone decides it.
-  const planned = new Map<string, ClosedState | undefined>();
-  // Items whose closure an earlier row can have corrected, without a status.
-  const edited = new Set<string>();
-  const stateBefore = async (id: string, key: string): Promise<ClosedState | undefined> => {
-    if (planned.has(key)) return planned.get(key);
-    const state = await stored.readState(id);
-    return state !== undefined && edited.has(key) && isCloseStatus(state.status, statusRegistry) ? undefined : state;
+  const judge = async (mutation: BulkItemUpdateMutation): Promise<void> => {
+    const { options, runtimeFieldUpdates: fields } = settleUpdateStatus(asUpdateTakes(mutation, author), fieldRegistry, statusRegistry, false);
+    if (options.status === undefined || !isCloseStatus(options.status, statusRegistry)) return;
+    assertRoutedCloseKeepsRequiredReason({ options, settings });
+    const state = await stored.readState(mutation.id);
+    if (state === undefined || describesCurrentTerminalState(state, options, { statusRegistry, settings })) return;
+    requireTerminalReasonWithRecovery({ explicit: suppliedReason(options, fields), message: options.message }, true, { operation: "update", status: statusRegistry.close_status });
   };
-  const judge = async (mutation: BulkItemUpdateMutation, key: string): Promise<void> => {
-    const { options, runtimeFieldUpdates: fields } = settleUpdateStatus(asUpdateTakes(mutation), fieldRegistry, statusRegistry, false);
-    if (options.status === undefined) {
-      if (canCorrectClosure(options, fields)) edited.add(key);
-      return;
-    }
-    const status = normalizeStatusInput(options.status, statusRegistry);
-    if (status === statusRegistry.close_status) {
-      assertRoutedCloseKeepsRequiredReason({ options, settings });
-      const state = await stateBefore(mutation.id, key);
-      const repeats = state === undefined || describesCurrentTerminalState(state, options, { statusRegistry, settings });
-      if (!repeats) requireTerminalReasonWithRecovery({ explicit: suppliedReason(options, fields), message: options.message }, true, { operation: "update" });
-    }
-    planned.set(key, status === undefined || status === statusRegistry.close_status ? undefined : { status });
-  };
-  let creates = false;
+  // Files of the items that earlier rows reach. Several spellings can reach one file.
+  const reached = new Set<string>();
+  const created = new Set<string>();
   for (const [index, mutation] of mutations.entries()) {
-    creates ||= mutation.op === "create";
-    const { key, uncertain } = await reachedItem(mutation.id, creates, stored, settings);
-    if (uncertain) planned.set(key, undefined);
-    if (mutation.op === "update") await forRow(mutation, index, () => judge(mutation, key));
-    // Releasing a claim leaves the state of the item as it is.
-    else if (mutation.op !== "release") planned.set(key, undefined);
+    const item = await stored.locate(mutation.id);
+    const prefixedId = normalizeItemId(mutation.id, settings.id_prefix);
+    const isFirst = item !== undefined && !reached.has(item.file) && (item.storageId === mutation.id || !created.has(prefixedId));
+    if (mutation.op === "update" && isFirst) await forRow(mutation, index, () => judge(mutation));
+    if (mutation.op === "create") created.add(prefixedId);
+    if (item !== undefined) reached.add(item.file);
   }
 }

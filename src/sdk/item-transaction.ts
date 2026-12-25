@@ -2389,12 +2389,12 @@ function resolveCreateConflict(value: unknown): "adopt" | "refuse" {
 }
 
 /** Judge the close reasons of a batch before its first write. A batch with a journal has begun, so its steps judge the rows. */
-async function assertFreshBatchCloseReasons(identity: { pmRoot: string; transactionId: string }, mutations: readonly BulkItemMutation[], settings: PmSettings): Promise<void> {
+async function assertFreshBatchCloseReasons(identity: { pmRoot: string; transactionId: string; author: string }, mutations: readonly BulkItemMutation[], settings: PmSettings): Promise<void> {
   if (!settings.governance.require_close_reason) return;
   const existing = await readWorkspaceTransaction(identity.pmRoot, identity.transactionId);
   if (existing !== undefined && existing.status !== "compensated") return;
   const { schema } = settings;
-  await assertPlannedCloseReasons(mutations, settings, {
+  await assertPlannedCloseReasons(mutations, { settings, author: identity.author }, {
     locate: async (id) => {
       const located = await locateItemFile(identity.pmRoot, id);
       return located && { storageId: located.id, file: await storedFileIdentity(located.itemPath) };

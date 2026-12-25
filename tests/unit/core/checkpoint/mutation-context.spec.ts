@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { attributedHistoryContext, withCheckpointMutation, withTransactionStepMutation } from "../../../../src/core/checkpoint/mutation-context.js";
+import { acquireLockLease } from "../../../../src/core/lock/lock.js";
 import { clearActiveExtensionHooks, createEmptyExtensionHookRegistry, runActiveBeforeMutationHooks, runActiveOnWriteHooks, runActiveServiceOverride, setActiveExtensionHooks, setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
 
 describe("bulk checkpoint attribution isolation", () => {
@@ -35,17 +36,18 @@ describe("bulk checkpoint attribution isolation", () => {
     hooks.onWrite = [{ layer: "project", name: "observer", run: note }];
     hooks.beforeMutation = [{ layer: "project", name: "guard", run: () => { note(); return { allow: true }; } }];
     setActiveExtensionHooks(hooks);
-    setActiveExtensionServices({ overrides: [{ layer: "project", name: "storage", service: "item_store_write", run: () => { note(); return undefined; } }] } as never);
+    setActiveExtensionServices({ overrides: [{ layer: "project", name: "storage", service: "item_store_write", run: () => { note(); return undefined; } }, { layer: "project", name: "locks", service: "lock_acquire", run: () => { note(); return { release: note }; } }] } as never);
     try {
       await withTransactionStepMutation({ pmRoot: "/tracker", itemId: "pm-a", marker: "step" }, async () => {
         await runActiveBeforeMutationHooks({ operation: "update", pm_root: "/tracker", before: null, after: null, changed_fields: [], author: "me", sdk: {} as never });
         await runActiveServiceOverride("item_store_write", {});
+        await (await acquireLockLease("/tracker", "pm-a", 60, "me")).release();
         await runActiveOnWriteHooks({ path: "/tracker/tasks/pm-a.toon", scope: "project", op: "update" } as never);
         expect(attributedHistoryContext("/tracker", "pm-a")).toEqual({ item_transaction_step: "step" });
       });
       proceed();
       await Promise.all(later);
-      expect(seen).toEqual(Array.from({ length: 6 }, () => "own"));
+      expect(seen).toEqual(Array.from({ length: 10 }, () => "own"));
     } finally {
       clearActiveExtensionHooks();
     }

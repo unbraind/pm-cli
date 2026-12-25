@@ -3879,7 +3879,7 @@
         "signature ./sdk/runtime:AcquireLockOptions"
       ],
       "package_version": "2026.12.25",
-      "reason": "pm-j8fwia: WorkspaceTransactionGcEntry.reason has the new value locked, which a switch over every reason has to handle. pm-9u18ud, pm-dox5dd, pm-nvzuj9: everything else is an optional addition. A mutation can name an operation it performs first (precededBy, with the new ItemMutationOutcome and PrecedingItemMutation), a guard SDK can be given a staged item, WorkspaceTransactionStep.inspect receives the journaled result and can report a partial step, an exact lookup scope can pin a second spelling, the reason refusal can speak for an update, and BulkItemMutationOutcome carries the receipts of update and close rows; existing callbacks, steps and callers keep compiling"
+      "reason": "Two unions have a new value, which a switch over every value has to handle: WorkspaceTransactionGcEntry.reason has locked (pm-j8fwia), and TerminalReasonRecoveryContext.operation has update (pm-nvzuj9). pm-9u18ud, pm-dox5dd, pm-nvzuj9: everything else is an optional addition. A mutation can name an operation it performs first (precededBy, with the new ItemMutationOutcome and PrecedingItemMutation), a guard SDK can be given a staged item, WorkspaceTransactionStep.inspect receives the journaled result and can report a partial step, an exact lookup scope can pin a second spelling, and BulkItemMutationOutcome carries the receipts of update and close rows; existing callbacks, steps and callers keep compiling"
     }
   ],
   "entrypoints": {

@@ -16,6 +16,7 @@ import {
   readLocatedItem,
   resolveIsoOrRelative,
   resolveRuntimeFieldRegistry,
+  resolveRuntimeStatusRegistry,
   serializeItemDocument,
   toItemRecord,
   transferMutationStdinTokenPolicy,
@@ -95,7 +96,10 @@ export function assertRoutedCloseKeepsRequiredReason(context: Pick<CloseRouteCon
   if (!context.settings.governance.require_close_reason || !unsetsCloseReason(context.options)) {
     return;
   }
-  requireTerminalReasonWithRecovery({ explicit: context.options.closeReason }, true, { operation: "update" });
+  requireTerminalReasonWithRecovery({ explicit: context.options.closeReason }, true, {
+    operation: "update",
+    status: resolveRuntimeStatusRegistry(context.settings.schema).close_status,
+  });
 }
 
 /**

@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { PmClient, WorkspaceTransactionInterruptedError, commitItemMutations, readItemTransaction, type BulkItemMutation } from "../../../../src/sdk/index.js";
@@ -77,8 +77,7 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
         ["plain", [{ op: "update", id: second!, options: { status: "closed" } }]],
         ["other spelling", [{ op: "update", id: second!.replace(/^pm-/u, ""), options: { status: "CLOSED" } }]],
         ["blank words", [{ op: "update", id: second!, options: { status: "closed", closeReason: " ", message: " " } }]],
-        ["after an open row", [{ op: "update", id: second!, options: { status: "in_progress" } }, { op: "update", id: second!, options: { status: "closed" } }]],
-        ["after a released claim", [{ op: "release", id: second! }, { op: "update", id: second!, options: { status: "closed" } }]],
+        ["after a create of another item", [{ op: "create", id: "pm-new", options: { title: "New", type: "Task" } }, { op: "update", id: second!.replace(/^pm-/u, ""), options: { status: "closed" } }]],
         ["reason null beside a message", [{ op: "update", id: second!, options: { status: "closed", message: "Shipped", closeReason: null } as never }]],
         ["reason unset beside a message", [{ op: "update", id: second!, options: { status: "closed", message: "Shipped", unset: ["close-reason"] } }]],
       ];
@@ -87,14 +86,19 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
         expect(await readItemTransaction(pmPath, name.replaceAll(" ", "-")), name).toBeUndefined();
       }
       expect(await Promise.all([first!, second!].map((id) => historyOf(pmPath, id)))).toEqual(before);
-      // The state after a row that creates or finalizes the item is certain only to the write itself, which undoes the batch.
-      await expect(commit("created", [touch, { op: "create", id: "pm-new", options: { title: "New", type: "Task" } }, { op: "update", id: "pm-new", options: { status: "closed" } }])).rejects.toMatchObject(refusal);
-      expect((await readItemTransaction(pmPath, "created"))?.journal.status).toBe("compensated");
-      expect((await client.get(first!)).item.description).not.toBe("Written first");
+      // A later row of an item finds what the rows before it leave, so its own write judges it, and a refusal undoes them.
+      const undone = async (transactionId: string, mutations: BulkItemMutation[]) => {
+        await expect(commit(transactionId, [touch, ...mutations])).rejects.toMatchObject(refusal);
+        expect((await readItemTransaction(pmPath, transactionId))?.journal.status).toBe("compensated");
+        expect((await client.get(first!)).item.description).not.toBe("Written first");
+      };
+      await undone("created", [{ op: "create", id: "pm-later", options: { title: "New", type: "Task" } }, { op: "update", id: "pm-later", options: { status: "closed" } }]);
+      await undone("moved", [{ op: "update", id: second!, options: { status: "in_progress" } }, { op: "update", id: second!, options: { status: "closed" } }]);
+      await undone("released", [{ op: "release", id: second! }, { op: "update", id: second!, options: { status: "closed" } }]);
       // A closed item that an earlier row opens again needs a reason like any open one.
       await client.close(second!, "Delivered");
-      await expect(commit("reopened", [touch, { op: "update", id: second!, options: { status: "open" } }, { op: "update", id: second!, options: { status: "closed" } }])).rejects.toMatchObject(refusal);
-      expect(await readItemTransaction(pmPath, "reopened")).toBeUndefined();
+      await undone("reopened", [{ op: "update", id: second!, options: { status: "open" } }, { op: "update", id: second!, options: { status: "closed" } }]);
+      expect((await client.get(second!)).item).toMatchObject({ status: "closed", close_reason: "Delivered" });
     });
   });
 
@@ -106,9 +110,9 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       await client.update(corrected!, { status: "closed", closeReason: "Delivered", completedAt: "2026-01-01T00:00:00.000Z" });
       const completedAt = "2026-01-02T00:00:00.000Z";
       await expect(commit("corrected", [{ op: "update", id: corrected!, options: { completedAt } }, { op: "update", id: corrected!, options: { status: "closed", completedAt } }])).resolves.toMatchObject({ status: "committed" });
-      // An edit that leaves the closure alone does not blur it: a new completion time still needs its reason.
-      await expect(commit("untouched", [{ op: "update", id: corrected!, options: { title: "Renamed" } }, { op: "update", id: corrected!, options: { status: "closed", completedAt: "2026-01-03T00:00:00.000Z" } }])).rejects.toMatchObject(refusal);
-      expect(await readItemTransaction(pmPath, "untouched")).toBeUndefined();
+      // Another completion time is a new closure, which needs its reason.
+      await expect(commit("another-time", [{ op: "update", id: corrected!, options: { status: "closed", completedAt: "2026-01-03T00:00:00.000Z" } }])).rejects.toMatchObject(refusal);
+      expect(await readItemTransaction(pmPath, "another-time")).toBeUndefined();
       // After a prefix change one spelling can name an item of its own, whose state is no other's.
       const settings = await readSettings(pmPath);
       settings.id_prefix = "task-";
@@ -123,29 +127,40 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     });
   });
 
-  it("judges items apart whose ids differ only in case, and as one item where both spellings reach one file", async () => {
+  it("judges the first row of each item, where spellings that reach one file are one item", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const mutations: BulkItemMutation[] = [{ op: "update", id: "PM-Alpha", options: { status: "in_progress" } }, { op: "update", id: "pm-alpha", options: { status: "closed" } }];
       const settings = await readSettings(pmPath);
-      const state = { status: "closed", close_reason: "Done" } as const;
-      const judge = (fileOf: (id: string) => string) => assertPlannedCloseReasons(mutations, settings, { locate: (id) => Promise.resolve({ storageId: id, file: fileOf(id) }), readState: () => Promise.resolve(state) }, (_mutation, _index, run) => run());
-      await expect(judge((id) => `file of ${id}`)).resolves.toBeUndefined();
-      await expect(judge(() => "one file")).rejects.toThrow("Close reason text is required");
+      const judge = (fileOf: (id: string) => string) => assertPlannedCloseReasons(mutations, { settings, author }, { locate: (id) => Promise.resolve({ storageId: id, file: fileOf(id) }), readState: () => Promise.resolve({ status: "open" }) }, (_mutation, _index, run) => run());
+      await expect(judge((id) => `file of ${id}`)).rejects.toThrow("Close reason text is required");
+      await expect(judge(() => "one file")).resolves.toBeUndefined();
+    });
+  });
+
+  it("reads the options of a row by the author of the batch", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, true, "First");
+      await writeFile(path.join(pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "moved_by", metadata_key: "status", type: "string", cli_flag: "moved-by", cli_aliases: ["author"], commands: ["update"] }] }));
+      const row: BulkItemMutation = { op: "update", id: id!, options: { title: "Renamed", author: "closed" } as never };
+      await expect(commitItemMutations({ pmRoot: pmPath, author: "open", transactionId: "by-open", mutations: [row] })).resolves.toMatchObject({ status: "committed" });
+      expect((await client.get(id!)).item).toMatchObject({ title: "Renamed", status: "open" });
     });
   });
 
   it("leaves a row to its own write when an earlier row creates an item its id can reach first", async () => {
     await withTempPmPath(async ({ pmPath }) => {
-      const settings = await readSettings(pmPath);
+      // The workspace got another prefix after the item was stored.
+      const settings = { ...await readSettings(pmPath), id_prefix: "task-" };
       const created: BulkItemMutation = { op: "create", id: "task-pm-alpha", options: { title: "Shadow", type: "Task" } };
-      const judge = (id: string, ...before: BulkItemMutation[]) => assertPlannedCloseReasons([...before, { op: "update", id, options: { status: "closed" } }], settings, {
-        locate: (raw) => Promise.resolve(raw === created.id ? undefined : { storageId: "pm-alpha", file: "stored" }), readState: () => Promise.resolve({ status: "open" }),
+      const judge = (id: string, ...before: BulkItemMutation[]) => assertPlannedCloseReasons([...before, { op: "update", id, options: { status: "closed" } }], { settings, author }, {
+        locate: (raw) => Promise.resolve(raw.toLowerCase() !== "pm-alpha" ? undefined : { storageId: "pm-alpha", file: "stored" }), readState: () => Promise.resolve({ status: "open" }),
       }, (_mutation, _index, run) => run());
       await expect(judge("PM-ALPHA", created)).resolves.toBeUndefined();
       const refused = { context: { code: "close_reason_required", examples: expect.arrayContaining([expect.stringContaining("pm update")]) } };
-      // The stored id reaches its item before any other, and without a create nothing changes what an id reaches.
+      // The stored id reaches its item before any other, and only an item that the id also names can take its place.
       await expect(judge("pm-alpha", created)).rejects.toMatchObject(refused);
       await expect(judge("PM-ALPHA")).rejects.toMatchObject(refused);
+      await expect(judge("PM-ALPHA", { ...created, id: "beta" })).rejects.toMatchObject(refused);
     });
   });
 

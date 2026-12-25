@@ -1185,7 +1185,7 @@ const assertBulkCloseReason = (plan: UpdateManyPlan, update: UpdateCommandOption
   });
   if (!needsReason) return;
   const { close_reason: fieldCloseReason } = collectRuntimeUpdateFieldValues(update as Record<string, unknown>, runtimeFieldRegistry, runtimeFieldCommands);
-  requireTerminalReasonWithRecovery({ explicit: typeof fieldCloseReason === "string" && fieldCloseReason.trim().length > 0 ? fieldCloseReason : update.closeReason, message: update.message }, settings.governance.require_close_reason, { operation: "update" });
+  requireTerminalReasonWithRecovery({ explicit: typeof fieldCloseReason === "string" && fieldCloseReason.trim().length > 0 ? fieldCloseReason : update.closeReason, message: update.message }, settings.governance.require_close_reason, { operation: "update", status: statusRegistry.close_status });
 };
 
 /** Applies a prepared plan, checkpointing actionable rows when requested. */

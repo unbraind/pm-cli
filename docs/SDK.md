@@ -2060,11 +2060,10 @@ name the step in the message alone. The marker is never
 stored as a close reason. While `governance.require_close_reason` is on, an
 update row that closes an open item needs `closeReason`, `message` or a schema
 field that stores the reason, or it is refused with `close_reason_required`. In
-a new batch that happens before the first write where the stored item and the
-earlier update rows tell the state the row will find. A row after a create, a
-closure or a finalization of the same item, a create row with a closed status,
-and a row of a resumed batch are refused by their own write, which undoes the
-batch. Finish a batch with the release that began it or a later one: releases up
+a new batch that happens before the first write for the first row that reaches a
+stored item. A later row of the same item, a row whose id can also reach an item
+that an earlier row creates, a create row with a closed status, and a row of a
+resumed batch are refused by their own write, which undoes the batch. Finish a batch with the release that began it or a later one: releases up
 to 2026.12.25 look for the step in the message alone, so they would run a row
 that has a message of its own a second time.
 Updates are compensated by restoring the captured pre-mutation version; closes treat an already closed target as

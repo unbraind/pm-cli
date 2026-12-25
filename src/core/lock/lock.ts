@@ -13,6 +13,7 @@ import {
   runActiveOnWriteHooks,
   runActiveServiceOverride,
 } from "../extensions/index.js";
+import { runAsExtensionCallback } from "../extensions/callback-scope.js";
 import { EXIT_CODE } from "../shared/constants.js";
 import { PmCliError, type PmCliErrorContext } from "../shared/errors.js";
 import { toErrorMessage } from "../shared/primitives.js";
@@ -1623,7 +1624,7 @@ export async function acquireLockLease(
     if (release) {
       return {
         release: async () => {
-          await Promise.resolve(release());
+          await runAsExtensionCallback(async () => { await release(); });
           await runActiveServiceOverride("lock_release", {
             pm_root: pmRoot,
             id,

@@ -4,9 +4,9 @@
  */
 import { link, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { clearActiveExtensionHooks, createEmptyExtensionHookRegistry, setActiveExtensionHooks } from "../../../../src/core/extensions/index.js";
-import { acquireLock } from "../../../../src/core/lock/lock.js";
+import * as locks from "../../../../src/core/lock/lock.js";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
 import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 import { runWorkflowPolicyAction } from "../../../../src/sdk/governance/workflow-policy.js";
@@ -20,7 +20,21 @@ import { PmClient } from "../../../../src/sdk/runtime.js";
 import { withIsolatedHarnessEnvironment } from "../../../helpers/withIsolatedHarnessEnvironment.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
 
-afterEach(() => clearActiveExtensionHooks());
+afterEach(() => { clearActiveExtensionHooks(); vi.restoreAllMocks(); });
+
+const acquire = locks.acquireLockLease;
+
+/** Let another writer change the item between the read a write was planned from and the lock it is written under. */
+function whenItemIsLocked(id: string, change: () => Promise<unknown>): void {
+  let pending = true;
+  vi.spyOn(locks, "acquireLockLease").mockImplementation(async (...args) => {
+    if (pending && args[1] === id) {
+      pending = false;
+      await change();
+    }
+    return acquire(...args);
+  });
+}
 
 const itemFile = (context: TempPmContext, id: string) => path.join(context.pmPath, "tasks", `${id}.toon`);
 const historyFile = (context: TempPmContext, id: string) => path.join(context.pmPath, "history", `${id}.jsonl`);
@@ -151,13 +165,8 @@ describe("an update that closes its item (pm-9u18ud)", () => {
       const settings = JSON.parse(await readFile(settingsFile, "utf8")) as { schema?: object };
       await writeFile(settingsFile, JSON.stringify({ ...settings, schema: { ...settings.schema, type_workflows: [{ type: "Task", allowed_transitions: [["open", "canceled"], ["open", "closed"]] }] } }));
       await governance(context, { workflow_enforcement: enforcement });
-      const release = await acquireLock(context.pmPath, id, 60, "another", false, false, 0);
-      const closing = client.update(id, { status: "closed", closeReason: "Shipped", ...fields }).then((result) => result.warnings, (error: Error) => error.message);
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      // The holder of the lock cancels the item.
-      await writeFile(itemFile(context, id), (await readFile(itemFile(context, id), "utf8")).replace(/^(\s*status:\s*)open$/mu, "$1canceled"));
-      await release();
-      const outcome = await closing;
+      whenItemIsLocked(id, async () => writeFile(itemFile(context, id), (await readFile(itemFile(context, id), "utf8")).replace(/^(\s*status:\s*)open$/mu, "$1canceled")));
+      const outcome = await client.update(id, { status: "closed", closeReason: "Shipped", ...fields }).then((result) => result.warnings, (error: Error) => error.message);
       const refused = "Disallowed transition for type \"Task\": canceled -> closed";
       if (enforcement === "strict") expect(outcome).toContain(refused);
       else expect((outcome as string[]).filter((warning) => warning.includes(refused))).toHaveLength(1);
@@ -180,6 +189,37 @@ describe("an update that closes its item (pm-9u18ud)", () => {
     });
   });
 
+  it("judges the transition for the stored type when the update leaves it alone", async () => {
+    await withTempPmPath(async (context) => {
+      // The field answers to the message too, but a closing update keeps the message for its history entry.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "chosen_type", metadata_key: "type", type: "string", cli_flag: "chosen-type", cli_aliases: ["message"], commands: ["update"] }] }));
+      const settingsFile = path.join(context.pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(settingsFile, "utf8")) as { schema?: object };
+      await writeFile(settingsFile, JSON.stringify({ ...settings, schema: { ...settings.schema, type_workflows: [{ type: "Task", allowed_transitions: [["open", "in_progress"]] }] } }));
+      await governance(context, { workflow_enforcement: "strict" });
+      const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
+      const id = await create(client);
+      const before = await bytes(context, id);
+      await expect(client.update(id, { title: "Renamed", status: "closed", closeReason: "Shipped", message: "Issue" })).rejects.toThrow('Disallowed transition for type "Task"');
+      expect(await bytes(context, id)).toEqual(before);
+    });
+  });
+
+  it("closes the item the update was planned for when another answers to its stored id", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
+      const peer = await create(client, { id: "pm-beta" });
+      // An import can store an id that begins with a hash, which is also the shorthand of another item's id.
+      const imported = `#${peer}`;
+      const source = await readFile(itemFile(context, peer), "utf8");
+      await writeFile(itemFile(context, imported), source.replace(peer, `"${imported}"`));
+      const before = await bytes(context, peer);
+      await client.update(`#${imported}`, { title: "Renamed", status: "closed", closeReason: "Shipped" });
+      expect(await bytes(context, peer)).toEqual(before);
+      expect(await readFile(itemFile(context, imported), "utf8")).toMatch(/closed/u);
+    });
+  });
+
   it.each([{}, { title: "Renamed" }])("refuses a strict closure over a child reopened while it waited for the lock: %j", async (fields) => {
     await withTempPmPath(async (context) => {
       const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
@@ -188,13 +228,9 @@ describe("an update that closes its item (pm-9u18ud)", () => {
       const child = await create(client, { parent, ...evidence });
       await client.close(child, "Shipped");
       await governance(context, { close_validation_default: "strict" });
-      const release = await acquireLock(context.pmPath, parent, 60, "another", false, false, 0);
       const before = await bytes(context, parent);
-      const closing = expect(client.update(parent, { status: "closed", closeReason: "Shipped", ...fields })).rejects.toThrow(/active child/u);
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      await client.update(child, { status: "open" });
-      await release();
-      await closing;
+      whenItemIsLocked(parent, () => client.update(child, { status: "open" }));
+      await expect(client.update(parent, { status: "closed", closeReason: "Shipped", ...fields })).rejects.toThrow(/active child/u);
       expect(await bytes(context, parent)).toEqual(before);
     });
   });
@@ -272,13 +308,8 @@ describe("an update that closes its item (pm-9u18ud)", () => {
       const reopened = await bytes(context, id);
       const store = async ([item, history]: string[]) => { await writeFile(itemFile(context, id), item!); await writeFile(historyFile(context, id), history!); };
       await store(closed);
-      const release = await acquireLock(context.pmPath, id, 60, "another writer");
-      const updating = client.update(id, { status: "closed", closeReason: "Shipped", title: "Renamed" });
-      // The update has read the closed item by the time it waits for the lock.
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      await store(reopened);
-      await release();
-      const result = await updating;
+      whenItemIsLocked(id, () => store(reopened));
+      const result = await client.update(id, { status: "closed", closeReason: "Shipped", title: "Renamed" });
       expect(result.warnings).toContain("auto_routed_from_update_to_close");
       expect(result.warnings).not.toContain("terminal_state_unchanged");
       expect((await client.get(id)).item).toMatchObject({ status: "closed", title: "Renamed" });
@@ -464,12 +495,9 @@ describe("closing an item that ended another way (GH-1904)", () => {
         const canceled = await bytes(context, id);
         const store = async ([item, history]: string[]) => { await writeFile(itemFile(context, id), item!); await writeFile(historyFile(context, id), history!); };
         await store(planned);
-        const release = await acquireLock(context.pmPath, id, 60, "another writer");
-        const closing = runCloseMany({ list: { ids: id }, reason: "Second", force }, { path: context.pmPath });
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        await store(canceled);
-        await release();
-        return { rows: (await closing).rows, item: (await client.get(id)).item };
+        whenItemIsLocked(id, () => store(canceled));
+        const { rows } = await runCloseMany({ list: { ids: id }, reason: "Second", force }, { path: context.pmPath });
+        return { rows, item: (await client.get(id)).item };
       };
       expect(await closeWhileCanceled(false)).toMatchObject({ rows: [{ status: "failed", error: expect.stringContaining("changed to canceled after this bulk close was planned") }], item: { status: "canceled" } });
       expect(await closeWhileCanceled(true)).toMatchObject({ rows: [{ status: "closed" }], item: { status: "closed", close_reason: "Second" } });
