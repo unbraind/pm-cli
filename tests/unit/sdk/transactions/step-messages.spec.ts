@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { PmClient, WorkspaceTransactionInterruptedError, commitItemMutations, readItemTransaction, type BulkItemMutation } from "../../../../src/sdk/index.js";
 import { mutateItemWithHistoryContext } from "../../../../src/core/store/item-store.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
+import { readItemRevision } from "../../../../src/sdk/lifecycle/item-revision.js";
 import { assertPlannedCloseReasons } from "../../../../src/sdk/transactions/planned-close-reasons.js";
 import type { HistoryEntry } from "../../../../src/types/index.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
@@ -145,6 +146,10 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       const row: BulkItemMutation = { op: "update", id: id!, options: { title: "Renamed", author: "closed" } as never };
       await expect(commitItemMutations({ pmRoot: pmPath, author: "open", transactionId: "by-open", mutations: [row] })).resolves.toMatchObject({ status: "committed" });
       expect((await client.get(id!)).item).toMatchObject({ title: "Renamed", status: "open" });
+      // The revision guard of a row is no option of its update, also where a field answers to its name.
+      await writeFile(path.join(pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "moved_by", metadata_key: "status", type: "string", cli_flag: "moved-by", cli_aliases: ["expect-hash"], commands: ["update"] }] }));
+      const guarded: BulkItemMutation = { op: "update", id: id!, options: { status: "closed", closeReason: "Delivered", expectHash: (await readItemRevision(id!, { pmRoot: pmPath })).item_hash } as never };
+      await expect(commitItemMutations({ pmRoot: pmPath, author, transactionId: "guarded", mutations: [guarded] })).resolves.toMatchObject({ status: "committed" });
     });
   });
 

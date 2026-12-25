@@ -203,6 +203,19 @@ describe("an update that closes its item (pm-9u18ud)", () => {
     });
   });
 
+  it("refuses an edit no read accepts although the closure would replace its value", async () => {
+    await withTempPmPath(async (context) => {
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "delivery", metadata_key: "completed_at", type: "string", cli_flag: "delivery", commands: ["update"] }] }));
+      const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
+      const id = await create(client);
+      const before = await bytes(context, id);
+      const closure = { status: "closed", closeReason: "Shipped", completedAt: "2026-01-02T00:00:00.000Z" };
+      await expect(client.update(id, { ...closure, delivery: "not a timestamp" } as never)).rejects.toThrow("no read accepts");
+      expect(await bytes(context, id)).toEqual(before);
+      await expect(client.update(id, { ...closure, delivery: "2026-01-01T00:00:00.000Z" } as never)).resolves.toMatchObject({ item: { status: "closed" } });
+    });
+  });
+
   it("judges the transition for the stored type when the update leaves it alone", async () => {
     await withTempPmPath(async (context) => {
       // The field answers to the message too, but a closing update keeps the message for its history entry.
@@ -498,6 +511,22 @@ describe("closing an item that ended another way (GH-1904)", () => {
       expect((await client.get(canceled)).item).toMatchObject({ status: "canceled" });
       await expect(runUpdateMany({ list: { ids: canceled }, update: { status: "closed", closeReason: "Second" } } as never, global)).resolves.toMatchObject({ updated_count: 1 });
       expect((await client.get(canceled)).item).toMatchObject({ status: "closed", close_reason: "Second" });
+    });
+  });
+
+  it("holds only the closure of a bulk close's row to the state it was planned for, not what a hook writes later", async () => {
+    await withTempPmPath(async (context) => {
+      const id = await create(new PmClient({ pmRoot: context.pmPath, author: "holder" }));
+      let later: Promise<unknown> | undefined;
+      let proceed = (): void => undefined;
+      const returned = new Promise<void>((resolve) => { proceed = resolve; });
+      const hooks = createEmptyExtensionHookRegistry();
+      hooks.onWrite = [{ layer: "project", name: "observer", run: () => { later ??= returned.then(() => new PmClient({ pmRoot: context.pmPath, author: "observer", noExtensions: true }).update(id, { title: "Observed" })); } }];
+      setActiveExtensionHooks(hooks);
+      const { rows } = await runCloseMany({ list: { ids: id }, reason: "Shipped" }, { path: context.pmPath });
+      expect(rows).toEqual([expect.objectContaining({ id, status: "closed" })]);
+      proceed();
+      await expect(later).resolves.toMatchObject({ item: { title: "Observed", status: "closed" } });
     });
   });
 

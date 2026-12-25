@@ -989,6 +989,12 @@ interface AdmittedMutation {
   policyDecisions: WorkflowPolicyDecision[];
 }
 
+/** Refuse a document between two operations of one write that no read would accept, although the next one can replace the value. */
+function refuseUnreadableStage(id: string, document: ItemDocument, { settings, extensionFieldNames }: Pick<DeferredItemMutationParams, "settings" | "extensionFieldNames">): void {
+  const contents = serializeItemDocument(document, { format: "toon", schema: settings.schema, extensionFieldNames });
+  refuseUnreadableBeforeHistory(id, `${id}.toon`, contents, { settings, extensionFieldNames, document });
+}
+
 /**
  * Perform the operations of a write one after the other. Each starts from the
  * document the one before it left, in the form a read returns, and policies and
@@ -1025,6 +1031,7 @@ async function performOperations(
       author,
       sdk: createMutationGuardSdk({ pmRoot, settings, typeToFolder, ...(before === locked.before ? {} : { staged: { itemPath: locked.located.itemPath, document: before } }) }),
     });
+    if (operation !== params) refuseUnreadableStage(locked.located.id, after, params);
     admitted.document = source = after;
     admitted.changedFields = [...new Set([...admitted.changedFields, ...changedFields])];
     admitted.policyWarnings = [...new Set([...admitted.policyWarnings, ...policies.warnings])];

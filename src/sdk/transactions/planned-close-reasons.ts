@@ -14,7 +14,7 @@ import { assertRoutedCloseKeepsRequiredReason, describesCurrentTerminalState } f
 import { settleUpdateStatus } from "../lifecycle/requested-status.js";
 import { foldNullClearsIntoUnset } from "../lifecycle/shared-unset-fields.js";
 import type { UpdateCommandOptions } from "../lifecycle/update.js";
-import { normalizeMcpUpdateOptions } from "../runtime-input.js";
+import { normalizeMcpUpdateOptions, splitExpectHashInput } from "../runtime-input.js";
 
 /** The stored fields that decide whether a closure repeats the state an item already has. */
 type ClosedState = Pick<ItemMetadata, "status" | "close_reason" | "completed_at">;
@@ -26,9 +26,9 @@ interface StoredItem {
   readState(): Promise<ClosedState>;
 }
 
-/** The options as the update takes them: by the author of the batch, a single value for a list, and a null as the unset of its field. */
+/** The options as the update takes them: by the author of the batch, without its revision guard, a single value for a list, and a null as the unset of its field. */
 function asUpdateTakes({ options }: BulkItemUpdateMutation, author: string): UpdateCommandOptions {
-  const given = { ...options, author } as Record<string, unknown>;
+  const given = { ...splitExpectHashInput(options as Record<string, unknown>).dispatchArgs, author };
   foldNullClearsIntoUnset("update", given);
   return normalizeMcpUpdateOptions(given) as UpdateCommandOptions;
 }

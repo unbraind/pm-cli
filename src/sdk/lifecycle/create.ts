@@ -10,6 +10,7 @@ import { isLiteralMutationInput, mutationInputAudience, mutationOptionLabel, typ
 import { assertStoredContentsReadable } from "../../core/store/required-field-guard.js";
 import { assertMutationStringOperand, prepareNativeMutationOptions } from "../runtime/mutation-value-validation.js";
 import { enforceWorkflowMutation } from "../../core/policy/workflow-policy-store.js";
+import { runAsExtensionCallback } from "../../core/extensions/callback-scope.js";
 import { attributedHistoryContext, historyMessageOf, withOwnAttribution, type AttributedReader } from "../../core/checkpoint/mutation-context.js";
 import { historyContextOrUndefined } from "../../core/store/item-store.js";
 import { assertNoCreateDeferralConflicts, buildCreateDeferredFieldEntries, resolveCreateDeferrals, resolveRuntimeClearConstraints, withoutDeferredRuntimeRequirements } from "./create-deferrals.js";
@@ -1907,11 +1908,7 @@ async function mergeSelectedCreateTemplate(options: CreateCommandOptions, global
     );
   }
   /* c8 ignore next -- template merge path is exercised in templates package integration tests. */
-  const templateOptions = await loadCreateTemplateOptionsFromRuntime(
-    templateName,
-    global,
-    pmRoot,
-  );
+  const templateOptions = await runAsExtensionCallback(() => loadCreateTemplateOptionsFromRuntime(templateName, global, pmRoot));
   const fieldRegistry = resolveRuntimeFieldRegistry(settings.schema);
   const merge = mergeCreateOptionsWithTemplate(templateOptions, options, fieldRegistry);
   const resolvedOptions = normalizeLegacyNoneCreateOptions(prepareNativeMutationOptions("create", merge.options));

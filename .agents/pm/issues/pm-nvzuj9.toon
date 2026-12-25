@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: governance,lifecycle,sdk,transactions
 created_at: "2026-12-24T04:02:04.922Z"
-updated_at: "2026-12-25T21:57:37.169Z"
+updated_at: "2026-12-25T22:58:05.535Z"
 closed_at: "2026-12-25T18:19:37.016Z"
 completed_at: "2026-12-25T18:19:37.016Z"
 author: "harness:claude-code"
@@ -47,7 +47,7 @@ contract_change:
   api: commitItemMutations history messages and close reasons
   before: "Every row stored the step marker as its message, and a closure without a reason as its close_reason"
   after: "The marker is in context.item_transaction_step and is the message only where a row gives none. An update row that closes an open item needs closeReason, message or a schema field that stores the reason where the policy requires one"
-  migrate: "Read context.item_transaction_step first, and the message for events of earlier releases. Send a closeReason with closing rows. Finish or undo a begun batch before the upgrade where the policy requires close reasons. Finish any other with the release that began it or a later one"
+  migrate: "Read context.item_transaction_step first, and the message for events of earlier releases. Send a closeReason with closing rows. Finish or undo a begun batch before the upgrade where the policy requires close reasons or an extension writes items from its hooks. Finish any other with the release that began it or a later one"
 escape_class: review_caught_late
 gate_evidence:
   disposition: gate_added

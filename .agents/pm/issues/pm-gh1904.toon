@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: "area:sdk",close,"gh:1904",lifecycle
 created_at: "2026-12-25T17:32:46.662Z"
-updated_at: "2026-12-25T18:19:30.847Z"
+updated_at: "2026-12-25T22:58:06.679Z"
 closed_at: "2026-12-25T18:19:30.827Z"
 completed_at: "2026-12-25T18:19:30.827Z"
 author: "harness:claude-code"
@@ -23,9 +23,10 @@ actual_result: "Both hold for pm close, pm update, pm update-many and transactio
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-9u18ud,related,"2026-12-25T17:32:46.662Z","harness:claude-code","cli:create:dep",detected
   pm-tjj008,discovered_from,"2026-12-25T17:32:46.662Z","harness:claude-code","cli:create:dep",detected
-notes[2]{created_at,author,text}:
+notes[3]{created_at,author,text}:
   "2026-12-25T18:18:24.570Z","harness:claude-code","Rule: only the configured close status refuses a closure. Another terminal status is left like an open one, and its close_reason and completed_at are dropped before the edits of the update apply, so a schema field of the same update may still store them. Resolution and result texts stay, because the caller sees them and can replace them."
   "2026-12-25T18:18:25.299Z","harness:claude-code","The refusal for an update that asks for a second closure offers no command. Only the caller has every edit that was not stored, so it says to repeat the update without the status. A spec carries out that advice. Both refusals now carry the code terminal_state_conflict."
+  "2026-12-25T22:58:06.679Z","harness:claude-code","A bulk close judges in the locked write whether its item is still one it may close. The check is part of the closure itself, so it does not hold back what a hook writes to the item later."
 files[7]{path,scope,note}:
   docs/CLOSE_EVIDENCE_RECOVERY.md,project,which refusal applies
   docs/COMMANDS.md,project,rules for closing an item that ended another way

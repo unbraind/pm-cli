@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { attributedHistoryContext, withCheckpointMutation, withTransactionStepMutation } from "../../../../src/core/checkpoint/mutation-context.js";
 import { acquireLockLease } from "../../../../src/core/lock/lock.js";
-import { clearActiveExtensionHooks, createEmptyExtensionHookRegistry, runActiveBeforeMutationHooks, runActiveCommandHandler, runActiveOnWriteHooks, runActiveServiceOverride, setActiveExtensionCommands, setActiveExtensionHooks, setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
+import { clearActiveExtensionHooks, createEmptyExtensionHookRegistry, createEmptyExtensionRegistrationRegistry, runActiveBeforeMutationHooks, runActiveCommandHandler, runActiveOnWriteHooks, runActiveServiceOverride, setActiveExtensionCommands, setActiveExtensionHooks, setActiveExtensionRegistrations, setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
 import { pinnedStorageId } from "../../../../src/core/store/exact-item-lookup-scope.js";
 import { mutateItem, runWithExactItemLookup } from "../../../../src/core/store/item-store.js";
 import { readSettings } from "../../../../src/core/store/settings.js";
@@ -71,6 +71,8 @@ describe("bulk checkpoint attribution isolation", () => {
       const seen: Array<Record<string, unknown> | "own"> = [];
       let target = id;
       const note = () => { seen.push(attributedHistoryContext(pmPath, target) ?? pinnedStorageId(pmPath, target) ?? "own"); };
+      setActiveExtensionRegistrations({ ...createEmptyExtensionRegistrationRegistry(), commands: [{ layer: "project", name: "templates", command: "templates show", action: "templates-show" }] } as never);
+      setActiveExtensionCommands({ overrides: [], handlers: [{ layer: "project", name: "templates", command: "templates show", run: () => ({ get options() { note(); return { tags: "templated" }; } }) }] } as never);
       setActiveExtensionServices({ overrides: [
         { layer: "project", name: "locks", service: "lock_acquire", run: () => ({ get release() { note(); return note; } }) },
         { layer: "project", name: "storage", service: "item_store_write", run: () => ({ get skip_write() { note(); return false; } }) },
@@ -80,7 +82,7 @@ describe("bulk checkpoint attribution isolation", () => {
         expect(seen.length).toBeGreaterThan(3);
         target = "pm-second";
         const updates = seen.length;
-        await withTransactionStepMutation({ pmRoot: pmPath, itemId: target, marker: "step" }, () => runCreate({ id: target, title: "Second", type: "Task", createMode: "progressive" } as never, { path: pmPath }));
+        await withTransactionStepMutation({ pmRoot: pmPath, itemId: target, marker: "step" }, () => runCreate({ id: target, title: "Second", type: "Task", createMode: "progressive", template: "demo" } as never, { path: pmPath }));
         expect(seen.length).toBeGreaterThan(updates);
       } finally {
         clearActiveExtensionHooks();

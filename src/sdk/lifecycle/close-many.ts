@@ -8,7 +8,6 @@ import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { withCheckpointMutation } from "../../core/checkpoint/mutation-context.js";
 import { resolveCheckpointRollbackId } from "../../core/checkpoint/mutation-checkpoint.js";
 import { rollbackMutationCheckpoint } from "./checkpoint-rollback.js";
-import { runWithItemMutationPrecondition } from "../../core/store/item-mutation-precondition.js";
 import {
   createCheckpointId,
   loadMutationCheckpoint,
@@ -28,7 +27,7 @@ import {
   resolvePmRoot,
   readSettings,
 } from "../runtime-primitives.js";
-import { committedCloseDependentConflict, runClose, type CloseCommandOptions, type DependentRevisionConflict } from "./close.js";
+import { committedCloseDependentConflict, finishClose, planClose, writeClose, type CloseCommandOptions, type DependentRevisionConflict } from "./close.js";
 import type { ReleasedClaimReceipt } from "../lifecycle-policy.js";
 import type { CloseCompletionReceipt } from "../lifecycle-policy.js";
 import { hasListFilters } from "../query/list-filter-shared.js";
@@ -467,16 +466,14 @@ async function applyCloseManyRows(params: {
     try {
       const result = await withCheckpointMutation({
         pmRoot: params.pmRoot, itemId: item.id, checkpointId: params.checkpointId, historyMessage: `close-many apply ${params.checkpointId}`,
-      }, () => runWithItemMutationPrecondition({
-        pmRoot: params.pmRoot,
-        id: item.id,
-        validate: ({ metadata }) => assertStillCloseManyTarget(metadata, params.statusRegistry, params.closeOptions.force === true),
-      }, () => runClose(
-        item.id,
-        params.reason,
-        params.closeOptions,
-        params.global,
-      )));
+      }, async () => {
+        const plan = await planClose(item.id, params.reason, params.closeOptions, params.global);
+        const written = await writeClose({ ...plan, admitTransition: ({ status }) => {
+          assertStillCloseManyTarget({ id: item.id, status }, params.statusRegistry, params.closeOptions.force === true);
+          return [];
+        } });
+        return finishClose(plan, written);
+      });
       rows.push({
         id: item.id,
         status: "closed",
