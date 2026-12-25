@@ -65,6 +65,27 @@ describe("receipts of transaction rows (pm-dox5dd)", () => {
     });
   });
 
+  it("keeps the outcome of a row that found its item closed as asked when the batch resumes", async () => {
+    await withTempPmPath(async (context) => {
+      const { ids: [id], closer, commit } = await claimed(context, ["Closed"]);
+      await closer.close(id!, "done");
+      const mutations = [{ op: "update" as const, id: id!, options: { status: "closed" } }, { op: "update" as const, id: id!, options: { status: "open" } }];
+      let recorded = 0;
+      await expect(commit("unchanged", mutations, { onTransition: ({ transition }) => { if (transition === "step_recorded" && ++recorded === 2) throw new WorkspaceTransactionInterruptedError("stopped"); } })).rejects.toThrow("stopped");
+      const resumed = await commit("unchanged", mutations);
+      expect(Object.values(resumed.results)).toEqual([{ id, op: "update", warnings: expect.arrayContaining(["terminal_state_unchanged"]) }, expect.objectContaining({ id, op: "update" })]);
+      expect((await closer.get(id!)).item.status).toBe("open");
+    });
+  });
+
+  it("reports the closure of a row that also releases the assignment", async () => {
+    await withTempPmPath(async (context) => {
+      const { ids: [id], commit } = await claimed(context, ["Released"]);
+      const { results } = await commit("released", [{ op: "close", id: id!, reason: "done", options: { releaseAssignment: true } }]);
+      expect(Object.values(results)).toEqual([expect.objectContaining({ id, op: "close", released_claim: released, completion: expect.objectContaining({ source: "close_time" }) })]);
+    });
+  });
+
   it("closes a canceled item, and leaves one that is closed as it is (GH-1904)", async () => {
     await withTempPmPath(async (context) => {
       const { ids: [canceled, closed], closer, commit } = await claimed(context, ["Canceled", "Closed"]);

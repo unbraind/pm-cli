@@ -77,6 +77,8 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
         ["other spelling", [{ op: "update", id: second!.replace(/^pm-/u, ""), options: { status: "CLOSED" } }]],
         ["blank words", [{ op: "update", id: second!, options: { status: "closed", closeReason: " ", message: " " } }]],
         ["after an open row", [{ op: "update", id: second!, options: { status: "in_progress" } }, { op: "update", id: second!, options: { status: "closed" } }]],
+        ["after a released claim", [{ op: "release", id: second! }, { op: "update", id: second!, options: { status: "closed" } }]],
+        ["reason unset beside a message", [{ op: "update", id: second!, options: { status: "closed", message: "Shipped", unset: ["close-reason"] } }]],
       ];
       for (const [name, rows] of refused) {
         await expect(commit(name.replaceAll(" ", "-"), [touch, ...rows]), name).rejects.toMatchObject(refusal);
@@ -91,6 +93,28 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       await client.close(second!, "Delivered");
       await expect(commit("reopened", [touch, { op: "update", id: second!, options: { status: "open" } }, { op: "update", id: second!, options: { status: "closed" } }])).rejects.toMatchObject(refusal);
       expect(await readItemTransaction(pmPath, "reopened")).toBeUndefined();
+    });
+  });
+
+  it("judges each row by the item the store finds and by what earlier rows leave of it", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [open, corrected] } = await seed(pmPath, true, "Open", "Corrected");
+      const commit = async (transactionId: string, mutations: BulkItemMutation[]) => await commitItemMutations({ pmRoot: pmPath, author, transactionId, mutations });
+      // A completion time an earlier row corrects makes the later closure a repetition.
+      await client.update(corrected!, { status: "closed", closeReason: "Delivered", completedAt: "2026-01-01T00:00:00.000Z" });
+      const completedAt = "2026-01-02T00:00:00.000Z";
+      await expect(commit("corrected", [{ op: "update", id: corrected!, options: { completedAt } }, { op: "update", id: corrected!, options: { status: "closed", completedAt } }])).resolves.toMatchObject({ status: "committed" });
+      // After a prefix change one spelling can name an item of its own, whose state is no other's.
+      const settings = await readSettings(pmPath);
+      settings.id_prefix = "task-";
+      settings.schema.statuses = [...(settings.schema.statuses ?? []), { id: "review", roles: ["active"] }];
+      await writeSettings(pmPath, settings);
+      const twin = (await client.create({ id: `task-${open!}`, title: "Twin", type: "Task" } as never)).item.id;
+      expect(twin).toBe(`task-${open!}`);
+      await client.close(twin, "Delivered");
+      await expect(commit("twins", [{ op: "update", id: open!, options: { status: "review" } }, { op: "update", id: twin, options: { status: "closed" } }])).resolves.toMatchObject({ status: "committed" });
+      // A status of the workspace is read as such.
+      await expect(commit("own-status", [{ op: "update", id: open!, options: { status: "closed", closeReason: "Delivered" } }])).resolves.toMatchObject({ status: "committed" });
     });
   });
 
@@ -129,6 +153,21 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       expect(await close("reasoned", reasoned!, { closeReason: "Delivered" })).toBe("Delivered");
       expect(await close("told", told!, { message: "Shipped with the release" })).toBe("Shipped with the release");
       expect(await close("repeated", reasoned!, {})).toBe("Delivered");
+    });
+  });
+
+  it("never takes the row of another transaction for its own when that row repeats its marker", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, true, "Shared");
+      const crash = ({ transition }: { transition: string }) => { if (transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash"); };
+      const first = { pmRoot: pmPath, author, transactionId: "first", mutations: [{ op: "update", id: id!, options: { title: "By first" } }] as BulkItemMutation[] };
+      await expect(commitItemMutations({ ...first, onTransition: crash })).rejects.toThrow("Crash");
+      const marker = (await historyOf(pmPath, id!)).at(-1)!.message!;
+      await commitItemMutations({ ...first, transactionId: "second", mutations: [{ op: "update", id: id!, options: { title: "By second", message: marker } }] });
+      expect((await historyOf(pmPath, id!)).at(-1)).toMatchObject({ message: marker, context: { item_transaction_step: expect.stringContaining("second") } });
+      const abort = commitItemMutations({ ...first, onTransition: ({ transition }) => { if (transition === "committing") throw new Error("Abort"); } });
+      await expect(abort).rejects.toBeInstanceOf(AggregateError);
+      expect((await client.get(id!)).item.title).toBe("By second");
     });
   });
 

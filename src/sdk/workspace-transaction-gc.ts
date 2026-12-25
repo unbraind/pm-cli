@@ -15,7 +15,7 @@
  * never breaks correctness.
  */
 import { isFileMissingError } from "../core/fs/fs-utils.js";
-import { acquireLock } from "../core/lock/lock.js";
+import { acquireLockLease, type LockLease } from "../core/lock/lock.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { DEFAULT_LOCK_TTL_SECONDS, DEFAULT_LOCK_WAIT_MS, readStoredJournal, WORKSPACE_TRANSACTION_LOCK_ID, type StoredJournal } from "./transactions/journal-store.js";
 import fs from "node:fs/promises";
@@ -165,7 +165,7 @@ function classifyWorkspaceTransactionJournal(
 interface JournalRemovalLock {
   pmRoot: string;
   author: string;
-  /** Wait budget left for a busy lock. The first journal that finds it busy spends it for the whole sweep. */
+  /** Wait budget the whole sweep has left for a busy lock. */
   waitMs: number;
 }
 
@@ -176,22 +176,24 @@ async function removeJudgedJournal(
   judge: (stored: StoredJournal) => WorkspaceTransactionGcDecision,
   lock: JournalRemovalLock,
 ): Promise<WorkspaceTransactionGcDecision> {
-  let release: () => Promise<void>;
+  const startedAt = performance.now();
+  let lease: LockLease | undefined;
   try {
-    release = await acquireLock(lock.pmRoot, WORKSPACE_TRANSACTION_LOCK_ID, DEFAULT_LOCK_TTL_SECONDS, lock.author, false, false, lock.waitMs, { maxWaitMs: lock.waitMs });
+    lease = await acquireLockLease(lock.pmRoot, WORKSPACE_TRANSACTION_LOCK_ID, DEFAULT_LOCK_TTL_SECONDS, lock.author, false, false, lock.waitMs, { maxWaitMs: lock.waitMs, respectOwnerTtl: true });
+    // Fenced, so a sweep that stalled past its lease and lost it judges and removes nothing.
+    return await lease.fence(async () => {
+      const stored = await readStoredJournal(absolutePath);
+      // Another sweep removed it first, which is what this one decided as well.
+      const current = stored === undefined ? judged : judge(stored);
+      if (current.remove) await fs.rm(absolutePath, { force: true });
+      return current;
+    });
   } catch (error: unknown) {
-    if (!(error instanceof PmCliError) || error.code !== "lock_conflict") throw error;
-    lock.waitMs = 0;
+    if (!(error instanceof PmCliError) || (error.code !== "lock_conflict" && error.code !== "lock_lost")) throw error;
     return { entry: { ...judged.entry, stale: false, reason: "locked" }, remove: false };
-  }
-  try {
-    const stored = await readStoredJournal(absolutePath);
-    // Another sweep removed it first, which is what this one decided as well.
-    const current = stored === undefined ? judged : judge(stored);
-    if (current.remove) await fs.rm(absolutePath, { force: true });
-    return current;
   } finally {
-    await release();
+    lock.waitMs = Math.max(0, lock.waitMs - Math.ceil(performance.now() - startedAt));
+    await lease?.release();
   }
 }
 

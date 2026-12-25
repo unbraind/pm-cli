@@ -436,6 +436,7 @@ export {
   type ItemMutationCallback,
   type ItemMutationLocation,
   type ItemMutationOutcome,
+  type PrecedingItemMutation,
 } from "../core/store/item-store.js";
 export {
   isTerminalPlanMode,

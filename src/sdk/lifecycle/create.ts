@@ -2393,7 +2393,8 @@ function settleCreateCloseReason(status: ItemStatus, statusRegistry: RuntimeStat
   const stored = storedCreateText(runtimeValues, "close_reason");
   const judged = resolveCreateCloseReason(status, statusRegistry, settings, stored === undefined ? resolvedOptions : { ...resolvedOptions, closeReason: stored }, storedCreateText(runtimeValues, "resolution") ?? resolution, nowValue);
   if (stored === undefined && judged.closeReason !== undefined) delete runtimeValues.close_reason;
-  return judged;
+  // An active item keeps the reason a schema field stores, so nothing is lost that a warning could report.
+  return stored === undefined || isTerminalStatus(status, statusRegistry) ? judged : { ...judged, closeReason: stored, warnings: [] };
 }
 
 /**

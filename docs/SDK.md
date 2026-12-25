@@ -2045,7 +2045,9 @@ no recorded result, reports only `id` and `op`
 ([pm-dox5dd](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-dox5dd.toon)).
 Each row's history event names its step in `context.item_transaction_step`,
 which recovery reads to tell an applied row. Its message is the `message` of the
-row, or the same step marker where the row gives none. The marker is never
+row, or the same step marker where the row gives none. Only the events of a
+rollback, and of a create row applied again after its rollback deleted the item,
+name the step in the message alone. The marker is never
 stored as a close reason. While `governance.require_close_reason` is on, an
 update row that closes an open item needs `closeReason` or `message`: the batch
 is refused with `close_reason_required` before its first write, and a create
@@ -2982,9 +2984,9 @@ api.hooks.beforeMutation(({ operation, before, actor }) => {
 ```
 
 An update that closes an item is one write that performs two operations. When it
-changes other fields too, the guard runs once with `operation: "update"` and
-once with `"close"`, each with the item as it was before the update and as it
-would be closed, so a guard for closures always sees the original holder
+changes other fields too, the guard runs first with `operation: "update"`, from
+the item as it was to the item with those fields changed, and then with
+`"close"`, from there to the closed item. A refusal of either stores nothing
 ([pm-9u18ud](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-9u18ud.toon)).
 
 Hosts never supply a placeholder: an unattributed write reports

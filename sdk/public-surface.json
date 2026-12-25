@@ -3867,23 +3867,16 @@
     },
     {
       "changes": [
-        "signature ./sdk:WorkspaceTransactionGcEntry",
-        "signature ./sdk:WorkspaceTransactionGcOptions"
-      ],
-      "package_version": "2026.12.24",
-      "reason": "The journal sweep takes an optional author and lock wait, and reports a journal it kept because a transaction is running as locked"
-    },
-    {
-      "changes": [
+        "signature ./sdk:AcquireLockOptions",
         "signature ./sdk:BulkItemMutationOutcome",
         "signature ./sdk:ItemMutationCallback",
-        "signature ./sdk:WorkflowPolicyInput",
+        "signature ./sdk:WorkspaceTransactionGcEntry",
+        "signature ./sdk:WorkspaceTransactionGcOptions",
         "signature ./sdk:WorkspaceTransactionStep",
-        "signature ./sdk/governance:WorkflowPolicyInput",
-        "signature ./sdk/runtime:WorkflowPolicyInput"
+        "signature ./sdk/runtime:AcquireLockOptions"
       ],
       "package_version": "2026.12.25",
-      "reason": "pm-9u18ud, pm-dox5dd: optional additions only. ItemMutationCallback may return additionalOperations (named by the new ItemMutationOutcome), WorkflowPolicyInput takes additional_operations, WorkspaceTransactionStep.inspect receives the journaled result, and BulkItemMutationOutcome carries the receipts of update and close rows; existing callbacks, steps and callers keep compiling"
+      "reason": "pm-9u18ud, pm-dox5dd: optional additions only. A mutation can name an operation it performs first (precededBy, with the new ItemMutationOutcome and PrecedingItemMutation), WorkspaceTransactionStep.inspect receives the journaled result, and BulkItemMutationOutcome carries the receipts of update and close rows; existing callbacks, steps and callers keep compiling"
     }
   ],
   "entrypoints": {
@@ -4074,7 +4067,7 @@
           "classification": "advanced_export",
           "kind": "type",
           "name": "AcquireLockOptions",
-          "signature": "export type AcquireLockOptions = { createParentDirectories?: boolean; maxWaitMs?: number; waitPolicy?: \"total\" | \"progress\"; };"
+          "signature": "export type AcquireLockOptions = { createParentDirectories?: boolean; maxWaitMs?: number; waitPolicy?: \"total\" | \"progress\"; respectOwnerTtl?: boolean; };"
         },
         {
           "classification": "supported",
@@ -12624,7 +12617,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ItemMutationOutcome",
-          "signature": "export interface ItemMutationOutcome { changedFields: string[]; warnings?: string[]; additionalOperations?: readonly string[]; }"
+          "signature": "export interface ItemMutationOutcome { changedFields: string[]; warnings?: string[]; }"
         },
         {
           "classification": "advanced_export",
@@ -17689,6 +17682,12 @@
           "kind": "function",
           "name": "positionalSignatureKey",
           "signature": "(slots: readonly PmCommandPositionalSlotContract[]) => string | calls: (slots: readonly PmCommandPositionalSlotContract[]) => string"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "interface",
+          "name": "PrecedingItemMutation",
+          "signature": "export interface PrecedingItemMutation { op: string; mutate: ItemMutationCallback; }"
         },
         {
           "classification": "advanced_export",
@@ -25050,7 +25049,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "WorkflowPolicyInput",
-          "signature": "export interface WorkflowPolicyInput { operation: string; additional_operations?: readonly string[]; author: string; before: Readonly<Record<string, unknown>> | null; after: Readonly<Record<string, unknown>> | null; approvals?: readonly WorkflowPolicyApproval[]; completeness_only?: boolean; }"
+          "signature": "export interface WorkflowPolicyInput { operation: string; author: string; before: Readonly<Record<string, unknown>> | null; after: Readonly<Record<string, unknown>> | null; approvals?: readonly WorkflowPolicyApproval[]; completeness_only?: boolean; }"
         },
         {
           "classification": "supported",
@@ -33738,7 +33737,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "WorkflowPolicyInput",
-          "signature": "export interface WorkflowPolicyInput { operation: string; additional_operations?: readonly string[]; author: string; before: Readonly<Record<string, unknown>> | null; after: Readonly<Record<string, unknown>> | null; approvals?: readonly WorkflowPolicyApproval[]; completeness_only?: boolean; }"
+          "signature": "export interface WorkflowPolicyInput { operation: string; author: string; before: Readonly<Record<string, unknown>> | null; after: Readonly<Record<string, unknown>> | null; approvals?: readonly WorkflowPolicyApproval[]; completeness_only?: boolean; }"
         },
         {
           "classification": "supported",
@@ -37884,7 +37883,7 @@
           "classification": "advanced_export",
           "kind": "type",
           "name": "AcquireLockOptions",
-          "signature": "export type AcquireLockOptions = { createParentDirectories?: boolean; maxWaitMs?: number; waitPolicy?: \"total\" | \"progress\"; };"
+          "signature": "export type AcquireLockOptions = { createParentDirectories?: boolean; maxWaitMs?: number; waitPolicy?: \"total\" | \"progress\"; respectOwnerTtl?: boolean; };"
         },
         {
           "classification": "advanced_export",
@@ -41304,7 +41303,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "WorkflowPolicyInput",
-          "signature": "export interface WorkflowPolicyInput { operation: string; additional_operations?: readonly string[]; author: string; before: Readonly<Record<string, unknown>> | null; after: Readonly<Record<string, unknown>> | null; approvals?: readonly WorkflowPolicyApproval[]; completeness_only?: boolean; }"
+          "signature": "export interface WorkflowPolicyInput { operation: string; author: string; before: Readonly<Record<string, unknown>> | null; after: Readonly<Record<string, unknown>> | null; approvals?: readonly WorkflowPolicyApproval[]; completeness_only?: boolean; }"
         },
         {
           "classification": "supported",

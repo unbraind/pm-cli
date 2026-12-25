@@ -49,7 +49,7 @@ import { isPmCliErrorDetails } from "../../core/shared/error-details.js";
 import { unicodeSafePrefix } from "../../core/shared/text-normalization.js";
 import type { PmCliErrorDetails, PmCliErrorDetailValue } from "../../core/shared/errors.js";
 import { renderPmCommand, resolvePmCommandScopeArgs } from "../command-line.js";
-import { mutateItemWithHistoryContextResolver, type ItemMutationCallback } from "../../core/store/item-store.js";
+import { mutateItemWithHistoryContextResolver, type ItemMutationCallback, type ItemMutationOutcome } from "../../core/store/item-store.js";
 import { activeItemRevisionExpectations, itemRevisionConflictGuidance, ownedTransactionCompensation } from "../../core/store/item-mutation-precondition.js";
 
 /** Compatibility options for command-shaped close consumers. */
@@ -895,11 +895,36 @@ function assertNotClosedYet(document: ItemDocument, plan: ClosePlan, hasOtherEdi
  * the closure (GH-1904). Resolution and result texts stay: the caller sees them
  * and can replace them.
  */
-function dropOtherTerminalClosure(metadata: ItemMetadata, statusRegistry: RuntimeStatusRegistry): string[] {
-  if (!isTerminalStatus(metadata.status, statusRegistry) || isCloseStatus(metadata.status, statusRegistry)) return [];
-  const dropped = (["close_reason", "completed_at"] as const).filter((key) => metadata[key] !== undefined);
+function dropOtherTerminalClosure(metadata: ItemMetadata, statusRegistry: RuntimeStatusRegistry, ownEvidence: ReadonlySet<string>): string[] {
+  if (!endedAnotherWay(metadata, statusRegistry)) return [];
+  const dropped = CLOSURE_EVIDENCE.filter((key) => metadata[key] !== undefined && !ownEvidence.has(key));
   for (const key of dropped) delete metadata[key];
   return dropped;
+}
+
+/** The fields that say why and when an item ended. */
+const CLOSURE_EVIDENCE = ["close_reason", "completed_at"] as const;
+
+/** True for an item in a terminal status other than the close status. */
+function endedAnotherWay({ status }: ItemMetadata, statusRegistry: RuntimeStatusRegistry): boolean {
+  return isTerminalStatus(status, statusRegistry) && !isCloseStatus(status, statusRegistry);
+}
+
+/**
+ * Apply the field edits of an update that closes an item which ended another
+ * way, and collect the closure evidence they store themselves, as a schema
+ * field can. What they leave alone stays as recorded until the closure drops
+ * it, so rules for the edits see it unchanged.
+ */
+async function editBesideEvidence({ metadata }: ItemDocument, edit: () => ReturnType<ItemMutationCallback>, ownEvidence: Set<string>): Promise<ItemMutationOutcome> {
+  const recorded = { close_reason: metadata.close_reason, completed_at: metadata.completed_at };
+  for (const key of CLOSURE_EVIDENCE) delete metadata[key];
+  const edited = await edit();
+  for (const key of CLOSURE_EVIDENCE) {
+    if (metadata[key] !== undefined) ownEvidence.add(key);
+    else if (recorded[key] !== undefined) metadata[key] = recorded[key];
+  }
+  return edited;
 }
 
 /** Enforce closure policies before applying acceptance fields and the atomic lifecycle transition. */
@@ -1181,6 +1206,15 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
   // A retried mutate callback starts again from the locked read, so only its last decision is reported.
   let completion!: CloseCompletionReceipt;
   let releasedClaim: ReleasedClaimReceipt | undefined;
+  let foundOwnership: ClaimOwnership;
+  const ownEvidence = new Set<string>();
+  /** Judge the item as the lock found it, before its first edit. */
+  const meetLockedItem = (document: ItemDocument): void => {
+    releasedClaim = undefined;
+    ownEvidence.clear();
+    foundOwnership = { assignee: document.metadata.assignee, claim_principal: document.metadata.claim_principal };
+    assertNotClosedYet(document, plan, edits !== undefined);
+  };
   const result = await mutateItemWithHistoryContextResolver({
     pmRoot,
     settings,
@@ -1192,13 +1226,19 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
     force: options.force,
     extensionFieldNames: edits?.extensionFieldNames,
     resolveHistoryContext: () => ({ completion: { timestamp: completion.timestamp, source: completion.source } }),
-    async mutate(document, location) {
-      releasedClaim = undefined;
+    // The field edits are an update of the item as it was; the closure starts from what they leave.
+    precededBy: edits && {
+      op: "update",
+      mutate: async (document, location) => {
+        meetLockedItem(document);
+        const edit = () => edits.mutate(document, location);
+        return endedAnotherWay(document.metadata, statusRegistry) ? await editBesideEvidence(document, edit, ownEvidence) : await edit();
+      },
+    },
+    mutate(document) {
+      if (edits === undefined) meetLockedItem(document);
       const { metadata } = document;
-      const foundOwnership = { assignee: metadata.assignee, claim_principal: metadata.claim_principal };
-      assertNotClosedYet(document, plan, edits !== undefined);
-      const dropped = dropOtherTerminalClosure(metadata, statusRegistry);
-      const edited = (await edits?.mutate(document, location)) ?? { changedFields: [] };
+      const dropped = dropOtherTerminalClosure(metadata, statusRegistry, ownEvidence);
       completion = options.completedAt === undefined && metadata.completed_at !== undefined
         ? { timestamp: metadata.completed_at, source: "existing" }
         : describeCompletion(plan, completedAt);
@@ -1227,10 +1267,8 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
         throw routed ? asRoutedRefusal(error) : error;
       }
       return {
-        changedFields: [...new Set([...edited.changedFields, ...closed.changedFields, ...dropped])],
-        warnings: [...(edited.warnings ?? []), ...(closed.warnings ?? [])],
-        // Rules and guards for updates judge the fields an update changes, also when it closes the item.
-        ...(edited.changedFields.length === 0 ? {} : { additionalOperations: ["update"] }),
+        changedFields: [...new Set([...closed.changedFields, ...dropped])],
+        warnings: closed.warnings,
       };
     },
   });
@@ -1259,7 +1297,8 @@ export async function finishClose(plan: ClosePlan, { result, completion, release
       ...(ownedTransactionCompensation(pmRoot, [plan.id], "close") !== undefined ? [] : await autoUnblockResolvedDependents(
         pmRoot,
         settings,
-        plan.trackerItems,
+        // The dependents are the ones the stored item names, also where its closing update changed its links.
+        plan.trackerItems.map((item) => (item.id === result.item.id ? result.item : item)),
         plan.id,
         author,
         plan.statusRegistry,

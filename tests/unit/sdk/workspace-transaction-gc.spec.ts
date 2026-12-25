@@ -1,12 +1,25 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceTransactionInterruptedError, commitWorkspaceTransaction, readWorkspaceTransaction, runWorkspaceTransactionGc } from "../../../src/sdk/index.js";
 import { resetActiveExtensionRuntimeState, setActiveExtensionServices } from "../../../src/core/extensions/index.js";
 import { acquireLock } from "../../../src/core/lock/lock.js";
 
 const JOURNAL_LOCK = "sdk-workspace-transaction";
+
+/** Runs once between the acquisition of a sweep's lease and its first use. */
+const lease = vi.hoisted(() => ({ taken: undefined as (() => Promise<void>) | undefined }));
+vi.mock("../../../src/core/lock/lock.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../../src/core/lock/lock.js")>();
+  return { ...original, acquireLockLease: async (...args: Parameters<typeof original.acquireLockLease>) => {
+    const acquired = await original.acquireLockLease(...args);
+    const { taken } = lease;
+    lease.taken = undefined;
+    await taken?.();
+    return acquired;
+  } };
+});
 
 /** Run a step just before the sweep takes the coordinator lock, which is after it judged the journal. */
 function beforeJournalLock(step: () => Promise<unknown>): void {
@@ -73,6 +86,29 @@ describe("workspace transaction journal GC", () => {
     expect((await runWorkspaceTransactionGc(pmRoot, { dryRun: true, retentionDays: 1 })).removed).toHaveLength(2);
     await release();
     expect((await runWorkspaceTransactionGc(pmRoot, { dryRun: false, retentionDays: 1 })).removed).toEqual(["transactions/sdk/first.json", "transactions/sdk/second.json"]);
+  });
+
+  it("leaves a coordinator its lease for as long as that coordinator asked, and shares one wait between journals", async () => {
+    const pmRoot = await rootWithOldJournals({ first: "committed", second: "committed" });
+    const release = await acquireLock(pmRoot, JOURNAL_LOCK, 300, "migration", false, false, 0);
+    const lockFile = path.join(pmRoot, "locks", `${JOURNAL_LOCK}.lock`);
+    const age = async (seconds: number) => {
+      const lock = JSON.parse(await readFile(lockFile, "utf8")) as Record<string, unknown>;
+      await writeFile(lockFile, JSON.stringify({ ...lock, created_at: new Date(Date.now() - seconds * 1000).toISOString() }));
+    };
+    const sweep = () => runWorkspaceTransactionGc(pmRoot, { dryRun: false, retentionDays: 1, lockWaitMs: 50 });
+    await age(60);
+    expect((await sweep()).entries.map(({ reason }) => reason)).toEqual(["locked", "locked"]);
+    await age(301);
+    expect((await sweep()).removed).toEqual(["transactions/sdk/first.json", "transactions/sdk/second.json"]);
+    await release();
+  });
+
+  it("keeps a journal when the sweep loses its lease before it judges again", async () => {
+    const pmRoot = await rootWithOldJournals({ old: "committed" });
+    lease.taken = async () => await rm(path.join(pmRoot, "locks", `${JOURNAL_LOCK}.lock`));
+    expect(await runWorkspaceTransactionGc(pmRoot, { dryRun: false, retentionDays: 1 })).toMatchObject({ removed: [], warnings: ["transaction_journal_locked:old.json"] });
+    expect(await readFile(path.join(pmRoot, "transactions", "sdk", "old.json"), "utf8")).toContain("committed");
   });
 
   it("agrees with another sweep that removed the journal first, and raises a lock failure that is no contention", async () => {

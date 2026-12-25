@@ -5,46 +5,63 @@
  * the workspace policy requires, before its first row is written (pm-nvzuj9).
  */
 import { normalizeItemId } from "../../core/item/id.js";
-import { normalizeStatusInput } from "../../core/item/status.js";
+import { isCloseStatus, normalizeStatusInput } from "../../core/item/status.js";
 import { collectRuntimeUpdateFieldValues } from "../../core/schema/runtime-field-values.js";
 import { resolveRuntimeFieldRegistry, resolveRuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
 import type { ItemMetadata, PmSettings } from "../../types/index.js";
 import type { BulkItemMutation, BulkItemUpdateMutation } from "../item-transaction.js";
 import { requireTerminalReason } from "../lifecycle-policy.js";
-import { describesCurrentTerminalState } from "../lifecycle/repeated-terminal-state.js";
+import { assertRoutedCloseKeepsRequiredReason, describesCurrentTerminalState } from "../lifecycle/repeated-terminal-state.js";
 import { settleRequestedStatus } from "../lifecycle/requested-status.js";
 import type { UpdateCommandOptions } from "../lifecycle/update.js";
 
 /** The stored fields that decide whether a closure repeats the state an item already has. */
 type ClosedState = Pick<ItemMetadata, "status" | "close_reason" | "completed_at">;
 
+/** How the store finds an item: the id it is stored under, and its state there. */
+interface StoredItems {
+  storageId(id: string): Promise<string | undefined>;
+  readState(id: string): Promise<ClosedState | undefined>;
+}
+
 /**
  * Raise the refusal the update itself would raise under a policy that requires close reasons.
  *
  * A row is judged only where the state of its item is certain: as stored, or
- * open because an earlier update row says so. Any other row, such as one after
- * a create or a finalization of the same item, is refused by its own write,
- * which undoes the rows before it.
+ * as an earlier update row sets it. Any other row, such as one after a create
+ * or a finalization of the same item, or one that repeats a closure an earlier
+ * row edits, is refused by its own write, which undoes the rows before it.
  */
 export async function assertPlannedCloseReasons(
   mutations: readonly BulkItemMutation[],
   settings: PmSettings,
-  readState: (id: string) => Promise<ClosedState | undefined>,
+  stored: StoredItems,
   forRow: (mutation: BulkItemMutation, index: number, judge: () => Promise<void>) => Promise<void>,
 ): Promise<void> {
   const statusRegistry = resolveRuntimeStatusRegistry(settings.schema);
   const fieldRegistry = resolveRuntimeFieldRegistry(settings.schema);
-  // An item an earlier row changes, with its state when that row alone decides it.
+  // An item whose status an earlier row changes, with its state when that row alone decides it.
   const planned = new Map<string, ClosedState | undefined>();
+  // Items an earlier row edits without a status, which can correct the closure they hold.
+  const edited = new Set<string>();
+  const stateBefore = async (id: string, key: string): Promise<ClosedState | undefined> => {
+    if (planned.has(key)) return planned.get(key);
+    const state = await stored.readState(id);
+    return state !== undefined && edited.has(key) && isCloseStatus(state.status, statusRegistry) ? undefined : state;
+  };
   const judge = async (mutation: BulkItemUpdateMutation, key: string): Promise<void> => {
     // The batch admitted the types of these options before.
     const options = mutation.options as UpdateCommandOptions;
     const fields = collectRuntimeUpdateFieldValues(mutation.options as Record<string, unknown>, fieldRegistry);
     const requested = settleRequestedStatus(options.status, fields, statusRegistry);
-    if (requested === undefined) return;
+    if (requested === undefined) {
+      edited.add(key);
+      return;
+    }
     const status = normalizeStatusInput(requested, statusRegistry);
     if (status === statusRegistry.close_status) {
-      const state = planned.has(key) ? planned.get(key) : await readState(mutation.id);
+      assertRoutedCloseKeepsRequiredReason({ options, settings });
+      const state = await stateBefore(mutation.id, key);
       const repeats = state === undefined || describesCurrentTerminalState(state, options, { statusRegistry, settings });
       // A schema field that stores the close reason is written last, so its value is the evidence before the option's.
       const explicit = [fields.close_reason, options.closeReason].find((reason) => typeof reason === "string" && reason.trim().length > 0) as string | undefined;
@@ -53,8 +70,10 @@ export async function assertPlannedCloseReasons(
     planned.set(key, status === undefined || status === statusRegistry.close_status ? undefined : { status });
   };
   for (const [index, mutation] of mutations.entries()) {
-    const key = normalizeItemId(mutation.id, settings.id_prefix);
+    // Two spellings are one item only where the store finds the same one for both.
+    const key = (await stored.storageId(mutation.id)) ?? normalizeItemId(mutation.id, settings.id_prefix);
     if (mutation.op === "update") await forRow(mutation, index, () => judge(mutation, key));
-    else planned.set(key, undefined);
+    // Releasing a claim leaves the state of the item as it is.
+    else if (mutation.op !== "release") planned.set(key, undefined);
   }
 }

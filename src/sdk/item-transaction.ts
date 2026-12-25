@@ -43,6 +43,7 @@ import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-vali
 import { readHistoryEntries, verifyHistoryEntries } from "./history-read.js";
 import { readHistorySnapshot } from "../core/history/read.js";
 import { applyItemFinalization, assertValidItemFinalization, isJournalValue } from "./transactions/item-finalization.js";
+import { TERMINAL_STATE_UNCHANGED_WARNING } from "./lifecycle/repeated-terminal-state.js";
 import { assertPlannedCloseReasons } from "./transactions/planned-close-reasons.js";
 import { deriveOutcomeKey, deriveStepId, matchPlanRows, parseItemTransactionPlan, readItemRecoveryData, type ItemTransactionPlan, type ItemTransactionPlanMatch } from "./transactions/item-plan.js";
 export type { ItemTransactionPlan, ItemTransactionPlanMatch, ItemTransactionPlanRow, ItemTransactionPlanRowState } from "./transactions/item-plan.js";
@@ -485,6 +486,11 @@ function lifecycleOutcome(id: string, op: "update" | "close", source: object | n
   return { id, op, ...Object.fromEntries(Object.entries(receipts).filter(([, value]) => value !== undefined)) } as WorkspaceTransactionJsonValue;
 }
 
+/** True for the journaled outcome of an update that found its item closed as asked: it wrote no history that could prove it. */
+function recordsUnchangedState(recorded: WorkspaceTransactionJsonValue | undefined): boolean {
+  return (recorded as LifecycleReceipts | null | undefined)?.warnings?.includes(TERMINAL_STATE_UNCHANGED_WARNING) === true;
+}
+
 /** A create row's options without its own author: the transaction author attributes every step it writes. */
 function withoutRowAuthor(options: PmClientFullMutationOptions | undefined): PmClientFullMutationOptions | undefined {
   if (options === undefined || !Object.hasOwn(options, "author")) return options;
@@ -642,8 +648,8 @@ async function isUpdateMarkerApplied(
     stepId,
     "compensate",
   );
-  const latest = entries.filter((entry) => isOwnApplyEntry(entry, applyMarker) || entry.message === compensateMarker).at(-1);
-  return latest !== undefined && isOwnApplyEntry(latest, applyMarker);
+  const latest = entries.filter((entry) => completesStep(entry, applyMarker) || namesStep(entry, compensateMarker)).at(-1);
+  return latest !== undefined && completesStep(latest, applyMarker);
 }
 
 /** Capture the restore target used to compensate an update or close mutation. */
@@ -704,8 +710,8 @@ function partialMutationError(config: { transactionId: string }, itemId: string,
 
 /** Recognize a sibling step's durable attribution within the same coordinator-owned batch. */
 function isTransactionHistoryEntry(entry: HistoryEntry, transactionId: string): boolean {
-  const prefix = `bulk-item-transaction ${transactionId} `;
-  return [entry.message, entry.context?.item_transaction_step].some((value) => typeof value === "string" && value.startsWith(prefix));
+  const step = entry.context?.item_transaction_step ?? entry.message;
+  return typeof step === "string" && step.startsWith(`bulk-item-transaction ${transactionId} `);
 }
 
 /** Determine whether a retained prefix proves uncompensated effects owned exclusively by this step. */
@@ -720,9 +726,10 @@ function hasOwnedCompensationEffects(
   if (hashHistoryStream(history.slice(0, length)) !== expectedHistory || version !== String(historyVersionOffset(history) + length)) throw partialMutationError(identity, identity.itemId, identity.stepId);
   const marker = bulkHistoryMarker(identity.transactionId, identity.stepId, "apply");
   const changes = history.slice(length);
-  const isOwned = (entry: HistoryEntry) => isOwnApplyEntry(entry, marker);
+  const isOwned = (entry: HistoryEntry) => namesStep(entry, marker);
   const compensationMarker = bulkHistoryMarker(identity.transactionId, identity.stepId, "compensate");
-  if (changes.filter((entry) => isOwned(entry) || entry.message === compensationMarker).at(-1)?.message === compensationMarker) return false;
+  const latest = changes.filter((entry) => isOwned(entry) || namesStep(entry, compensationMarker)).at(-1);
+  if (latest !== undefined && !isOwned(latest)) return false;
   const owned = changes.filter(isOwned);
   if (owned.length === 0) return false;
   // Reverse-order sibling compensation appends history while restoring this
@@ -874,9 +881,23 @@ interface CreateHistoryProof {
   owned: boolean;
 }
 
-/** True when an entry is this step's apply event, by its message marker or its structured attribution. */
-function isOwnApplyEntry(entry: HistoryEntry, applyMarker: string): boolean {
-  return isStepMarkerMessage(entry.message, applyMarker) || entry.context?.item_transaction_step === applyMarker;
+/**
+ * The step an entry names. Its context decides where it has one, since a row's
+ * own message can repeat another step's marker; earlier releases and
+ * compensations name the step in the message alone.
+ */
+function namesStep(entry: HistoryEntry, marker: string): boolean {
+  const attributed = entry.context?.item_transaction_step;
+  return attributed === undefined ? isStepMarkerMessage(entry.message, marker) : attributed === marker;
+}
+
+/**
+ * True when an entry completed its step. Releases before pm-9u18ud closed an
+ * item in two writes and stored the first, its field edits, with the step in
+ * the context and no message; every other write of a step has one.
+ */
+function completesStep(entry: HistoryEntry, applyMarker: string): boolean {
+  return entry.message !== undefined && namesStep(entry, applyMarker);
 }
 
 /** A create target's located fields and the exact document stored under its id. */
@@ -976,7 +997,7 @@ function isRecordedItemState(snapshot: CreateTargetSnapshot, history: readonly H
 /** True when a stream opens with this step's own create: create opens a stream exclusively, so its genesis names the creator. */
 function isOwnGenesis(history: readonly HistoryEntry[], applyMarker: string): boolean {
   const genesis = currentIncarnation(history)[0];
-  return genesis?.op === "create" && isOwnApplyEntry(genesis, applyMarker);
+  return genesis?.op === "create" && namesStep(genesis, applyMarker);
 }
 
 /**
@@ -1371,7 +1392,7 @@ async function reapplyOwnCreate(config: BulkMutationStepConfig, mutation: BulkIt
 async function ownRestoreLandedSince(config: BulkMutationStepConfig, id: string, stepId: string, readLength: number): Promise<boolean> {
   const applyMarker = bulkHistoryMarker(config.transactionId, stepId, "apply");
   const history = (await readHistorySnapshot(getHistoryPath(config.pmRoot, id), id)).entries;
-  return history.slice(readLength).some((entry) => entry.op === "restore" && isOwnApplyEntry(entry, applyMarker));
+  return history.slice(readLength).some((entry) => entry.op === "restore" && namesStep(entry, applyMarker));
 }
 
 /**
@@ -1500,7 +1521,7 @@ function isUntouchedForeignItem(snapshot: CreateTargetSnapshot, history: readonl
   // An item another writer created over this step's deleted one carries none of the step's entries.
   const item = currentIncarnation(history);
   const genesis = item[0]?.op;
-  return (genesis === "create" || genesis === "import") && !item.some((entry) => isOwnApplyEntry(entry, applyMarker)) && isRecordedItemState(snapshot, history);
+  return (genesis === "create" || genesis === "import") && !item.some((entry) => namesStep(entry, applyMarker)) && isRecordedItemState(snapshot, history);
 }
 
 /** Whether an item's history ends in its deletion: read beside a live item, a write stopped before its history append. */
@@ -1523,8 +1544,8 @@ async function compensateCreatedItem(config: BulkMutationStepConfig, id: string,
   const applyMarker = bulkHistoryMarker(config.transactionId, stepId, "apply");
   const compensationMarker = bulkHistoryMarker(config.transactionId, stepId, "compensate");
   // Markers count only on the item the id holds now: another writer's replacement of a deleted item is not the step's.
-  const latestMarker = currentIncarnation(history).filter(entry => isOwnApplyEntry(entry, applyMarker) || entry.message === compensationMarker).at(-1);
-  if (latestMarker?.message === compensationMarker) {
+  const latestMarker = currentIncarnation(history).filter(entry => namesStep(entry, applyMarker) || namesStep(entry, compensationMarker)).at(-1);
+  if (latestMarker !== undefined && namesStep(latestMarker, compensationMarker)) {
     // Done only when the item is the state history last recorded: an item live after its compensation delete is an interrupted re-apply.
     if (!isRecordedItemState(snapshot, history)) throw partialMutationError(config, snapshot.id, stepId);
     return;
@@ -1566,7 +1587,7 @@ function buildUpdateStep(
         config.transactionId,
         stepId,
       );
-      if (!applied) {
+      if (!applied && !recordsUnchangedState(recorded)) {
         return { state: "pending" };
       }
       return { state: "applied", result: lifecycleOutcome(snapshot.id, "update", recorded as object | undefined) };
@@ -1721,9 +1742,10 @@ function buildCloseStep(
         mergeTransactionMutationOptions(mutation.options, { author: config.author }),
         { pmRoot: config.pmRoot },
       )));
-      const closedItem = closed.item as Record<string, unknown>;
       config.uniqueIndex.invalidate();
-      return lifecycleOutcome(String(closedItem.id), "close", closed);
+      // A row that also releases the assignment gets the receipts of both commands; the closure's are the row's.
+      const receipts = "close" in closed ? (closed.close as CloseOperationResult) : closed;
+      return lifecycleOutcome(String((receipts.item as Record<string, unknown>).id), "close", receipts);
     },
     async compensate(data?: WorkspaceTransactionJsonValue): Promise<void> {
       await compensateByRestore(config, mutation.id, stepId, data);
@@ -2360,11 +2382,14 @@ async function assertFreshBatchCloseReasons(identity: { pmRoot: string; transact
   if (!settings.governance.require_close_reason) return;
   const existing = await readWorkspaceTransaction(identity.pmRoot, identity.transactionId);
   if (existing !== undefined && existing.status !== "compensated") return;
-  const readState = async (id: string) => {
-    const located = await locateItemFile(identity.pmRoot, id);
-    return located === undefined ? undefined : (await runInActiveExtensionScope(identity.pmRoot, () => readLocatedItem(located))).document.metadata;
-  };
-  await assertPlannedCloseReasons(mutations, settings, readState, validateMutationOperation);
+  const { schema } = settings;
+  await assertPlannedCloseReasons(mutations, settings, {
+    storageId: (id) => locateStorageId(identity.pmRoot, id),
+    readState: async (id) => {
+      const located = await locateItemFile(identity.pmRoot, id);
+      return located === undefined ? undefined : (await runInActiveExtensionScope(identity.pmRoot, () => readLocatedItem(located, { schema }))).document.metadata;
+    },
+  }, validateMutationOperation);
 }
 
 /**

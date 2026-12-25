@@ -12,19 +12,23 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 /**
  * Makes the next routed close store its fields and its closure in two writes, as versions before pm-9u18ud did, and
- * raise the given failure between them. Their histories stay to be recovered and undone.
+ * raise the given failure between them. Their histories stay to be recovered and undone. The first of them named its
+ * step in the context alone.
  */
 const twoWrites = vi.hoisted(() => ({ next: undefined as { failure?: Error } | undefined }));
 vi.mock("../../../../src/sdk/lifecycle/close.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../../../src/sdk/lifecycle/close.js")>();
-  const { mutateItem } = await import("../../../../src/core/store/item-store.js");
+  const { mutateItemWithHistoryContextResolver } = await import("../../../../src/core/store/item-store.js");
+  const { attributedHistoryContext, withCheckpointMutation } = await import("../../../../src/core/checkpoint/mutation-context.js");
   return {
     ...original,
     writeClose: async (...[plan, edits]: Parameters<typeof original.writeClose>) => {
       const legacy = twoWrites.next;
       twoWrites.next = undefined;
       if (legacy === undefined) return original.writeClose(plan, edits);
-      await mutateItem({ pmRoot: plan.pmRoot, settings: plan.settings, id: plan.id, op: "update", author: plan.options.author!, mutate: edits!.mutate });
+      const step = attributedHistoryContext(plan.pmRoot, plan.id);
+      await withCheckpointMutation({ pmRoot: plan.pmRoot, itemId: "another", checkpointId: "none" }, () =>
+        mutateItemWithHistoryContextResolver({ pmRoot: plan.pmRoot, settings: plan.settings, id: plan.id, op: "update", author: plan.options.author!, resolveHistoryContext: () => step, mutate: edits!.mutate }));
       if (legacy.failure !== undefined) throw legacy.failure;
       return original.writeClose(plan);
     },
@@ -211,6 +215,20 @@ describe("guarded transaction lifecycle continuity (pm-pllp78)", () => {
       const entries = (await readFile(path.join(pmPath, "history", `${original.id}.jsonl`), "utf8")).trim().split("\n").map((line) => JSON.parse(line));
       expect(entries.map((entry) => entry.op)).toEqual(priorStep ? ["create", "update", "update", "restore", "restore"] : ["create", "update", "restore"]);
       expect(entries[1].context.item_transaction_step).toContain("partial-terminal");
+      if (!priorStep) expect(entries[1]).not.toHaveProperty("message");
+    });
+  });
+
+  it("finishes a closure an earlier release was interrupted in, instead of taking its first half for the whole", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
+      const { id } = (await client.create({ title: "Original", type: "Task" })).item;
+      const batch = { pmRoot: pmPath, author: "transaction-test", transactionId: "half-closed", mutations: [{ op: "update" as const, id, options: { title: "Renamed", status: "closed", closeReason: "Done" } }] };
+      twoWrites.next = { failure: new WorkspaceTransactionInterruptedError("Crash") };
+      await expect(commitItemMutations(batch)).rejects.toThrow("Crash");
+      expect((await client.get(id)).item).toMatchObject({ title: "Renamed", status: "open" });
+      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
+      expect((await client.get(id)).item).toMatchObject({ title: "Renamed", status: "closed", close_reason: "Done" });
     });
   });
 });

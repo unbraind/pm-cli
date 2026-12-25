@@ -85,8 +85,6 @@ export interface WorkflowPolicyApproval {
 export interface WorkflowPolicyInput {
   /** History operation being evaluated; ignored by state-only completeness. */
   operation: string;
-  /** Other operations the same write performs, such as the field update that closes an item. A rule selecting any of them applies. */
-  additional_operations?: readonly string[];
   /** Effective mutation actor; never taken from mutable item.author. */
   author: string;
   /** Previous record or null for creation. */
@@ -273,10 +271,10 @@ function matchesPolicyDependency(expected: NonNullable<WorkflowPolicySubject["de
 }
 
 /** Match against a snapshot without graph traversal or corpus enumeration. */
-function matchesPolicySubject(subject: WorkflowPolicySubject, record: Readonly<Record<string, unknown>>, operations: readonly string[]): boolean {
+function matchesPolicySubject(subject: WorkflowPolicySubject, record: Readonly<Record<string, unknown>>, operation: string): boolean {
   if (subject.types && !subject.types.some((type) => type.toLowerCase() === String(record.type).toLowerCase())) return false;
   if (subject.statuses && !subject.statuses.includes(String(record.status))) return false;
-  if (subject.operations && !subject.operations.some((operation) => operations.includes(operation))) return false;
+  if (subject.operations && !subject.operations.includes(operation)) return false;
   if (subject.parents && !subject.parents.includes(String(record.parent))) return false;
   if (subject.tags && (!Array.isArray(record.tags) || !subject.tags.some((tag) => (record.tags as unknown[]).includes(tag)))) return false;
   if (subject.dependency && !matchesPolicyDependency(subject.dependency, record.dependencies)) return false;
@@ -290,9 +288,8 @@ export function workflowPolicyApplies(policy: WorkflowPolicy, input: WorkflowPol
   const subject = policy.subject ?? {};
   // Status selectors describe the destination; other scope changes check both sides.
   const status = input.after?.status ?? input.before?.status;
-  const operations = [input.operation, ...(input.additional_operations ?? [])];
   return [input.before, input.after].some((record) => record !== null &&
-    matchesPolicySubject(subject, { ...record, status }, operations));
+    matchesPolicySubject(subject, { ...record, status }, input.operation));
 }
 
 /** Check required fields when status, scope, or protected content changes. */

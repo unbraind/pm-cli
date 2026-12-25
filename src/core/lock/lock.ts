@@ -1373,7 +1373,7 @@ async function removeConfirmedStaleLock(params: {
   directory: ConfinedLockDirectory;
   lockPath: string;
   id: string;
-  ttlSeconds: number;
+  expiryOf: LeaseExpiry;
   force: boolean;
   forceRequiredForStaleLock: boolean;
   staleRemovals: number;
@@ -1410,7 +1410,7 @@ async function removeConfirmedStaleLock(params: {
       };
     }
     const ownerDead = await isConfirmedDeadLock(currentLockInfo.info);
-    if (!isStaleLock(currentLockInfo.info, params.ttlSeconds) && !ownerDead) {
+    if (!isStaleLock(currentLockInfo.info, params.expiryOf(currentLockInfo.info)) && !ownerDead) {
       return {
         lockInfo: currentLockInfo,
         shouldRetryCreate: false,
@@ -1543,7 +1543,16 @@ export type AcquireLockOptions = {
    * owner handoff restarts, bounded by maxWaitMs or LOCK_PROGRESS_MAX_WAIT_MS.
    */
   waitPolicy?: "total" | "progress";
+  /**
+   * Leave another owner's lease alone until the TTL that owner recorded has
+   * passed too, where it is longer than the one given here. For maintenance
+   * that can come back later. A proven dead owner is still replaced.
+   */
+  respectOwnerTtl?: boolean;
 };
+
+/** The age at which a contender may replace a lease. */
+type LeaseExpiry = (info: LockInfo | null) => number;
 
 /**
  * Acquire a token-owned tracker lock with bounded contention waiting and
@@ -1632,6 +1641,7 @@ export async function acquireLockLease(
   );
   const waitTracker = createLockWaitTracker(waitBudgetMs, totalCeilingMs);
   const startedAtMs = waitTracker.startedAtMs;
+  const expiryOf: LeaseExpiry = (info) => Math.max(ttlSeconds, options.respectOwnerTtl === true && info !== null ? info.ttl_seconds : 0);
   let staleRemovals = 0;
   let backoffMs = LOCK_WAIT_INITIAL_DELAY_MS;
   const token = randomUUID();
@@ -1680,13 +1690,13 @@ export async function acquireLockLease(
       const entryPath = bound.entryPath(path.basename(lockPath));
       await bound.assertStepConfined();
       let lockInfo = await readLockInfo(lockPath, true, entryPath);
-      if (await isReclaimableLock(lockInfo.info, ttlSeconds)) {
+      if (await isReclaimableLock(lockInfo.info, expiryOf(lockInfo.info))) {
         // Native errors name the tracker path, not the descriptor path.
         const staleRemoval = await removeConfirmedStaleLock({
           directory: bound,
           lockPath,
           id,
-          ttlSeconds,
+          expiryOf,
           force,
           forceRequiredForStaleLock,
           staleRemovals,

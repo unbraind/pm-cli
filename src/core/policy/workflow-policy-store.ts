@@ -149,8 +149,6 @@ export async function enforceWorkflowMutation(params: {
   pmRoot: string;
   settings: PmSettings;
   operation: string;
-  /** Other operations the same write performs; a rule selecting any of them judges it, and one refusal is recorded. */
-  additionalOperations?: readonly string[];
   author: string;
   before: ItemDocument | null;
   after: ItemDocument | null;
@@ -158,7 +156,7 @@ export async function enforceWorkflowMutation(params: {
 }): Promise<WorkflowPolicyEvaluation> {
   const document = await readWorkflowPolicies(params.pmRoot);
   const result = await evaluateWorkspacePolicies(params.pmRoot, document, {
-    operation: params.operation, additional_operations: params.additionalOperations, author: params.author,
+    operation: params.operation, author: params.author,
     before: params.before ? { ...params.before.metadata, body: params.before.body } : null,
     after: params.after ? { ...params.after.metadata, body: params.after.body } : null,
   });

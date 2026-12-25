@@ -1021,15 +1021,15 @@ An update that still names the close status routes through `pm close` and
 reports `auto_routed_from_update_to_close`. Its other fields and the closure
 are one write with one `close` history entry, so whatever refuses the closure
 (ownership, missing evidence, a workflow policy, an extension guard) leaves the
-item and its history as they were. Policies and guards for `update` judge that
-write too when it changes other fields
+item and its history as they were. Policies and guards judge the other fields as
+an update of the item in the status it had, and then the closure
 ([pm-9u18ud](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-9u18ud.toon)).
 
 An item that ended another way, such as a canceled one, is closed like an open
 one: no `--force`, and the ownership, reason and evidence rules apply. The
 reason and completion time of the cancellation are dropped, so they never stand
 as evidence of the closure; pass the closure's own. Resolution and result texts
-stay. `pm close many` still skips every item that already ended
+stay. `pm close many` still skips every item that already ended, unless forced
 ([pm-gh1904](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1904.toon)).
 
 When the item is already closed

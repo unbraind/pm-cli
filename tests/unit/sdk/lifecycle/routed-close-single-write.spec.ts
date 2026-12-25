@@ -77,7 +77,56 @@ describe("an update that closes its item (pm-9u18ud)", () => {
     });
   });
 
-  it.each(["close", "update"])("shows guards for update and close the same change, and writes nothing when the one for %s refuses", async (denied) => {
+  it("holds the field edits to the rules for the item as it was, and the closure to those for its own change", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "holder", noExtensions: true });
+      const global = { path: context.pmPath };
+      await runWorkflowPolicyAction("policy-mode", "refuse", {}, global);
+      const others = { authors: ["reviewer"] };
+      const cases: Array<[string, Record<string, unknown> | undefined, Record<string, unknown>, boolean]> = [
+        ["fields of open items", { operations: ["update"], statuses: ["open"] }, { kind: "field_writers", fields: ["title"], ...others }, false],
+        ["fields of open items in any operation", { statuses: ["open"] }, { kind: "field_writers", fields: ["title"], ...others }, false],
+        ["fields of closed items", { statuses: ["closed"] }, { kind: "field_writers", fields: ["title"], ...others }, true],
+        ["fields an update needs", { operations: ["update"] }, { kind: "require_fields", fields: ["assignee"] }, true],
+        ["transitions of updates", { operations: ["update"] }, { kind: "transition", allowed: [["open", "in_progress"]] }, true],
+        ["transitions of closures", { operations: ["close"] }, { kind: "transition", allowed: [["in_progress", "closed"]] }, false],
+        ["approved updates", { operations: ["update"] }, { kind: "approval", fields: ["title"], ...others }, true],
+      ];
+      for (const [name, subject, rule, allowed] of cases) {
+        const id = await create(client, { assignee: "holder" });
+        await runWorkflowPolicyAction("policy-put", "gate", { definition: { id: "gate", description: name, effect: "refuse", subject, rule } }, global);
+        const closing = client.update(id, { status: "closed", closeReason: "Shipped", title: "Renamed" });
+        await (allowed ? expect(closing, name).resolves.toMatchObject({ item: { status: "closed", title: "Renamed" } }) : expect(closing, name).rejects.toMatchObject({ context: { policy_violations: [{ policy_id: "gate" }] } }));
+        await runWorkflowPolicyAction("policy-remove", "gate", {}, global);
+      }
+      // What a cancellation recorded is there for the rules of the edits, and gone for the closure.
+      const canceled = await create(client);
+      await client.update(canceled, { status: "canceled", closeReason: "Not needed" });
+      await runWorkflowPolicyAction("policy-put", "gate", { definition: { id: "gate", description: "Canceled items name their reason.", effect: "refuse", subject: { statuses: ["canceled"] }, rule: { kind: "require_fields", fields: ["title", "close_reason"] } } }, global);
+      expect((await client.update(canceled, { status: "closed", closeReason: "Shipped", title: "Renamed" })).item).toMatchObject({ status: "closed", close_reason: "Shipped" });
+    });
+  });
+
+  it("unblocks the dependents the stored item names, and stamps a completion an edit leaves empty", async () => {
+    await withTempPmPath(async (context) => {
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "delivery", metadata_key: "completed_at", type: "string", cli_flag: "delivery", commands: ["update"] }] }));
+      const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
+      const waiting = await create(client, { status: "blocked", blockedReason: "Waits" });
+      const linked = await create(client);
+      const result = await client.update(linked, { status: "closed", closeReason: "Shipped", dep: [`id=${waiting},kind=blocks`], delivery: "" } as never);
+      expect(result.warnings).toContainEqual(expect.stringMatching(new RegExp(`^auto_unblocked:${waiting}`, "u")));
+      expect((await client.get(waiting)).item.status).toBe("open");
+      expect(result.item.completed_at).toBe(result.item.closed_at);
+      expect((await entries(context, linked)).at(-1)).toMatchObject({ context: { completion: { source: "close_time" } } });
+      // A link the same update removes blocks nothing any more, so the closure has nothing to unblock.
+      const kept = await create(client, { status: "blocked", blockedReason: "Waits" });
+      const unlinked = await create(client, { dep: [`id=${kept},kind=blocks`] });
+      expect((await client.update(unlinked, { status: "closed", closeReason: "Shipped", clearDeps: true } as never)).warnings.join()).not.toContain("auto_unblocked");
+      expect((await client.get(kept)).item.status).toBe("blocked");
+    });
+  });
+
+  it.each(["close", "update"])("shows guards the edit and then the closure, and writes nothing when the one for %s refuses", async (denied) => {
     await withTempPmPath(async (context) => {
       const id = await create(new PmClient({ pmRoot: context.pmPath, author: "holder" }));
       const seen: Array<{ operation: string; change: unknown }> = [];
@@ -96,8 +145,8 @@ describe("an update that closes its item (pm-9u18ud)", () => {
       seen.length = 0;
       await close();
       expect(seen.map(({ operation }) => operation)).toEqual(["update", "close"]);
-      expect(seen[0]!.change).toEqual(seen[1]!.change);
-      expect(seen[0]!.change).toMatchObject({ before: "Work", after: ["Renamed", "closed"], changed_fields: expect.arrayContaining(["title", "status"]) });
+      expect(seen[0]!.change).toEqual({ before: "Work", after: ["Renamed", "open"], changed_fields: ["title"] });
+      expect(seen[1]!.change).toMatchObject({ before: "Renamed", after: ["Renamed", "closed"], changed_fields: expect.not.arrayContaining(["title"]) });
     });
   });
 
@@ -226,6 +275,11 @@ describe("creating an item that already ended", () => {
       const open = await make("open");
       expect(open.item).not.toHaveProperty("close_reason");
       expect(open.warnings).toEqual(["close_reason_not_stored:open:a close reason explains a terminal status"]);
+      // A schema field stores its reason on an active item too, so nothing is reported as lost.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "closing_summary", metadata_key: "close_reason", type: "string", cli_flag: "closing-summary", commands: ["create"] }] }));
+      const declared = await client.create({ title: "Work", type: "Task", createMode: "progressive", closingSummary: "Expected" } as never) as unknown as { item: Record<string, unknown>; warnings: string[] };
+      expect(declared.item).toMatchObject({ status: "open", close_reason: "Expected" });
+      expect(declared.warnings.join()).not.toContain("close_reason_not_stored");
     });
   });
 });

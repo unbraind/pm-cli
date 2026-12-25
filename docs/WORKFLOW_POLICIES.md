@@ -61,9 +61,10 @@ match the destination; other selectors inspect both snapshots so a mutation cann
 escape a protected scope by removing its tag or changing its type.
 
 An update that closes an item (`pm update <id> --status closed --title ...`) is
-one write that performs both `update` and `close`. A rule that selects either
-operation judges it, and a refusal is recorded once and leaves the item as it
-was.
+one write that performs both `update` and `close`. Rules judge the other fields
+as an `update` of the item in the status it had, and then the closure as a
+`close` of the edited item. The first refusal is recorded and leaves the item as
+it was.
 
 | Rule kind | Required properties | Behavior |
 | --- | --- | --- |
