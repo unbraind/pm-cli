@@ -63,6 +63,7 @@ const SUCCESSFUL_CODEFACTOR = {
       name: "CodeFactor",
       status: "completed",
       conclusion: "success",
+      completed_at: "2026-12-25T09:17:47Z",
       output: { title: "No issues found.", annotations_count: 0 },
     },
   ],
@@ -2353,10 +2354,13 @@ describe("scripts/release/hosted-analysis-gate", () => {
   });
 
   it("neither reads nor requires commit statuses, so another analyzer's result cannot decide a release", async () => {
-    const spawnSync = mockCommands();
+    const spawnSync = mockCommands({ checks: SUCCESSFUL_CODEFACTOR });
     const payload = await runJson([], "hostedAnalysisCodeFactorOnly");
     expect(payload.ok).toBe(true);
-    expect(Object.keys(payload.analyzers ?? {})).toEqual(["codefactor"]);
+    // The receipt carries these fields alone, never the raw check run.
+    expect(payload.analyzers).toEqual({
+      codefactor: { status: "completed", conclusion: "success", title: "No issues found.", outstanding_annotations: 0, new_issues: 0 },
+    });
     expect(payload.release_precondition?.required_analyzers).toEqual(["CodeFactor"]);
     expect(spawnSync.mock.calls.filter(([, args]) => String(args[1]).endsWith("/status"))).toEqual([]);
   });
@@ -2422,6 +2426,22 @@ describe("scripts/release/hosted-analysis-gate evidence inherited from a reviewe
     const payload = await runJson([], "hostedAnalysisInheritedRetry");
     expect(payload).toMatchObject({ ok: true, analyzed_sha: PR_HEAD_SHA, analysis_source: "identical_tree_squash_pr_head" });
     expect(spawnSync.mock.calls.filter(([, args]) => args[1] === HEAD_CHECKS)).toHaveLength(2);
+  });
+
+  it("reads the result again when the reviewed head is the candidate itself", async () => {
+    const spawnSync = mockReviewedMerge();
+    const route = spawnSync.getMockImplementation()!;
+    let reads = 0;
+    spawnSync.mockImplementation((command: string, args: string[]) => {
+      const target = String(args[1] ?? "");
+      if (target === `${SHA}^2`) return { status: 1, stdout: "", stderr: "not a merge" };
+      if (target === `repos/unbraind/pm-cli/commits/${SHA}/pulls?per_page=100`) return reviewedPullRequestResponse(SHA);
+      if (target.includes(`/commits/${SHA}/check-runs`)) return json(reads++ === 0 ? { check_runs: [] } : SUCCESSFUL_CODEFACTOR);
+      return route(command, args);
+    });
+    const payload = await runJson([], "hostedAnalysisFastForwardedHead");
+    expect(payload).toMatchObject({ ok: true, analyzed_sha: SHA, analysis_source: "identical_tree_squash_pr_head" });
+    expect(reads).toBe(2);
   });
 
   it("still requires branch protection for inherited evidence", async () => {
