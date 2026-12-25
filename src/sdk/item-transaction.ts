@@ -21,13 +21,16 @@ import { resolveItemTypeRegistry } from "../core/item/type-registry.js";
 import { listAllItemStorageLight, locateExactItem, locateItem, readLocatedItem, runWithExactItemLookup, type LocatedItem } from "../core/store/item-store.js";
 import { assertInitializedTracker } from "../core/store/tracker-preflight.js";
 import { runWithItemMutationPrecondition, type OwnedTransactionCompensation } from "../core/store/item-mutation-precondition.js";
+import { withTransactionStepMutation } from "../core/checkpoint/mutation-context.js";
 import { activeCoordinatorStep } from "../core/store/transaction-coordinator-scope.js";
 import { hashDocument, hashHistoryStream } from "../core/history/history.js";
 import { historyVersionOffset } from "../core/history/version-address.js";
 import { EXPLICIT_ITEM_ID_PATTERN, normalizeItemId, normalizePrefix, normalizeRawItemId } from "../core/item/id.js";
 import { isPlaceholderReferenceToken } from "../core/item/parent-reference-policy.js";
 import { isConfigurationOnlySettingsRead, readSettings } from "../core/store/settings.js";
-import { DEFAULT_RUNTIME_SCHEMA_FILE_PATHS, filePathForSchemaSection, loadRuntimeSchemaFromOptionalFiles, normalizeRuntimeSchemaSettings } from "../core/schema/runtime-schema.js";
+import { DEFAULT_RUNTIME_SCHEMA_FILE_PATHS, filePathForSchemaSection, loadRuntimeSchemaFromOptionalFiles, normalizeRuntimeSchemaSettings, resolveRuntimeStatusRegistry } from "../core/schema/runtime-schema.js";
+import { isCloseStatus } from "../core/item/status.js";
+import type { CloseCompletionReceipt, CloseOperationResult, ReleasedClaimReceipt } from "./lifecycle-policy.js";
 import { validateSettings } from "../core/store/settings-validator.js";
 import { getHistoryPath, isSingleFileItemId, resolveWorkspaceRoot } from "../core/store/paths.js";
 import { getSessionStatePath } from "../core/session/session-state.js";
@@ -40,6 +43,7 @@ import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-vali
 import { readHistoryEntries, verifyHistoryEntries } from "./history-read.js";
 import { readHistorySnapshot } from "../core/history/read.js";
 import { applyItemFinalization, assertValidItemFinalization, isJournalValue } from "./transactions/item-finalization.js";
+import { assertPlannedCloseReasons } from "./transactions/planned-close-reasons.js";
 import { deriveOutcomeKey, deriveStepId, matchPlanRows, parseItemTransactionPlan, readItemRecoveryData, type ItemTransactionPlan, type ItemTransactionPlanMatch } from "./transactions/item-plan.js";
 export type { ItemTransactionPlan, ItemTransactionPlanMatch, ItemTransactionPlanRow, ItemTransactionPlanRowState } from "./transactions/item-plan.js";
 import { PM_CONTEXT_INTENTS_FILE } from "./context-intent-runtime.js";
@@ -456,6 +460,29 @@ export interface BulkItemMutationOutcome {
   op: BulkItemMutation["op"];
   /** Create rows only; absent on other operations and in a replay of a batch committed before dispositions existed. A resume re-inspects every row and reports what it found. */
   disposition?: BulkItemCreateDisposition;
+  /** Claim of another principal that this update or close row cleared, as `pm close` reports it. */
+  released_claim?: ReleasedClaimReceipt;
+  /** Completion time a close row stored, and where it came from. */
+  completion?: CloseCompletionReceipt;
+  /** Closing evidence a close row still misses, with the command that adds it. */
+  follow_up?: CloseOperationResult["follow_up"];
+  /**
+   * Warnings an update or close row reported. Like the receipts beside it,
+   * absent when there are none, and for a row whose attempt stopped after the
+   * write but before the journal recorded it.
+   */
+  warnings?: string[];
+}
+
+/** The receipts of a single-item command that its row's outcome repeats. */
+type LifecycleReceipts = Pick<BulkItemMutationOutcome, "released_claim" | "completion" | "follow_up" | "warnings">;
+
+/** Report an update or close row with the receipts its command returned, or that an earlier attempt journaled. */
+function lifecycleOutcome(id: string, op: "update" | "close", source: object | null | undefined): WorkspaceTransactionJsonValue {
+  const { released_claim, completion, follow_up, warnings } = (source ?? {}) as LifecycleReceipts;
+  const receipts = { released_claim, completion, follow_up, warnings: warnings?.length ? warnings : undefined };
+  // A journal stores no undefined member.
+  return { id, op, ...Object.fromEntries(Object.entries(receipts).filter(([, value]) => value !== undefined)) } as WorkspaceTransactionJsonValue;
 }
 
 /** A create row's options without its own author: the transaction author attributes every step it writes. */
@@ -496,6 +523,7 @@ interface LocatedItemSnapshot {
   /** Current revision, equal to the newest history entry's after_hash when the two agree. */
   itemHash: string | undefined;
   closedAt: string | undefined;
+  status: string;
   updatedAt: string;
   assignee: string | undefined;
   claimPrincipal: string | undefined;
@@ -528,6 +556,7 @@ async function readItemSnapshot(
     const item = located.item as {
       id: string;
       closed_at?: string;
+      status: string;
       updated_at: string;
       assignee?: string;
       claim_principal?: string;
@@ -537,6 +566,7 @@ async function readItemSnapshot(
       storageId: await resolveSnapshotStorageId(pmRoot, lookedUp, String(item.id)),
       itemHash: located.item_hash,
       closedAt: item.closed_at,
+      status: item.status,
       updatedAt: item.updated_at,
       assignee: item.assignee,
       claimPrincipal: item.claim_principal,
@@ -574,6 +604,16 @@ function bulkHistoryMarker(
 }
 
 /**
+ * Run a step's write so that its history names the step in its context, and
+ * as its message where the row gives none. The marker never reaches the write
+ * as an option: a closure without a reason would store it as one (pm-nvzuj9).
+ */
+function writeAsStep<T>(config: { pmRoot: string; transactionId: string }, stepId: string, target: { id: string; storageId: string | undefined }, write: () => Promise<T>): Promise<T> {
+  // An item no lookup finds is refused by the write, which names it as the row does.
+  return withTransactionStepMutation({ pmRoot: config.pmRoot, itemId: target.storageId ?? target.id, marker: bulkHistoryMarker(config.transactionId, stepId, "apply") }, write);
+}
+
+/**
  * True when a history message is the step marker. A create that clears a
  * collection appends ` | explicit_unset=...` to the message it was given, so
  * the marker is a prefix there; an exact match alone left such a create
@@ -602,16 +642,8 @@ async function isUpdateMarkerApplied(
     stepId,
     "compensate",
   );
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const message = entries[index].message;
-    if (isStepMarkerMessage(message, applyMarker)) {
-      return true;
-    }
-    if (message === compensateMarker) {
-      return false;
-    }
-  }
-  return false;
+  const latest = entries.filter((entry) => isOwnApplyEntry(entry, applyMarker) || entry.message === compensateMarker).at(-1);
+  return latest !== undefined && isOwnApplyEntry(latest, applyMarker);
 }
 
 /** Capture the restore target used to compensate an update or close mutation. */
@@ -688,7 +720,7 @@ function hasOwnedCompensationEffects(
   if (hashHistoryStream(history.slice(0, length)) !== expectedHistory || version !== String(historyVersionOffset(history) + length)) throw partialMutationError(identity, identity.itemId, identity.stepId);
   const marker = bulkHistoryMarker(identity.transactionId, identity.stepId, "apply");
   const changes = history.slice(length);
-  const isOwned = (entry: HistoryEntry) => isStepMarkerMessage(entry.message, marker) || entry.context?.item_transaction_step === marker;
+  const isOwned = (entry: HistoryEntry) => isOwnApplyEntry(entry, marker);
   const compensationMarker = bulkHistoryMarker(identity.transactionId, identity.stepId, "compensate");
   if (changes.filter((entry) => isOwned(entry) || entry.message === compensationMarker).at(-1)?.message === compensationMarker) return false;
   const owned = changes.filter(isOwned);
@@ -922,7 +954,7 @@ async function readExactItemSnapshot(pmRoot: string, id: string): Promise<Create
         throw error;
       }
       const metadata = document.metadata as ItemDocument["metadata"] & { claim_principal?: string };
-      return { id, storageId: id, itemHash: hashDocument(document), closedAt: metadata.closed_at, updatedAt: metadata.updated_at, assignee: metadata.assignee, claimPrincipal: metadata.claim_principal, document };
+      return { id, storageId: id, itemHash: hashDocument(document), closedAt: metadata.closed_at, status: metadata.status, updatedAt: metadata.updated_at, assignee: metadata.assignee, claimPrincipal: metadata.claim_principal, document };
     };
     return readOnce();
   });
@@ -1434,13 +1466,10 @@ function buildCreateStep(
       try {
         // The transaction author attributes the create (the client default), so it is not a value that contests a
         // template's clear of author; a row's own author stays replaced by it, as before (pm-u3f7di).
-        created = await create(
-          mergeTransactionMutationOptions(withoutRowAuthor(mutation.options), {
-            id: mutation.id,
-            message: bulkHistoryMarker(config.transactionId, stepId, "apply"),
-          }),
+        created = await writeAsStep(config, stepId, { id: mutation.id, storageId: id }, () => create(
+          mergeTransactionMutationOptions(withoutRowAuthor(mutation.options), { id: mutation.id }),
           { pmRoot: config.pmRoot, author: config.author },
-        );
+        ));
       } catch (error: unknown) {
         throw await translateLateCreateRefusal(config, mutation, stepId, id, error);
       }
@@ -1494,7 +1523,7 @@ async function compensateCreatedItem(config: BulkMutationStepConfig, id: string,
   const applyMarker = bulkHistoryMarker(config.transactionId, stepId, "apply");
   const compensationMarker = bulkHistoryMarker(config.transactionId, stepId, "compensate");
   // Markers count only on the item the id holds now: another writer's replacement of a deleted item is not the step's.
-  const latestMarker = currentIncarnation(history).filter(entry => isStepMarkerMessage(entry.message, applyMarker) || entry.message === compensationMarker).at(-1);
+  const latestMarker = currentIncarnation(history).filter(entry => isOwnApplyEntry(entry, applyMarker) || entry.message === compensationMarker).at(-1);
   if (latestMarker?.message === compensationMarker) {
     // Done only when the item is the state history last recorded: an item live after its compensation delete is an interrupted re-apply.
     if (!isRecordedItemState(snapshot, history)) throw partialMutationError(config, snapshot.id, stepId);
@@ -1526,7 +1555,7 @@ function buildUpdateStep(
   return {
     id: stepId,
     compensatePending: true,
-    async inspect(): Promise<WorkspaceTransactionStepInspection> {
+    async inspect(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection> {
       const snapshot = await readItemSnapshot(config.pmRoot, mutation.id);
       if (snapshot === undefined) {
         return { state: "pending" };
@@ -1540,20 +1569,13 @@ function buildUpdateStep(
       if (!applied) {
         return { state: "pending" };
       }
-      return { state: "applied", result: { id: snapshot.id, op: "update" } };
+      return { state: "applied", result: lifecycleOutcome(snapshot.id, "update", recorded as object | undefined) };
     },
     async prepareCompensation(): Promise<WorkspaceTransactionJsonValue> {
       return prepareRestoreCompensation(config.pmRoot, mutation);
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
-      const applyUpdate = () => update(
-        mutation.id,
-        mergeTransactionMutationOptions(mutation.options, {
-          author: config.author,
-          message: bulkHistoryMarker(config.transactionId, stepId, "apply"),
-        }),
-        { pmRoot: config.pmRoot },
-      );
+      const applyUpdate = () => update(mutation.id, mergeTransactionMutationOptions(mutation.options, { author: config.author }), { pmRoot: config.pmRoot });
       const match = mutation.match;
       let currentMatch = match;
       const storageId = await targetStorageId(config.pmRoot, mutation.id);
@@ -1564,13 +1586,12 @@ function buildUpdateStep(
             committed: (document) => {
               if (match !== undefined) currentMatch = { key: match.key, value: structuredClone((document.metadata as Record<string, unknown>)[match.key]) };
             },
-            historyContext: { item_transaction_step: bulkHistoryMarker(config.transactionId, stepId, "apply") },
           // An update that sets the close status routes to close, which looks its located id up again, so the write
           // stays on the storage id the guard and the receipt name.
-          }, () => writeAtStorageTarget(config.pmRoot, storageId, applyUpdate));
+          }, () => writeAsStep(config, stepId, { id: mutation.id, storageId }, () => writeAtStorageTarget(config.pmRoot, storageId, applyUpdate)));
       const updatedItem = updated.item as Record<string, unknown>;
       config.uniqueIndex.invalidate();
-      return { id: String(updatedItem.id), op: "update" };
+      return lifecycleOutcome(String(updatedItem.id), "update", updated);
     },
     async compensate(data?: WorkspaceTransactionJsonValue): Promise<void> {
       await compensateByRestore(config, mutation.id, stepId, data);
@@ -1600,11 +1621,6 @@ async function targetStorageId(pmRoot: string, id: string): Promise<string | und
  * whose lookup finds nothing runs unscoped, and the command reports the
  * missing item as usual.
  */
-async function writeExactStorageTarget<T>(pmRoot: string, rowId: string, write: () => Promise<T>): Promise<T> {
-  return writeAtStorageTarget(pmRoot, await targetStorageId(pmRoot, rowId), write);
-}
-
-/** Run a write under the exact lookup scope of a storage id already resolved for the row; unscoped when none was found. */
 function writeAtStorageTarget<T>(pmRoot: string, storageId: string | undefined, write: () => Promise<T>): Promise<T> {
   return storageId === undefined ? write() : runWithExactItemLookup(pmRoot, storageId, write);
 }
@@ -1670,9 +1686,10 @@ function buildCloseStep(
 ): WorkspaceTransactionStep {
   return {
     id: stepId,
-    // An already-terminal target counts as applied: closing it again would
+    // An already closed target counts as applied: closing it again would
     // fight legitimate prior closure, and recovery must adopt completed work.
-    async inspect(): Promise<WorkspaceTransactionStepInspection> {
+    // Another terminal status, such as canceled, is no closure yet (GH-1904).
+    async inspect(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection> {
       const snapshot = await readItemSnapshot(config.pmRoot, mutation.id);
       if (snapshot === undefined) {
         return { state: "pending" };
@@ -1685,29 +1702,28 @@ function buildCloseStep(
           stepId,
         )
       ) {
-        return { state: "applied", result: { id: snapshot.id, op: "close" } };
+        return { state: "applied", result: lifecycleOutcome(snapshot.id, "close", recorded as object | undefined) };
       }
-      if (snapshot.closedAt === undefined) {
+      const { schema } = await readSettings(config.pmRoot);
+      if (!isCloseStatus(snapshot.status, resolveRuntimeStatusRegistry(schema))) {
         return { state: "pending" };
       }
-      return { state: "applied", result: { id: snapshot.id, op: "close" } };
+      return { state: "applied", result: lifecycleOutcome(snapshot.id, "close", recorded as object | undefined) };
     },
     async prepareCompensation(): Promise<WorkspaceTransactionJsonValue> {
       return prepareRestoreCompensation(config.pmRoot, mutation);
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
-      const closed = await writeExactStorageTarget(config.pmRoot, mutation.id, () => close(
+      const storageId = await targetStorageId(config.pmRoot, mutation.id);
+      const closed = await writeAsStep(config, stepId, { id: mutation.id, storageId }, () => writeAtStorageTarget(config.pmRoot, storageId, () => close(
         mutation.id,
         mutation.reason,
-        mergeTransactionMutationOptions(mutation.options, {
-          author: config.author,
-          message: bulkHistoryMarker(config.transactionId, stepId, "apply"),
-        }),
+        mergeTransactionMutationOptions(mutation.options, { author: config.author }),
         { pmRoot: config.pmRoot },
-      ));
+      )));
       const closedItem = closed.item as Record<string, unknown>;
       config.uniqueIndex.invalidate();
-      return { id: String(closedItem.id), op: "close" };
+      return lifecycleOutcome(String(closedItem.id), "close", closed);
     },
     async compensate(data?: WorkspaceTransactionJsonValue): Promise<void> {
       await compensateByRestore(config, mutation.id, stepId, data);
@@ -1751,14 +1767,13 @@ function buildReleaseStep(
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
       // Release writes under its own operand with one lookup, so it already reaches the item inspection judged.
-      const released = await release(
+      const storageId = await targetStorageId(config.pmRoot, mutation.id);
+      const released = await writeAsStep(config, stepId, { id: mutation.id, storageId }, () => release(
         mutation.id,
-        mergeTransactionMutationOptions(mutation.options, {
-          author: config.author,
-          message: bulkHistoryMarker(config.transactionId, stepId, "apply"),
-        }),
+        // A handoff needs a message, so a row without one keeps the marker as its message.
+        mergeTransactionMutationOptions(mutation.options, { author: config.author, message: mutation.options?.message ?? bulkHistoryMarker(config.transactionId, stepId, "apply") }),
         { pmRoot: config.pmRoot },
-      );
+      ));
       const releasedItem = released.item as Record<string, unknown>;
       config.uniqueIndex.invalidate();
       return { id: String(releasedItem.id), op: "release" };
@@ -2340,6 +2355,18 @@ function resolveCreateConflict(value: unknown): "adopt" | "refuse" {
   return value;
 }
 
+/** Judge the close reasons of a batch before its first write. A batch with a journal has begun, so its steps judge the rows. */
+async function assertFreshBatchCloseReasons(identity: { pmRoot: string; transactionId: string }, mutations: readonly BulkItemMutation[], settings: PmSettings): Promise<void> {
+  if (!settings.governance.require_close_reason) return;
+  const existing = await readWorkspaceTransaction(identity.pmRoot, identity.transactionId);
+  if (existing !== undefined && existing.status !== "compensated") return;
+  const readState = async (id: string) => {
+    const located = await locateItemFile(identity.pmRoot, id);
+    return located === undefined ? undefined : (await runInActiveExtensionScope(identity.pmRoot, () => readLocatedItem(located))).document.metadata;
+  };
+  await assertPlannedCloseReasons(mutations, settings, readState, validateMutationOperation);
+}
+
 /**
  * Commit an ordered batch of item create/update/close mutations atomically
  * (all-or-nothing) in one durable workspace transaction. This is the
@@ -2365,7 +2392,9 @@ export async function commitItemMutations(
   const { lockTtlSeconds, lockWaitMs, onTransition: observer } = options;
   const onTransition = bindOptionalToReceiver(observer, options);
   // Create ids resolve under one recorded prefix for the whole life of the batch, recovery included.
-  const idPrefix = normalizePrefix((await readSettings(identity.pmRoot)).id_prefix);
+  const settings = await readSettings(identity.pmRoot);
+  const idPrefix = normalizePrefix(settings.id_prefix);
+  await assertFreshBatchCloseReasons(identity, mutations, settings);
   const legacyIdentity = { value: false };
   const stepConfig: BulkMutationStepConfig = {
     ...identity,

@@ -8,12 +8,16 @@
  * pruned; in-flight journals (`applying`/`compensating`) are crash-recovery
  * state and are always retained, as are journals whose status or timestamp
  * cannot be read (safety-first, mirroring the checkpoint and stale-lock
- * sweeps). Transaction steps are contract-idempotent, so pruning a terminal
+ * sweeps). A journal is removed under the lock of the transaction coordinators
+ * after it was judged once more, so a retry that began after the first look keeps
+ * its recovery state (pm-j8fwia). Transaction steps are contract-idempotent, so pruning a terminal
  * receipt only costs the ability to short-circuit an identical replay — it
  * never breaks correctness.
  */
 import { isFileMissingError } from "../core/fs/fs-utils.js";
-import { readStoredJournal, type StoredJournal } from "./transactions/journal-store.js";
+import { acquireLock } from "../core/lock/lock.js";
+import { PmCliError } from "../core/shared/errors.js";
+import { DEFAULT_LOCK_TTL_SECONDS, DEFAULT_LOCK_WAIT_MS, readStoredJournal, WORKSPACE_TRANSACTION_LOCK_ID, type StoredJournal } from "./transactions/journal-store.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -31,7 +35,7 @@ export interface WorkspaceTransactionGcEntry {
   /** Whether the journal was (or would be) pruned. */
   stale: boolean;
   /** Why the journal was retained, when it was. */
-  reason?: "active" | "fresh" | "unparseable";
+  reason?: "active" | "fresh" | "locked" | "unparseable";
 }
 
 /** Extension hooks mirroring the checkpoint GC so reads/writes stay observable. */
@@ -50,6 +54,10 @@ export interface WorkspaceTransactionGcOptions {
   retentionDays: number;
   /** Clock override for deterministic tests (milliseconds since epoch). */
   now?: number;
+  /** Owner named in the coordinator lock while a journal is removed. Defaults to `pm-gc`. */
+  author?: string;
+  /** How long the sweep waits for a running transaction, once for all journals, before it keeps them. Defaults to 3000. */
+  lockWaitMs?: number;
   /** Extension observability hooks. */
   hooks?: WorkspaceTransactionGcHooks;
 }
@@ -153,6 +161,40 @@ function classifyWorkspaceTransactionJournal(
   };
 }
 
+/** What one sweep needs to remove journals under the coordinator lock. */
+interface JournalRemovalLock {
+  pmRoot: string;
+  author: string;
+  /** Wait budget left for a busy lock. The first journal that finds it busy spends it for the whole sweep. */
+  waitMs: number;
+}
+
+/** Remove a journal judged prunable, unless its state changed since or a transaction is running. */
+async function removeJudgedJournal(
+  absolutePath: string,
+  judged: WorkspaceTransactionGcDecision,
+  judge: (stored: StoredJournal) => WorkspaceTransactionGcDecision,
+  lock: JournalRemovalLock,
+): Promise<WorkspaceTransactionGcDecision> {
+  let release: () => Promise<void>;
+  try {
+    release = await acquireLock(lock.pmRoot, WORKSPACE_TRANSACTION_LOCK_ID, DEFAULT_LOCK_TTL_SECONDS, lock.author, false, false, lock.waitMs, { maxWaitMs: lock.waitMs });
+  } catch (error: unknown) {
+    if (!(error instanceof PmCliError) || error.code !== "lock_conflict") throw error;
+    lock.waitMs = 0;
+    return { entry: { ...judged.entry, stale: false, reason: "locked" }, remove: false };
+  }
+  try {
+    const stored = await readStoredJournal(absolutePath);
+    // Another sweep removed it first, which is what this one decided as well.
+    const current = stored === undefined ? judged : judge(stored);
+    if (current.remove) await fs.rm(absolutePath, { force: true });
+    return current;
+  } finally {
+    await release();
+  }
+}
+
 async function processWorkspaceTransactionJournal(
   absolutePath: string,
   relativePath: string,
@@ -162,27 +204,24 @@ async function processWorkspaceTransactionJournal(
     hooks: WorkspaceTransactionGcHooks | undefined;
     nowMs: number;
     retentionMs: number;
+    lock: JournalRemovalLock;
   },
 ): Promise<WorkspaceTransactionGcFileResult> {
   const warnings = options.hooks?.onRead
     ? await options.hooks.onRead(absolutePath)
     : [];
-  const journal = readJournalStatusAndTimestamp(await readStoredJournal(absolutePath));
-  const decision = classifyWorkspaceTransactionJournal(
-    relativePath,
-    journal.status,
-    journal.updatedAt,
-    options.nowMs,
-    options.retentionMs,
-  );
-  if (decision.entry.reason === "unparseable") {
-    warnings.push(`transaction_journal_unparseable:${fileName}`);
+  const judge = (stored: StoredJournal | undefined) => {
+    const { status, updatedAt } = readJournalStatusAndTimestamp(stored);
+    return classifyWorkspaceTransactionJournal(relativePath, status, updatedAt, options.nowMs, options.retentionMs);
+  };
+  let decision = judge(await readStoredJournal(absolutePath));
+  if (decision.remove && !options.dryRun) decision = await removeJudgedJournal(absolutePath, decision, judge, options.lock);
+  const { reason } = decision.entry;
+  if (reason === "unparseable" || reason === "locked") {
+    warnings.push(`transaction_journal_${reason}:${fileName}`);
   }
-  if (decision.remove && !options.dryRun) {
-    await fs.rm(absolutePath, { force: true });
-    if (options.hooks?.onWrite) {
-      warnings.push(...(await options.hooks.onWrite(absolutePath)));
-    }
+  if (decision.remove && !options.dryRun && options.hooks?.onWrite) {
+    warnings.push(...(await options.hooks.onWrite(absolutePath)));
   }
   return { decision, warnings };
 }
@@ -195,6 +234,7 @@ export async function runWorkspaceTransactionGc(
   const { dryRun, hooks } = options;
   const nowMs = options.now ?? Date.now();
   const retentionMs = Math.max(0, options.retentionDays) * MILLISECONDS_PER_DAY;
+  const lock: JournalRemovalLock = { pmRoot, author: options.author ?? "pm-gc", waitMs: options.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS };
   const journalsDir = path.join(pmRoot, "transactions", "sdk");
   const result: WorkspaceTransactionGcResult = {
     scanned: 0,
@@ -223,7 +263,7 @@ export async function runWorkspaceTransactionGc(
       absPath,
       relPath,
       file,
-      { dryRun, hooks, nowMs, retentionMs },
+      { dryRun, hooks, nowMs, retentionMs, lock },
     );
     result.warnings.push(...fileResult.warnings);
     result.scanned += 1;

@@ -5119,7 +5119,7 @@ describe("repeatable metadata parser helpers", () => {
             },
             { path: context.pmPath },
           ),
-        ).rejects.toThrow("--completed-at requires a terminal create status");
+        ).rejects.toThrow('--completed-at requires the create status "closed"');
       });
     });
 

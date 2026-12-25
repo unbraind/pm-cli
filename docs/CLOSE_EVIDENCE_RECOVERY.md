@@ -23,8 +23,10 @@ pm --pm-path <tracker-root> update <item-id> \
   --actual-result "Evidence update appended; original close event unchanged"
 ```
 
-An attempt to close an already terminal item also returns evidence-update
-recovery when applicable. `--force` is reserved for an intentional repeated
+An attempt to close an item that is already closed is refused with
+`terminal_state_conflict` and also returns evidence-update recovery when
+applicable. An item with another terminal status, such as canceled, can be
+closed without `--force`. `--force` is reserved for an intentional repeated
 lifecycle transition. Adding evidence with `pm update` preserves the original
 close timestamp, close reason, and immutable history event, then appends a
 normal update event. It does not retroactively claim that evidence existed at

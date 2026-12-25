@@ -810,11 +810,11 @@ function matchesHistoryEventHarness(
   query: HistoryEventIndexQuery,
 ): boolean {
   if (!query.harnesses || query.harnesses.length === 0) return true;
-  if (query.harnesses.includes(event.entry.agent_harness ?? "")) return true;
-  return (
-    event.entry.agent_harness === undefined &&
-    (query.harness_alias_authors ?? []).includes(event.entry.author)
-  );
+  // The index stores an absent harness and one recorded as null alike, so both name none here as well (pm-okb97m).
+  const harness: string | null | undefined = event.entry.agent_harness;
+  return harness === undefined || harness === null
+    ? (query.harness_alias_authors ?? []).includes(event.entry.author)
+    : query.harnesses.includes(harness);
 }
 
 function matchesHistoryEventQuery(

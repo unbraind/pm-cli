@@ -10,6 +10,8 @@ import { isLiteralMutationInput, mutationInputAudience, mutationOptionLabel, typ
 import { assertStoredContentsReadable } from "../../core/store/required-field-guard.js";
 import { assertMutationStringOperand, prepareNativeMutationOptions } from "../runtime/mutation-value-validation.js";
 import { enforceWorkflowMutation } from "../../core/policy/workflow-policy-store.js";
+import { attributedHistoryContext, historyMessageOf } from "../../core/checkpoint/mutation-context.js";
+import { historyContextOrUndefined } from "../../core/store/item-store.js";
 import { assertNoCreateDeferralConflicts, buildCreateDeferredFieldEntries, resolveCreateDeferrals, resolveRuntimeClearConstraints, withoutDeferredRuntimeRequirements } from "./create-deferrals.js";
 import {
   assertNoAmbiguousBareCommaEntry,
@@ -1185,6 +1187,12 @@ function resolveEffectiveCreateMode(
     );
   }
   return "progressive";
+}
+
+/** A transaction step gives the history its message where the row gives none, which satisfies a required one. */
+function stepSuppliedOptionKeys(pmRoot: string, explicitId: string | undefined, idPrefix: string): string[] {
+  const isSupplied = explicitId !== undefined && historyMessageOf(undefined, pmRoot, normalizeItemId(explicitId, idPrefix)) !== undefined;
+  return isSupplied ? ["message"] : [];
 }
 
 /** Validate explicit policy, then identify the unmet strict option keys using resolved identity and configured type defaults. */
@@ -2388,7 +2396,12 @@ function settleCreateCloseReason(status: ItemStatus, statusRegistry: RuntimeStat
   return judged;
 }
 
-/** Resolve an author-controlled reason for an item created directly in the close status. */
+/**
+ * Resolve the reason an item created in a terminal status stores. The closure
+ * policies judge only the close status; another one, such as canceled, stores
+ * the reason it was given, as an update to it does, and an active one has no
+ * end to explain, so the unused reason is reported.
+ */
 function resolveCreateCloseReason(
   status: ItemStatus,
   statusRegistry: RuntimeStatusRegistry,
@@ -2406,7 +2419,7 @@ function resolveCreateCloseReason(
     status !== statusRegistry.close_status
   ) {
     throw new PmCliError(
-      "--completed-at requires a terminal create status.",
+      `--completed-at requires the create status "${statusRegistry.close_status}", since only a closed item was completed.`,
       EXIT_CODE.USAGE,
     );
   }
@@ -2421,7 +2434,9 @@ function resolveCreateCloseReason(
             "completed-at",
           );
   if (status !== statusRegistry.close_status) {
-    return { closeReason: undefined, completedAt, warnings: [] };
+    const given = resolvedOptions.closeReason;
+    if (given === undefined || isTerminalStatus(status, statusRegistry)) return { closeReason: given, completedAt, warnings: [] };
+    return { closeReason: undefined, completedAt, warnings: [`close_reason_not_stored:${status}:a close reason explains a terminal status`] };
   }
   const reasonInput = settings.governance.require_close_reason
     ? {
@@ -2603,7 +2618,10 @@ async function writeCreatedItem(params: {
               before: beforeDocument,
               after: afterDocument,
               message: historyMessage,
-              context: workflowPolicy.decisions.length === 0 ? undefined : { workflow_policies: workflowPolicy.decisions },
+              context: historyContextOrUndefined({
+                ...attributedHistoryContext(pmRoot, id),
+                ...(workflowPolicy.decisions.length === 0 ? {} : { workflow_policies: workflowPolicy.decisions }),
+              }),
             });
             await appendHistoryEntry(historyPath, entry);
           } catch (error: unknown) {
@@ -2880,7 +2898,8 @@ export async function runCreate(
     author,
     unsetFields: resolveCreateUnsetFields(resolvedOptions.unset, runtimeFieldRegistry),
   });
-  const missingRequiredCreateOptions = await requireCreateOptionByType(typeDefinition, resolvedOptions, createMode, clearOptionKeys, unsetTargets.metadataKeys, author, deferrals.optionKeys, audience, routeContext);
+  const satisfiedOptionKeys = new Set([...deferrals.optionKeys, ...stepSuppliedOptionKeys(pmRoot, resolvedOptions.id, settings.id_prefix)]);
+  const missingRequiredCreateOptions = await requireCreateOptionByType(typeDefinition, resolvedOptions, createMode, clearOptionKeys, unsetTargets.metadataKeys, author, satisfiedOptionKeys, audience, routeContext);
   const missingRequiredCreateFlags = missingCreateOptionFlags(missingRequiredCreateOptions);
   const nowValue = nowIso();
 
@@ -3329,7 +3348,7 @@ export async function runCreate(
     left.localeCompare(right),
   );
   const historyMessage = buildHistoryMessage(
-    resolvedOptions.message,
+    historyMessageOf(resolvedOptions.message, pmRoot, id),
     explicitUnsetKeys,
   );
   const changedFields = buildChangedFields(

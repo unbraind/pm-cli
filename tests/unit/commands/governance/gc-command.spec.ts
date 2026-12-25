@@ -458,6 +458,8 @@ describe("runGc", () => {
       expect(events).toEqual([
         "read:settings.json",
         "read:old.json",
+        "write:lock:create:sdk-workspace-transaction.lock",
+        "write:lock:release:sdk-workspace-transaction.lock",
         "write:gc:transaction_journal_remove:old.json",
       ]);
     });

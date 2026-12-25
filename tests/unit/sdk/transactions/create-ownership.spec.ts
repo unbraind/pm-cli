@@ -1934,7 +1934,7 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
   it("refuses to treat a closed item as rolled back while history does not record its state", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
-      const closedRows = plan().mutations.map((row, index) => index === 0 ? { ...row, options: { ...row.options, status: "closed" } } : row) as BulkItemMutation[];
+      const closedRows = plan().mutations.map((row, index) => index === 0 ? { ...row, options: { ...row.options, status: "closed", closeReason: "Imported as done" } } : row) as BulkItemMutation[];
       const first = { ...plan(), mutations: closedRows };
       // The retry runs under close compensation, which a fully compensated attempt may change.
       await expect(client.commitItemMutations({ ...first, onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");

@@ -1,0 +1,53 @@
+id: pm-gh1904
+title: "GH-1904: canceled to closed is refused as a repeat closure, while closed to canceled is allowed"
+description: "An item can move from closed to canceled with a plain update, but the other direction is refused with the already-terminal conflict, whose advice names the command that just failed. Canceled to closed is no repeat closure: the item was never completed. The only one-step way is --force, which also gives up the ownership check. Packages that mirror an external tracker meet it when dropped work is completed later. A transaction close row on a canceled item is reported as applied without closing it."
+type: Issue
+status: closed
+priority: 2
+tags[4]: "area:sdk",close,"gh:1904",lifecycle
+created_at: "2026-12-25T17:32:46.662Z"
+updated_at: "2026-12-25T18:19:30.847Z"
+closed_at: "2026-12-25T18:19:30.827Z"
+completed_at: "2026-12-25T18:19:30.827Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "An update or close moves an item from another terminal status to the close status without --force, under the same evidence, reason and ownership rules as closing open work; Closing an item that already holds the close status is refused as before; The closure stores its own reason and completion time, and no reason or completion time of the cancellation remains as closure evidence; No refusal of an update recommends the update that just failed; update-many and transaction close rows judge the transition by the same rule; close-many keeps skipping every item that already ended, also one canceled after the plan, since a filter must not turn canceled work into completed work"
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: medium
+repro_steps: pm create --title X --type Task --status canceled --close-reason First; pm update <id> --status closed --close-reason Second
+resolution: "Only the configured close status refuses a closure. Leaving another terminal status drops its close reason and completion time, and the ownership, reason and evidence rules apply as for open work"
+expected_result: "A canceled item closes in one step with a new reason, and a closed item still refuses a second closure"
+actual_result: "Both hold for pm close, pm update, pm update-many and transaction rows; pm close many keeps skipping items that already ended"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-9u18ud,related,"2026-12-25T17:32:46.662Z","harness:claude-code","cli:create:dep",detected
+  pm-tjj008,discovered_from,"2026-12-25T17:32:46.662Z","harness:claude-code","cli:create:dep",detected
+notes[2]{created_at,author,text}:
+  "2026-12-25T18:18:24.570Z","harness:claude-code","Rule: only the configured close status refuses a closure. Another terminal status is left like an open one, and its close_reason and completed_at are dropped before the edits of the update apply, so a schema field of the same update may still store them. Resolution and result texts stay, because the caller sees them and can replace them."
+  "2026-12-25T18:18:25.299Z","harness:claude-code","The refusal for an update that asks for a second closure offers no command. Only the caller has every edit that was not stored, so it says to repeat the update without the status. A spec carries out that advice. Both refusals now carry the code terminal_state_conflict."
+files[7]{path,scope,note}:
+  docs/CLOSE_EVIDENCE_RECOVERY.md,project,which refusal applies
+  docs/COMMANDS.md,project,rules for closing an item that ended another way
+  src/core/item/status.ts,project,isCloseStatus
+  src/sdk/item-transaction.ts,project,a canceled target is not applied yet
+  src/sdk/lifecycle/close-many.ts,project,a planned row whose item ended meanwhile fails
+  src/sdk/lifecycle/close.ts,project,refuses only the close status and drops the evidence of a cancellation
+  tests/unit/sdk/lifecycle/routed-close-single-write.spec.ts,project,closing from canceled and custom terminal statuses
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/routed-close-single-write.spec.ts,project,300,"harness:claude-code","2026-12-25T18:18:30.955Z",local_mutation,fix/lifecycle-closure-and-transactions
+close_reason: "An item that ended another way, such as a canceled one, can be closed without --force"
+contract_change:
+  api: "Closing an item in another terminal status, such as canceled"
+  before: Refused as already terminal unless forced
+  after: "Allowed under the ordinary ownership, reason and evidence rules. The close_reason and completed_at of the earlier status are dropped. A refused second closure has the code terminal_state_conflict"
+  migrate: Drop --force where it was passed only for this transition. Pass the reason and completion time of the closure itself
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1904
+  gate_id: terminal-to-closed
+  negative_control: "With any terminal status refused again, six tests of tests/unit/sdk/lifecycle/routed-close-single-write.spec.ts fail"
+  local_checks[1]: tests/unit/sdk/lifecycle/routed-close-single-write.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: ""

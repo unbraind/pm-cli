@@ -435,6 +435,7 @@ export {
   type CallerClaimScope,
   type ItemMutationCallback,
   type ItemMutationLocation,
+  type ItemMutationOutcome,
 } from "../core/store/item-store.js";
 export {
   isTerminalPlanMode,

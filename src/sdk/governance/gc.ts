@@ -15,6 +15,7 @@ import {
 } from "../../core/extensions/index.js";
 import { isFileMissingError, pathExists } from "../../core/fs/fs-utils.js";
 import { runLockGc } from "../../core/lock/lock-gc.js";
+import { resolveAuthor } from "../../core/shared/author.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import type { GlobalOptions } from "../../core/shared/command-types.js";
 import { PmCliError } from "../../core/shared/errors.js";
@@ -466,13 +467,15 @@ export async function runGc(
   // The transactions scope sweeps transactions/sdk/ and removes only terminal
   // (committed/compensated) workspace-transaction journals older than the
   // shared recovery-receipt retention, retaining in-flight and unparseable
-  // journals. See sdk/workspace-transaction-gc.ts.
+  // journals, and every journal while a transaction runs. See
+  // sdk/workspace-transaction-gc.ts.
   let transactionsSummary: GcTransactionsSummary | undefined;
   if (scopes.includes("transactions")) {
     const retentionDays = settings.checkpoints.retention_days;
     const transactionResult = await runWorkspaceTransactionGc(pmRoot, {
       dryRun,
       retentionDays,
+      author: resolveAuthor(undefined, settings.author_default),
       hooks: {
         onRead: (journalPath) =>
           runActiveOnReadHooks({ path: journalPath, scope: "project" }),

@@ -14,7 +14,7 @@ import { nowIso } from "../core/shared/time.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { bindOptionalToReceiver } from "../core/shared/primitives.js";
-import { journalPath, readStoredJournal, recordJournalStep, writeJournal, type StoredJournal } from "./transactions/journal-store.js";
+import { DEFAULT_LOCK_TTL_SECONDS, DEFAULT_LOCK_WAIT_MS, journalPath, readStoredJournal, recordJournalStep, type StoredJournal, WORKSPACE_TRANSACTION_LOCK_ID, writeJournal } from "./transactions/journal-store.js";
 import { runAsCoordinatorCompensation } from "../core/store/transaction-coordinator-scope.js";
 
 /** Durable state reported by a transaction step inspection. */
@@ -44,8 +44,12 @@ export interface WorkspaceTransactionStepInspection {
 export interface WorkspaceTransactionStep {
   /** Stable identifier unique within the transaction plan. */
   id: string;
-  /** Inspect durable domain state without mutating it. */
-  inspect(): Promise<WorkspaceTransactionStepInspection>;
+  /**
+   * Inspect durable domain state without mutating it. `recorded` is the result
+   * the interrupted attempt journaled for this step, absent when it recorded
+   * none, for facts that durable state no longer shows.
+   */
+  inspect(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection>;
   /** Capture journal-safe pre-mutation data required by compensation. */
   prepareCompensation?(): Promise<WorkspaceTransactionJsonValue | undefined>;
   /** Opt in when compensation can reconcile partial apply effects still inspected as pending. */
@@ -179,10 +183,7 @@ export interface WorkspaceTransactionJournal {
   abandonment?: { reason: string; author: string; supersededBy?: string };
 }
 
-const WORKSPACE_TRANSACTION_LOCK_ID = "sdk-workspace-transaction";
 const TRANSACTION_ID_PATTERN = /^[a-zA-Z0-9._-]+$/;
-const DEFAULT_LOCK_TTL_SECONDS = 30;
-const DEFAULT_LOCK_WAIT_MS = 3_000;
 
 function requiredIdentifier(value: unknown, label: string): string {
   if (typeof value !== "string")
@@ -593,7 +594,7 @@ async function discoverAppliedSteps(
   const completed = new Set<string>();
   const results = createResultMap();
   for (const step of steps) {
-    const inspection = await step.inspect();
+    const inspection = await step.inspect(cloneOptionalJournalValue(journal.results[step.id], `Step ${step.id} result`));
     if (inspection.state === "applied") {
       completed.add(step.id);
       setJournalEntry(

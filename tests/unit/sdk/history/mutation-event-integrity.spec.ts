@@ -10,6 +10,7 @@ import { createTestItemId } from "../../../helpers/itemFactory.js";
 import * as historyRead from "../../../../src/core/history/read.js";
 import * as historyReplay from "../../../../src/core/history/replay.js";
 import { sealHistoryRecord } from "../../../../src/core/history/history.js";
+import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { verifyHistoryEntries } from "../../../../src/sdk/history-read.js";
 import type { HistoryEntry } from "../../../../src/types/index.js";
 
@@ -317,6 +318,32 @@ describe("authoritative mutation event integrity", () => {
         }
         expect(found).toEqual(item);
       }
+    });
+  });
+
+  it("finds the events of a harness alike in every kind of page, also where a record names none (pm-okb97m)", async () => {
+    await withTempPmPath(async (context) => {
+      const settings = await readSettings(context.pmPath);
+      settings.agent_identity!.identity_vocabulary = { version: 2, aliases: { "legacy-codex": "codex" } };
+      await writeSettings(context.pmPath, settings);
+      const id = createTestItemId(context, { title: "Harnesses", createMode: "progressive" });
+      const historyPath = path.join(context.pmPath, "history", `${id}.jsonl`);
+      const first = JSON.parse(await fs.readFile(historyPath, "utf8")) as HistoryEntry;
+      const expected: string[] = [];
+      const entries = ["legacy-codex", "someone"].flatMap((name) => [undefined, null, "", "codex", "other"].map((harness) => ({ name, harness }))).map(({ name, harness }, index) => {
+        const ts = `2027-01-01T00:00:${String(index).padStart(2, "0")}.000Z`;
+        // A recorded harness decides. Without one, the alias of the author does.
+        if (harness === "codex" || ((harness === undefined || harness === null) && name === "legacy-codex")) expected.push(ts);
+        const { agent_harness: _harness, ...entry } = { ...first, op: "update", ts, author: name, patch: [], before_hash: first.after_hash };
+        return sealHistoryRecord((harness === undefined ? entry : { ...entry, agent_harness: harness }) as HistoryEntry);
+      });
+      await fs.writeFile(historyPath, [first, ...entries].map((entry) => `${JSON.stringify(entry)}\n`).join(""));
+      const read = async (options: Record<string, unknown>) => (await listMutationEvents({ pmRoot: context.pmPath, item: id, full: true, harness: "codex", ...options })).events.map((event) => event.ts).filter((ts) => ts.startsWith("2027"));
+      for (const options of [{}, { recorded: true }, { verify: true }]) expect(await read(options), JSON.stringify(options)).toEqual(expected);
+      const restore = _testOnly.setDatabaseSync(null);
+      try {
+        expect(await read({})).toEqual(expected);
+      } finally { restore(); }
     });
   });
 

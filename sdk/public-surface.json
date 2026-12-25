@@ -3864,6 +3864,26 @@
       ],
       "package_version": "2026.12.24",
       "reason": "Verified mutation event pages gain the optional member verified_state and their query the optional member recorded. Existing calls and readers of a page compile and behave as before; only code that builds a MutationEventPage itself may add the new member."
+    },
+    {
+      "changes": [
+        "signature ./sdk:WorkspaceTransactionGcEntry",
+        "signature ./sdk:WorkspaceTransactionGcOptions"
+      ],
+      "package_version": "2026.12.24",
+      "reason": "The journal sweep takes an optional author and lock wait, and reports a journal it kept because a transaction is running as locked"
+    },
+    {
+      "changes": [
+        "signature ./sdk:BulkItemMutationOutcome",
+        "signature ./sdk:ItemMutationCallback",
+        "signature ./sdk:WorkflowPolicyInput",
+        "signature ./sdk:WorkspaceTransactionStep",
+        "signature ./sdk/governance:WorkflowPolicyInput",
+        "signature ./sdk/runtime:WorkflowPolicyInput"
+      ],
+      "package_version": "2026.12.25",
+      "reason": "pm-9u18ud, pm-dox5dd: optional additions only. ItemMutationCallback may return additionalOperations (named by the new ItemMutationOutcome), WorkflowPolicyInput takes additional_operations, WorkspaceTransactionStep.inspect receives the journaled result, and BulkItemMutationOutcome carries the receipts of update and close rows; existing callbacks, steps and callers keep compiling"
     }
   ],
   "entrypoints": {
@@ -6004,7 +6024,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "BulkItemMutationOutcome",
-          "signature": "export interface BulkItemMutationOutcome { id: string; op: BulkItemMutation[\"op\"]; disposition?: BulkItemCreateDisposition; }"
+          "signature": "export interface BulkItemMutationOutcome { id: string; op: BulkItemMutation[\"op\"]; disposition?: BulkItemCreateDisposition; released_claim?: ReleasedClaimReceipt; completion?: CloseCompletionReceipt; follow_up?: CloseOperationResult[\"follow_up\"]; warnings?: string[]; }"
         },
         {
           "classification": "advanced_export",
@@ -12592,13 +12612,19 @@
           "classification": "advanced_export",
           "kind": "type",
           "name": "ItemMutationCallback",
-          "signature": "export type ItemMutationCallback = (document: ItemDocument, mutation: ItemMutationLocation) => { changedFields: string[]; warnings?: string[]; } | Promise<{ changedFields: string[]; warnings?: string[]; }>;"
+          "signature": "export type ItemMutationCallback = (document: ItemDocument, mutation: ItemMutationLocation) => ItemMutationOutcome | Promise<ItemMutationOutcome>;"
         },
         {
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ItemMutationLocation",
           "signature": "export interface ItemMutationLocation { storageId: string; callerClaimScoped?: true; }"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "interface",
+          "name": "ItemMutationOutcome",
+          "signature": "export interface ItemMutationOutcome { changedFields: string[]; warnings?: string[]; additionalOperations?: readonly string[]; }"
         },
         {
           "classification": "advanced_export",
@@ -25024,7 +25050,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "WorkflowPolicyInput",
-          "signature": "export interface WorkflowPolicyInput { operation: string; author: string; before: Readonly<Record<string, unknown>> | null; after: Readonly<Record<string, unknown>> | null; approvals?: readonly WorkflowPolicyApproval[]; completeness_only?: boolean; }"
+          "signature": "export interface WorkflowPolicyInput { operation: string; additional_operations?: readonly string[]; author: string; before: Readonly<Record<string, unknown>> | null; after: Readonly<Record<string, unknown>> | null; approvals?: readonly WorkflowPolicyApproval[]; completeness_only?: boolean; }"
         },
         {
           "classification": "supported",
@@ -25288,7 +25314,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "WorkspaceTransactionGcEntry",
-          "signature": "export interface WorkspaceTransactionGcEntry { file: string; status: string | null; age_seconds: number | null; stale: boolean; reason?: \"active\" | \"fresh\" | \"unparseable\"; }"
+          "signature": "export interface WorkspaceTransactionGcEntry { file: string; status: string | null; age_seconds: number | null; stale: boolean; reason?: \"active\" | \"fresh\" | \"locked\" | \"unparseable\"; }"
         },
         {
           "classification": "advanced_export",
@@ -25300,7 +25326,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "WorkspaceTransactionGcOptions",
-          "signature": "export interface WorkspaceTransactionGcOptions { dryRun: boolean; retentionDays: number; now?: number; hooks?: WorkspaceTransactionGcHooks; }"
+          "signature": "export interface WorkspaceTransactionGcOptions { dryRun: boolean; retentionDays: number; now?: number; author?: string; lockWaitMs?: number; hooks?: WorkspaceTransactionGcHooks; }"
         },
         {
           "classification": "advanced_export",
@@ -25342,7 +25368,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "WorkspaceTransactionStep",
-          "signature": "export interface WorkspaceTransactionStep { id: string; inspect(): Promise<WorkspaceTransactionStepInspection>; prepareCompensation?(): Promise<WorkspaceTransactionJsonValue | undefined>; compensatePending?: boolean; apply(): Promise<WorkspaceTransactionJsonValue | undefined>; compensate(data?: WorkspaceTransactionJsonValue): Promise<void>; }"
+          "signature": "export interface WorkspaceTransactionStep { id: string; inspect(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection>; prepareCompensation?(): Promise<WorkspaceTransactionJsonValue | undefined>; compensatePending?: boolean; apply(): Promise<WorkspaceTransactionJsonValue | undefined>; compensate(data?: WorkspaceTransactionJsonValue): Promise<void>; }"
         },
         {
           "classification": "advanced_export",
@@ -33712,7 +33738,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "WorkflowPolicyInput",
-          "signature": "export interface WorkflowPolicyInput { operation: string; author: string; before: Readonly<Record<string, unknown>> | null; after: Readonly<Record<string, unknown>> | null; approvals?: readonly WorkflowPolicyApproval[]; completeness_only?: boolean; }"
+          "signature": "export interface WorkflowPolicyInput { operation: string; additional_operations?: readonly string[]; author: string; before: Readonly<Record<string, unknown>> | null; after: Readonly<Record<string, unknown>> | null; approvals?: readonly WorkflowPolicyApproval[]; completeness_only?: boolean; }"
         },
         {
           "classification": "supported",
@@ -41278,7 +41304,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "WorkflowPolicyInput",
-          "signature": "export interface WorkflowPolicyInput { operation: string; author: string; before: Readonly<Record<string, unknown>> | null; after: Readonly<Record<string, unknown>> | null; approvals?: readonly WorkflowPolicyApproval[]; completeness_only?: boolean; }"
+          "signature": "export interface WorkflowPolicyInput { operation: string; additional_operations?: readonly string[]; author: string; before: Readonly<Record<string, unknown>> | null; after: Readonly<Record<string, unknown>> | null; approvals?: readonly WorkflowPolicyApproval[]; completeness_only?: boolean; }"
         },
         {
           "classification": "supported",

@@ -10,7 +10,7 @@ import { enforceWorkflowMutation } from "../policy/workflow-policy-store.js";
 import { recordItemMetadataEnumeration } from "./item-metadata-read-work.js";
 import { isExactItemLookup, outsideExactItemLookup, runWithExactItemLookup } from "./exact-item-lookup-scope.js";
 import { advanceItemMutationPreconditions, assertItemMutationPreconditions, itemMutationPreconditionHistoryContext, transactionCompensationHistoryContext } from "./item-mutation-precondition.js";
-import { checkpointMutationHistoryContext, historyMessageOf } from "../checkpoint/mutation-context.js";
+import { attributedHistoryContext, historyMessageOf } from "../checkpoint/mutation-context.js";
 import { assertStoredContentsReadable, type StoredContentsCandidate } from "./required-field-guard.js";
 import path from "node:path";
 import {
@@ -647,7 +647,7 @@ async function prepareLockedItem(params: {
 }
 
 /** A history entry records no context block when nothing attributes the write. */
-function historyContextOrUndefined(context: Record<string, unknown>): Record<string, unknown> | undefined {
+export function historyContextOrUndefined(context: Record<string, unknown>): Record<string, unknown> | undefined {
   return Object.keys(context).length === 0 ? undefined : context;
 }
 
@@ -851,9 +851,21 @@ export type CallerClaimScope = (input: {
 export type ItemMutationCallback = (
   document: ItemDocument,
   mutation: ItemMutationLocation,
-) =>
-  | { changedFields: string[]; warnings?: string[] }
-  | Promise<{ changedFields: string[]; warnings?: string[] }>;
+) => ItemMutationOutcome | Promise<ItemMutationOutcome>;
+
+/** What a locked edit did to the document it was given. */
+export interface ItemMutationOutcome {
+  /** Fields the edit changed. */
+  changedFields: string[];
+  /** Warnings the mutation reports beside its result. */
+  warnings?: string[];
+  /**
+   * Operations this write performs beside its own `op`, such as the field
+   * update that closes an item. Workflow policies and mutation guards for
+   * them judge the write too, before those for `op`.
+   */
+  additionalOperations?: readonly string[];
+}
 
 interface ItemMutationResult {
   item: ItemMetadata;
@@ -938,6 +950,11 @@ async function finishCommit<T>(pmRoot: string, storedByService: boolean, finish:
   }
 }
 
+/** Run the extension guards once for each operation of a write, all with the same change; the first refusal ends it. */
+async function judgeByMutationGuards(operation: string, additionalOperations: readonly string[] | undefined, change: Omit<Parameters<typeof runActiveBeforeMutationHooks>[0], "operation">): Promise<void> {
+  for (const judged of [...(additionalOperations ?? []), operation]) await runActiveBeforeMutationHooks({ ...change, operation: judged });
+}
+
 async function mutateItemWithDeferredHistoryContext(
   params: DeferredItemMutationParams,
 ): Promise<ItemMutationResult> {
@@ -988,7 +1005,7 @@ async function mutateItemWithDeferredHistoryContext(
     }
     const historyContext = {
       ...params.resolveHistoryContext?.(),
-      ...checkpointMutationHistoryContext(params.pmRoot, located.id, document.metadata.id),
+      ...attributedHistoryContext(params.pmRoot, located.id, document.metadata.id),
       ...itemMutationPreconditionHistoryContext(params.pmRoot, [located.id, document.metadata.id]),
     };
     const requiredFormat = Math.max(requiredItemFormatVersion(beforeDocument.metadata), requiredItemFormatVersion(mutableDocument.metadata));
@@ -1004,12 +1021,11 @@ async function mutateItemWithDeferredHistoryContext(
     });
     assertChangedTypeRegistered(beforeDocument.metadata.type, afterDocument.metadata.type, typeToFolder);
     const workflowPolicy = await enforceWorkflowMutation({
-      pmRoot: params.pmRoot, settings: params.settings, operation: params.op,
+      pmRoot: params.pmRoot, settings: params.settings, operation: params.op, additionalOperations: mutation.additionalOperations,
       author: params.author, before: beforeDocument, after: afterDocument,
     });
-    await runActiveBeforeMutationHooks({
+    await judgeByMutationGuards(params.op, mutation.additionalOperations, {
       pm_root: params.pmRoot,
-      operation: params.op,
       before: beforeDocument,
       after: afterDocument,
       changed_fields: mutation.changedFields,

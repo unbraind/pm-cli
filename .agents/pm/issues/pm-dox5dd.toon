@@ -2,19 +2,46 @@ id: pm-dox5dd
 title: "SDK item transactions keep only id and op per step, so a step's close or update receipts (released_claim, completion, warnings) never reach the caller"
 description: "A transaction step that closes or updates an item runs the same lifecycle as pm close and pm update, but commitItemMutations and pm item complete with --transaction-id report each step as only its id and op.\n\nSo the receipts the lifecycle returns are dropped at the step boundary: released_claim and its claim_released warning when the step cleared another principal's claim, the close completion receipt, and every other step warning.\n\nFound by Codex reviewing PR #1862 (GH-1851); the same shape holds on main, where no step receipt is carried either, so it was routed here rather than fixed in that PR.\n\nWhere: the close and update step builders in src/sdk/item-transaction.ts return a fixed two-field outcome."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[3]: "area:claims","area:sdk-transactions",receipt-contract
 created_at: "2026-12-14T14:28:54.827Z"
-updated_at: "2026-12-14T14:28:54.827Z"
+updated_at: "2026-12-25T18:19:34.802Z"
+closed_at: "2026-12-25T18:19:34.780Z"
+completed_at: "2026-12-25T18:19:34.780Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "A transaction step that closes or updates an item returns the lifecycle's receipts beside id and op, released_claim and warnings included; pm item complete with --transaction-id and commitItemMutations report the same receipts as the single-item commands for the same transition; A spec closes another principal's claimed item inside a transaction and asserts released_claim and the claim_released warning on that step"
 parent: pm-dj98
 risk: medium
 confidence: high
-expected_result: "A transaction step's outcome carries the receipts the same close or update returns on its own, so a caller sees a released claim or a completion receipt for each step."
-actual_result: "Each step outcome is only id and op; released_claim, completion and warnings from the step's lifecycle are discarded."
+resolution: "Outcomes carry released_claim, completion, follow_up and warnings when there is something to report, and a resumed batch keeps the ones its journal recorded"
+expected_result: A row that closes a claimed item of another principal reports the released claim
+actual_result: "It reports released_claim and the claim_released warning, also through pm item complete with a transaction id"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1851,discovered_from,"2026-12-14T14:28:54.827Z","harness:claude-code","cli:create:dep",detected
+notes[2]{created_at,author,text}:
+  "2026-12-25T18:18:43.244Z","harness:claude-code","Outcomes of update and close rows carry released_claim, completion, follow_up and non-empty warnings, by the names of the single commands. changed_fields stays out: it is no receipt, and a batch would repeat it for every row."
+  "2026-12-25T18:18:43.818Z","harness:claude-code","A resume inspects every row again and used to replace the recorded results. inspect now receives the result the journal recorded, so a receipt survives an interruption. Only a row written but not yet recorded loses it, since the history does not hold the previous holder."
+files[4]{path,scope,note}:
+  docs/SDK.md,project,what an outcome carries
+  src/sdk/item-transaction.ts,project,outcomes with receipts
+  src/sdk/workspace-transaction.ts,project,inspect receives the recorded result
+  tests/unit/sdk/transactions/lifecycle-receipts.spec.ts,project,"same receipts as the single command, also after a resume"
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/transactions/lifecycle-receipts.spec.ts,project,300,"harness:claude-code","2026-12-25T18:18:47.194Z",local_mutation,fix/lifecycle-closure-and-transactions
+close_reason: Update and close rows of an item transaction report the receipts of the single commands
+contract_change:
+  api: BulkItemMutationOutcome and WorkspaceTransactionStep.inspect
+  before: Outcomes of update and close rows held only id and op
+  after: "They also carry released_claim, completion, follow_up and warnings when present, and inspect receives the journaled result"
+  migrate: Read members by name. Code that compares a whole outcome has to allow the new members
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-dox5dd
+  gate_id: transaction-lifecycle-receipts
+  negative_control: "With recorded results ignored on resume, tests/unit/sdk/transactions/lifecycle-receipts.spec.ts fails"
+  local_checks[1]: tests/unit/sdk/transactions/lifecycle-receipts.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

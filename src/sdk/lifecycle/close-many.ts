@@ -8,6 +8,7 @@ import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { withCheckpointMutation } from "../../core/checkpoint/mutation-context.js";
 import { resolveCheckpointRollbackId } from "../../core/checkpoint/mutation-checkpoint.js";
 import { rollbackMutationCheckpoint } from "./checkpoint-rollback.js";
+import { runWithItemMutationPrecondition } from "../../core/store/item-mutation-precondition.js";
 import {
   createCheckpointId,
   loadMutationCheckpoint,
@@ -432,11 +433,22 @@ async function writeCloseManyCheckpoint(params: {
 }
 
 /** Close each planned target in its own checkpoint scope while retaining per-row failures. */
+/**
+ * Refuse a planned row whose item another writer ended before the write: a bulk
+ * close skips every terminal item, so it never turns canceled work into
+ * completed work (GH-1904).
+ */
+function assertStillCloseManyTarget(item: Pick<ListedItem, "id" | "status">, statusRegistry: ReturnType<typeof resolveRuntimeStatusRegistry>, force: boolean): void {
+  if (canCloseManyItem(item, statusRegistry, force)) return;
+  throw new PmCliError(`Item ${item.id} is already terminal: it changed to ${item.status} after this bulk close was planned.`, EXIT_CODE.CONFLICT, { code: "terminal_state_conflict" });
+}
+
 async function applyCloseManyRows(params: {
   pmRoot: string;
   checkpointId: string;
   matched: ListedItem[];
   closableIds: Set<string>;
+  statusRegistry: ReturnType<typeof resolveRuntimeStatusRegistry>;
   reason: string | undefined;
   closeOptions: CloseCommandOptions;
   global: GlobalOptions;
@@ -455,12 +467,16 @@ async function applyCloseManyRows(params: {
     try {
       const result = await withCheckpointMutation({
         pmRoot: params.pmRoot, itemId: item.id, checkpointId: params.checkpointId, historyMessage: `close-many apply ${params.checkpointId}`,
+      }, () => runWithItemMutationPrecondition({
+        pmRoot: params.pmRoot,
+        id: item.id,
+        validate: ({ metadata }) => assertStillCloseManyTarget(metadata, params.statusRegistry, params.closeOptions.force === true),
       }, () => runClose(
         item.id,
         params.reason,
         params.closeOptions,
         params.global,
-      ));
+      )));
       rows.push({
         id: item.id,
         status: "closed",
@@ -540,7 +556,7 @@ function sortCloseManyMatchedItems(
 }
 
 function canCloseManyItem(
-  item: ListedItem,
+  item: Pick<ListedItem, "status">,
   statusRegistry: ReturnType<typeof resolveRuntimeStatusRegistry>,
   force: boolean,
 ): boolean {
@@ -748,6 +764,7 @@ export async function runCloseMany(
     checkpointId,
     matched: context.matched,
     closableIds,
+    statusRegistry: context.statusRegistry,
     reason: context.reason,
     closeOptions,
     global,

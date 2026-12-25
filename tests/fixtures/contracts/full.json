@@ -29064,7 +29064,9 @@
       "code": "terminal_state_conflict",
       "emitting_commands": [
         "*",
-        "claim"
+        "claim",
+        "close",
+        "close-many"
       ],
       "exit_code": 4,
       "meaning": "Terminal state conflict condition.",
@@ -29072,7 +29074,9 @@
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [
         "core/telemetry/observability.ts",
-        "sdk/lifecycle/claim.ts"
+        "sdk/lifecycle/claim.ts",
+        "sdk/lifecycle/close-many.ts",
+        "sdk/lifecycle/close.ts"
       ],
       "stability": "stable"
     },

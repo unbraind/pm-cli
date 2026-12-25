@@ -884,7 +884,7 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
             id: updateTarget,
             options: {
               author: "spoofed-author",
-              message: "spoofed-message",
+              message: "The row's own words",
               description: "author invariant",
             },
           },
@@ -919,15 +919,20 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
       expect(
         (
           updateHistory.json as {
-            history: Array<{ message?: string }>;
+            history: Array<{ message?: string; context?: Record<string, unknown> }>;
           }
-        ).history.at(-1)?.message,
-      ).toMatch(
-        new RegExp(
-          `^bulk-item-transaction bulk-batch-author 1-update-${updateTarget}-[a-f0-9]{12} apply$`,
-          "u",
-        ),
-      );
+        ).history.at(-1),
+      ).toMatchObject({
+        message: "The row's own words",
+        context: {
+          item_transaction_step: expect.stringMatching(
+            new RegExp(
+              `^bulk-item-transaction bulk-batch-author 1-update-${updateTarget}-[a-f0-9]{12} apply$`,
+              "u",
+            ),
+          ),
+        },
+      });
     });
   });
 

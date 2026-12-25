@@ -20,7 +20,6 @@ import {
   locateItem,
   readLocatedItem,
   mutateItem,
-  normalizeItemMetadata,
   resolvePmRoot,
   readSettings,
   resolveAuthor,
@@ -39,18 +38,18 @@ import {
   type ReleasedClaimReceipt,
   type TerminalTransitionPolicy,
 } from "../lifecycle-policy.js";
-import type { ItemDeferredField, ItemMetadata } from "../../types/index.js";
+import type { ItemDeferredField, ItemDocument, ItemMetadata } from "../../types/index.js";
+import { isCloseStatus } from "../../core/item/status.js";
 import { deferrableItemFieldByKey, outstandingDeferredFields } from "../../core/item/deferred-fields.js";
 import { hashDocument } from "../../core/history/history.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
 import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, type ClaimOwnership } from "./released-claim.js";
 import { nowIso } from "../../core/shared/time.js";
-import type { CloseRouteContext } from "./update.js";
 import { isPmCliErrorDetails } from "../../core/shared/error-details.js";
 import { unicodeSafePrefix } from "../../core/shared/text-normalization.js";
 import type { PmCliErrorDetails, PmCliErrorDetailValue } from "../../core/shared/errors.js";
 import { renderPmCommand, resolvePmCommandScopeArgs } from "../command-line.js";
-import { mutateItemWithHistoryContextResolver } from "../../core/store/item-store.js";
+import { mutateItemWithHistoryContextResolver, type ItemMutationCallback } from "../../core/store/item-store.js";
 import { activeItemRevisionExpectations, itemRevisionConflictGuidance, ownedTransactionCompensation } from "../../core/store/item-mutation-precondition.js";
 
 /** Compatibility options for command-shaped close consumers. */
@@ -102,7 +101,8 @@ interface CloseMutationContext {
   pmRoot: string;
   commandScope: string[];
   statusRegistry: RuntimeStatusRegistry;
-  force: boolean | undefined;
+  /** Whether an update asked for this closure, whose refusals must not name options only pm close takes. */
+  routed: boolean;
   options: CloseOperationOptions;
   duplicateOf: string | undefined;
   validateCloseMode: ValidateCloseMode;
@@ -111,14 +111,12 @@ interface CloseMutationContext {
   closedAt: string;
   completedAt: string;
   lifecyclePolicy: TerminalTransitionPolicy;
-  /** The revision of the locked document this close decides on, read only when a refusal needs it. */
-  observedRevision: () => string;
   /** The closing caller's claim principal, judged by the same rule as pm claim. */
   claimPrincipal: string;
+  /** The ownership the lock found, before an update that closes the item could change it (GH-1851). */
+  foundOwnership: ClaimOwnership;
   /** Receives the claim this close clears from another principal. */
   onReleasedClaim: (receipt: ReleasedClaimReceipt) => void;
-  /** Told the ownership the locked close found before clearing it, for an update routed to close (GH-1851). */
-  onOwnershipFound?: (found: ClaimOwnership, claimPrincipal: string) => void;
 }
 
 type ValidateCloseMode = "off" | "warn" | "strict";
@@ -509,9 +507,7 @@ const POST_CLOSE_DETAIL_TRIMS = [
  *
  * The lists are cut to fit beside the claim's omission marker, whatever the
  * claim, so what they keep never depends on it: a claim too large to fit is
- * the part dropped, not a dependent to unblock, and a claim judged again after
- * the close (an update routed to close) is fitted as the close would have
- * fitted it (Codex reviews on PR #1862).
+ * the part dropped, not a dependent to unblock (Codex reviews on PR #1862).
  */
 function fitPostCloseDetails(details: Record<string, PmCliErrorDetailValue>): PmCliErrorDetails {
   const claim = details.released_claim;
@@ -544,28 +540,6 @@ function trimPostCloseLists(details: Record<string, PmCliErrorDetailValue>): voi
       Reflect.set(details, trim.omitted, Number(details[trim.omitted]) + 1);
     }
   }
-}
-
-/**
- * A post-close refusal whose released claim the caller judged again: an update
- * routed to close may report the claim its field update found, so its refusal
- * must carry that claim rather than the close's own (GH-1851). The judgment is
- * given the claim the refusal reports and says whether the close's own claim
- * stands; the refusal reports it as fitted (or omitted) already. Any other
- * error is returned unchanged.
- */
-export function reconcilePostCloseReleasedClaim(
-  error: unknown,
-  judge: (closeReleased: ReleasedClaimReceipt | undefined) => { released: ReleasedClaimReceipt | undefined; closeReportStands: boolean },
-): unknown {
-  if (!isItemRevisionConflict(error) || error.context.reason !== POST_CLOSE_AUTO_UNBLOCK_REFUSED_REASON) return error;
-  const { released_claim: reported, released_claim_omitted: _omitted, ...rest } = structuredClone(error.context.details ?? {}) as Record<string, PmCliErrorDetailValue>;
-  const { released, closeReportStands } = judge(reported as unknown as ReleasedClaimReceipt | undefined);
-  if (closeReportStands) return error;
-  return new PmCliError(error.message, error.exitCode, {
-    ...error.context,
-    details: fitPostCloseDetails({ ...rest, ...(released === undefined ? {} : { released_claim: { ...released } }) }),
-  });
 }
 
 /** Name at most the report limit of ids, then count the rest. */
@@ -849,7 +823,7 @@ function collectCloseValidationWarnings(
   metadata: ItemMetadata,
   validateCloseMode: ValidateCloseMode,
   activeChildIds: string[],
-  context: Pick<CloseMutationContext, "pmRoot" | "commandScope" | "closeReason" | "options">,
+  context: Pick<CloseMutationContext, "pmRoot" | "commandScope" | "closeReason" | "options" | "routed">,
 ): string[] {
   const warnings: string[] = [];
   if (validateCloseMode !== "off") {
@@ -867,7 +841,7 @@ function collectCloseValidationWarnings(
     if (activeChildIds.length > 0) {
       if (validateCloseMode === "strict") {
         throw new PmCliError(
-          `Cannot close item ${metadata.id}: active child items remain open (${activeChildIds.join(", ")}). Close, cancel, or re-parent them first, or use --validate-close warn.`,
+          `Cannot close item ${metadata.id}: active child items remain open (${activeChildIds.join(", ")}). Close, cancel, or re-parent them first${context.routed ? "" : ", or use --validate-close warn"}.`,
           EXIT_CODE.USAGE,
         );
       }
@@ -896,21 +870,43 @@ function applyCloseReason(
   return [];
 }
 
-/** Enforce terminal and closure policies before applying acceptance fields and the atomic lifecycle transition. */
+/** Refuse to close an item that already holds the close status, unless the caller forces a repeat closure. */
+function assertNotClosedYet(document: ItemDocument, plan: ClosePlan, hasOtherEdits: boolean): void {
+  const { metadata } = document;
+  if (plan.options.force || !isCloseStatus(metadata.status, plan.statusRegistry)) return;
+  const forceStep = "Use --force only for an intentional repeat closure.";
+  if (!plan.routed) {
+    throw new PmCliError(
+      `Item ${metadata.id} is already terminal; use pm update to append acceptance evidence, or --force only for an intentional repeat closure.`,
+      EXIT_CODE.CONFLICT,
+      { code: "terminal_state_conflict", recovery: closeEvidenceRecovery(metadata, plan.commandScope, plan.options, hashDocument(document)) },
+    );
+  }
+  // No command is offered: only the caller's own update carries every edit that was not written.
+  const required = hasOtherEdits
+    ? "Repeat the same update without the close status and reason to store its other edits. No changes were made."
+    : "The item is closed already and keeps its closure. Repeat the update without the close status to correct the stored close reason or completion time. No changes were made.";
+  throw new PmCliError(`Item ${metadata.id} is already terminal, so this update cannot close it.`, EXIT_CODE.CONFLICT, { code: "terminal_state_conflict", required, nextSteps: [required, forceStep] });
+}
+
+/**
+ * Drop what another terminal status, such as canceled, recorded about its own
+ * end, so that a reason or time of the cancellation never stands as evidence of
+ * the closure (GH-1904). Resolution and result texts stay: the caller sees them
+ * and can replace them.
+ */
+function dropOtherTerminalClosure(metadata: ItemMetadata, statusRegistry: RuntimeStatusRegistry): string[] {
+  if (!isTerminalStatus(metadata.status, statusRegistry) || isCloseStatus(metadata.status, statusRegistry)) return [];
+  const dropped = (["close_reason", "completed_at"] as const).filter((key) => metadata[key] !== undefined);
+  for (const key of dropped) delete metadata[key];
+  return dropped;
+}
+
+/** Enforce closure policies before applying acceptance fields and the atomic lifecycle transition. */
 function mutateCloseMetadata(
   metadata: ItemMetadata,
   context: CloseMutationContext,
 ): { changedFields: string[]; warnings?: string[] } {
-  if (
-    isTerminalStatus(metadata.status, context.statusRegistry) &&
-    !context.force
-  ) {
-    throw new PmCliError(
-      `Item ${metadata.id} is already terminal; use pm update to append acceptance evidence, or --force only for an intentional repeat closure.`,
-      EXIT_CODE.CONFLICT,
-      { recovery: closeEvidenceRecovery(metadata, context.commandScope, context.options, context.observedRevision()) },
-    );
-  }
   const inlineChangedFields = applyInlineCloseFields(metadata, context.options);
   const duplicateFallbackFields = applyDuplicateCloseMetadata(
     metadata,
@@ -951,8 +947,7 @@ function mutateCloseMetadata(
       /* v8 ignore stop */
     }
   }
-  context.onOwnershipFound?.({ assignee: metadata.assignee, claim_principal: metadata.claim_principal }, context.claimPrincipal);
-  const releasedClaim = releasedClaimByOther(metadata, context.claimPrincipal);
+  const releasedClaim = releasedClaimByOther(context.foundOwnership, context.claimPrincipal);
   if (releasedClaim !== undefined) {
     context.onReleasedClaim(releasedClaim);
     mutationWarnings.push(releasedClaimWarning(metadata.id, releasedClaim));
@@ -975,72 +970,68 @@ function resolveCompletedAt(completedAt: string | undefined, closedAt: string): 
   return completedAt === undefined ? closedAt : resolveIsoOrRelative(completedAt, new Date(closedAt), "completed-at");
 }
 
-/** What an update routed to close asks of the closure, judged on the item its other edits would leave (pm-tjj008). */
-export interface RoutedCloseRequest {
-  /** The routed update: its options, tracker and settings. */
-  context: CloseRouteContext;
-  /** The item as the update's other edits would leave it. */
-  metadata: ItemMetadata;
-  /** Storage id children name as their parent. */
-  storageId: string;
-  /** Close reason the closure stores. */
-  closeReason: string | undefined;
+/**
+ * Word a refused closure for the update that asked for it: its advice, a close
+ * option update does not take, gives way to repeating the update, the one
+ * command that carries every edit that was not written (pm-tjj008).
+ */
+function asRoutedRefusal(error: unknown): unknown {
+  const { message, exitCode, context } = error as PmCliError;
+  const code = context?.code;
+  if (code !== "close_validation_missing_fields" && code !== "close_validation_deferred_fields") return error;
+  const missing = context.recovery!.missing!;
+  const required = `No changes were made. Repeat the same update so that it stores a value for ${missing.join(", ")}, and drop any unset or schema field input that clears one.`;
+  return new PmCliError(`${message.slice(0, message.indexOf(". "))}. ${required}`, exitCode, { code, required, recovery: { missing }, nextSteps: [required] });
 }
 
-/**
- * Refuse an update routed to close before its other edits are written, by running the closure on a copy of the item
- * those edits would leave: its evidence, its open children and its current status. What the store alone judges
- * (ownership, workflow policies, guards) is judged by the closing write itself. The refusal says to repeat the update:
- * a bare close would drop the edits it never wrote.
- */
-export async function assertRoutedCloseAdmitted(request: RoutedCloseRequest): Promise<void> {
-  const { metadata, context: { pmRoot, settings, statusRegistry, typeRegistry, global, options: { author, completedAt, force } } } = request;
-  const validateCloseMode = settings.governance.close_validation_default;
-  // Only a strict close refuses over open children, so only it needs the tracker read.
-  const activeChildIds = validateCloseMode === "strict"
-    ? findActiveChildIds(
-        (await listAllItemMetadataLight(pmRoot, settings.item_format, typeRegistry.type_to_folder, undefined, settings.schema)).map((item) => (item.id === metadata.id ? { ...metadata, parent: metadata.parent?.trim() } : item)),
-        request.storageId,
-        statusRegistry,
-      )
-    : [];
-  if (isTerminalStatus(metadata.status, statusRegistry) && !force) {
-    // No command is offered: only the caller's own update carries every edit that was not written.
-    const required = "Repeat the same update without the close status and reason to store its other edits. No changes were made.";
-    throw new PmCliError(`Item ${metadata.id} is already terminal, so this update cannot close it.`, EXIT_CODE.CONFLICT, { required, nextSteps: [required, "Use --force only for an intentional repeat closure."] });
-  }
-  const now = nowIso();
-  try {
-    const closed = structuredClone(metadata);
-    mutateCloseMetadata(closed, {
-      pmRoot,
-      commandScope: resolvePmCommandScopeArgs(global),
-      statusRegistry,
-      force,
-      // Only the terminal refusal reads a revision, and it was judged above.
-      observedRevision: String,
-      options: { author, completedAt, force },
-      duplicateOf: undefined,
-      validateCloseMode,
-      activeChildIds,
-      closeReason: request.closeReason,
-      closedAt: now,
-      completedAt: resolveCompletedAt(completedAt, now),
-      lifecyclePolicy: { requireCloseReason: settings.governance.require_close_reason, orderingEdges: "preserve" },
-      claimPrincipal: "",
-      onReleasedClaim: () => undefined,
-    });
-    // A schema field may store the reason as a type that cannot hold it. Unknown members are for the write to judge.
-    normalizeItemMetadata(closed, { schema: { ...settings.schema, unknown_field_policy: "allow" } });
-  } catch (error: unknown) {
-    const { message, exitCode, context } = error as PmCliError;
-    const code = context?.code;
-    if (code !== "close_validation_missing_fields" && code !== "close_validation_deferred_fields") throw error;
-    const missing = context!.recovery!.missing!;
-    const required = `No changes were made. Repeat the same update so that it stores a value for ${missing.join(", ")}, and drop any unset or schema field input that clears one.`;
-    // The refusal's own advice, a close option update does not take, gives way to the update that carries every edit.
-    throw new PmCliError(`${message.slice(0, message.indexOf(". "))}. ${required}`, exitCode, { code, required, recovery: { missing }, nextSteps: [required] });
-  }
+/** A closure judged as far as the stored tracker allows, ready for its locked write. */
+export interface ClosePlan {
+  /** Tracker root that owns the item. */
+  readonly pmRoot: string;
+  /** Global arguments a suggested command repeats to reach the same tracker. */
+  readonly commandScope: string[];
+  /** Settings the closure was judged under. */
+  readonly settings: Awaited<ReturnType<typeof readSettings>>;
+  /** Statuses of the workspace. */
+  readonly statusRegistry: RuntimeStatusRegistry;
+  /** Storage folder of each item type. */
+  readonly typeToFolder: Record<string, string>;
+  /** Storage id of the item to close. */
+  readonly id: string;
+  /** The options the caller gave the closure. */
+  readonly options: CloseOperationOptions;
+  /** Whether an update asked for this closure. */
+  readonly routed: boolean;
+  /** Item this one duplicates, when the closure says so. */
+  readonly duplicateOf: string | undefined;
+  /** Terminal transition policy in effect. */
+  readonly lifecyclePolicy: TerminalTransitionPolicy;
+  /** Reason the closure stores. */
+  readonly closeReason: string | undefined;
+  /** How strictly missing evidence is judged. */
+  readonly validateCloseMode: ValidateCloseMode;
+  /** Every item of the tracker, read before the lock. */
+  readonly trackerItems: ItemMetadata[];
+  /** Open children of the item. */
+  readonly activeChildIds: string[];
+}
+
+/** The field edits of an update that also closes its item. */
+export interface ClosingEdits {
+  /** Applies the edits to the locked document. */
+  mutate: ItemMutationCallback;
+  /** Extension fields the update may store. */
+  extensionFieldNames: readonly string[];
+}
+
+/** What the locked write of a closure stored. */
+export interface WrittenClose {
+  /** The stored item, its changed fields and the warnings of the write. */
+  result: Awaited<ReturnType<typeof mutateItemWithHistoryContextResolver>>;
+  /** Where the completion time came from. */
+  completion: CloseCompletionReceipt;
+  /** Claim of another principal the closure cleared. */
+  releasedClaim: ReleasedClaimReceipt | undefined;
 }
 
 /** Public contract for test only close command, shared by SDK and presentation-layer consumers. */
@@ -1056,38 +1047,24 @@ export async function closeItem(
   options: CloseOperationOptions,
   global: GlobalOptions,
 ): Promise<CloseOperationResult> {
-  return closeItemObservingOwnership(id, closeReasonText, options, global, undefined);
+  const plan = await planClose(id, closeReasonText, options, global);
+  return finishClose(plan, await writeClose(plan));
 }
 
-/**
- * The close an update routes to: {@link closeItem}, telling the caller the
- * ownership the locked close found, so the routed update can tell whether
- * another writer changed it after its own field update (GH-1851).
- */
-export function runCloseObservingOwnership(
-  id: string,
-  closeReasonText: string | undefined,
-  options: CloseCommandOptions,
-  global: GlobalOptions,
-  onOwnershipFound: (found: ClaimOwnership, claimPrincipal: string) => void,
-): Promise<CloseResult> {
-  return closeItemObservingOwnership(id, closeReasonText, options, global, onOwnershipFound);
-}
-
-async function closeItemObservingOwnership(
+/** Resolve and judge a closure before its lock is taken: the item, the reason and duplicate target, and its children. */
+export async function planClose(
   id: string,
   closeReasonText: string | undefined,
   options: CloseOperationOptions,
   global: GlobalOptions,
-  onOwnershipFound: ((found: ClaimOwnership, claimPrincipal: string) => void) | undefined,
-): Promise<CloseOperationResult> {
+  routed = false,
+): Promise<ClosePlan> {
   const pmRoot = resolvePmRoot(process.cwd(), global.path);
   const commandScope = resolvePmCommandScopeArgs(global);
   await assertInitializedTracker(pmRoot);
 
   const settings = await readSettings(pmRoot);
   const statusRegistry = resolveRuntimeStatusRegistry(settings.schema);
-  const author = resolveAuthor(options.author, settings.author_default);
   // GH-250: verify the target item EXISTS before the governance close-reason
   // gate fires. Otherwise closing a typo'd id with no reason reports
   // "Close reason text is required" and hides the real cause (bad id) until a
@@ -1165,54 +1142,106 @@ async function closeItemObservingOwnership(
     located.id,
     statusRegistry,
   );
+  return {
+    pmRoot, commandScope, settings, statusRegistry, typeToFolder, id: located.id, options, routed, duplicateOf,
+    lifecyclePolicy, closeReason, validateCloseMode, trackerItems, activeChildIds,
+  };
+}
 
+/**
+ * Resolve the actor of a closure's writes. The identity of a detected agent
+ * lives only in the async context that resolved it, so every step that writes
+ * resolves it itself instead of taking a name from the plan.
+ */
+function enterClosingAuthor(plan: ClosePlan): string {
+  return resolveAuthor(plan.options.author, plan.settings.author_default);
+}
+
+/** What the receipt says about the completion time a closure stores. */
+function describeCompletion(plan: ClosePlan, completedAt: string): CloseCompletionReceipt {
+  if (plan.options.completedAt !== undefined) return { timestamp: completedAt, source: "asserted" };
+  return {
+    timestamp: completedAt,
+    source: "close_time",
+    hint: `completed_at defaults to the close time. If work finished earlier, correct it with ${renderPmCommand([...plan.commandScope, "update", plan.id, "--completed-at", "<ISO>"])}.`,
+  };
+}
+
+/**
+ * Close the item in one locked write. The edits of an update that also closes
+ * the item are part of that write, so whatever refuses it (ownership, a
+ * workflow policy, a guard, the document or a history limit) leaves the item
+ * and its history as they were (pm-9u18ud).
+ */
+export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise<WrittenClose> {
+  const { pmRoot, commandScope, settings, statusRegistry, options, routed } = plan;
+  const author = enterClosingAuthor(plan);
   const closedAt = nowIso();
   const completedAt = resolveCompletedAt(options.completedAt, closedAt);
-  let completion: CloseCompletionReceipt = {
-    timestamp: completedAt,
-    source: options.completedAt === undefined ? "close_time" : "asserted",
-    ...(options.completedAt === undefined ? { hint: `completed_at defaults to the close time. If work finished earlier, correct it with ${renderPmCommand([...commandScope, "update", located.id, "--completed-at", "<ISO>"])}.` } : {}),
-  };
   // A retried mutate callback starts again from the locked read, so only its last decision is reported.
+  let completion!: CloseCompletionReceipt;
   let releasedClaim: ReleasedClaimReceipt | undefined;
   const result = await mutateItemWithHistoryContextResolver({
     pmRoot,
     settings,
-    id: located.id,
+    typeToFolder: plan.typeToFolder,
+    id: plan.id,
     op: "close",
     author,
     message: options.message,
     force: options.force,
+    extensionFieldNames: edits?.extensionFieldNames,
     resolveHistoryContext: () => ({ completion: { timestamp: completion.timestamp, source: completion.source } }),
-    mutate(document) {
+    async mutate(document, location) {
       releasedClaim = undefined;
-      if (options.completedAt === undefined && document.metadata.completed_at !== undefined) {
-        completion = { timestamp: document.metadata.completed_at, source: "existing" };
+      const { metadata } = document;
+      const foundOwnership = { assignee: metadata.assignee, claim_principal: metadata.claim_principal };
+      assertNotClosedYet(document, plan, edits !== undefined);
+      const dropped = dropOtherTerminalClosure(metadata, statusRegistry);
+      const edited = (await edits?.mutate(document, location)) ?? { changedFields: [] };
+      completion = options.completedAt === undefined && metadata.completed_at !== undefined
+        ? { timestamp: metadata.completed_at, source: "existing" }
+        : describeCompletion(plan, completedAt);
+      let closed: ReturnType<typeof mutateCloseMetadata>;
+      try {
+        closed = mutateCloseMetadata(metadata, {
+          pmRoot,
+          commandScope,
+          statusRegistry,
+          routed,
+          options,
+          duplicateOf: plan.duplicateOf,
+          validateCloseMode: plan.validateCloseMode,
+          activeChildIds: plan.activeChildIds,
+          closeReason: plan.closeReason,
+          closedAt,
+          completedAt,
+          lifecyclePolicy: plan.lifecyclePolicy,
+          claimPrincipal: resolveClaimPrincipal(author),
+          foundOwnership,
+          onReleasedClaim: (receipt) => {
+            releasedClaim = receipt;
+          },
+        });
+      } catch (error: unknown) {
+        throw routed ? asRoutedRefusal(error) : error;
       }
-      return mutateCloseMetadata(document.metadata, {
-        pmRoot,
-        commandScope,
-        statusRegistry,
-        force: options.force,
-        options,
-        duplicateOf,
-        validateCloseMode,
-        activeChildIds,
-        closeReason,
-        closedAt,
-        completedAt,
-        lifecyclePolicy,
-        observedRevision: () => hashDocument(document),
-        claimPrincipal: resolveClaimPrincipal(author),
-        onReleasedClaim: (receipt) => {
-          releasedClaim = receipt;
-        },
-        onOwnershipFound,
-      });
+      return {
+        changedFields: [...new Set([...edited.changedFields, ...closed.changedFields, ...dropped])],
+        warnings: [...(edited.warnings ?? []), ...(closed.warnings ?? [])],
+        // Rules and guards for updates judge the fields an update changes, also when it closes the item.
+        ...(edited.changedFields.length === 0 ? {} : { additionalOperations: ["update"] }),
+      };
     },
   });
+  return { result, completion, releasedClaim };
+}
 
-  const evidence = validateCloseMode === "warn" ? closeEvidenceRecovery(result.item, commandScope) : undefined;
+/** Unblock what the committed closure resolves and build its result. */
+export async function finishClose(plan: ClosePlan, { result, completion, releasedClaim }: WrittenClose): Promise<CloseOperationResult> {
+  const { pmRoot, commandScope, settings } = plan;
+  const author = enterClosingAuthor(plan);
+  const evidence = plan.validateCloseMode === "warn" ? closeEvidenceRecovery(result.item, commandScope) : undefined;
   return {
     item: toItemRecord(result.item),
     changed_fields: result.changedFields,
@@ -1227,14 +1256,14 @@ async function closeItemObservingOwnership(
       ...result.warnings,
       // A journal-proven rollback close retires only the step's own item: it completes no work, so it must not rewrite
       // the items that item blocks, which may belong to other writers, including an occupant a strict batch refused.
-      ...(ownedTransactionCompensation(pmRoot, [located.id], "close") !== undefined ? [] : await autoUnblockResolvedDependents(
+      ...(ownedTransactionCompensation(pmRoot, [plan.id], "close") !== undefined ? [] : await autoUnblockResolvedDependents(
         pmRoot,
         settings,
-        trackerItems,
-        located.id,
+        plan.trackerItems,
+        plan.id,
         author,
-        statusRegistry,
-        typeToFolder,
+        plan.statusRegistry,
+        plan.typeToFolder,
         commandScope,
         releasedClaim,
       )),

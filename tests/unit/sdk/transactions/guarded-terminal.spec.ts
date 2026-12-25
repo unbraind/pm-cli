@@ -10,17 +10,23 @@ import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-/** The failure the next routed close raises in place of its write, after the update's other edits are stored. */
-const closeFailure = vi.hoisted(() => ({ next: undefined as Error | undefined }));
+/**
+ * Makes the next routed close store its fields and its closure in two writes, as versions before pm-9u18ud did, and
+ * raise the given failure between them. Their histories stay to be recovered and undone.
+ */
+const twoWrites = vi.hoisted(() => ({ next: undefined as { failure?: Error } | undefined }));
 vi.mock("../../../../src/sdk/lifecycle/close.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../../../src/sdk/lifecycle/close.js")>();
+  const { mutateItem } = await import("../../../../src/core/store/item-store.js");
   return {
     ...original,
-    runCloseObservingOwnership: async (...args: Parameters<typeof original.runCloseObservingOwnership>) => {
-      const failure = closeFailure.next;
-      closeFailure.next = undefined;
-      if (failure !== undefined) throw failure;
-      return original.runCloseObservingOwnership(...args);
+    writeClose: async (...[plan, edits]: Parameters<typeof original.writeClose>) => {
+      const legacy = twoWrites.next;
+      twoWrites.next = undefined;
+      if (legacy === undefined) return original.writeClose(plan, edits);
+      await mutateItem({ pmRoot: plan.pmRoot, settings: plan.settings, id: plan.id, op: "update", author: plan.options.author!, mutate: edits!.mutate });
+      if (legacy.failure !== undefined) throw legacy.failure;
+      return original.writeClose(plan);
     },
   };
 });
@@ -139,16 +145,22 @@ describe("guarded transaction lifecycle continuity (pm-pllp78)", () => {
     });
   });
 
-  it.each(["updated_at", "title"])("accepts its own %s changes across scalar update and close", async (key) => {
+  it.each([
+    ["updated_at", "one write", ["create", "close"]],
+    ["title", "one write", ["create", "close"]],
+    ["updated_at", "two writes", ["create", "update", "close"]],
+    ["title", "two writes", ["create", "update", "close"]],
+  ])("accepts its own %s changes when fields and closure are %s", async (key, writes, ops) => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, noExtensions: true, author: "transaction-test" });
       const original = (await client.create({ title: "Original", type: "Task" })).item;
       const plan = { pmRoot: pmPath, author: "transaction-test", transactionId: `terminal-${key}`, mutations: [{ op: "update" as const, id: original.id, options: { title: "Delivered", status: "closed", closeReason: "Verified" }, match: { key, value: original[key as "title" | "updated_at"] } }] };
+      if (writes === "two writes") twoWrites.next = {};
       expect(await commitItemMutations(plan)).toMatchObject({ status: "committed" });
       expect((await client.get(original.id)).item).toMatchObject({ title: "Delivered", status: "closed", close_reason: "Verified" });
       const historyPath = path.join(pmPath, "history", `${original.id}.jsonl`);
       const history = await readFile(historyPath, "utf8");
-      expect(history.trim().split("\n").map((line) => JSON.parse(line).op)).toEqual(["create", "update", "close"]);
+      expect(history.trim().split("\n").map((line) => JSON.parse(line).op)).toEqual(ops);
       expect(await commitItemMutations(plan)).toMatchObject({ status: "committed", recovered: true });
       expect(await readFile(historyPath, "utf8")).toBe(history);
     });
@@ -190,8 +202,7 @@ describe("guarded transaction lifecycle continuity (pm-pllp78)", () => {
       const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
       if (frozenClock) { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-25T12:00:00.000Z")); }
       const original = (await client.create({ title: "Original", type: "Task" })).item;
-      // The closure's own checks run before the scalar write, so only a close that fails after it leaves a partial write.
-      closeFailure.next = new PmCliError("Another writer changed the item", EXIT_CODE.CONFLICT, { code: "item_revision_conflict" });
+      twoWrites.next = { failure: new PmCliError("Another writer changed the item", EXIT_CODE.CONFLICT, { code: "item_revision_conflict" }) };
       const failure = await commitItemMutations({ pmRoot: pmPath, author: "transaction-test", transactionId: "partial-terminal", mutations: [...(priorStep ? [{ op: "update" as const, id: original.id, options: { title: "Earlier step" } }] : []), { op: "update", id: original.id, options: { title: "Partial write", status: "closed", closeReason: "Refused" } }] }).catch((error: unknown) => error);
       expect(failure).toMatchObject({ context: { code: "item_revision_conflict" } });
       expect((await client.get(original.id)).item).toMatchObject({ title: "Original", status: "open" });
