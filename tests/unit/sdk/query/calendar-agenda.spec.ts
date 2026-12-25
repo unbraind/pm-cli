@@ -104,6 +104,21 @@ describe("the rows a calendar builds (pm-gh1898)", () => {
     });
   });
 
+  it("reads events that begin later first no further than the ones that begin earlier", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath });
+      // Items are listed by id, so each event listed fills the limit before an earlier one is found.
+      for (let index = 0; index < 20; index += 1) {
+        await client.create({ id: `e${String(index).padStart(2, "0")}`, title: `Event ${index}`, type: "Event", event: [`start=${2060 - index}-01-01T08:00:00.000Z,title=E${index},recur_freq=daily`] });
+      }
+      const instants = vi.spyOn(Date.prototype, "toISOString");
+      const { events } = await readCalendarAgenda({ view: "agenda", from: "2030-01-01", to: "2100-01-01", limit: "365" }, { path: context.pmPath });
+      expect(events.map(({ event_title }) => event_title)).toEqual(Array.from({ length: 365 }, () => "E19"));
+      // The first one is read in full, and each of the others once to find out when it begins.
+      expect(instants.mock.calls.length).toBeLessThan(2 * 365 + 200);
+    });
+  });
+
   it("shows an event at the very start of the window however its offset is written, and none at the end", async () => {
     await withTempPmPath(async (context) => {
       const client = new PmClient({ pmRoot: context.pmPath });

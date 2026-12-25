@@ -1142,7 +1142,7 @@ async function releaseStaleCleanupGate(
   await removeStaleCleanupGateDirectory(gatePath, guard);
 }
 
-/** File errors of a gate proven to be this process's own. No peer explains them, whatever a later look at the lock finds. */
+/** File errors of a gate this process made, which no peer explains, whatever a later look at the lock finds. */
 const ownGateFailures = new WeakSet<object>();
 
 async function tryCreateStaleCleanupGate(
@@ -1195,8 +1195,10 @@ async function tryCreateStaleCleanupGate(
     try {
       current = await fs.lstat(gatePath, { bigint: true });
     } catch (lookup: unknown) {
-      // As above, a gate whose identity cannot be read is neither a peer's nor removed.
-      return contendedGate(lookup, gatePath);
+      // Whose gate this is cannot be told any more, so the failed write alone decides, and nothing is removed.
+      if (isFileMissingError(lookup) || (await isGateContention(error, gatePath))) return null;
+      ownGateFailures.add(Object(error));
+      throw error;
     }
     if (current.dev !== made.dev || current.ino !== made.ino) return null;
     // Nobody else had this gate, so the storage refused the write. A refused guard leaves the gate where it was made.

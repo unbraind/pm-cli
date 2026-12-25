@@ -620,13 +620,10 @@ function eventOccurrenceEnd(
     : (event.end_at ?? null);
 }
 
-function eventEntries(
-  item: ItemMetadata,
-  event: NonNullable<ItemMetadata["events"]>[number],
-  window: RecurrenceWindow,
-  mostOccurrences: number,
-  latest: number,
-): CalendarEntry[] {
+/** Reads the entries of one source in ascending order: at most as many as asked for, and none after an instant in milliseconds. */
+type CalendarSeries = (most: number, latest: number) => CalendarEntry[];
+
+function eventSeries(item: ItemMetadata, event: NonNullable<ItemMetadata["events"]>[number], window: RecurrenceWindow): CalendarSeries {
   const durationMs = recurringDurationMs(event.start_at, event.end_at);
   const source = calendarSource(
     {
@@ -645,15 +642,15 @@ function eventEntries(
     event.all_day === true ? (at) => at.slice(0, 10) : localDayKeyReader(event.timezone),
     (at) => eventOccurrenceEnd(at, event, durationMs),
   );
-  const occurrences = event.recurrence
-    ? expandRecurringOccurrences(event.start_at, event.recurrence, window, mostOccurrences, latest)
-    : [event.start_at];
-  return occurrences.map((at) => ({ at, source }));
+  const { recurrence, start_at } = event;
+  if (!recurrence) return () => [{ at: start_at, source }];
+  return (most, latest) => expandRecurringOccurrences(start_at, recurrence, window, most, latest).map((at) => ({ at, source }));
 }
 
 /**
  * Collect what the selected items put on the calendar, in calendar order and without building a row. With `most`, only
- * the first entries are kept: once twice as many are found, the last one kept is the latest a later event is followed to.
+ * the first entries are kept. The sources are read in the order of their first entries, none further than the last
+ * entry needed so far, so neither the length of the window nor the order of the items adds occurrences to read.
  */
 function collectCalendarEntries(
   items: ItemMetadata[],
@@ -662,22 +659,35 @@ function collectCalendarEntries(
   mostOccurrences: number,
   most: number,
 ): CalendarEntry[] {
-  let entries: CalendarEntry[] = [];
+  if (most === 0) return [];
+  const single = (entry: CalendarEntry): CalendarSeries => () => [entry];
+  const sources = items.flatMap((item) => [
+    ...(includeSources.has("deadlines") ? deadlineEntries(item).map(single) : []),
+    ...(includeSources.has("reminders") ? reminderEntries(item).map(single) : []),
+    ...(includeSources.has("events") ? (item.events ?? []).map((event) => eventSeries(item, event, window)) : []),
+  ]);
   let latest = Number.POSITIVE_INFINITY;
-  const keepFirst = (): CalendarEntry[] =>
-    entries.sort((a, b) => compareTimestampStrings(a.at, b.at) || compareCalendarOrder(a.source.order, b.source.order)).slice(0, most);
-  const add = (found: CalendarEntry[]): void => {
-    for (const entry of found) if (isInstantInWindow(entry.at, rangeBounds.start, rangeBounds.end)) entries.push(entry);
-    if (most === 0 || entries.length < 2 * most) return;
-    entries = keepFirst();
-    latest = Date.parse(entries[most - 1].at);
-  };
-  for (const item of items) {
-    if (includeSources.has("deadlines")) add(deadlineEntries(item));
-    if (includeSources.has("reminders")) add(reminderEntries(item));
-    if (includeSources.has("events")) for (const event of item.events ?? []) add(eventEntries(item, event, window, mostOccurrences, latest));
+  const read = (index: number, count: number): CalendarEntry[] =>
+    sources[index](count, latest).filter(({ at }) => isInstantInWindow(at, rangeBounds.start, rangeBounds.end));
+  const heads = sources
+    .flatMap((_, index) => read(index, 1).map(({ at }) => ({ first: Date.parse(at), index })))
+    .sort((a, b) => a.first - b.first);
+  // Every source keeps its own place, so entries that nothing else orders stay in the order of the items.
+  const found: CalendarEntry[][] = sources.map(() => []);
+  let instants: number[] = [];
+  for (const { first, index } of heads) {
+    if (first > latest) break;
+    found[index] = read(index, mostOccurrences);
+    for (const { at } of found[index]) instants.push(Date.parse(at));
+    // The first entries are known once there are enough, and are looked for again after as many more.
+    if (instants.length < (latest === Number.POSITIVE_INFINITY ? most : 2 * most)) continue;
+    instants = instants.sort((a, b) => a - b).slice(0, most);
+    latest = instants[most - 1];
   }
-  return keepFirst();
+  return found
+    .flat()
+    .sort((a, b) => compareTimestampStrings(a.at, b.at) || compareCalendarOrder(a.source.order, b.source.order))
+    .slice(0, most);
 }
 
 function filterItems(

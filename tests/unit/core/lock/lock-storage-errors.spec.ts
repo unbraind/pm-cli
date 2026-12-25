@@ -82,15 +82,19 @@ describe("storage errors of the lock folder", () => {
     });
   });
 
-  it("names the storage error of a gate it can no longer identify, removes nothing, and waits when the gate is gone", async () => {
+  it("names the failed write of a gate it can no longer identify, removes nothing, and waits when the gate is gone", async () => {
     await withTempDir("pm-lock-storage-", async (pmRoot) => {
-      const gate = path.join(pmRoot, "pm-a.lock.stale-cleanup");
-      for (const [code, expected] of [["EIO", "refused"], ["ENOENT", "contention"]] as const) {
-        const failedWrites = refuse("writeFile", (target) => target.startsWith(gate), () => fileError("EIO", "EIO: write"));
-        refuse("lstat", (target) => target === gate && failedWrites() === 1, () => fileError(code, `${code}: look`));
-        const attempt = _testOnly.tryCreateStaleCleanupGate(gate, undefined);
-        if (expected === "refused") await expect(attempt).rejects.toThrow("EIO: look");
-        else await expect(attempt).resolves.toBeNull();
+      const locks = path.join(pmRoot, "locks");
+      const gate = path.join(locks, "pm-a.lock.stale-cleanup");
+      await fs.mkdir(locks);
+      // An expired lock is there too, which must not turn the storage error into its owner's.
+      await fs.writeFile(path.join(locks, "pm-a.lock"), JSON.stringify({ id: "pm-a", pid: spawnSync(process.execPath, ["-e", ""]).pid, owner: "gone", created_at: "2026-01-01T00:00:00.000Z", ttl_seconds: 1 }));
+      // A denied step beside an existing lock looks like contention. On Windows it may be, so another error stands in.
+      const write = process.platform === "win32" ? "ENOSPC" : "EACCES";
+      for (const [lookup, outcome] of [["EIO", { code: "lock_storage_failed", cause: { code: write } }], ["ENOENT", { code: "lock_conflict" }]] as const) {
+        const failedWrites = refuse("writeFile", (target) => target.includes(path.basename(gate)), () => fileError(write));
+        refuse("lstat", (target) => target.endsWith(path.basename(gate)) && failedWrites() > 0, () => fileError(lookup));
+        await expect(acquireLock(pmRoot, "pm-a", 60, "writer", false, true, 0)).rejects.toMatchObject(outcome);
         vi.restoreAllMocks();
         expect(await fs.readdir(gate)).toEqual([]);
         await fs.rmdir(gate);
