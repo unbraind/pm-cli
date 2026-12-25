@@ -276,6 +276,15 @@ describe("authoritative mutation event integrity", () => {
           expect((await read({ ...source, since: page.next_cursor })).count).toBe(others[1] === "pm-same_1" ? 0 : 1);
           const first = await read({ ...source, since: older, limit: 1 });
           expect([first.events[0]!.item_id, first.has_more]).toEqual([others[0], true]);
+          // Page by page, no event of the instant is missing, and none comes twice after the cursor.
+          const walked = [first.events[0]!.item_id];
+          for (let since = first.next_cursor; ; ) {
+            const next = await read({ ...source, since, limit: 1 });
+            walked.push(...next.events.map((event) => event.item_id));
+            if (!next.has_more) break;
+            since = next.next_cursor;
+          }
+          expect(walked).toEqual(item.slice(item.indexOf(others[0]!)));
         }
         const later = encode({ ...envelope, version: 1, ts: "9999-01-01T00:00:00.000Z" });
         expect((await read({ ...source, since: later })).count).toBe(0);

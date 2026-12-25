@@ -100,7 +100,7 @@ export interface HistoryEventIndexQuery {
   after_stream_id?: string;
   /** Offset tie-breaker paired with `after_ts` and `after_stream_id`. */
   after_stream_offset?: number;
-  /** The cursor does not say how its page ordered events of one instant, so those of every other stream follow it. */
+  /** The cursor does not say how its page ordered events of one instant, so those of every other stream follow it, some once more. */
   after_whole_instant?: boolean;
   /** Inclusive timestamp lower bound used when no cursor is supplied. */
   since_ts?: string;

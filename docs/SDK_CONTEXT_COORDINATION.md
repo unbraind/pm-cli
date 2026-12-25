@@ -97,8 +97,9 @@ continues any other. These cursors have version 2. Earlier releases ordered some
 pages by the language of the host, so they refuse such a cursor with
 `event_cursor_query_mismatch` instead of skipping an event. Their own version-1
 cursors remain accepted, but do not say which events of their instant were read.
-The first page after one starts with the events that other streams have at that
-instant, so it may repeat some and skips none.
+The pages after one go through the events that other streams have at that
+instant, so an event of that instant, the one the cursor names included, may
+come once more. None is skipped, and events of any later instant come once.
 A fact committed later with an older timestamp falls before an advanced cursor.
 Clock-independent ordering and late-commit recovery remain tracked by
 [pm-10l1vm](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-10l1vm.toon). Hosts needing complete concurrent
