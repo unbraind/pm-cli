@@ -92,12 +92,16 @@ describe("workspace transaction journal GC", () => {
     const pmRoot = await rootWithOldJournals({ first: "committed", second: "committed" });
     const release = await acquireLock(pmRoot, JOURNAL_LOCK, 300, "migration", false, false, 0);
     const lockFile = path.join(pmRoot, "locks", `${JOURNAL_LOCK}.lock`);
-    const age = async (seconds: number) => {
+    const age = async (seconds: number, owner: Record<string, unknown> = {}) => {
       const lock = JSON.parse(await readFile(lockFile, "utf8")) as Record<string, unknown>;
-      await writeFile(lockFile, JSON.stringify({ ...lock, created_at: new Date(Date.now() - seconds * 1000).toISOString() }));
+      await writeFile(lockFile, JSON.stringify({ ...lock, ...owner, created_at: new Date(Date.now() - seconds * 1000).toISOString() }));
     };
     const sweep = () => runWorkspaceTransactionGc(pmRoot, { dryRun: false, retentionDays: 1, lockWaitMs: 50 });
-    await age(60);
+    // A process that runs on this host keeps its lease, however old that is.
+    await age(3_000);
+    expect((await sweep()).entries.map(({ reason }) => reason)).toEqual(["locked", "locked"]);
+    // Whether one on another host still runs is unknown, so the time it asked for decides.
+    await age(60, { host_identity: "0".repeat(64) });
     expect((await sweep()).entries.map(({ reason }) => reason)).toEqual(["locked", "locked"]);
     await age(301);
     expect((await sweep()).removed).toEqual(["transactions/sdk/first.json", "transactions/sdk/second.json"]);

@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: governance,lifecycle,sdk,transactions
 created_at: "2026-12-24T04:02:04.922Z"
-updated_at: "2026-12-25T22:58:05.535Z"
+updated_at: "2026-12-25T23:26:31.203Z"
 closed_at: "2026-12-25T18:19:37.016Z"
 completed_at: "2026-12-25T18:19:37.016Z"
 author: "harness:claude-code"
@@ -23,7 +23,7 @@ dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
 comments[2]{created_at,author,text}:
   "2026-12-25T11:33:14.532Z","harness:claude-code","Compatibility fact for the stricter rule: the Jira connector package sends a close reason for imported closed issues since its release 2026.12.25 (pull request 309 in its repository, merged 2026-12-25). Its earlier releases send none, so on a tracker whose policy requires a reason, their import of a closed issue would be refused once this item is fixed."
   "2026-12-25T18:18:49.109Z","harness:claude-code","Compatibility with the Jira package: its atomic import sends a close reason since its connector release 2026.12.25 (its pull request 309). Earlier connector releases send none and are refused where a reason is required. An import they left interrupted resumes with its saved rows unchanged. Such a batch has begun, so each row is judged by its own write: a row still to be closed is refused with close_reason_required and the batch is undone. Finish or abandon such an import before upgrading, or start it again with a new connector."
-notes[8]{created_at,author,text}:
+notes[9]{created_at,author,text}:
   "2026-12-25T18:18:47.838Z","harness:claude-code","The step marker goes to the history beside the options of the row: always in context.item_transaction_step, and as the message only where the row gives none. Recovery and rollback recognize a step by its context as well as by its message, so batches begun by an earlier release continue."
   "2026-12-25T18:18:48.472Z","harness:claude-code","With the policy on, an update row that closes an open item needs closeReason or message. The batch is refused with close_reason_required before its first write. A row whose item an earlier row creates or finalizes, a create row with a closed status and any row of a batch that has begun are judged by their own write, and a refusal there undoes the batch."
   "2026-12-25T18:55:21.738Z","harness:claude-code","Recovery decides by context.item_transaction_step and falls back to the message only where an entry has no such context, so a row that repeats the marker of another transaction is never taken for its step. The first of the two entries that earlier releases stored for a closing row has the context and no message: it belongs to the step but does not complete it."
@@ -32,6 +32,7 @@ notes[8]{created_at,author,text}:
   "2026-12-25T20:41:21.569Z","harness:claude-code","A refused update names only what an update takes as a reason: the close reason, or the message. It named a resolution and a duplicate target before, which an update does not read as a reason. A row whose id can reach an item that an earlier row creates is judged by its own write."
   "2026-12-25T21:23:52.984Z","harness:claude-code","The check before the first write judges only the first row that reaches a stored item. Any later row of that item is judged by its own write, and a refusal there undoes the batch. Predicting the state after earlier rows had drawn a new finding in every review round, because hooks, schema fields, spellings and creates can all change what a later row finds."
   "2026-12-25T21:57:37.169Z","harness:claude-code","A release leaves the state of an item as it is, so a closing row after one is still refused before the first write. Only a create extends its marker in the message of its history entry, so no other message that begins like a marker counts as one."
+  "2026-12-25T23:26:31.203Z","harness:claude-code","The check before the first write puts a row's options through the same steps as the dispatch of its update, so it reads neither defaults of the command line nor the revision guard as values of a schema field."
 files[7]{path,scope,note}:
   docs/SDK.md,project,messages and markers of rows
   src/core/checkpoint/mutation-context.ts,project,the step beside the message

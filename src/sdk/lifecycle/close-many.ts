@@ -469,7 +469,7 @@ async function applyCloseManyRows(params: {
       }, async () => {
         const plan = await planClose(item.id, params.reason, params.closeOptions, params.global);
         const written = await writeClose({ ...plan, admitTransition: ({ status }) => {
-          assertStillCloseManyTarget({ id: item.id, status }, params.statusRegistry, params.closeOptions.force === true);
+          assertStillCloseManyTarget({ id: item.id, status }, plan.statusRegistry, params.closeOptions.force === true);
           return [];
         } });
         return finishClose(plan, written);

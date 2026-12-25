@@ -12,9 +12,9 @@ import type { BulkItemMutation, BulkItemUpdateMutation } from "../item-transacti
 import { requireTerminalReasonWithRecovery } from "../lifecycle-policy.js";
 import { assertRoutedCloseKeepsRequiredReason, describesCurrentTerminalState } from "../lifecycle/repeated-terminal-state.js";
 import { settleUpdateStatus } from "../lifecycle/requested-status.js";
-import { foldNullClearsIntoUnset } from "../lifecycle/shared-unset-fields.js";
 import type { UpdateCommandOptions } from "../lifecycle/update.js";
-import { normalizeMcpUpdateOptions, splitExpectHashInput } from "../runtime-input.js";
+import { optionsWithAuthor, splitExpectHashInput } from "../runtime-input.js";
+import { prepareNativeMutationOptions } from "../runtime/mutation-value-validation.js";
 
 /** The stored fields that decide whether a closure repeats the state an item already has. */
 type ClosedState = Pick<ItemMetadata, "status" | "close_reason" | "completed_at">;
@@ -26,11 +26,10 @@ interface StoredItem {
   readState(): Promise<ClosedState>;
 }
 
-/** The options as the update takes them: by the author of the batch, without its revision guard, a single value for a list, and a null as the unset of its field. */
-function asUpdateTakes({ options }: BulkItemUpdateMutation, author: string): UpdateCommandOptions {
-  const given = { ...splitExpectHashInput(options as Record<string, unknown>).dispatchArgs, author };
-  foldNullClearsIntoUnset("update", given);
-  return normalizeMcpUpdateOptions(given) as UpdateCommandOptions;
+/** The options as the update of the row takes them: by the author of the batch, and through the same steps as its dispatch. */
+function asUpdateTakes({ id, options }: BulkItemUpdateMutation, author: string): UpdateCommandOptions {
+  const { dispatchArgs } = splitExpectHashInput({ id, options: { ...options, author } });
+  return prepareNativeMutationOptions("update", optionsWithAuthor(dispatchArgs, "update")) as UpdateCommandOptions;
 }
 
 /** The close reason a row supplies. A schema field that stores it is written last, so its value comes before the option's. */

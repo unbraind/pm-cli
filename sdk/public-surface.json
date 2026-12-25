@@ -4070,7 +4070,7 @@
           "classification": "advanced_export",
           "kind": "type",
           "name": "AcquireLockOptions",
-          "signature": "export type AcquireLockOptions = { createParentDirectories?: boolean; maxWaitMs?: number; waitPolicy?: \"total\" | \"progress\"; respectOwnerTtl?: boolean; };"
+          "signature": "export type AcquireLockOptions = { createParentDirectories?: boolean; maxWaitMs?: number; waitPolicy?: \"total\" | \"progress\"; respectOwner?: boolean; };"
         },
         {
           "classification": "supported",
@@ -37886,7 +37886,7 @@
           "classification": "advanced_export",
           "kind": "type",
           "name": "AcquireLockOptions",
-          "signature": "export type AcquireLockOptions = { createParentDirectories?: boolean; maxWaitMs?: number; waitPolicy?: \"total\" | \"progress\"; respectOwnerTtl?: boolean; };"
+          "signature": "export type AcquireLockOptions = { createParentDirectories?: boolean; maxWaitMs?: number; waitPolicy?: \"total\" | \"progress\"; respectOwner?: boolean; };"
         },
         {
           "classification": "advanced_export",

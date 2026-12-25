@@ -1263,10 +1263,12 @@ function createReservedError(config: BulkMutationStepConfig, proof: CreateHistor
 function assertCreateNotClosedByCompensation(config: BulkMutationStepConfig, snapshot: LocatedItemSnapshot, history: readonly HistoryEntry[]): void {
   const reason = `Compensated: interrupted bulk transaction ${config.transactionId}`;
   const latestClose = currentIncarnation(history).filter((entry) => entry.op === "close").at(-1);
-  const compensated = latestClose?.patch.some((change) =>
+  // The attribution of the rollback decides. Earlier releases recorded none, so there the reason that the closure stored does.
+  const attributed = latestClose?.context?.transaction_compensation as { transaction_id?: string } | undefined;
+  const compensated = attributed?.transaction_id === config.transactionId || (latestClose?.patch.some((change) =>
     change.op === "add" || change.op === "replace"
       ? change.path === "/metadata/close_reason" && change.value === reason
-      : false) ?? false;
+      : false) ?? false);
   if (compensated) throw new PmCliError(
     `Created item ${snapshot.id} remains closed by transaction compensation; explicitly reopen or reconcile it before retrying.`,
     EXIT_CODE.CONFLICT,

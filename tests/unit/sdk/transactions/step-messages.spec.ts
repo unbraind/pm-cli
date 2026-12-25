@@ -150,6 +150,10 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       await writeFile(path.join(pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "moved_by", metadata_key: "status", type: "string", cli_flag: "moved-by", cli_aliases: ["expect-hash"], commands: ["update"] }] }));
       const guarded: BulkItemMutation = { op: "update", id: id!, options: { status: "closed", closeReason: "Delivered", expectHash: (await readItemRevision(id!, { pmRoot: pmPath })).item_hash } as never };
       await expect(commitItemMutations({ pmRoot: pmPath, author, transactionId: "guarded", mutations: [guarded] })).resolves.toMatchObject({ status: "committed" });
+      // A flag the row does not give has no value that a field could take for its own.
+      await writeFile(path.join(pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "moved_by", metadata_key: "status", type: "string", cli_flag: "moved-by", cli_aliases: ["force"], commands: ["update"] }] }));
+      const flagged = (await client.create({ title: "Flagged", type: "Task" } as never)).item.id;
+      await expect(commitItemMutations({ pmRoot: pmPath, author, transactionId: "flagged", mutations: [{ op: "update", id: flagged, options: { status: "closed", closeReason: "Delivered" } }] })).resolves.toMatchObject({ status: "committed" });
     });
   });
 

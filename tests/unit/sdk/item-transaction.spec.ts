@@ -327,10 +327,12 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
     });
   });
 
-  it.each([false, true])("refuses a compensated create retry until explicitly reopened (changed close prose: %s)", async (changedReason) => {
+  it.each([
+    [false, {}], [true, {}], [false, { status: "canceled", closeReason: "Compensated: interrupted bulk transaction closed-create-retry" }],
+  ])("refuses a compensated create retry until explicitly reopened (changed close prose: %s, created with %j)", async (changedReason, created) => {
     await withTempPmPath(async (context) => {
       const options = { pmRoot: context.pmPath, transactionId: "closed-create-retry", author: "bulk-agent", mutations: [
-        { op: "create", id: "pm-retry-created", options: { title: "Retry created", type: "Task", assignee: "bulk-agent" } },
+        { op: "create", id: "pm-retry-created", options: { title: "Retry created", type: "Task", assignee: "bulk-agent", ...created } },
         { op: "close", id: "pm-retry-later", reason: "Later row" },
       ] satisfies BulkItemMutation[] };
       await expect(commitItemMutations(options)).rejects.toMatchObject({ exitCode: EXIT_CODE.NOT_FOUND });

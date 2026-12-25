@@ -179,7 +179,7 @@ async function removeJudgedJournal(
   const startedAt = performance.now();
   let lease: LockLease | undefined;
   try {
-    lease = await acquireLockLease(lock.pmRoot, WORKSPACE_TRANSACTION_LOCK_ID, DEFAULT_LOCK_TTL_SECONDS, lock.author, false, false, lock.waitMs, { maxWaitMs: lock.waitMs, respectOwnerTtl: true });
+    lease = await acquireLockLease(lock.pmRoot, WORKSPACE_TRANSACTION_LOCK_ID, DEFAULT_LOCK_TTL_SECONDS, lock.author, false, false, lock.waitMs, { maxWaitMs: lock.waitMs, respectOwner: true });
     // Fenced, so a sweep that stalled past its lease and lost it judges and removes nothing.
     return await lease.fence(async () => {
       const stored = await readStoredJournal(absolutePath);

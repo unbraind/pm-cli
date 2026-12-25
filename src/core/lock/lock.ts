@@ -512,16 +512,18 @@ async function isConfirmedDeadLock(info: LockInfo | null): Promise<boolean> {
   );
 }
 
-/** The age at which a contender may replace this lease: its own TTL, or the owner's where that is longer and to be respected. */
-function contenderTtl(info: LockInfo | null, { ttlSeconds, respectOwnerTtl }: { ttlSeconds: number; respectOwnerTtl?: boolean }): number {
-  return respectOwnerTtl === true && info !== null ? Math.max(ttlSeconds, info.ttl_seconds) : ttlSeconds;
-}
-
+/**
+ * Whether a contender may replace this lease: once its own TTL has passed, or
+ * the owner is proven dead. One that respects the owner also waits for the TTL
+ * the owner recorded, and for as long as the owner is known to be alive.
+ */
 async function isReclaimableLock(
   info: LockInfo | null,
-  ttlSeconds: number,
+  { ttlSeconds, respectOwner }: { ttlSeconds: number; respectOwner?: boolean },
 ): Promise<boolean> {
-  return isStaleLock(info, ttlSeconds) || (await isConfirmedDeadLock(info));
+  if (respectOwner !== true || info === null) return isStaleLock(info, ttlSeconds) || (await isConfirmedDeadLock(info));
+  if ((await inspectLockOwner(info)) === "alive") return false;
+  return isStaleLock(info, Math.max(ttlSeconds, info.ttl_seconds)) || (await isConfirmedDeadLock(info));
 }
 
 /** Observe a built-in lock's owner lease without acquiring it or changing storage. */
@@ -534,7 +536,7 @@ export async function hasUnexpiredLockOwner(
   return (
     info !== null &&
     info.owner.startsWith(ownerPrefix) &&
-    !(await isReclaimableLock(info, info.ttl_seconds))
+    !(await isReclaimableLock(info, { ttlSeconds: info.ttl_seconds }))
   );
 }
 
@@ -1380,7 +1382,7 @@ async function removeConfirmedStaleLock(params: {
   lockPath: string;
   id: string;
   ttlSeconds: number;
-  respectOwnerTtl?: boolean;
+  respectOwner?: boolean;
   force: boolean;
   forceRequiredForStaleLock: boolean;
   staleRemovals: number;
@@ -1417,7 +1419,7 @@ async function removeConfirmedStaleLock(params: {
       };
     }
     const ownerDead = await isConfirmedDeadLock(currentLockInfo.info);
-    if (!isStaleLock(currentLockInfo.info, contenderTtl(currentLockInfo.info, params)) && !ownerDead) {
+    if (!(await isReclaimableLock(currentLockInfo.info, params))) {
       return {
         lockInfo: currentLockInfo,
         shouldRetryCreate: false,
@@ -1551,11 +1553,12 @@ export type AcquireLockOptions = {
    */
   waitPolicy?: "total" | "progress";
   /**
-   * Leave another owner's lease alone until the TTL that owner recorded has
-   * passed too, where it is longer than the one given here. For maintenance
-   * that can come back later. A proven dead owner is still replaced.
+   * Leave another owner's lease alone while its process is known to run, and
+   * otherwise until the TTL that owner recorded has passed too, where it is
+   * longer than the one given here. For maintenance that can come back later.
+   * A proven dead owner is still replaced.
    */
-  respectOwnerTtl?: boolean;
+  respectOwner?: boolean;
 };
 
 /**
@@ -1693,14 +1696,14 @@ export async function acquireLockLease(
       const entryPath = bound.entryPath(path.basename(lockPath));
       await bound.assertStepConfined();
       let lockInfo = await readLockInfo(lockPath, true, entryPath);
-      if (await isReclaimableLock(lockInfo.info, contenderTtl(lockInfo.info, { ttlSeconds, respectOwnerTtl: options.respectOwnerTtl }))) {
+      if (await isReclaimableLock(lockInfo.info, { ttlSeconds, respectOwner: options.respectOwner })) {
         // Native errors name the tracker path, not the descriptor path.
         const staleRemoval = await removeConfirmedStaleLock({
           directory: bound,
           lockPath,
           id,
           ttlSeconds,
-          respectOwnerTtl: options.respectOwnerTtl,
+          respectOwner: options.respectOwner,
           force,
           forceRequiredForStaleLock,
           staleRemovals,

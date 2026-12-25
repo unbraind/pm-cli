@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[4]: concurrency,gc,sdk,transactions
 created_at: "2026-12-24T02:33:37.720Z"
-updated_at: "2026-12-25T20:08:14.581Z"
+updated_at: "2026-12-25T23:26:30.505Z"
 closed_at: "2026-12-25T18:19:38.412Z"
 completed_at: "2026-12-25T18:19:38.412Z"
 author: "harness:claude-code"
@@ -22,9 +22,10 @@ actual_result: "It does, and a sweep that finds the lock busy keeps every aged j
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-8xod,related,"2026-12-24T02:33:37.720Z","harness:claude-code","cli:create:dep",detected
   pm-gh1893,discovered_from,"2026-12-24T02:33:37.720Z","harness:claude-code","cli:create:dep",detected
-notes[2]{created_at,author,text}:
+notes[3]{created_at,author,text}:
   "2026-12-25T18:18:54.637Z","harness:claude-code","The sweep takes the lock of the transaction coordinators for each aged journal, judges it again and only then removes it. A lock that stays busy for three seconds keeps every further aged journal, reported as transaction_journal_locked:<file> with the reason locked, and the next sweep removes them."
   "2026-12-25T18:55:22.366Z","harness:claude-code","The lock of a coordinator is judged by the time its holder asked for, not by the 30 seconds of the sweep: a schema migration asks for 300. The last judgement and the removal run inside the fence of the lease, so a stalled sweep that lost it removes nothing. One wait of three seconds is shared by all journals of a sweep."
+  "2026-12-25T23:26:30.504Z","harness:claude-code","The sweep leaves the coordinator lock of a process that is known to run on the same host alone, however old the lock is. A coordinator does not fence its journal writes, so taking its lock after the lock time had passed could remove the journal of a transaction that was only slow. For an owner that cannot be checked, the time the owner asked for still decides."
 files[7]{path,scope,note}:
   docs/MERGE_SAFETY.md,project,what the sweep keeps
   src/core/lock/lock.ts,project,respectOwnerTtl
