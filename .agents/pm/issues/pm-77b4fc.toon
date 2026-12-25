@@ -1,0 +1,37 @@
+id: pm-77b4fc
+title: A writer without the index lock is not recognized by another SDK entry point
+description: "Every focused SDK entry point is its own bundle, and readVerifiedItemMetadataGeneration recognized a writer that holds no index lock by comparing functions. A host that takes the lock through one entry point and verifies the index through another could publish onto an index that a read built in between, which that writer never locked. The items another writer stored meanwhile would be missing from lists until the next full check. Found in the review of pull request 1899; the function is not released yet."
+type: Issue
+status: closed
+priority: 3
+tags[3]: "area:sdk","area:storage",concurrency
+created_at: "2026-12-24T20:03:20.298Z"
+updated_at: "2026-12-24T21:00:19.014Z"
+closed_at: "2026-12-24T20:04:51.908Z"
+completed_at: "2026-12-24T20:04:51.908Z"
+author: "harness:claude-code"
+estimated_minutes: 20
+acceptance_criteria: "Every SDK entry point recognizes a writer that holds no lock, whichever entry point it came from; a real lock is accepted as before; a specification uses two copies of the module"
+parent: pm-doxj
+risk: low
+confidence: high
+resolution: The release function of such a writer carries a marker under a key all copies of the module share.
+expected_result: "A writer without the lock never vouches for an index, whichever entry point checks it"
+actual_result: "The entry points sdk and sdk/query recognize each other's writers without a lock, and a real lock is accepted as before"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-dt6atk,related,"2026-12-24T20:03:20.298Z","harness:claude-code","cli:create:dep",detected
+notes[1]{created_at,author,text}:
+  "2026-12-24T21:00:19.014Z","harness:claude-code","Review of 2026-12-24: every writer without the index lock shares one marked function, so it is frozen. A caller that removed the marker would have disabled the check for all later writers."
+files[2]{path,scope,note}:
+  src/core/store/item-metadata-cache.ts,project,Marks a release that holds no lock with a shared key
+  tests/unit/sdk/lifecycle/metadata-index-writes.spec.ts,project,Checks a second copy of the module
+close_reason: Every SDK entry point recognizes a writer that holds no index lock
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-77b4fc
+  gate_id: metadata-index-writes
+  negative_control: A marker that each copy of the module makes for itself makes metadata-index-writes.spec.ts fail
+  local_checks[2]: metadata-index-writes.spec.ts and item-metadata-derived-index.spec.ts passed,The built sdk and sdk/query bundles share the marker
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: ""

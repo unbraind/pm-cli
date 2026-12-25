@@ -11,15 +11,18 @@ import { createRequire } from "node:module";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { HistoryEntry } from "../../types/index.js";
+import { runActiveOnReadHooks } from "../extensions/index.js";
 import { isFileMissingError } from "../fs/fs-utils.js";
 import {
   acquireLock,
   captureProcessIdentity,
   isProcessIdentityAlive,
   hasUnexpiredLockOwner,
+  isLockUnavailable,
 } from "../lock/lock.js";
 import { EXIT_CODE } from "../shared/constants.js";
 import { PmCliError } from "../shared/errors.js";
+import { copyParsedJson } from "../shared/serialization.js";
 import { isMillisecondPrecisionRfc3339DateTime } from "../shared/time.js";
 import { readHistorySnapshot } from "./read.js";
 import { verifyHistoryChainWithVersion } from "./replay.js";
@@ -50,6 +53,8 @@ type DatabaseSyncConstructor = typeof DatabaseSync;
 interface AuthoritativeHistoryStreamCache {
   signature: string;
   byte_size: number;
+  /** This process verified the chain of exactly the bytes the signature names. */
+  verified: boolean;
   events: IndexedHistoryEvent[];
 }
 
@@ -79,7 +84,7 @@ export interface IndexedHistoryEvent {
   stream_offset: number;
   /** Authoritative history entry. */
   entry: HistoryEntry;
-  /** Exact recorded values retained by authoritative verification before timestamp normalization. */
+  /** The entry as recorded, where normalizing its timestamp changed it and the query asked for recorded entries. */
   recorded_entry?: HistoryEntry;
 }
 
@@ -87,12 +92,16 @@ export interface IndexedHistoryEvent {
 export interface HistoryEventIndexQuery {
   /** Verify every selected authoritative chain before filtering or pagination. */
   verify?: boolean;
+  /** Return each entry as recorded, read from the authoritative streams; verification implies it. */
+  recorded?: boolean;
   /** Return events strictly after this timestamp. */
   after_ts?: string;
   /** Stream tie-breaker paired with `after_ts`. */
   after_stream_id?: string;
   /** Offset tie-breaker paired with `after_ts` and `after_stream_id`. */
   after_stream_offset?: number;
+  /** The cursor does not say how its page ordered events of one instant, so those of every other stream follow it, some once more. */
+  after_whole_instant?: boolean;
   /** Inclusive timestamp lower bound used when no cursor is supplied. */
   since_ts?: string;
   /** Include only these operation names. */
@@ -124,6 +133,8 @@ export interface HistoryEventIndexQueryResult {
   has_more: boolean;
   /** Number of complete authoritative streams verified, when requested. */
   verified_streams?: number;
+  /** Digest of the verified streams and their bytes, equal exactly while both are unchanged. */
+  verified_state?: string;
 }
 
 /** Latest substantive immutable event for each requested history stream. */
@@ -377,19 +388,13 @@ async function readAuthoritativeHistorySnapshot(
   pmRoot: string,
   requestedStreamIds?: readonly string[],
   verify = false,
+  recorded = verify,
 ): Promise<AuthoritativeHistorySnapshot> {
   const historyRoot = path.join(pmRoot, "history");
   const entries = await fs
     .readdir(historyRoot, { withFileTypes: true })
     .catch((error: unknown) => {
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        error.code === "ENOENT"
-      ) {
-        return [];
-      }
+      if (isFileMissingError(error)) return [];
       throw error;
     });
   const base = authoritativeHistoryCaches.get(pmRoot) ?? {
@@ -409,7 +414,9 @@ async function readAuthoritativeHistorySnapshot(
     if (!historyStreamIsSelected(streamId, requestedStreamIds)) continue;
     const stream = await readChangedHistoryStream(historyPath, streamId, streams.get(streamId), verify);
     if (stream === undefined) continue;
-    streams.set(streamId, stream);
+    // A stream removed since the listing is no empty one: no receipt may name a file that is not there.
+    if (stream === null) presentStreams.delete(streamId);
+    else streams.set(streamId, stream);
     changed = true;
   }
   for (const streamId of streams.keys()) {
@@ -421,7 +428,7 @@ async function readAuthoritativeHistorySnapshot(
   if (changed) {
     orderedEvents = [...streams.values()]
       .flatMap((stream) => stream.events)
-      .sort(compareHistoryEventPosition);
+      .sort((left, right) => compareHistoryEventPosition(left, right));
   }
   const cached: AuthoritativeHistoryCache = { streams, ordered_events: orderedEvents };
   authoritativeHistoryCaches.delete(pmRoot);
@@ -431,7 +438,7 @@ async function readAuthoritativeHistorySnapshot(
     authoritativeHistoryCaches.delete(oldestRoot);
   }
   return {
-    events: cached.ordered_events.filter((event) => historyStreamIsSelected(event.stream_id, requestedStreamIds)).map((event) => projectRecordedHistoryEvent(event, verify)),
+    events: cached.ordered_events.filter((event) => historyStreamIsSelected(event.stream_id, requestedStreamIds)).map((event) => projectRecordedHistoryEvent(event, recorded)),
     stream_receipts: new Map(
       [...cached.streams].filter(([streamId]) => historyStreamIsSelected(streamId, requestedStreamIds)).map(([streamId, stream]) => [
         streamId,
@@ -442,8 +449,8 @@ async function readAuthoritativeHistorySnapshot(
 }
 
 /** Keep default full-entry timestamps independent of earlier strict reads sharing this cache. */
-function projectRecordedHistoryEvent(event: IndexedHistoryEvent, verify: boolean): IndexedHistoryEvent {
-  if (verify || event.recorded_entry === undefined) return event;
+function projectRecordedHistoryEvent(event: IndexedHistoryEvent, recorded: boolean): IndexedHistoryEvent {
+  if (recorded || event.recorded_entry === undefined) return event;
   return { stream_id: event.stream_id, stream_offset: event.stream_offset, entry: event.entry };
 }
 
@@ -452,18 +459,35 @@ function historyStreamIsSelected(streamId: string, requested: readonly string[] 
   return !requested?.length || requested.includes(streamId);
 }
 
-/** Reuse parsed rows only after validating every byte; strict reads always replay. */
-async function readChangedHistoryStream(historyPath: string, streamId: string, previous: AuthoritativeHistoryStreamCache | undefined, verify: boolean): Promise<AuthoritativeHistoryStreamCache | undefined> {
-  if (!verify && previous !== undefined && previous.byte_size === (await fs.stat(historyPath)).size) {
-    const signature = createHash("sha256").update(await fs.readFile(historyPath)).digest("hex");
-    if (previous.signature === signature) return undefined;
+/**
+ * Reuse parsed rows only after validating every byte; a strict read reuses only what this process verified itself.
+ * Answers undefined for an unchanged stream and null for one that no longer exists.
+ */
+async function readChangedHistoryStream(historyPath: string, streamId: string, previous: AuthoritativeHistoryStreamCache | undefined, verify: boolean): Promise<AuthoritativeHistoryStreamCache | null | undefined> {
+  if (previous !== undefined && (previous.verified || !verify) && (await historyStreamIsUnchanged(historyPath, previous))) {
+    // A strict read reports each stream it reads, also one whose rows it already has.
+    if (verify) await runActiveOnReadHooks({ path: historyPath, scope: "project" });
+    return undefined;
   }
   return readIndexableHistoryStream(historyPath, streamId, verify);
 }
 
-/** Capture rows and their complete byte receipt from the same authoritative read. */
-async function readIndexableHistoryStream(historyPath: string, streamId: string, verify: boolean): Promise<AuthoritativeHistoryStreamCache> {
+/** Compare the bytes of a stream with the parsed ones. A stream removed since it was listed has changed. */
+async function historyStreamIsUnchanged(historyPath: string, previous: AuthoritativeHistoryStreamCache): Promise<boolean> {
+  try {
+    if (previous.byte_size !== (await fs.stat(historyPath)).size) return false;
+    return previous.signature === createHash("sha256").update(await fs.readFile(historyPath)).digest("hex");
+  } catch (error: unknown) {
+    if (isFileMissingError(error)) return false;
+    throw error;
+  }
+}
+
+/** Capture rows and their complete byte receipt from the same authoritative read, or null when there is no such file. */
+async function readIndexableHistoryStream(historyPath: string, streamId: string, verify: boolean): Promise<AuthoritativeHistoryStreamCache | null> {
   const snapshot = await readHistorySnapshot(historyPath, streamId);
+  const raw = snapshot.raw_bytes;
+  if (raw === null) return null;
   if (verify) {
     const result = verifyHistoryChainWithVersion(snapshot.entries);
     if (!result.ok) throw new PmCliError(
@@ -473,12 +497,12 @@ async function readIndexableHistoryStream(historyPath: string, streamId: string,
         nextSteps: [`Run pm history ${streamId} --verify to inspect the authoritative chain before retrying.`] },
     );
   }
-  const raw = snapshot.raw_bytes ?? new Uint8Array();
   return {
     signature: createHash("sha256").update(raw).digest("hex"),
     byte_size: raw.byteLength,
+    verified: verify,
     events: normalizeIndexableHistoryEntries(snapshot.entries, streamId).map((entry, streamOffset) => ({ stream_id: streamId, stream_offset: streamOffset, entry,
-      ...(verify ? { recorded_entry: snapshot.entries[streamOffset] } : {}),
+      ...(entry.ts === snapshot.entries[streamOffset]!.ts ? {} : { recorded_entry: snapshot.entries[streamOffset] }),
     })),
   };
 }
@@ -639,9 +663,7 @@ export async function rebuildHistoryEventIndex(
           options.lockWaitMs,
         );
       } catch (error: unknown) {
-        if (error instanceof PmCliError && error.code === "lock_conflict") {
-          return false;
-        }
+        if (isLockUnavailable(error)) return false;
         throw error;
       }
       if (invalidations.pending.length > 0) return false;
@@ -733,13 +755,16 @@ function matchesSet(
   return !accepted || accepted.length === 0 || accepted.includes(value);
 }
 
+/** How the SQLite index orders text, and with it every page: by its UTF-8 bytes. */
+const compareByBytes = (left: string, right: string): number => Buffer.compare(Buffer.from(left), Buffer.from(right));
+
 function compareHistoryEventPosition(
   left: IndexedHistoryEvent,
   right: IndexedHistoryEvent,
 ): number {
   return (
-    left.entry.ts.localeCompare(right.entry.ts) ||
-    left.stream_id.localeCompare(right.stream_id) ||
+    compareByBytes(left.entry.ts, right.entry.ts) ||
+    compareByBytes(left.stream_id, right.stream_id) ||
     left.stream_offset - right.stream_offset
   );
 }
@@ -760,14 +785,13 @@ function isInsideHistoryEventWindow(
     query.after_stream_id !== undefined &&
     query.after_stream_offset !== undefined
   ) {
+    const afterTimestamp = canonicalHistoryQueryTimestamp(query.after_ts);
+    if (query.after_whole_instant && event.entry.ts === afterTimestamp && event.stream_id !== query.after_stream_id) return true;
     if (
       compareHistoryEventPosition(event, {
         stream_id: query.after_stream_id,
         stream_offset: query.after_stream_offset,
-        entry: {
-          ...event.entry,
-          ts: canonicalHistoryQueryTimestamp(query.after_ts),
-        },
+        entry: { ...event.entry, ts: afterTimestamp },
       }) <= 0
     ) {
       return false;
@@ -816,21 +840,28 @@ function matchesHistoryEventQuery(
 /**
  * Query authoritative history streams when the optional SQLite accelerator is
  * unavailable. The result preserves the index contract at higher read cost.
+ * Its rows stay cached as evidence, so every caller gets a copy.
  */
 export async function queryHistoryEventStreams(
   pmRoot: string,
   query: HistoryEventIndexQuery,
 ): Promise<HistoryEventIndexQueryResult> {
   const limit = Math.max(0, Math.floor(query.limit));
-  const snapshot = await readAuthoritativeHistorySnapshot(pmRoot, query.stream_ids, query.verify);
-  const rows = snapshot.events
-    .filter((event) => matchesHistoryEventQuery(event, query))
-    .slice(0, limit + 1);
+  const { verify, recorded } = query;
+  const snapshot = await readAuthoritativeHistorySnapshot(pmRoot, query.stream_ids, verify, verify || recorded);
+  // The events come in the order of the index, so any page continues any other.
+  const rows = snapshot.events.filter((event) => matchesHistoryEventQuery(event, query)).slice(0, limit + 1);
   return {
-    events: rows.slice(0, query.limit),
+    events: rows.slice(0, query.limit).map(copyParsedJson),
     has_more: rows.length > query.limit,
-    ...(query.verify ? { verified_streams: snapshot.stream_receipts.size } : {}),
+    ...(verify ? { verified_streams: snapshot.stream_receipts.size, verified_state: historyStateDigest(snapshot.stream_receipts) } : {}),
   };
+}
+
+/** Name the exact bytes of the selected streams, whatever order they were read in. */
+function historyStateDigest(receipts: AuthoritativeHistorySnapshot["stream_receipts"]): string {
+  const state = [...receipts].map(([streamId, receipt]) => JSON.stringify([streamId, receipt.content_hash])).sort();
+  return createHash("sha256").update(state.join("\n")).digest("hex");
 }
 
 /** Certify the complete incremental base before a later append advances its content receipt. */
@@ -1141,7 +1172,7 @@ function isHistoryIndexSqliteContention(error: unknown): boolean {
 function isHistoryIndexWriteContention(error: unknown): boolean {
   return (
     isHistoryIndexSqliteContention(error) ||
-    (error instanceof PmCliError && error.code === "lock_conflict")
+    isLockUnavailable(error)
   );
 }
 
@@ -1192,7 +1223,7 @@ export async function readHistoryEventIndexPage(
   result: HistoryEventIndexQueryResult | null;
   repair_needed: boolean;
 }> {
-  if (query.verify) return { result: await queryHistoryEventStreams(pmRoot, query), repair_needed: false };
+  if (query.verify || query.recorded) return { result: await queryHistoryEventStreams(pmRoot, query), repair_needed: false };
   const Database = resolveDatabaseSync();
   if (!Database) return { result: null, repair_needed: false };
   const clauses: string[] = [];
@@ -1203,7 +1234,7 @@ export async function readHistoryEventIndexPage(
     query.after_stream_offset !== undefined
   ) {
     clauses.push(
-      "(ts > ? OR (ts = ? AND stream_id > ?) OR (ts = ? AND stream_id = ? AND stream_offset > ?))",
+      `(ts > ? OR (ts = ? AND stream_id ${query.after_whole_instant ? "<>" : ">"} ?) OR (ts = ? AND stream_id = ? AND stream_offset > ?))`,
     );
     const afterTimestamp = canonicalHistoryQueryTimestamp(query.after_ts);
     parameters.push(

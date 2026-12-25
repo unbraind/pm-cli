@@ -6,7 +6,7 @@
 import { findBootstrapCommandTokenIndex } from "./cli-contracts/bootstrap-command-scanner.js";
 import path from "node:path";
 import type { GlobalOptions } from "../core/shared/command-types.js";
-import { resolveImplicitPmRoot, resolvePmRoot, resolveWorkspaceRoot } from "../core/store/paths.js";
+import { renderReplayablePath, resolveImplicitPmRoot, resolvePmRoot, resolveWorkspaceRoot } from "../core/store/paths.js";
 import { isPathWithinDirectory } from "../core/fs/path-utils.js";
 
 export {
@@ -20,6 +20,7 @@ export {
   resolveCommandShellDialect,
   type CommandShellDialect,
 } from "../core/shared/command-line.js";
+export { renderReplayablePath } from "../core/store/paths.js";
 export {
   URL_CREDENTIAL_PLACEHOLDER,
   invocationCarriesUrlCredentials,
@@ -42,7 +43,7 @@ function environmentCommandScope(cwd: string): string | undefined {
   if (!process.env.PM_PATH?.trim()) return undefined;
   const resolved = resolvePmRoot(cwd);
   return isPathWithinDirectory(resolveWorkspaceRoot(resolved), cwd) && resolved === resolveImplicitPmRoot(cwd)
-    ? undefined : path.relative(cwd, resolved) || ".";
+    ? undefined : renderReplayablePath(path.relative(cwd, resolved) || ".");
 }
 
 /**

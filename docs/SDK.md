@@ -249,6 +249,10 @@ examples share this formatter. SDK dispatch preserves the original scope before
 resolving storage paths, so copied commands retain relative selection and
 `--no-extensions` without adding a redundant absolute host path.
 
+`pmRoot` of `PmClient`, `path` of an SDK or MCP call, `--pm-path` and `PM_PATH`
+select the same tracker for the same value, including a project folder that holds
+another tool's `settings.json` ([tracker selection](CONFIGURATION.md)).
+
 JavaScript create/update callers must also remove misspelled keys and move
 mutation fields into `options` on generic `run` calls: these requests now fail
 instead of silently dropping fields. See [Robust Automation Pattern](#robust-automation-pattern)
@@ -940,6 +944,18 @@ page-local. Exact-full and empty results have `has_more: false`. A zero limit
 returns counts without rows or a new cursor; repeat with `limit: "1"` or larger
 to fetch rows. Existing recurrence expansion limits remain separate from
 pagination, and calendar mutations affecting matching rows require a restart.
+A rule's `occurrenceLimit` counts the occurrences inside the window, however old
+the series is. Beside the rows of the returned page, a call builds one row for
+each matching source, such as an event or a deadline, however often it recurs:
+the cursor names the whole result by them, also at a zero limit.
+
+`readCalendarAgenda(options, global, includes)` returns the first `limit` of the
+same rows without totals or a cursor. It follows a recurring event only until it
+fills the limit, so its cost does not grow with the occurrences in the window,
+and builds only the rows it returns.
+`includes` receives the `id`, `type` and `status` of an item and leaves it out
+before it takes up rows; every other condition has an option. `pm context`
+builds its agenda with it.
 Repository tracking (PM records are excluded from the npm package):
 [pm-gh1554](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1554.toon)
 and [pm-gh1562](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1562.toon).

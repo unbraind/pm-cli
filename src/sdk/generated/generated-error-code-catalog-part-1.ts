@@ -1031,6 +1031,7 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
       "sdk/lifecycle/update-many.ts",
       "sdk/lifecycle/update.ts",
       "sdk/linked-artifacts.ts",
+      "sdk/mutation-events.ts",
       "sdk/query/next.ts",
       "sdk/runtime-input.ts",
       "sdk/runtime.ts",
@@ -1337,6 +1338,11 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     code: "lock_path_unsafe",
     exit_code: 4,
     sources: ["core/lock/lock-confinement.ts"],
+  },
+  {
+    code: "lock_storage_failed",
+    exit_code: 1,
+    sources: ["core/lock/lock.ts"],
   },
   {
     code: "locks_stale_count",

@@ -1337,9 +1337,9 @@ describe("runHealth", () => {
         const result = await runSdkHealth({ path: replayed }, { skipDrift: true, skipVectors: true });
         const remedy = result.findings.find((finding) => finding.code === "provenance_value_domain_invalid")?.remediation;
         expect(remedy).toBe(renderPmCommand(["history-repair", "--all", "--normalize-provenance", "--pm-path", replayed]));
-        // The resolver trims the copied argument, and still selects the diagnosed tracker.
+        // The copied argument selects the diagnosed tracker, and so does its plain name (pm-5fb5jz).
         expect(resolvePmRoot(context.tempRoot, replayed)).toBe(spaced);
-        expect(resolvePmRoot(context.tempRoot, spaced)).not.toBe(spaced);
+        expect(resolvePmRoot(context.tempRoot, spaced)).toBe(spaced);
       } finally {
         process.env.PM_PATH = selectedPath;
       }

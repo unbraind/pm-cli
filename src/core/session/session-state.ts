@@ -10,7 +10,7 @@ import path from "node:path";
 import { writeFileAtomic } from "../fs/fs-utils.js";
 import { acquireLockLease } from "../lock/lock.js";
 import { SETTINGS_DEFAULTS } from "../shared/constants.js";
-import { getRuntimePath } from "../store/paths.js";
+import { getRuntimePath, resolvePmRoot } from "../store/paths.js";
 
 /**
  * Session-local, gitignored state stored under `.agents/pm/runtime/session.json`.
@@ -320,12 +320,9 @@ function resolveAttributionRoot(
   cwd: string,
   env: Readonly<Record<string, string | undefined>>,
 ): string | undefined {
-  const configured = env.PM_PATH?.trim();
-  if (configured) {
-    const resolved = path.resolve(cwd, configured);
-    if (existsSync(path.join(resolved, "settings.json"))) return resolved;
-    const nested = path.join(resolved, ".agents", "pm");
-    if (existsSync(path.join(nested, "settings.json"))) return nested;
+  if (env.PM_PATH?.trim()) {
+    const selected = resolvePmRoot(cwd, env.PM_PATH);
+    return existsSync(path.join(selected, "settings.json")) ? selected : undefined;
   }
   let cursor = path.resolve(cwd);
   for (let depth = 0; depth < 32; depth += 1) {

@@ -13,7 +13,7 @@ import {
 } from "../pagination.js";
 
 /** Hash ordered canonical rows while retaining only one row's serialization at a time. */
-export function fingerprintWindowRows(rows: readonly unknown[]): string {
+export function fingerprintWindowRows(rows: Iterable<unknown>): string {
   const digest = createHash("sha256").update("[");
   for (const row of rows) digest.update(stableStringify(row)).update("\0");
   return digest.update("]").digest("hex");
@@ -34,13 +34,13 @@ export function resolveWindowQueryClock(command: string, after?: string): string
   return clock;
 }
 
-/** Page a deterministic matching set, preserving duplicate rows by their position. */
+/** Page a deterministic matching set, preserving duplicate rows by their position. Identities stand in for rows that are costly to build. */
 export function paginateWindowQuery<T>(
   rows: readonly T[],
-  options: { command: string; after?: string; clock: string; query: unknown; limit?: number },
+  options: { command: string; after?: string; clock: string; query: unknown; limit?: number; identities?: Iterable<unknown> },
 ): { rows: T[]; count: number; total_count: number; page_start: number; omitted_count: number; has_more: boolean; next_cursor?: string } {
   const indexed = rows.map((row, index) => ({ row, index }));
-  const fingerprint = createQueryFingerprint(options.command, { query: options.query, rows_digest: fingerprintWindowRows(rows) });
+  const fingerprint = createQueryFingerprint(options.command, { query: options.query, rows_digest: fingerprintWindowRows(options.identities ?? rows) });
   const state = options.after === undefined ? undefined : decodeQueryCursorState(options.after, fingerprint);
   if (state && (state.after_index === undefined || state.after_id !== String(state.after_index) || state.after_index >= rows.length)) {
     throw new PmCliError("Query cursor position is outside the matching window.", EXIT_CODE.USAGE, {

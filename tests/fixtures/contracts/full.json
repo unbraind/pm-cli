@@ -25308,6 +25308,7 @@
         "sdk/lifecycle/update-many.ts",
         "sdk/lifecycle/update.ts",
         "sdk/linked-artifacts.ts",
+        "sdk/mutation-events.ts",
         "sdk/query/next.ts",
         "sdk/runtime-input.ts",
         "sdk/runtime.ts",
@@ -26212,6 +26213,23 @@
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [
         "core/lock/lock-confinement.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
+      "canonical_code": "lock_storage_failed",
+      "class": "generic_failure",
+      "code": "lock_storage_failed",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "Lock storage failed condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "core/lock/lock.ts"
       ],
       "stability": "provisional"
     },

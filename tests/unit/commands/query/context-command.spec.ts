@@ -208,15 +208,6 @@ describe("context command module", () => {
     expect(contextInternals.isOpenStatus("qa_ready" as never, customInProgressRegistry)).toBe(false);
     expect(contextInternals.isBlockedStatus("blocked", statusRegistry)).toBe(true);
     expect(
-      contextInternals.filterTerminalCalendarEvents(
-        [
-          { item_status: "open" },
-          { item_status: "closed" },
-        ] as never,
-        statusRegistry,
-      ),
-    ).toEqual([{ item_status: "open" }]);
-    expect(
       contextInternals.stripListProjectionFlags({
         compact: true,
         fields: "id",

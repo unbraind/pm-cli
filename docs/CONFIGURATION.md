@@ -188,7 +188,10 @@ commits and internal short-lived locks, keep a fixed total budget. A lock held b
 the same owner for the whole budget still refuses with `lock_conflict`, whose
 recovery reports `waited_ms` and `owner_handoffs`. A writer whose lease expired
 and was taken over refuses its commit with `lock_lost` instead of overwriting
-the newer write; re-read and apply the change again. For an owner that is
+the newer write; re-read and apply the change again. When the storage refuses the
+lock itself, for example because `locks/` is not writable or the disk is full, the
+command refuses at once with `lock_storage_failed`, which names the file error and
+the remedy; waiting or retrying does not help then. For an owner that is
 expected to hold the lock longer, set `PM_LOCK_WAIT_MS` to a larger bounded
 millisecond budget, or configure `locks.wait_ms`, and retry the same operation.
 CLI recovery preserves its normalized arguments and quoted values, including
@@ -252,6 +255,25 @@ For command-level tracker targeting, prefer `--pm-path <tracker-root>`. The old
 `--path` flag is still accepted, but it means the pm tracker storage directory
 itself, not the repository workspace. During `pm init`, explicit tracker paths
 that look like workspace roots are rejected unless `--force` is provided.
+
+An explicit path may also name the project folder: when the folder has no
+`settings.json` of its own, the tracker in its `.agents/pm` is selected. A
+`settings.json` that another tool wrote does not make the project folder a
+tracker ([GH-1902](https://github.com/unbraind/pm-cli/issues/1902)). pm takes a
+file for another tool's when it holds keys but neither `id_prefix` nor
+`item_format`. The path then stands for `.agents/pm` below the folder, and the
+answer is `tracker_not_initialized` when there is no tracker yet. Three kinds of
+folder stay selected as named, so `pm health` and the repair commands can reach a
+tracker with damaged settings:
+
+- a folder whose `settings.json` is empty, holds no keys or cannot be read
+- a folder that is itself an `.agents/pm`
+- a folder with item history or the schema files of `pm init`, when no tracker is
+  below it
+
+Whitespace around a path value is removed, unless a folder of exactly that name
+exists. To create a tracker folder whose name ends in a space, write `/.` after
+the name.
 
 Initialization maintains the repository's runtime-cache `.gitignore` fence for
 every tracker sharing that repository. Initializing or reinitializing a nested

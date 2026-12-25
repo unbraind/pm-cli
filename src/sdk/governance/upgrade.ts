@@ -7,8 +7,9 @@ import { isLocalNpmSpec, isRegistryNpmSource } from "../extension/npm-spec.js";
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
+import { renderReplayablePath } from "../../core/store/paths.js";
 import { renderPmCommand } from "../command-line.js";
-import { replayablePath, resolveTrackerScopeArgs } from "./finding-command-scope.js";
+import { resolveTrackerScopeArgs } from "./finding-command-scope.js";
 import {
   readManagedExtensionState,
   runExtension,
@@ -346,14 +347,14 @@ async function resolveRunnablePackageSource(
   // A relative spelling names the source only where it resolves to the recorded location; elsewhere the location stands in,
   // also when it is gone, so that the install fails instead of taking another directory.
   if (!path.isAbsolute(installSource) && path.resolve(installSource) !== source.location) {
-    return replayablePath(source.location);
+    return renderReplayablePath(source.location);
   }
   return !(await pathExists(installSource)) && await pathExists(source.location) ? source.location : installSource;
 }
 
 /** The source as a command that names its tracker prints it: the recorded location stands in for a relative spelling of it. */
 function printedPackageSource(source: ManagedExtensionSource, installSource: string, scopeArgs: readonly string[]): string {
-  return source.kind === "local" && scopeArgs.length > 0 && path.resolve(installSource) === source.location ? replayablePath(source.location) : installSource;
+  return source.kind === "local" && scopeArgs.length > 0 && path.resolve(installSource) === source.location ? renderReplayablePath(source.location) : installSource;
 }
 
 function packageCommandFor(

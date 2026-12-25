@@ -23,7 +23,7 @@ import type { GlobalOptions } from "../../core/shared/command-types.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { resolveAuthor } from "../../core/shared/author.js";
 import { nowIso } from "../../core/shared/time.js";
-import { resolvePmRoot } from "../../core/store/paths.js";
+import { resolveNamedFolder, resolvePmRoot } from "../../core/store/paths.js";
 import {
   readSettings,
   resolveGovernanceKnobs,
@@ -245,7 +245,7 @@ export function resolveMergeInstallContext(options: {
   dryRun: boolean;
   environment: Readonly<Record<string, string | undefined>>;
 }): MergeInstallContextResolution {
-  const explicitPath = options.explicitPath?.trim();
+  const { explicitPath } = options;
   const sourceWorkspaceRoot =
     options.environment.PM_SOURCE_WORKSPACE_ROOT?.trim();
   const sourcePmRoot = options.environment.PM_SOURCE_PM_PATH?.trim();
@@ -269,7 +269,8 @@ export function resolveMergeInstallContext(options: {
   }
   if (sourceContextSelected) {
     return {
-      pm_root: path.resolve(sourcePmRoot as string),
+      // The source tracker is exactly the folder named, never one below it. Both coordinates share the process directory.
+      pm_root: resolveNamedFolder(process.cwd(), options.environment.PM_SOURCE_PM_PATH as string),
       workspace_start: path.resolve(sourceWorkspaceRoot as string),
       source_coordinates_available: true,
       source_context_selected: true,

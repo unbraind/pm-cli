@@ -1,6 +1,6 @@
 /** @module sdk/governance/finding-command-scope Scopes the commands health and validate print to the tracker they judged. */
-import path from "node:path";
 import type { GlobalOptions } from "../../core/shared/command-types.js";
+import { renderReplayablePath } from "../../core/store/paths.js";
 import { renderPmCommand, resolvePmCommandScopeArgs } from "../command-line.js";
 
 const HOST_EXTENSION_ISOLATION = Symbol("pm.host-extension-isolation");
@@ -26,20 +26,10 @@ export function resolveFindingCommandScopeArgs(global: GlobalOptions, pmRoot: st
  * verifies that the package activates, which `--no-extensions` would prevent.
  */
 export function resolveTrackerScopeArgs(global: GlobalOptions, pmRoot: string): string[] {
-  return resolvePmCommandScopeArgs(global)[0] === "--pm-path" ? ["--pm-path", replayablePath(pmRoot)] : [];
+  return resolvePmCommandScopeArgs(global)[0] === "--pm-path" ? ["--pm-path", renderReplayablePath(pmRoot)] : [];
 }
 
 /** Put scope arguments into a printed pm command, whose placeholders stay as written; other programs' commands are returned unchanged. */
 export function scopeFindingCommand(command: string, scopeArgs: readonly string[]): string {
   return scopeArgs.length > 0 && command.startsWith("pm ") ? `${renderPmCommand([...scopeArgs])}${command.slice("pm".length)}` : command;
-}
-
-/**
- * A resolved directory as an argument that selects the same directory on
- * replay. The command line trims its path arguments, so a directory ending in
- * whitespace keeps a trailing `/.`, which trimming leaves alone and resolution
- * folds away (Codex review of PR #1869).
- */
-export function replayablePath(directory: string): string {
-  return directory === directory.trimEnd() ? directory : `${directory}${path.sep}.`;
 }

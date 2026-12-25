@@ -4,6 +4,7 @@
  * Implements the pm init command surface and its agent-facing runtime behavior.
  */
 import fs from "node:fs/promises";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
@@ -41,7 +42,7 @@ import {
 import type { GlobalOptions } from "../core/shared/command-types.js";
 import { readAuthorEnvironment, resolveAuthor } from "../core/shared/author.js";
 import { PmCliError } from "../core/shared/errors.js";
-import { resolveGlobalPmRoot, resolvePmRoot } from "../core/store/paths.js";
+import { renderReplayablePath, resolveGlobalPmRoot, resolveNamedFolder, resolvePmRoot } from "../core/store/paths.js";
 import { resolveTelemetryEnvironmentPolicy } from "../core/telemetry/policy.js";
 import { isSettingsReadFallback, readSettings, writeSettings, type WriteSettingsOptions } from "../core/store/settings.js";
 import { ensurePmGitignore } from "./workspace.js";
@@ -292,7 +293,7 @@ export function summarizeInitResult(result: InitResult, display = false): InitCo
       created_count: result.created_dirs.length,
       next_steps: [...guidanceSteps, ...result.next_steps.filter((step) => !guidanceSteps.includes(step))].slice(0, 3),
       ...(warnings.length > 0 ? { warnings: warnings.join("; ") } : {}),
-      details: `${renderPmCommand(["--pm-path", result.path, "init", "--verbose"])} for full setup details and notices (or --json)`,
+      details: `${renderPmCommand(["--pm-path", renderReplayablePath(result.path), "init", "--verbose"])} for full setup details and notices (or --json)`,
     };
   }
   return {
@@ -493,7 +494,10 @@ function resolveInitInvocation(
     };
   }
   if (global.path === undefined && isPathLikeInitTarget(prefixArg)) {
-    const positionalTarget = path.resolve(cwd, prefixArg!.trim());
+    const named = resolveNamedFolder(cwd, prefixArg!);
+    // The folder itself is the target, which --force may turn into a root-level tracker. Only the settings.json of
+    // another tool is never taken over (GH-1902).
+    const positionalTarget = existsSync(path.join(named, "settings.json")) ? resolvePmRoot(cwd, named) : named;
     return {
       pmRoot: positionalTarget,
       prefixArg: undefined,
@@ -719,7 +723,7 @@ async function assertExplicitTrackerPathIsNotWorkspaceRoot(
   if (!(await isLikelyWorkspaceRoot(pmRoot))) {
     return;
   }
-  const nestedTracker = path.join(pmRoot, ".agents", "pm");
+  const initializeNested = renderPmCommand(["--pm-path", path.join(pmRoot, ".agents", "pm"), "init", "--yes"]);
   throw new PmCliError(
     `Refusing to initialize tracker files directly in workspace root "${pmRoot}".`,
     EXIT_CODE.USAGE,
@@ -728,9 +732,10 @@ async function assertExplicitTrackerPathIsNotWorkspaceRoot(
       type: "urn:pm-cli:error:workspace_root_pm_path",
       why: "Path-like init targets and --pm-path/--path point at the tracker storage directory itself, not the repository workspace. Point at .agents/pm, use --workspace, or pass --force if you intentionally want root-level tracker files.",
       examples: [
-        `pm --pm-path ${nestedTracker} init --yes`,
+        initializeNested,
         "pm init --yes",
-        `pm --pm-path ${pmRoot} init --yes --force`,
+        // As an option, the folder would stand for the tracker below it.
+        renderPmCommand(["init", renderReplayablePath(pmRoot), "--yes", "--force"]),
       ],
       nextSteps: [
         "Use --pm-path <repo>/.agents/pm for repository-local tracker storage.",
@@ -738,7 +743,7 @@ async function assertExplicitTrackerPathIsNotWorkspaceRoot(
         "Pass --force only when root-level tracker files are intentional.",
       ],
       recovery: {
-        next_best_command: `pm --pm-path ${nestedTracker} init --yes`,
+        next_best_command: initializeNested,
       },
     },
   );
@@ -1307,7 +1312,7 @@ function buildInitNextSteps(params: {
     renderPmCommand([
       ...(params.target.mode === "workspace-discovery"
         ? []
-        : ["--pm-path", params.target.tracker_root]),
+        : ["--pm-path", renderReplayablePath(params.target.tracker_root)]),
       ...args,
     ]);
   const nextSteps: string[] = [

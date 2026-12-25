@@ -523,6 +523,11 @@ describe("extension update observations", () => {
     // A scope root that is a regular file cannot hold runtime/: the manage check keeps going with a warning.
     const fileRoot = path.join(scopeRoot, "not-a-directory");
     await fs.writeFile(fileRoot, "");
-    expect(await recordCheckedUpdateObservations(fileRoot, extensionsRoot(), answered, false)).toBe("extension_update_observation_write_failed");
+    expect(await recordCheckedUpdateObservations(fileRoot, extensionsRoot(), answered, false)).toBe("extension_update_observation_write_failed:lock_storage_failed");
+    // The file itself cannot be replaced: a plain file error has no typed reason to keep.
+    const observations = resolveExtensionUpdateObservationsPath(scopeRoot);
+    await fs.rm(observations);
+    await fs.mkdir(path.join(observations, "kept"), { recursive: true });
+    expect(await recordCheckedUpdateObservations(scopeRoot, extensionsRoot(), answered, false)).toBe("extension_update_observation_write_failed");
   });
 });

@@ -1,0 +1,65 @@
+id: pm-gh1902
+title: "GH-1902: an explicit --pm-path accepts any settings.json as a tracker, hides the real one and writes beside it"
+description: "With an explicit --pm-path or PM_PATH, resolvePmRoot in src/core/store/paths.ts treats any folder that holds a file named settings.json as a tracker root. It checks only that the file exists. Implicit discovery already asks for id_prefix or item_format before it adopts such a folder. If the folder is a project that keeps its tracker in .agents/pm and another tool wrote settings.json beside it, list shows an empty tracker and create writes tasks, history, locks and runtime into the project folder. Both exit with code 0. Confirmed on 2026.12.25 in a sandbox. The only hint is the warning settings_read_invalid_schema, which does not say that another tracker was selected. A damaged settings file of a real tracker must stay selectable, because health and the repair commands need to reach it."
+type: Issue
+status: closed
+priority: 1
+tags[5]: agent-ux,"area:sdk",data-integrity,"gh:1902",tracker-scope
+created_at: "2026-12-25T05:29:02.561Z"
+updated_at: "2026-12-25T07:11:32.367Z"
+closed_at: "2026-12-25T06:52:12.567Z"
+completed_at: "2026-12-25T06:52:12.567Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "An explicit path selects a folder whose settings.json belongs to another tool only when no tracker is below it in .agents/pm, and then the answer is tracker_not_initialized; the tracker in .agents/pm is selected when the settings.json beside it is not a pm settings document; a root whose own pm settings file is damaged stays selected for health and repair; reads and writes through the CLI, the SDK client and MCP select the same root; a specification covers each case"
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: high
+repro_steps: "Create a tracker in demo/.agents/pm with one item, write a settings.json of another tool into demo, then run pm --pm-path demo list and pm --pm-path demo create"
+resolution: "A settings.json with top-level keys but without id_prefix or item_format belongs to another tool, and the path stands for .agents/pm below the folder. Damaged tracker settings stay selectable. Transactions, positional init and session attribution use the same resolver."
+expected_result: "The tracker in demo/.agents/pm is read and written, or the answer is tracker_not_initialized when there is none"
+actual_result: "The CLI, the SDK client and MCP read and write the tracker in .agents/pm, the project folder receives nothing, and without a tracker the answer is tracker_not_initialized"
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-5fb5jz,related,"2026-12-25T05:29:02.561Z","harness:claude-code","cli:create:dep",detected
+  pm-kvev,related,"2026-12-25T05:29:02.561Z","harness:claude-code","cli:create:dep",detected
+  pm-ryik,related,"2026-12-25T05:29:02.561Z","harness:claude-code","cli:create:dep",detected
+notes[3]:
+  - created_at: "2026-12-25T06:05:51.236Z"
+    author: "harness:claude-code"
+    text: "An explicit path goes through selectExplicitPmRoot in src/core/store/paths.ts. A settings.json with top-level keys but without id_prefix or item_format belongs to another tool, and the path stands for .agents/pm below the folder. Keys in comments and nested keys do not count. An empty, keyless or unreadable settings file does not count as foreign, so health and the repair commands still reach a tracker with damaged settings. A folder with item history or the schema files of init stays selected when no tracker is below it.\n\nReproduced side by side with release 2026.12.24 and the branch. Release: list returned no items, and create through the CLI and the SDK client wrote tasks, history, locks and runtime into the project folder. Branch: the CLI, the SDK client and MCP all read and wrote the tracker in .agents/pm, and the project folder held nothing new."
+    edited_at: "2026-12-25T06:20:53.101Z"
+  - created_at: "2026-12-25T06:35:41.321Z"
+    author: "harness:claude-code"
+    text: Three more readers chose a root by their own rule and now use resolvePmRoot. A standalone commitItemMutations call kept its lock and journal in the named project folder while its items went to the tracker below it. pm init with a positional folder wrote into a project that holds another tool's settings. The session attribution of a selected workspace without a tracker fell back to the session of the current workspace.
+  - created_at: "2026-12-25T07:10:23.746Z"
+    author: "harness:claude-code"
+    text: "A review of the pull request found that pm init with a positional folder and force had stopped creating root-level storage and updated the tracker below the folder instead. The folder itself is the target again, and only the settings.json of another tool sends it to .agents/pm. A transaction that an earlier release recorded in the named project folder continues there, so a retry finds its journal."
+learnings[1]{created_at,author,text}:
+  "2026-12-25T06:05:53.511Z","harness:claude-code","A file name alone does not identify the owner of a file. settings.json is a common name, so a check that adopts a folder must look for a key that only pm writes, and a check that rejects one must leave damaged pm files selectable."
+files[5]{path,scope,note}:
+  src/core/session/session-state.ts,project,Chose a root by its own rule
+  src/core/store/paths.ts,project,Selection of an explicitly named folder
+  src/sdk/init.ts,project,Chose a root by its own rule
+  src/sdk/workspace-transaction.ts,project,Chose a root by its own rule
+  tests/unit/core/store/explicit-tracker-selection.spec.ts,project,"Selection, initialization and replay cases"
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/core/store/explicit-tracker-selection.spec.ts,project,240,"harness:claude-code","2026-12-25T06:06:03.336Z",local_mutation,fix/explicit-path-tracker-root
+docs[2]{path,scope,note}:
+  docs/CONFIGURATION.md,project,Which tracker an explicit path selects
+  docs/SDK.md,project,The same selection for every SDK and MCP call
+close_reason: An explicit path never takes another tool's settings.json for a tracker
+contract_change:
+  api: "resolvePmRoot, the pmRoot and path options, --pm-path and PM_PATH"
+  before: Any folder with a settings.json is taken for the tracker
+  after: "A settings.json with keys but without id_prefix and item_format belongs to another tool, and the path stands for .agents/pm below the folder"
+  migrate: Add id_prefix to the settings of a root-level tracker that names neither key
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1902
+  gate_id: explicit-tracker-selection
+  negative_control: "Taking nested keys for top-level ones, dropping the schema evidence, or choosing the root of a transaction or of a positional init without the resolver each makes explicit-tracker-selection.spec.ts fail"
+  local_checks[2]: explicit-tracker-selection.spec.ts and semantic-session-attribution.spec.ts passed,"Side by side run of the CLI, the SDK client and MCP against release 2026.12.24"
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: ""

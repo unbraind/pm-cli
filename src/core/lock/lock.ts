@@ -212,6 +212,61 @@ async function isLockCreateContention(
   }
 }
 
+const LOCK_STORAGE_PERMISSION_REMEDY = "Make the locks folder of the tracker writable for the user that runs pm, then retry the same operation.";
+const LOCK_STORAGE_SPACE_REMEDY = "Free space on the storage that holds the tracker, then retry the same operation.";
+/** What makes the lock folder usable again, by the code of the file error that stopped it. */
+const LOCK_STORAGE_REMEDIES: ReadonlyMap<string, string> = new Map([
+  ["EACCES", LOCK_STORAGE_PERMISSION_REMEDY],
+  ["EPERM", LOCK_STORAGE_PERMISSION_REMEDY],
+  ["ERR_ACCESS_DENIED", "Let the Node process write to the tracker (its permission model needs --allow-fs-write for that folder), then retry the same operation."],
+  ["EROFS", "Mount the storage that holds the tracker writable, or use a writable copy, then retry the same operation."],
+  ["ENOSPC", LOCK_STORAGE_SPACE_REMEDY],
+  ["EDQUOT", LOCK_STORAGE_SPACE_REMEDY],
+]);
+
+/** The code of a native file error (`EACCES`), or of a step Node's permission model denied, or undefined for any other value. */
+function fileErrorCode(error: unknown): string | undefined {
+  const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+  return typeof code === "string" && /^(?:E[A-Z0-9]+|ERR_ACCESS_DENIED)$/u.test(code) ? code : undefined;
+}
+
+/**
+ * Refuse with the file error that stopped a lock step, kept as the cause. Waiting or retrying never helps then, so
+ * this is no `lock_conflict` (GH-1900). An error that is no file error keeps only its message.
+ */
+function buildLockStorageError(id: string, lockPath: string, summary: string, cause: unknown): PmCliError {
+  const errorCode = fileErrorCode(cause);
+  const refusal = errorCode === undefined ? new PmCliError(summary, EXIT_CODE.GENERIC_FAILURE) : new PmCliError(summary, EXIT_CODE.GENERIC_FAILURE, {
+    code: "lock_storage_failed",
+    item_id: id,
+    details: { lock_path: `locks/${path.basename(lockPath)}`, error_code: errorCode },
+    why: "pm writes a lock into the tracker before it changes anything, and the storage refused that file.",
+    required: LOCK_STORAGE_REMEDIES.get(errorCode) ?? "Check the storage that holds the locks folder of the tracker, then retry the same operation.",
+  });
+  refusal.cause = cause;
+  return refusal;
+}
+
+/** Whether a lock was refused because a peer holds it or its storage failed, so an optional cache does without it. */
+export function isLockUnavailable(error: unknown): boolean {
+  return error instanceof PmCliError && (error.code === "lock_conflict" || error.code === "lock_storage_failed");
+}
+
+/**
+ * Whether a failed step of the cleanup gate shows a peer at work: the entry exists, or a peer took it away. Windows
+ * also denies access to an entry that is still being deleted. Every other error is one of the storage.
+ */
+async function isGateContention(error: unknown, gatePath: string, platform?: NodeJS.Platform): Promise<boolean> {
+  if (isFileMissingError(error) || isErrno(error, "EEXIST") || isErrno(error, "ENOTEMPTY")) return true;
+  return (platform ?? process.platform) === "win32" && isLockCreateContention(error, gatePath, platform);
+}
+
+/** Answer null for contention, so the caller waits, and throw any other error of a gate step (GH-1900). */
+async function contendedGate(error: unknown, gatePath: string): Promise<null> {
+  if (await isGateContention(error, gatePath)) return null;
+  throw error;
+}
+
 async function emitLockWriteHook(
   lockPath: string,
   op: LockWriteOp,
@@ -396,7 +451,8 @@ async function releaseOwnedLock(
   const startedAtMs = performance.now();
   let backoffMs = LOCK_WAIT_INITIAL_DELAY_MS;
   for (;;) {
-    const releaseCleanupGate = await acquireStaleCleanupGate(lockPath, id);
+    // The work under the lock is done, so a storage error here only leaves the lock to its expiry.
+    const releaseCleanupGate = await acquireStaleCleanupGate(lockPath, id).catch(() => null);
     if (releaseCleanupGate !== null) {
       try {
         const current = await readLockInfo(lockPath, false);
@@ -751,7 +807,9 @@ async function fenceOwnedLock<T>(
   },
   commit: () => Promise<T>,
 ): Promise<T> {
-  const releaseCleanupGate = await waitForStaleCleanupGate(lockPath, id);
+  const releaseCleanupGate = await waitForStaleCleanupGate(lockPath, id).catch((error: unknown) => {
+    throw buildLockStorageError(id, lockPath, `Lock for ${id} could not be verified before commit: ${toErrorMessage(error)}. Nothing was written.`, error);
+  });
   if (releaseCleanupGate === null) {
     const current = await readLockInfo(lockPath, false);
     throw buildLockLostError(id, lease, current.info, "fence_gate_unavailable");
@@ -1084,6 +1142,9 @@ async function releaseStaleCleanupGate(
   await removeStaleCleanupGateDirectory(gatePath, guard);
 }
 
+/** File errors of a gate this process made, which no peer explains, whatever a later look at the lock finds. */
+const ownGateFailures = new WeakSet<object>();
+
 async function tryCreateStaleCleanupGate(
   gatePath: string,
   guard: LockStepGuard,
@@ -1092,10 +1153,7 @@ async function tryCreateStaleCleanupGate(
   try {
     await fs.mkdir(gatePath);
   } catch (error: unknown) {
-    if (isErrno(error, "EEXIST")) {
-      return null;
-    }
-    return null;
+    return contendedGate(error, gatePath);
   }
   // The gate's identity, taken while it is too young for any peer to reclaim,
   // so the owner write and a failed initialization's cleanup act only on the
@@ -1104,11 +1162,11 @@ async function tryCreateStaleCleanupGate(
   let made: BigIntStats;
   try {
     made = await fs.lstat(gatePath, { bigint: true });
-  } catch {
+  } catch (error: unknown) {
     // Whose directory this is cannot be told, so nothing is removed: an
     // attempt can stall long enough for a peer to reclaim and replace it. An
     // ownerless gate expires and is reclaimed after the stale age.
-    return null;
+    return contendedGate(error, gatePath);
   }
   const owner: StaleCleanupGateOwner = {
     ...(await captureProcessIdentity()),
@@ -1129,11 +1187,24 @@ async function tryCreateStaleCleanupGate(
       { encoding: "utf8", flag: "wx" },
     );
   } catch (error: unknown) {
-    // An owner already recorded there is someone else's: contention.
-    if (isErrno(error, "EEXIST")) return null;
-    // A refused guard leaves the failed gate where it was made.
+    // An owner already recorded there is someone else's, a gate that is gone was reclaimed, and one that replaced this
+    // one has its own owner: contention.
+    if (isErrno(error, "EEXIST") || isFileMissingError(error)) return null;
+    await guard?.();
+    let current: BigIntStats;
+    try {
+      current = await fs.lstat(gatePath, { bigint: true });
+    } catch (lookup: unknown) {
+      // Whose gate this is cannot be told any more, so the failed write alone decides, and nothing is removed.
+      if (isFileMissingError(lookup) || (await isGateContention(error, gatePath))) return null;
+      ownGateFailures.add(Object(error));
+      throw error;
+    }
+    if (current.dev !== made.dev || current.ino !== made.ino) return null;
+    // Nobody else had this gate, so the storage refused the write. A refused guard leaves the gate where it was made.
     await removeStaleCleanupGateDirectory(gatePath, guard, made);
-    return null;
+    ownGateFailures.add(Object(error));
+    throw error;
   }
   return owner;
 }
@@ -1151,7 +1222,11 @@ async function retireCleanupGateGeneration(
   const recoveries = path.join(path.dirname(gatePath), "recoveries");
   const generation = createHash("sha256").update(token).digest("hex");
   await guard?.();
-  if (!(await ensureRecoveryDirectory(recoveries, guard)).ok) return false;
+  const made = await ensureRecoveryDirectory(recoveries, guard);
+  if (!made.ok) {
+    await contendedGate(made.error, recoveries);
+    return false;
+  }
   // The observed owner may have released its gate before recovery. Re-read
   // after checking eligibility; only that same generation may be retired.
   if ((await readStaleCleanupGateOwner(gatePath, guard))?.token !== token)
@@ -1161,8 +1236,9 @@ async function retireCleanupGateGeneration(
   try {
     await fs.rename(gatePath, path.join(recoveries, `gate-${generation}`));
     return true;
-  } catch {
-    // Fail closed on inaccessible storage, a competing recovery, or disappearance.
+  } catch (error: unknown) {
+    // A competing recovery or a disappearance is contention; storage that keeps a dead owner's gate is not.
+    await contendedGate(error, gatePath);
     return false;
   }
 }
@@ -1376,6 +1452,13 @@ async function removeConfirmedStaleLock(params: {
   }
 }
 
+/** The refusal of a lock whose storage failed, naming the tracker path in place of the descriptor path. */
+function acquisitionRefusal(directory: ConfinedLockDirectory | null, lockPath: string, id: string, cause: unknown): PmCliError {
+  const native = directory === null ? cause : directory.restate(cause);
+  const message = toErrorMessage(native);
+  return buildLockStorageError(id, lockPath, `Failed to acquire lock for ${id}: ${directory === null ? message : directory.describe(message)}`, native);
+}
+
 /**
  * Let only genuine contention reach the wait loop: confinement refusals pass
  * through unchanged, other failures become a generic acquisition error, and a
@@ -1393,16 +1476,13 @@ async function assertLockCreateContention(
   if (error instanceof PmCliError && error.code === LOCK_PATH_UNSAFE_CODE)
     throw error;
   const acquisitionFailure = (cause: unknown): PmCliError =>
-    new PmCliError(
-      `Failed to acquire lock for ${id}: ${directory === null ? toErrorMessage(cause) : directory.describe(toErrorMessage(cause))}`,
-      EXIT_CODE.GENERIC_FAILURE,
-    );
+    acquisitionRefusal(directory, lockPath, id, cause);
   if (directory === null) throw acquisitionFailure(error);
   // An unbound directory replaced since the create is refused here, before
   // anything inspects the replacement.
   await directory.assertStepConfined();
   const entryPath = directory.entryPath(path.basename(lockPath));
-  if (!(await isLockCreateContention(error, entryPath))) {
+  if (ownGateFailures.has(Object(error)) || !(await isLockCreateContention(error, entryPath))) {
     throw acquisitionFailure(error);
   }
   // The classification probed by path; walk again before the next probe.
@@ -1422,6 +1502,7 @@ export const _testOnly = {
   readLockInfo,
   isErrno,
   isLockCreateContention,
+  isGateContention,
   buildLockPayload,
   isStaleLock,
   lockOwnerSuffix,
@@ -1613,7 +1694,7 @@ export async function acquireLockLease(
           startedAtMs,
           fallbackLockInfo: lockInfo,
         }).catch((reclaimError: unknown) => {
-          throw bound.restate(reclaimError);
+          throw fileErrorCode(reclaimError) === undefined ? bound.restate(reclaimError) : acquisitionRefusal(bound, lockPath, id, reclaimError);
         });
         lockInfo = staleRemoval.lockInfo;
         if (staleRemoval.staleRemovalCounted) {

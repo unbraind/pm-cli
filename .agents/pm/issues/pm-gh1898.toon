@@ -2,11 +2,13 @@ id: pm-gh1898
 title: "GH-1898: pm context builds a year of rows for every recurring event before it applies the agenda limit"
 description: "The brief agenda of pm context shows ten rows, but every occurrence of every recurring event in the 365-day window becomes a complete calendar row first. Time and memory grow with all occurrences of all events: 80 daily events need 3.5 to 4.3 seconds and about 540 MB on 2026.12.23 to show ten rows."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: "area:calendar","area:context","gh:1898",performance
 created_at: "2026-12-24T07:58:33.012Z"
-updated_at: "2026-12-24T09:53:24.276Z"
+updated_at: "2026-12-25T07:11:29.698Z"
+closed_at: "2026-12-24T19:15:00.963Z"
+completed_at: "2026-12-24T19:15:00.963Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "The agenda of pm context and pm calendar is unchanged for ties, exclusions, count, until, closed items, totals, page cursors and time zones, shown by comparing both versions over a generated tracker; time and memory of a limited agenda no longer grow with the occurrences per event; a test covers a tracker with many recurring events"
@@ -15,9 +17,42 @@ risk: low
 confidence: high
 severity: medium
 repro_steps: "Create 40 items with two daily events each in an empty tracker, then run pm context --json and measure time and peak memory."
-expected_result: "A limited agenda costs about as much as the rows it shows, whatever the number of occurrences."
-actual_result: "buildScheduledEventRows in src/sdk/query/calendar.ts builds the row, day key and rule text of each occurrence, sortEvents sorts them all, and paginateWindowQuery then keeps the page."
+resolution: The calendar lists one time and its source per entry first and builds rows only for the page it returns. The context command reads the agenda alone through readCalendarAgenda.
+expected_result: "Time and memory of a limited agenda do not grow with the occurrences per event, and its rows stay the same"
+actual_result: "3,360 generated queries give the same rows and totals as before. With 960 daily events pm context takes 0.5 to 0.7 s and 140 MB instead of 22 to 26 s and 805 MB. A cursor that an earlier release issued for a window with recurring events is refused once."
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-0c0g,related,"2026-12-24T09:53:24.067Z","harness:claude-code","cli:update:dep",detected
   pm-vg5h,related,"2026-12-24T09:53:24.067Z","harness:claude-code","cli:update:dep",detected
+notes[7]{created_at,author,text}:
+  "2026-12-24T11:38:53.360Z","harness:claude-code","Design: the calendar first lists light entries, one time and its source each, and builds rows only for the page it returns. The cursor digest reads the identities of the entries, so cursors of 2026.12.24 stay valid. The context command asks for the agenda alone and no longer builds the full calendar around it."
+  "2026-12-24T11:38:53.855Z","harness:claude-code","Compared with main: 3,360 generated queries with about 137,000 rows gave the same rows, totals and cursors, over ties, exclusions, count, until, closed items and time zones. pm context with 80 daily events took 2.0 s and 380 MB and now takes 0.4 s and 125 MB; with 960 events 22 to 26 s and 805 MB became 0.5 to 0.7 s and 140 MB, with the same output."
+  "2026-12-24T16:15:47.129Z","harness:claude-code","Correction of the first note about cursors: a calendar cursor issued by 2026.12.24 stays valid only for a window without recurring events. Recurrences are now computed on instants, so the identities of their entries are different, and such a cursor is refused once as changed; the next call without it starts again at the first page. Cursors of windows without recurring events did not change in 3,360 compared queries."
+  "2026-12-24T20:36:56.881Z","harness:claude-code","Review round of 2026-12-24: the bounds of the window are compared by instant, however either side is written. Main dropped an entry at the very start of a window when its offset made it sort first as text, and the limited agenda then showed nothing in its place. The list also takes more occurrences than one call takes arguments (146,097 in the test)."
+  "2026-12-24T21:00:17.404Z","harness:claude-code","Second review round of 2026-12-24: the filter of readCalendarAgenda receives a copy of the id, type and status of an item. It used to receive the object the process keeps for later reads, and changing it changed later calendars."
+  "2026-12-25T05:50:39.938Z","harness:claude-code","A Codex review of the final version found that the limit of an agenda applied to each event alone: 1,000 daily events and a limit of 500 still listed and sorted 365,000 occurrences. The agenda now keeps only the first entries it needs. Once twice as many are found, the last entry kept is the latest instant a later event is followed to, ties included. 2,051 random queries over 88 events, with limits from 0 to 333, gave the same 109,509 rows as the full calendar."
+  "2026-12-25T06:02:05.176Z","harness:claude-code","A second review showed that the bound above still depended on the order of the items: events that begin later, listed first, were each read up to the limit. The agenda now looks up when each event begins, reads the events in that order, and stops at the first one that begins after the last row it needs. 960 daily events listed from the latest to the earliest, in a window of 1,000 years, take 11 ms for 365 rows. 1,666 more random queries gave the same rows as the full calendar."
+learnings[1]{created_at,author,text}:
+  "2026-12-24T19:14:59.878Z","harness:claude-code","A limit that is applied after rows are built does not bound the cost. List cheap entries first, sort and count those, and build rows only for the page."
+files[5]{path,scope,note}:
+  src/sdk/index.ts,project,Exports readCalendarAgenda
+  src/sdk/query/calendar.ts,project,Light entries and the agenda reader
+  src/sdk/query/context.ts,project,Reads only the agenda
+  src/sdk/query/window-pagination.ts,project,Cursor digest from identities
+  tests/unit/sdk/query/calendar-agenda.spec.ts,project,"Many recurring events, ties and cursors"
+docs[1]{path,scope,note}:
+  docs/SDK.md,project,readCalendarAgenda
+close_reason: "A limited agenda costs what it shows, not every occurrence in its window"
+contract_change:
+  api: "runCalendar and PmClient.calendar, option after"
+  before: A calendar cursor of an earlier release continues a window with recurring events
+  after: "It is refused once with invalid_query_cursor, because its digest covered rows that are no longer built"
+  migrate: "Repeat the query without after. To read only the agenda of a context, call readCalendarAgenda"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1898
+  gate_id: calendar-agenda
+  negative_control: Building rows for every occurrence again makes calendar-agenda.spec.ts fail on a tracker with many recurring events
+  local_checks[2]: "calendar-agenda.spec.ts, calendar-command.spec.ts and context-command.spec.ts passed",Full local suite passed with every line covered
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

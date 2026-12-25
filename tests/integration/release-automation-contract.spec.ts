@@ -3,6 +3,7 @@ import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } fro
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { ESLint } from "eslint";
 import { describe, expect, it } from "vitest";
 import { isReleaseRelevantPath } from "../../scripts/release/release-relevance.mjs";
 import { EXPECTED_QUALITY_STATIC_SCRIPT } from "../helpers/releaseContracts.js";
@@ -182,6 +183,13 @@ describe("release automation contract", () => {
     expect(eslintConfig).toContain('argsIgnorePattern: "^_"');
     expect(eslintConfig).toContain('varsIgnorePattern: "^_"');
     expect(eslintConfig).toContain('caughtErrorsIgnorePattern: "^_"');
+  });
+
+  it("refuses a raw NUL byte in source text, for which git shows no changes (pm-6m2ud3)", async () => {
+    const eslint = new ESLint({ cwd: repoRoot });
+    const count = async (code: string): Promise<number> => (await eslint.lintText(code, { filePath: "src/probe.ts" }))[0]!.messages.filter(({ ruleId }) => ruleId === "source/no-raw-nul").length;
+    for (const code of ['export const a = "x\u0000";', "export const a = `x\u0000`;", "export const a = /x\u0000/;", "// x\u0000", "/* x\u0000 */"]) expect(await count(`${code}\n`)).toBe(1);
+    expect(await count('export const a = "x\\u0000";\nexport const b = `y\\0${a}`; // \\0\n')).toBe(0);
   });
 
   it("keeps CommonJS-only globals out of the ESM lint surface", async () => {

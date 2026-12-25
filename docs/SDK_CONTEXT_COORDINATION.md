@@ -64,7 +64,25 @@ filter, all available item and workspace streams are checked. Successful pages
 return `integrity: "verified"`, `verified_streams`, and
 `source: "authoritative_history"`; this proves the recorded chain, not agreement
 with the current materialized item or an external author signature. Empty
-selections report zero verified streams. Subscriptions verify each yielded
+selections report zero verified streams. Every verified page also names the
+state it certifies in `verified_state`, a digest of the selected streams and
+their exact bytes. Pages with the same value certify the same state, so a reader
+that follows the cursor compares it once per page. Another value means that
+history was added, rewritten or removed in between; start again when all pages
+have to describe one state.
+
+A verified call reads and hashes every selected stream. The first call of a
+process also verifies every selected chain, which is by far the larger part;
+a later one verifies only streams whose bytes changed since this process
+verified them, so an unchanged journal is verified once however many pages it is
+read in. The evidence never leaves the process: each `pm events --verify` command
+verifies everything it selects
+([pm-gh1894](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1894.toon)).
+Pass `full: true, recorded: true` to receive entries exactly as recorded without
+that verification, for example to check them with `verifyHistoryEntries`. A full
+read with neither option normalizes the timestamp in each `entry` to UTC, which
+changes the hash of an entry recorded with another offset. The `ts` of the event
+row beside it is always UTC. Subscriptions verify each yielded
 batch with the same options. MCP `pm_events` accepts `verify: true` too.
 Both strict reads and the authoritative fallback preserve typed history refusals
 and report other host read failures as `event_index_unavailable`. Cache receipts
@@ -72,7 +90,16 @@ and ordered rows are published together, including across concurrent reads.
 Batch-mode NDJSON trailers retain the integrity receipt; compatibility row mode
 has no trailer, so use JSON or batch mode when persisting page receipts.
 
-Version-1 cursor ordering uses recorded timestamps, stream ids, and offsets.
+Cursor ordering uses recorded timestamps, stream ids, and offsets.
+Events of the same instant are ordered by the bytes of their stream ids, whether
+a page is verified, recorded, read from the index or from the files, so each page
+continues any other. These cursors have version 2. Earlier releases ordered some
+pages by the language of the host, so they refuse such a cursor with
+`event_cursor_query_mismatch` instead of skipping an event. Their own version-1
+cursors remain accepted, but do not say which events of their instant were read.
+The pages after one go through the events that other streams have at that
+instant, so an event of that instant, the one the cursor names included, may
+come once more. None is skipped, and events of any later instant come once.
 A fact committed later with an older timestamp falls before an advanced cursor.
 Clock-independent ordering and late-commit recovery remain tracked by
 [pm-10l1vm](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-10l1vm.toon). Hosts needing complete concurrent

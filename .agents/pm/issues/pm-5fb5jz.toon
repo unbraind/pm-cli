@@ -2,20 +2,49 @@ id: pm-5fb5jz
 title: Recovery commands name a resolved tracker root that --pm-path trimming re-resolves to another directory
 description: "Several recovery and guidance commands render an explicitly selected tracker as its resolved absolute root after --pm-path. Tracker resolution (resolvePmRoot in src/core/store/paths.ts) trims its argument, so a root whose directory name ends in whitespace replays as a different directory, possibly another tracker. The sites on main are the annotation compaction-marker refusal (src/sdk/annotations.ts), the workflow-policy update guidance (src/core/policy/workflow-policy-store.ts) and the bound item-revision scope (src/sdk/runtime.ts). Separately, PmClient resolves its pmRoot to an absolute path before the resolver trims it, so the SDK client cannot select such a tracker at all. PR #1869 fixed health's remedy scope with a local helper that appends a trailing separator and dot to a root ending in whitespace; this item makes that one shared primitive for every renderer, decided by the resolver's own trimming rule."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[3]: agent-ux,"area:sdk",recovery
 created_at: "2026-12-18T14:35:20.365Z"
-updated_at: "2026-12-18T14:35:20.365Z"
+updated_at: "2026-12-25T06:52:13.313Z"
+closed_at: "2026-12-25T06:52:13.293Z"
+completed_at: "2026-12-25T06:52:13.293Z"
 author: "harness:claude-code"
 estimated_minutes: 120
-acceptance_criteria: "One SDK-internal helper renders a resolved root as a --pm-path value that survives the resolver's trimming, and every renderer of a resolved root uses it (annotations, workflow-policy store, runtime revision scope, health).; PmClient resolves an explicit pmRoot through the same trim-safe path, so a directory ending in whitespace is selectable.; A test per site replays the rendered value through resolvePmRoot from another cwd and gets the diagnosed tracker; skipped on win32, where such names are not portable."
+acceptance_criteria: "A resolved root selects the same tracker however often it is resolved again, because the resolver trims a value only when no folder of exactly that name exists; PmClient, transactions and worker calls therefore reach a tracker whose folder name ends in whitespace; one helper renders a path for a folder that may not exist yet, and replaces the two older ones; a specification resolves the argument of each kind of printed command and gets the diagnosed tracker, skipped on win32, where such names do not exist"
 parent: pm-doxj
 risk: low
 confidence: high
 repro_steps: "1. Initialize a tracker in a directory named with a trailing space, beside one without it. 2. Trigger the annotation compaction-marker refusal with --pm-path set to that directory followed by a separator and a dot. 3. Run the rendered recovery command: it selects the directory without the space. 4. new PmClient with pmRoot set to the same spelling fails as not initialized."
-expected_result: "Every rendered --pm-path value selects, on replay from any directory, the tracker the failing command used, and PmClient selects a tracker whose directory name ends in whitespace."
-actual_result: A tracker at a directory ending in a space is named with that space; the replayed command trims it and selects the directory without the space. PmClient fails with tracker-not-initialized for that path.
+resolution: "The resolver removes whitespace around a path value only when no folder of exactly that name exists, so SDK calls, workers and printed commands keep the selected tracker. One helper renders the path of a folder that may not exist yet."
+expected_result: "Every rendered --pm-path value selects, on replay from any directory, the tracker the failing command used, and PmClient selects a tracker whose directory name ends in whitespace"
+actual_result: "Every checked command argument and every PmClient call selects the tracker whose name ends in a space, and the sibling tracker without the space stays empty"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-xrd38g,discovered_from,"2026-12-18T14:35:20.365Z","harness:claude-code","cli:create:dep",detected
+notes[1]{created_at,author,text,edited_at}:
+  "2026-12-25T06:05:52.003Z","harness:claude-code","The first attempt anchored the path at every place that prints it or passes it on, in 28 files. A review still found nine more places. The cause is one line: resolvePmRoot trimmed every value. It now takes a name as written when a folder of exactly that name exists or when this process selected it before, and trims otherwise. A resolved root therefore stays the same root in SDK calls, worker processes and printed commands, and none of those places needs a change.\n\nReaders that trimmed on their own were corrected: the transaction identity check, which wrote a batch into the sibling tracker, the linked test restore scope, the merge install context and the command test harness. renderReplayablePath replaces the two older helpers and remains for folders that may not exist yet, such as in an init command.","2026-12-25T06:35:40.806Z"
+learnings[1]{created_at,author,text}:
+  "2026-12-25T06:20:54.205Z","harness:claude-code","When a review keeps finding more call sites of the same fault, look for the one function that all of them call. Changing how resolvePmRoot reads a value replaced anchors in 17 files."
+files[8]{path,scope,note}:
+  src/cli/error-guidance.ts,project,Renders or replays a resolved tracker path
+  src/core/store/paths.ts,project,Renders or replays a resolved tracker path
+  src/sdk/init.ts,project,Renders or replays a resolved tracker path
+  src/sdk/merge/install.ts,project,Trimmed a resolved root on its own
+  src/sdk/test/execution-receipts.ts,project,Trimmed a resolved root on its own
+  src/sdk/testing.ts,project,Trimmed a resolved root on its own
+  src/sdk/workspace-transaction.ts,project,Trimmed a resolved root on its own
+  tests/unit/core/store/explicit-tracker-selection.spec.ts,project,Renders or replays a resolved tracker path
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/core/store/explicit-tracker-selection.spec.ts,project,240,"harness:claude-code","2026-12-25T06:06:04.223Z",local_mutation,fix/explicit-path-tracker-root
+docs[1]{path,scope,note}:
+  docs/CONFIGURATION.md,project,How a folder name that ends in a space is written
+close_reason: A resolved tracker root selects itself wherever it is resolved again
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-5fb5jz
+  gate_id: explicit-tracker-selection
+  negative_control: "Trimming every value again, forgetting a selected root while its folder is missing, or trimming the root of a transaction each makes explicit-tracker-selection.spec.ts fail"
+  local_checks[1]: explicit-tracker-selection.spec.ts and health-command.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

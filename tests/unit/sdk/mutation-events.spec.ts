@@ -683,7 +683,7 @@ describe("SDK mutation event stream", () => {
       Buffer.from(cursor, "base64url").toString("utf8"),
     ) as Record<string, unknown>;
     for (const [key, value] of [
-      ["version", 2],
+      ["version", 3],
       ["fingerprint", "other"],
       ["ts", 1],
       ["stream_id", 1],

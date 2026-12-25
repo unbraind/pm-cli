@@ -983,7 +983,7 @@ async function followMutationEvents(
           next_cursor: page.next_cursor ?? null,
           source: page.source,
           integrity: page.integrity,
-          ...(page.verified_streams === undefined ? {} : { verified_streams: page.verified_streams }),
+          ...(page.verified_streams === undefined ? {} : { verified_streams: page.verified_streams, verified_state: page.verified_state }),
           heartbeat: page.count === 0,
         })}\n`,
       );
@@ -1002,7 +1002,7 @@ function renderMutationEventPage(page: MutationEventPage): string {
     next_cursor: page.next_cursor ?? null,
     source: page.source,
     integrity: page.integrity,
-    ...(page.verified_streams === undefined ? {} : { verified_streams: page.verified_streams }),
+    ...(page.verified_streams === undefined ? {} : { verified_streams: page.verified_streams, verified_state: page.verified_state }),
     ...(page.provenance_summary === undefined
       ? {}
       : { provenance_summary: page.provenance_summary }),

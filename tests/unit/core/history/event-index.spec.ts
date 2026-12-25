@@ -17,6 +17,7 @@ import {
   acquireLock,
   readProcessStartIdentity,
 } from "../../../../src/core/lock/lock.js";
+import * as historyRead from "../../../../src/core/history/read.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 const INDEX_FILENAME = "history-event-index.sqlite";
@@ -1182,17 +1183,19 @@ describe("history mutation event index", () => {
         `${JSON.stringify(firstB)}\n`,
       );
 
+      const reading = vi.spyOn(historyRead, "readHistorySnapshot");
+      const readStreams = () => reading.mock.calls.splice(0).map(([file]) => path.basename(file));
       const first = await queryHistoryEventStreams(context.pmPath, {
         limit: 10,
       });
+      expect(readStreams()).toEqual(["pm-a.jsonl", "pm-b.jsonl"]);
       const second = await queryHistoryEventStreams(context.pmPath, {
         limit: 10,
       });
       expect(second.events.map((event) => event.entry)).toEqual(
         first.events.map((event) => event.entry),
       );
-      expect(second.events[0]?.entry).toBe(first.events[0]?.entry);
-      expect(second.events[1]?.entry).toBe(first.events[1]?.entry);
+      expect(readStreams()).toEqual([]);
 
       const secondA = historyEntry(
         "2026-07-24T11:00:00.000Z",
@@ -1207,7 +1210,7 @@ describe("history mutation event index", () => {
         limit: 10,
       });
       expect(refreshed.events).toHaveLength(3);
-      expect(refreshed.events[1]?.entry).toBe(first.events[1]?.entry);
+      expect(readStreams()).toEqual(["pm-a.jsonl"]);
       expect(refreshed.events[2]).toMatchObject({
         stream_id: "pm-a",
         stream_offset: 1,
@@ -1229,8 +1232,7 @@ describe("history mutation event index", () => {
 
   it("bounds authoritative stream caches across tracker roots", async () => {
     await withTempPmPath(async (context) => {
-      let firstRoot = "";
-      let firstEntry: HistoryEntry | undefined;
+      const reading = vi.spyOn(historyRead, "readHistorySnapshot");
       for (let index = 0; index <= 8; index += 1) {
         const pmRoot = path.join(context.tempRoot, `cache-root-${index}`);
         const historyRoot = path.join(pmRoot, "history");
@@ -1245,15 +1247,14 @@ describe("history mutation event index", () => {
             ),
           )}\n`,
         );
-        const page = await queryHistoryEventStreams(pmRoot, { limit: 10 });
-        if (index === 0) {
-          firstRoot = pmRoot;
-          firstEntry = page.events[0]?.entry;
-        }
+        await queryHistoryEventStreams(pmRoot, { limit: 10 });
       }
 
-      const reread = await queryHistoryEventStreams(firstRoot, { limit: 10 });
-      expect(reread.events[0]?.entry).not.toBe(firstEntry);
+      reading.mockClear();
+      for (const [index, reads] of [[8, 0], [0, 1]] as const) {
+        await queryHistoryEventStreams(path.join(context.tempRoot, `cache-root-${index}`), { limit: 10 });
+        expect([index, reading.mock.calls.length]).toEqual([index, reads]);
+      }
     });
   });
 

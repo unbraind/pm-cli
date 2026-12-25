@@ -575,7 +575,7 @@ export function groupItemsByDimension(
     totalItems += 1;
     const bucket = classifier.classify(item.status);
     for (const key of groupKeysForItem(item, dimension, options)) {
-      const mapKey = key ?? " empty";
+      const mapKey = key ?? "\u0000empty";
       let row = rows.get(mapKey);
       if (!row) {
         row = {

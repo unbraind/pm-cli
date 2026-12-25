@@ -1018,7 +1018,8 @@ describe("calendar command module", () => {
         },
         { path: context.pmPath },
       );
-      expect(yearlyContinue.events.map((event) => event.at)).toEqual(["2024-02-29T09:00:00.000Z"]);
+      // The limit counts occurrences in the window, not the years without a 29 February in between (pm-3kh2h3).
+      expect(yearlyContinue.events.map((event) => event.at)).toEqual(["2024-02-29T09:00:00.000Z", "2028-02-29T09:00:00.000Z"]);
 
       createCalendarItem(context, {
         title: "Monthly multi-candidate cap",
