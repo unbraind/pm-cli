@@ -2040,8 +2040,8 @@ The outcome of an update or close row also carries what the single command
 reports for that change: `released_claim` when the row cleared another
 principal's claim, `completion` and `follow_up` for a close row, and `warnings`.
 A member is absent when there is nothing to report. A resumed batch keeps the
-receipts its journal recorded; a row written just before the interruption, with
-no recorded result, reports only `id` and `op`
+receipts its journal recorded and never runs a recorded row again; a row written
+just before the interruption, with no recorded result, reports only `id` and `op`
 ([pm-dox5dd](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-dox5dd.toon)).
 Each row's history event names its step in `context.item_transaction_step`,
 which recovery reads to tell an applied row. Its message is the `message` of the
@@ -2986,7 +2986,8 @@ api.hooks.beforeMutation(({ operation, before, actor }) => {
 An update that closes an item is one write that performs two operations. When it
 changes other fields too, the guard runs first with `operation: "update"`, from
 the item as it was to the item with those fields changed, and then with
-`"close"`, from there to the closed item. A refusal of either stores nothing
+`"close"`, from there to the closed item, which `sdk.get` and `sdk.list` return
+to it as well. A refusal of either stores nothing
 ([pm-9u18ud](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-9u18ud.toon)).
 
 Hosts never supply a placeholder: an unattributed write reports

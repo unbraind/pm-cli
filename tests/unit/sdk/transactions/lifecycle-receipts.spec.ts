@@ -1,6 +1,7 @@
 /** The receipts of the single-item commands on the outcomes of a transaction's update and close rows (pm-dox5dd). */
 import { describe, expect, it } from "vitest";
-import { PmClient, WorkspaceTransactionInterruptedError, commitItemMutations, type CommitItemMutationsOptions } from "../../../../src/sdk/index.js";
+import { PmClient, WorkspaceTransactionInterruptedError, commitItemMutations, previewItemMutations, type BulkItemMutation, type CommitItemMutationsOptions } from "../../../../src/sdk/index.js";
+import { runWorkflowPolicyAction } from "../../../../src/sdk/governance/workflow-policy.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
 
 const released = { previous_assignee: "agent-a", previous_principal: "agent-a" };
@@ -65,24 +66,35 @@ describe("receipts of transaction rows (pm-dox5dd)", () => {
     });
   });
 
-  it("keeps the outcome of a row that found its item closed as asked when the batch resumes", async () => {
+  it.each<[string, BulkItemMutation, string[], string]>([
+    ["an update", { op: "update", id: "", options: { status: "closed" } }, ["terminal_state_unchanged"], "open"],
+    ["a close", { op: "close", id: "", reason: "done" }, [], "canceled"],
+  ])("keeps the outcome of %s row that found its item closed when the batch resumes after a later row changed it", async (_name, row, warnings, status) => {
     await withTempPmPath(async (context) => {
       const { ids: [id], closer, commit } = await claimed(context, ["Closed"]);
       await closer.close(id!, "done");
-      const mutations = [{ op: "update" as const, id: id!, options: { status: "closed" } }, { op: "update" as const, id: id!, options: { status: "open" } }];
-      let recorded = 0;
-      await expect(commit("unchanged", mutations, { onTransition: ({ transition }) => { if (transition === "step_recorded" && ++recorded === 2) throw new WorkspaceTransactionInterruptedError("stopped"); } })).rejects.toThrow("stopped");
+      const mutations: BulkItemMutation[] = [{ ...row, id: id! }, { op: "update", id: id!, options: { status } }];
+      await expect(commit("unchanged", mutations, { onTransition: ({ transition }) => { if (transition === "committing") throw new WorkspaceTransactionInterruptedError("stopped"); } })).rejects.toThrow("stopped");
+      // A preview of the interrupted batch judges it as the resume does.
+      await previewItemMutations({ pmRoot: context.pmPath, author: "agent-b", transactionId: "unchanged", mutations });
       const resumed = await commit("unchanged", mutations);
-      expect(Object.values(resumed.results)).toEqual([{ id, op: "update", warnings: expect.arrayContaining(["terminal_state_unchanged"]) }, expect.objectContaining({ id, op: "update" })]);
-      expect((await closer.get(id!)).item.status).toBe("open");
+      const [first] = Object.values(resumed.results);
+      expect(first).toMatchObject({ id, op: row.op });
+      expect(first!.warnings ?? []).toEqual(expect.arrayContaining(warnings));
+      expect((await closer.get(id!)).item.status).toBe(status);
     });
   });
 
   it("reports the closure of a row that also releases the assignment", async () => {
     await withTempPmPath(async (context) => {
       const { ids: [id], commit } = await claimed(context, ["Released"]);
+      const global = { path: context.pmPath };
+      await runWorkflowPolicyAction("policy-put", "release", { definition: { id: "release", description: "Reviewed releases.", effect: "warn", subject: { operations: ["release"] }, rule: { kind: "authors", authors: ["reviewer"] } } }, global);
       const { results } = await commit("released", [{ op: "close", id: id!, reason: "done", options: { releaseAssignment: true } }]);
       expect(Object.values(results)).toEqual([expect.objectContaining({ id, op: "close", released_claim: released, completion: expect.objectContaining({ source: "close_time" }) })]);
+      const claimer = new PmClient({ pmRoot: context.pmPath, author: "agent-b" });
+      const { release } = await claimer.close((await claimer.create({ title: "Alone", type: "Task", createMode: "progressive" } as never)).item.id, "done", { releaseAssignment: true });
+      expect(Object.values(results)[0]!.warnings).toEqual(expect.arrayContaining(release.warnings ?? []));
     });
   });
 

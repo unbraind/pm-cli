@@ -398,12 +398,18 @@ export async function listAllItemMetadataWithBody(
   }));
 }
 
-/** Build the minimal host-bound read-only SDK exposed to transactional extension guards. */
+/**
+ * Build the minimal host-bound read-only SDK exposed to transactional extension
+ * guards. `staged` is the item as an earlier operation of the same write left
+ * it, which reads return in place of the stored one.
+ */
 export function createMutationGuardSdk(params: {
   pmRoot: string;
   settings: PmSettings;
   typeToFolder: Record<string, string>;
+  staged?: { storageId: string; document: ItemDocument };
 }): ExtensionMutationGuardSdk {
+  const { staged } = params;
   return {
     get(id) {
       // A guard reads as a standalone write's guard does: an exact lookup scope pins only the write it was opened
@@ -417,21 +423,23 @@ export function createMutationGuardSdk(params: {
           params.typeToFolder,
         );
         if (!located) return null;
-        const { document } = await readLocatedItem(located, {
-          schema: params.settings.schema,
-        });
+        const { document } = staged !== undefined && located.id === staged.storageId
+          ? structuredClone(staged)
+          : await readLocatedItem(located, { schema: params.settings.schema });
         return { item: document.metadata, body: document.body };
       });
     },
     // The listing's onRead hooks resolve their own lookups outside the write's exact scope too.
-    list: () =>
-      outsideExactItemLookup(() => listAllItemMetadata(
+    list: async () => {
+      const items = await outsideExactItemLookup(() => listAllItemMetadata(
         params.pmRoot,
         params.settings.item_format,
         params.typeToFolder,
         undefined,
         params.settings.schema,
-      )),
+      ));
+      return staged === undefined ? items : items.map((item) => (item.id === staged.document.metadata.id ? structuredClone(staged.document.metadata) : item));
+    },
   };
 }
 
@@ -1007,7 +1015,7 @@ async function performOperations(
       after,
       changed_fields: changedFields,
       author,
-      sdk: createMutationGuardSdk({ pmRoot, settings, typeToFolder }),
+      sdk: createMutationGuardSdk({ pmRoot, settings, typeToFolder, ...(before === locked.before ? {} : { staged: { storageId: locked.storageId, document: before } }) }),
     });
     admitted.document = source = after;
     admitted.changedFields = [...new Set([...admitted.changedFields, ...changedFields])];

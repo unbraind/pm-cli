@@ -1,0 +1,24 @@
+id: pm-22pvb2
+title: "Undoing a transaction leaves the dependents its closing row unblocked, and can fail over them"
+description: "A close row, or an update row that closes, unblocks the dependents of its item in writes of their own. These carry no step and no undo receipt."
+type: Issue
+status: open
+priority: 2
+tags[4]: dependencies,lifecycle,sdk,transactions
+created_at: "2026-12-25T19:27:11.511Z"
+updated_at: "2026-12-25T19:27:11.511Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: Undoing a batch returns every dependent its closing rows unblocked to its state before; A row of the same batch that changed such a dependent is undone as well; A change another writer made to the dependent meanwhile is kept
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "Create A and a blocked B that A blocks. Commit a batch with an update of the title of B, an update that closes A with a reason, and a row that fails. Compare B with its state before the batch."
+expected_result: Both items are as before the batch
+actual_result: Without the title row B stays open; with it the undo stops with transaction_partial_mutation
+affected_version: 2026.12.25
+component: sdk
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-9u18ud,discovered_from,"2026-12-25T19:27:11.511Z","harness:claude-code","cli:create:dep",detected
+body: "Found by a review of pull request 1906; the same on main for a closing update of an open item. When a later row fails, the closed item is restored, but its dependents stay open. When an earlier row of the batch changed such a dependent, its own undo then meets an entry nobody claims and stops with transaction_partial_mutation. Possible direction: attribute the unblocking writes to the step and record their targets in its receipt, or unblock only after the batch commits."

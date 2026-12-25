@@ -49,7 +49,7 @@ import { isPmCliErrorDetails } from "../../core/shared/error-details.js";
 import { unicodeSafePrefix } from "../../core/shared/text-normalization.js";
 import type { PmCliErrorDetails, PmCliErrorDetailValue } from "../../core/shared/errors.js";
 import { renderPmCommand, resolvePmCommandScopeArgs } from "../command-line.js";
-import { mutateItemWithHistoryContextResolver, type ItemMutationCallback, type ItemMutationOutcome } from "../../core/store/item-store.js";
+import { mutateItemWithHistoryContextResolver, type ItemMutationCallback } from "../../core/store/item-store.js";
 import { activeItemRevisionExpectations, itemRevisionConflictGuidance, ownedTransactionCompensation } from "../../core/store/item-mutation-precondition.js";
 
 /** Compatibility options for command-shaped close consumers. */
@@ -911,20 +911,14 @@ function endedAnotherWay({ status }: ItemMetadata, statusRegistry: RuntimeStatus
 }
 
 /**
- * Apply the field edits of an update that closes an item which ended another
- * way, and collect the closure evidence they store themselves, as a schema
- * field can. What they leave alone stays as recorded until the closure drops
- * it, so rules for the edits see it unchanged.
+ * Refuse a strict closure over children open when it is written: one can be
+ * reopened while the closure waits for the lock. Any other closure only
+ * mentions the children its plan found.
  */
-async function editBesideEvidence({ metadata }: ItemDocument, edit: () => ReturnType<ItemMutationCallback>, ownEvidence: Set<string>): Promise<ItemMutationOutcome> {
-  const recorded = { close_reason: metadata.close_reason, completed_at: metadata.completed_at };
-  for (const key of CLOSURE_EVIDENCE) delete metadata[key];
-  const edited = await edit();
-  for (const key of CLOSURE_EVIDENCE) {
-    if (metadata[key] !== undefined) ownEvidence.add(key);
-    else if (recorded[key] !== undefined) metadata[key] = recorded[key];
-  }
-  return edited;
+async function activeChildrenAtWrite(plan: ClosePlan, metadata: ItemMetadata): Promise<string[]> {
+  if (plan.validateCloseMode !== "strict") return plan.activeChildIds;
+  const items = await listAllItemMetadataLight(plan.pmRoot, plan.settings.item_format, plan.typeToFolder, undefined, plan.settings.schema);
+  return findActiveChildIds(items.map((item) => (item.id === metadata.id ? { ...metadata, parent: metadata.parent?.trim() } : item)), plan.id, plan.statusRegistry);
 }
 
 /** Enforce closure policies before applying acceptance fields and the atomic lifecycle transition. */
@@ -1231,13 +1225,18 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
       op: "update",
       mutate: async (document, location) => {
         meetLockedItem(document);
-        const edit = () => edits.mutate(document, location);
-        return endedAnotherWay(document.metadata, statusRegistry) ? await editBesideEvidence(document, edit, ownEvidence) : await edit();
+        const { metadata } = document;
+        const recorded = { close_reason: metadata.close_reason, completed_at: metadata.completed_at };
+        const edited = await edits.mutate(document, location);
+        // A schema field can store the evidence of the closure, which is not the one the item ended with before.
+        for (const key of CLOSURE_EVIDENCE) if (metadata[key] !== recorded[key]) ownEvidence.add(key);
+        return edited;
       },
     },
-    mutate(document) {
+    async mutate(document) {
       if (edits === undefined) meetLockedItem(document);
       const { metadata } = document;
+      const activeChildIds = await activeChildrenAtWrite(plan, metadata);
       const dropped = dropOtherTerminalClosure(metadata, statusRegistry, ownEvidence);
       completion = options.completedAt === undefined && metadata.completed_at !== undefined
         ? { timestamp: metadata.completed_at, source: "existing" }
@@ -1252,7 +1251,7 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
           options,
           duplicateOf: plan.duplicateOf,
           validateCloseMode: plan.validateCloseMode,
-          activeChildIds: plan.activeChildIds,
+          activeChildIds,
           closeReason: plan.closeReason,
           closedAt,
           completedAt,

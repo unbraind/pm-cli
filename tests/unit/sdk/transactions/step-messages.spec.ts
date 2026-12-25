@@ -78,6 +78,7 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
         ["blank words", [{ op: "update", id: second!, options: { status: "closed", closeReason: " ", message: " " } }]],
         ["after an open row", [{ op: "update", id: second!, options: { status: "in_progress" } }, { op: "update", id: second!, options: { status: "closed" } }]],
         ["after a released claim", [{ op: "release", id: second! }, { op: "update", id: second!, options: { status: "closed" } }]],
+        ["reason null beside a message", [{ op: "update", id: second!, options: { status: "closed", message: "Shipped", closeReason: null } as never }]],
         ["reason unset beside a message", [{ op: "update", id: second!, options: { status: "closed", message: "Shipped", unset: ["close-reason"] } }]],
       ];
       for (const [name, rows] of refused) {
@@ -104,6 +105,9 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       await client.update(corrected!, { status: "closed", closeReason: "Delivered", completedAt: "2026-01-01T00:00:00.000Z" });
       const completedAt = "2026-01-02T00:00:00.000Z";
       await expect(commit("corrected", [{ op: "update", id: corrected!, options: { completedAt } }, { op: "update", id: corrected!, options: { status: "closed", completedAt } }])).resolves.toMatchObject({ status: "committed" });
+      // An edit that leaves the closure alone does not blur it: a new completion time still needs its reason.
+      await expect(commit("untouched", [{ op: "update", id: corrected!, options: { title: "Renamed" } }, { op: "update", id: corrected!, options: { status: "closed", completedAt: "2026-01-03T00:00:00.000Z" } }])).rejects.toMatchObject(refusal);
+      expect(await readItemTransaction(pmPath, "untouched")).toBeUndefined();
       // After a prefix change one spelling can name an item of its own, whose state is no other's.
       const settings = await readSettings(pmPath);
       settings.id_prefix = "task-";
@@ -113,8 +117,8 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       expect(twin).toBe(`task-${open!}`);
       await client.close(twin, "Delivered");
       await expect(commit("twins", [{ op: "update", id: open!, options: { status: "review" } }, { op: "update", id: twin, options: { status: "closed" } }])).resolves.toMatchObject({ status: "committed" });
-      // A status of the workspace is read as such.
-      await expect(commit("own-status", [{ op: "update", id: open!, options: { status: "closed", closeReason: "Delivered" } }])).resolves.toMatchObject({ status: "committed" });
+      // A status of the workspace is read as such, and a single value stands for a list.
+      await expect(commit("own-status", [{ op: "update", id: open!, options: { status: "closed", closeReason: "Delivered", unset: "goal" } as never }])).resolves.toMatchObject({ status: "committed" });
     });
   });
 

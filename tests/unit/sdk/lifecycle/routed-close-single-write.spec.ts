@@ -104,6 +104,53 @@ describe("an update that closes its item (pm-9u18ud)", () => {
       await client.update(canceled, { status: "canceled", closeReason: "Not needed" });
       await runWorkflowPolicyAction("policy-put", "gate", { definition: { id: "gate", description: "Canceled items name their reason.", effect: "refuse", subject: { statuses: ["canceled"] }, rule: { kind: "require_fields", fields: ["title", "close_reason"] } } }, global);
       expect((await client.update(canceled, { status: "closed", closeReason: "Shipped", title: "Renamed" })).item).toMatchObject({ status: "closed", close_reason: "Shipped" });
+      // What the update itself changes about a canceled item, its reason or its claim, is an edit like any other.
+      await governance(context, { require_close_reason: false });
+      for (const [field, options] of [["close_reason", { unset: ["close-reason"] }], ["assignee", { title: "Renamed" }]] as const) {
+        await runWorkflowPolicyAction("policy-remove", "gate", {}, global);
+        const ended = await create(client);
+        await client.update(ended, { status: "canceled", closeReason: "Not needed" });
+        if (field === "assignee") await writeFile(itemFile(context, ended), `${await readFile(itemFile(context, ended), "utf8")}\nassignee: holder`);
+        await runWorkflowPolicyAction("policy-put", "gate", { definition: { id: "gate", description: "Reviewed changes.", effect: "refuse", subject: { operations: ["update"], statuses: ["canceled"] }, rule: { kind: "field_writers", fields: [field], ...others } } }, global);
+        await expect(client.update(ended, { status: "closed", ...options } as never), field).rejects.toMatchObject({ context: { policy_violations: [{ policy_id: "gate" }] } });
+      }
+    });
+  });
+
+  it("shows a guard for the closure the edited item wherever it reads it, and stores nothing when that guard refuses", async () => {
+    await withTempPmPath(async (context) => {
+      const id = await create(new PmClient({ pmRoot: context.pmPath, author: "holder" }));
+      const read: unknown[] = [];
+      const hooks = createEmptyExtensionHookRegistry();
+      hooks.beforeMutation = [{ layer: "project", name: "reader", run: async ({ operation, sdk }) => {
+        const listed = (await sdk.list()).find((item) => item.id === id);
+        read.push([operation, (await sdk.get(id))?.item.title, listed?.title]);
+        return operation === "close" ? { allow: false, code: "gate_denied", remediation: "Never." } : { allow: true };
+      } }];
+      setActiveExtensionHooks(hooks);
+      const before = await bytes(context, id);
+      await expect(runUpdate(id, { status: "closed", closeReason: "Shipped", title: "Draft" }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "gate_denied" } });
+      expect(read).toEqual([["update", "Work", "Work"], ["close", "Draft", "Draft"]]);
+      expect(await bytes(context, id)).toEqual(before);
+    });
+  });
+
+  it.each([{}, { title: "Renamed" }])("refuses a strict closure over a child reopened while it waited for the lock: %j", async (fields) => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
+      const evidence = { resolution: "Done", expectedResult: "Works", actualResult: "Works", acceptanceCriteria: "Works" };
+      const parent = await create(client, evidence);
+      const child = await create(client, { parent, ...evidence });
+      await client.close(child, "Shipped");
+      await governance(context, { close_validation_default: "strict" });
+      const release = await acquireLock(context.pmPath, parent, 60, "another", false, false, 0);
+      const before = await bytes(context, parent);
+      const closing = expect(client.update(parent, { status: "closed", closeReason: "Shipped", ...fields })).rejects.toThrow(/active child/u);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await client.update(child, { status: "open" });
+      await release();
+      await closing;
+      expect(await bytes(context, parent)).toEqual(before);
     });
   });
 
@@ -118,6 +165,11 @@ describe("an update that closes its item (pm-9u18ud)", () => {
       expect((await client.get(waiting)).item.status).toBe("open");
       expect(result.item.completed_at).toBe(result.item.closed_at);
       expect((await entries(context, linked)).at(-1)).toMatchObject({ context: { completion: { source: "close_time" } } });
+      // What it stores for the closure of a canceled item is not taken for what the cancellation recorded.
+      const ended = await create(client);
+      await client.update(ended, { status: "canceled", closeReason: "Not needed" });
+      const delivery = "2026-01-01T00:00:00.000Z";
+      expect((await client.update(ended, { status: "closed", closeReason: "Shipped", delivery } as never)).item).toMatchObject({ status: "closed", close_reason: "Shipped", completed_at: delivery });
       // A link the same update removes blocks nothing any more, so the closure has nothing to unblock.
       const kept = await create(client, { status: "blocked", blockedReason: "Waits" });
       const unlinked = await create(client, { dep: [`id=${kept},kind=blocks`] });

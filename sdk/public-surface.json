@@ -3869,6 +3869,7 @@
       "changes": [
         "signature ./sdk:AcquireLockOptions",
         "signature ./sdk:BulkItemMutationOutcome",
+        "signature ./sdk:createMutationGuardSdk",
         "signature ./sdk:ItemMutationCallback",
         "signature ./sdk:WorkspaceTransactionGcEntry",
         "signature ./sdk:WorkspaceTransactionGcOptions",
@@ -3876,7 +3877,7 @@
         "signature ./sdk/runtime:AcquireLockOptions"
       ],
       "package_version": "2026.12.25",
-      "reason": "pm-9u18ud, pm-dox5dd: optional additions only. A mutation can name an operation it performs first (precededBy, with the new ItemMutationOutcome and PrecedingItemMutation), WorkspaceTransactionStep.inspect receives the journaled result, and BulkItemMutationOutcome carries the receipts of update and close rows; existing callbacks, steps and callers keep compiling"
+      "reason": "pm-9u18ud, pm-dox5dd, pm-nvzuj9: optional additions only. A mutation can name an operation it performs first (precededBy, with the new ItemMutationOutcome and PrecedingItemMutation), a guard SDK can be given a staged item, WorkspaceTransactionStep.inspect receives the journaled result and prepareCompensation the data an interrupted attempt captured, and BulkItemMutationOutcome carries the receipts of update and close rows; existing callbacks, steps and callers keep compiling"
     }
   ],
   "entrypoints": {
@@ -7679,7 +7680,7 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "createMutationGuardSdk",
-          "signature": "(params: { pmRoot: string; settings: PmSettings; typeToFolder: Record<string, string>; }) => ExtensionMutationGuardSdk | calls: (params: { pmRoot: string; settings: PmSettings; typeToFolder: Record<string, string>; }) => ExtensionMutationGuardSdk"
+          "signature": "(params: { pmRoot: string; settings: PmSettings; typeToFolder: Record<string, string>; staged?: { storageId: string; document: ItemDocument; }; }) => ExtensionMutationGuardSdk | calls: (params: { pmRoot: string; settings: PmSettings; typeToFolder: Record<string, string>; staged?: { storageId: string; document: ItemDocument; }; }) => ExtensionMutationGuardSdk"
         },
         {
           "classification": "advanced_export",
@@ -25367,7 +25368,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "WorkspaceTransactionStep",
-          "signature": "export interface WorkspaceTransactionStep { id: string; inspect(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection>; prepareCompensation?(): Promise<WorkspaceTransactionJsonValue | undefined>; compensatePending?: boolean; apply(): Promise<WorkspaceTransactionJsonValue | undefined>; compensate(data?: WorkspaceTransactionJsonValue): Promise<void>; }"
+          "signature": "export interface WorkspaceTransactionStep { id: string; inspect(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection>; prepareCompensation?(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionJsonValue | undefined>; compensatePending?: boolean; apply(): Promise<WorkspaceTransactionJsonValue | undefined>; compensate(data?: WorkspaceTransactionJsonValue): Promise<void>; }"
         },
         {
           "classification": "advanced_export",

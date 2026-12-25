@@ -219,16 +219,21 @@ describe("guarded transaction lifecycle continuity (pm-pllp78)", () => {
     });
   });
 
-  it("finishes a closure an earlier release was interrupted in, instead of taking its first half for the whole", async () => {
+  it.each(["resume", "roll back"])("undoes the half of a closure an earlier release was interrupted in before it can %s", async (outcome) => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
       const { id } = (await client.create({ title: "Original", type: "Task" })).item;
-      const batch = { pmRoot: pmPath, author: "transaction-test", transactionId: "half-closed", mutations: [{ op: "update" as const, id, options: { title: "Renamed", status: "closed", closeReason: "Done" } }] };
+      const batch = { pmRoot: pmPath, author: "transaction-test", transactionId: "half-closed", mutations: [{ op: "update" as const, id, options: { title: "Renamed", comment: ["Shipped"], status: "closed", closeReason: "Done" } }] };
       twoWrites.next = { failure: new WorkspaceTransactionInterruptedError("Crash") };
       await expect(commitItemMutations(batch)).rejects.toThrow("Crash");
       expect((await client.get(id)).item).toMatchObject({ title: "Renamed", status: "open" });
-      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
-      expect((await client.get(id)).item).toMatchObject({ title: "Renamed", status: "closed", close_reason: "Done" });
+      if (outcome === "resume") {
+        await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
+        expect((await client.get(id, { full: true })).item).toMatchObject({ title: "Renamed", status: "closed", close_reason: "Done", comments: [expect.objectContaining({ text: "Shipped" })] });
+        return;
+      }
+      await expect(commitItemMutations({ ...batch, onTransition: ({ transition }) => { if (transition === "committing") throw new Error("Abort"); } })).rejects.toThrow("Abort");
+      expect((await client.get(id, { full: true })).item).toMatchObject({ title: "Original", status: "open", comments: [] });
     });
   });
 });

@@ -13,7 +13,9 @@ import type { BulkItemMutation, BulkItemUpdateMutation } from "../item-transacti
 import { requireTerminalReason } from "../lifecycle-policy.js";
 import { assertRoutedCloseKeepsRequiredReason, describesCurrentTerminalState } from "../lifecycle/repeated-terminal-state.js";
 import { settleRequestedStatus } from "../lifecycle/requested-status.js";
+import { foldNullClearsIntoUnset } from "../lifecycle/shared-unset-fields.js";
 import type { UpdateCommandOptions } from "../lifecycle/update.js";
+import { normalizeMcpUpdateOptions } from "../runtime-input.js";
 
 /** The stored fields that decide whether a closure repeats the state an item already has. */
 type ClosedState = Pick<ItemMetadata, "status" | "close_reason" | "completed_at">;
@@ -22,6 +24,18 @@ type ClosedState = Pick<ItemMetadata, "status" | "close_reason" | "completed_at"
 interface StoredItems {
   storageId(id: string): Promise<string | undefined>;
   readState(id: string): Promise<ClosedState | undefined>;
+}
+
+/** The options as the update takes them: a single value for a list, and a null as the unset of its field. */
+function asUpdateTakes({ options }: BulkItemUpdateMutation): UpdateCommandOptions {
+  const given = { ...options } as Record<string, unknown>;
+  foldNullClearsIntoUnset("update", given);
+  return normalizeMcpUpdateOptions(given) as UpdateCommandOptions;
+}
+
+/** True when an update without a status can change why or when its closed item was closed. */
+function canCorrectClosure(options: UpdateCommandOptions, fields: Readonly<Record<string, unknown>>): boolean {
+  return [options.completedAt, options.closeReason, options.unset, fields.completed_at, fields.close_reason].some((value) => value !== undefined);
 }
 
 /**
@@ -42,7 +56,7 @@ export async function assertPlannedCloseReasons(
   const fieldRegistry = resolveRuntimeFieldRegistry(settings.schema);
   // An item whose status an earlier row changes, with its state when that row alone decides it.
   const planned = new Map<string, ClosedState | undefined>();
-  // Items an earlier row edits without a status, which can correct the closure they hold.
+  // Items whose closure an earlier row can have corrected, without a status.
   const edited = new Set<string>();
   const stateBefore = async (id: string, key: string): Promise<ClosedState | undefined> => {
     if (planned.has(key)) return planned.get(key);
@@ -50,12 +64,11 @@ export async function assertPlannedCloseReasons(
     return state !== undefined && edited.has(key) && isCloseStatus(state.status, statusRegistry) ? undefined : state;
   };
   const judge = async (mutation: BulkItemUpdateMutation, key: string): Promise<void> => {
-    // The batch admitted the types of these options before.
-    const options = mutation.options as UpdateCommandOptions;
+    const options = asUpdateTakes(mutation);
     const fields = collectRuntimeUpdateFieldValues(mutation.options as Record<string, unknown>, fieldRegistry);
     const requested = settleRequestedStatus(options.status, fields, statusRegistry);
     if (requested === undefined) {
-      edited.add(key);
+      if (canCorrectClosure(options, fields)) edited.add(key);
       return;
     }
     const status = normalizeStatusInput(requested, statusRegistry);
@@ -71,7 +84,7 @@ export async function assertPlannedCloseReasons(
   };
   for (const [index, mutation] of mutations.entries()) {
     // Two spellings are one item only where the store finds the same one for both.
-    const key = (await stored.storageId(mutation.id)) ?? normalizeItemId(mutation.id, settings.id_prefix);
+    const key = ((await stored.storageId(mutation.id)) ?? normalizeItemId(mutation.id, settings.id_prefix)).toLowerCase();
     if (mutation.op === "update") await forRow(mutation, index, () => judge(mutation, key));
     // Releasing a claim leaves the state of the item as it is.
     else if (mutation.op !== "release") planned.set(key, undefined);

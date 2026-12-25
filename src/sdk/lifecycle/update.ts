@@ -3119,14 +3119,14 @@ function mutateUpdateDocument(
   );
   // After every field write, so a schema field storing the assignee cannot claim a canceled item again (pm-tjj008).
   if (
-    !context.closing &&
     normalizeStatusInput(document.metadata.status, context.statusRegistry) ===
       context.statusRegistry.canceled_status
   ) {
     // The claim is judged as this locked update found it, so an assignee the same update sets or unsets, in any
     // spelling, changes nothing about whose claim was released (GH-1851).
     const released = releasedClaimByOther(beforeMetadata, resolveClaimPrincipal(context.author));
-    if (released !== undefined) {
+    // An update that goes on to close the item leaves the receipt to the closure.
+    if (released !== undefined && !context.closing) {
       context.onReleasedClaim(released);
       warnings.push(releasedClaimWarning(document.metadata.id, released));
     }

@@ -50,8 +50,12 @@ export interface WorkspaceTransactionStep {
    * none, for facts that durable state no longer shows.
    */
   inspect(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection>;
-  /** Capture journal-safe pre-mutation data required by compensation. */
-  prepareCompensation?(): Promise<WorkspaceTransactionJsonValue | undefined>;
+  /**
+   * Capture journal-safe pre-mutation data required by compensation.
+   * `recorded` is the data an interrupted attempt captured before it started
+   * this step, which the returned data replaces.
+   */
+  prepareCompensation?(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionJsonValue | undefined>;
   /** Opt in when compensation can reconcile partial apply effects still inspected as pending. */
   compensatePending?: boolean;
   /** Apply the forward mutation and return a journal-safe result, or store nothing. */
@@ -500,7 +504,7 @@ async function applyPreparedTransaction(
       );
       if (inspection.state !== "applied") {
         const compensationData = cloneOptionalJournalValue(
-          await step.prepareCompensation?.(),
+          await step.prepareCompensation?.(cloneOptionalJournalValue(journal.compensationData[step.id], `Step ${step.id} compensation data`)),
           `Step ${step.id} compensation data`,
         );
         // Until its start is stored the step owns nothing, so a failed record never leads to its compensation.
