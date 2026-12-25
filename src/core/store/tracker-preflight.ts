@@ -12,7 +12,7 @@ import {
   type PmCliErrorRecoveryPayload,
 } from "../shared/errors.js";
 import { pathExists } from "../fs/fs-utils.js";
-import { getSettingsPath } from "./paths.js";
+import { getSettingsPath, renderReplayablePath } from "./paths.js";
 
 function isErrno(error: unknown, code: string): boolean {
   return (
@@ -29,7 +29,7 @@ export function buildTrackerInitializationRecovery(
 ): PmCliErrorRecoveryPayload {
   const suggestedRetryArguments = [
     "--pm-path",
-    pmRoot,
+    renderReplayablePath(pmRoot),
     "init",
     "--defaults",
     "--agent-guidance",

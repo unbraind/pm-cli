@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Recovery commands name a resolved tracker root that --pm-path trimming re-resolves to another directory ([pm-5fb5jz](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-5fb5jz.toon))
+- GH-1902: an explicit --pm-path accepts any settings.json as a tracker, hides the real one and writes beside it ([pm-gh1902](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1902.toon))
 - A writer without the index lock is not recognized by another SDK entry point ([pm-77b4fc](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-77b4fc.toon))
 - Two source files contain a raw NUL byte, so git and GitHub show no diff for them ([pm-6m2ud3](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6m2ud3.toon))
 - GH-1900: an unwritable locks folder is reported as a lock held by an unknown owner ([pm-gh1900](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1900.toon))

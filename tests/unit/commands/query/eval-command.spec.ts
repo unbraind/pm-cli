@@ -40,6 +40,7 @@ vi.mock("../../../../src/core/fs/fs-utils.js", () => ({
 vi.mock("../../../../src/core/store/paths.js", () => ({
   resolvePmRoot: resolvePmRootMock,
   getSettingsPath: getSettingsPathMock,
+  renderReplayablePath: (resolved: string) => resolved,
 }));
 vi.mock("../../../../src/sdk/query/search.js", () => ({
   runSearch: runSearchMock,

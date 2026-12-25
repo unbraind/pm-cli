@@ -249,6 +249,10 @@ examples share this formatter. SDK dispatch preserves the original scope before
 resolving storage paths, so copied commands retain relative selection and
 `--no-extensions` without adding a redundant absolute host path.
 
+`pmRoot` of `PmClient`, `path` of an SDK or MCP call, `--pm-path` and `PM_PATH`
+select the same tracker for the same value, including a project folder that holds
+another tool's `settings.json` ([tracker selection](CONFIGURATION.md)).
+
 JavaScript create/update callers must also remove misspelled keys and move
 mutation fields into `options` on generic `run` calls: these requests now fail
 instead of silently dropping fields. See [Robust Automation Pattern](#robust-automation-pattern)

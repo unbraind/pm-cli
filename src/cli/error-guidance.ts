@@ -30,7 +30,7 @@ import {
   type PmProjectedDiagnostic,
 } from "../sdk/cli-contracts/agent-output-contracts.js";
 import { isCopyableRetryArgv, renderPmCommand } from "./argv-utils.js";
-import { invocationCarriesUrlCredentials } from "../sdk/command-line.js";
+import { invocationCarriesUrlCredentials, quoteCommandArg } from "../sdk/command-line.js";
 import type { LinkedResourceValueListRecovery } from "./linked-resource-value-list.js";
 import { discoverNearbyPmRoot } from "../sdk/tracker-root-discovery.js";
 import { stripGlobalBootstrapTokens } from "../sdk/cli-bootstrap.js";
@@ -1647,6 +1647,7 @@ function buildTrackerNotInitializedGuidance(
   const attemptedRoot = trackerNotInitialized[1];
   const nearbyRoot = discoverNearbyPmRoot(process.cwd(), attemptedRoot);
   if (nearbyRoot) {
+    const nearbyArgument = quoteCommandArg(nearbyRoot);
     return applyPmCliErrorContext(
       makeGuidanceMessage({
         code: "tracker_not_initialized",
@@ -1655,11 +1656,11 @@ function buildTrackerNotInitializedGuidance(
         required: "Select the existing tracker root explicitly.",
         why: "Implicit discovery checks the default .agents/pm layout and ancestor root-layout trackers, while custom nested roots require an explicit path.",
         examples: [
-          `pm --pm-path ${nearbyRoot} <command>`,
-          `PM_PATH=${nearbyRoot} pm <command>`,
+          `pm --pm-path ${nearbyArgument} <command>`,
+          `PM_PATH=${nearbyArgument} pm <command>`,
         ],
         nextSteps: [
-          `Re-run with "--pm-path ${nearbyRoot}" or export PM_PATH=${nearbyRoot}.`,
+          `Re-run with --pm-path ${nearbyArgument}, or export PM_PATH=${nearbyArgument}.`,
         ],
       }),
       rawMessage,

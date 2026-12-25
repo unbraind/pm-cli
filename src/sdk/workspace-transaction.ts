@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { appendWorkspaceAuditEvent, getWorkspaceHistoryPath, WORKSPACE_HISTORY_ID } from "../core/history/workspace-history.js";
 import { readHistoryEntries } from "./history-read.js";
 import { acquireLock } from "../core/lock/lock.js";
+import { resolvePmRoot } from "../core/store/paths.js";
 import { nowIso } from "../core/shared/time.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
@@ -201,8 +202,11 @@ function requiredText(value: unknown, label: string): string {
 
 /** Validate transaction identity before preview staging or acquiring any writer lock. */
 export function validateWorkspaceTransactionIdentity(options: Pick<CommitWorkspaceTransactionOptions, "pmRoot" | "transactionId" | "author">): Pick<CommitWorkspaceTransactionOptions, "pmRoot" | "transactionId" | "author"> {
+  const { pmRoot } = options;
+  requiredText(pmRoot, "Transaction pmRoot");
   return {
-    pmRoot: requiredText(options.pmRoot, "Transaction pmRoot"),
+    // The journal and the lock belong to the tracker that the steps write to.
+    pmRoot: resolvePmRoot(process.cwd(), pmRoot),
     transactionId: requiredIdentifier(options.transactionId, "Transaction id"),
     author: requiredText(options.author, "Transaction author"),
   };

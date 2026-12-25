@@ -88,18 +88,116 @@ function repositoryBoundaryExists(marker: string): boolean {
 /** Require tracker-specific markers before implicitly adopting a root-layout settings file. */
 function isPmSettingsFile(settingsPath: string): boolean {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(settingsPath, "utf8"));
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      Array.isArray(parsed)
-    ) {
-      return false;
-    }
-    return "id_prefix" in parsed || "item_format" in parsed;
+    return hasPmSettingsMarker(JSON.parse(readFileSync(settingsPath, "utf8")));
   } catch {
     return false;
   }
+}
+
+/** Return whether a parsed settings document carries a key that only pm writes. */
+function hasPmSettingsMarker(parsed: unknown): boolean {
+  return (
+    typeof parsed === "object" &&
+    parsed !== null &&
+    !Array.isArray(parsed) &&
+    ("id_prefix" in parsed || "item_format" in parsed)
+  );
+}
+
+/**
+ * List the top-level keys of a settings text that is not strict JSON: one with comments, or a damaged one, whose keys
+ * count up to the damage. Strings and comments are read whole, so neither a commented nor a nested key is taken for one.
+ */
+function readTopLevelKeys(text: string): string[] {
+  const keys: string[] = [];
+  let depth = 0;
+  let last: string | undefined;
+  for (const [token, name] of text.matchAll(/"((?:[^"\\\n]|\\.)*)"|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|[{}[\]:,]/gu)) {
+    // A comment may stand between a key and its colon.
+    if (token.startsWith("/")) continue;
+    if (token === ":" && depth === 1 && last !== undefined) keys.push(last);
+    if (token === "{" || token === "[") depth += 1;
+    if (token === "}" || token === "]") depth -= 1;
+    last = name;
+  }
+  return keys;
+}
+
+/**
+ * Return whether the settings.json of an explicitly named folder belongs to another tool (GH-1902): it holds keys, and
+ * none of them is a pm marker. A file without any key, or one that cannot be read, says nothing about its owner and
+ * does not count as foreign: health and the repair commands must reach a tracker whose settings are damaged.
+ */
+function isForeignSettingsFile(settingsPath: string): boolean {
+  let raw: string;
+  try {
+    // Reading a pipe would wait for its writer.
+    if (!statSync(settingsPath).isFile()) return false;
+    raw = readFileSync(settingsPath, "utf8");
+  } catch {
+    return false;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return !hasPmSettingsMarker(parsed) && Object.keys(Object(parsed)).length > 0;
+  } catch {
+    const keys = readTopLevelKeys(raw);
+    return keys.length > 0 && !keys.includes("id_prefix") && !keys.includes("item_format");
+  }
+}
+
+/** Return whether a folder holds what only a tracker root does: item history, or the schema that `pm init` writes. */
+function hasTrackerData(root: string): boolean {
+  if (pathExists(path.join(root, "schema", "workflows.json"))) return true;
+  try {
+    return readdirSync(path.join(root, "history")).some((name) => name.endsWith(".jsonl"));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolve the folder a path value names. Whitespace around a value is an accident of quoting unless a folder of exactly
+ * that name exists (pm-5fb5jz). A resolved root therefore stays the same root however often it is resolved again: by the
+ * SDK, by a worker process, or in a command that pm printed. Windows has no names that end in whitespace, and a lookup
+ * of one finds the folder without it.
+ */
+function resolveNamedFolder(cwd: string, value: string): string {
+  const written = process.platform === "win32" ? value.trimEnd() : value;
+  const literal = path.resolve(cwd, written);
+  // The lookup takes the unresolved spelling: resolving ` ../..` first would fold a missing ` ..` away.
+  const isNamed = selectedSpacedRoots.has(literal) || isDirectory(path.isAbsolute(written) ? written : `${cwd}${path.sep}${written}`);
+  return isNamed ? literal : path.resolve(cwd, value.trim());
+}
+
+/** Roots selected in this process whose names end in whitespace, which stay selected while their folder is missing. */
+const selectedSpacedRoots = new Set<string>();
+
+function isDirectory(candidate: string): boolean {
+  try {
+    return statSync(candidate).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Select the tracker root an explicitly named folder stands for. A project folder stands for the tracker in its
+ * `.agents/pm`, and a settings.json that another tool wrote does not turn the project folder into a tracker (GH-1902).
+ * Every other folder is taken as named, so `pm init --path <dir>`, existing roots and damaged roots keep working.
+ */
+function selectExplicitPmRoot(named: string): string {
+  const nestedRoot = path.join(named, PM_DIRNAME);
+  const settingsPath = getSettingsPath(named);
+  // The default location is a tracker root, never a project, so a root selected below keeps selecting itself.
+  if (path.join(path.dirname(path.dirname(named)), PM_DIRNAME) === named) return named;
+  if (!pathExists(settingsPath)) {
+    return pathExists(getSettingsPath(nestedRoot)) ? nestedRoot : named;
+  }
+  if (!isForeignSettingsFile(settingsPath)) return named;
+  // Without a tracker below it, its data shows that this folder is one although its settings no longer say so. Any other
+  // folder answers as not initialized, and an init creates the tracker beside the foreign file instead of rewriting it.
+  return pathExists(getSettingsPath(nestedRoot)) || !hasTrackerData(named) ? nestedRoot : named;
 }
 
 /** Find a tracker in the current repository, retaining its local target when initialization is required. */
@@ -168,26 +266,25 @@ export function discoverNearbyPmRoot(
 
 /** Implements resolve pm root for the public runtime surface of this module. */
 export function resolvePmRoot(cwd: string, cliPath?: string): string {
-  const envPath = process.env.PM_PATH;
-  const explicitPath = cliPath?.trim() || envPath?.trim();
+  const explicitPath = [cliPath, process.env.PM_PATH].find((value) => value?.trim());
   if (explicitPath) {
-    const resolved = path.resolve(cwd, explicitPath);
-    // When an explicit --path/PM_PATH points at a project root that contains an
-    // initialized `.agents/pm`, resolve into it. Without this, an agent passing
-    // the directory where it ran `pm init` (which creates `<dir>/.agents/pm`)
-    // hits a hard "tracker not initialized" dead-end, while cwd discovery walks
-    // up to find the same `.agents/pm`. We only redirect when the path itself is
-    // not already a tracker root, so `pm init --path <dir>` (which writes
-    // `<dir>/settings.json` directly) and existing tracker roots keep working.
-    if (!pathExists(getSettingsPath(resolved))) {
-      const nestedRoot = path.join(resolved, PM_DIRNAME);
-      if (pathExists(getSettingsPath(nestedRoot))) {
-        return nestedRoot;
-      }
-    }
-    return resolved;
+    // Without the step into `.agents/pm`, an agent passing the directory where it ran `pm init` hits a hard "tracker not
+    // initialized" dead-end, while cwd discovery walks up to find the same tracker.
+    const selected = selectExplicitPmRoot(resolveNamedFolder(cwd, explicitPath));
+    if (selected !== selected.trimEnd()) selectedSpacedRoots.add(selected);
+    return selected;
   }
   return resolveImplicitPmRoot(cwd);
+}
+
+/**
+ * Render a resolved path as an argument that selects the same path on replay, even before the folder exists. A name
+ * that begins or ends in whitespace gets a `./` before it or a `/.` after it, which trimming leaves alone and resolution
+ * folds away. A folder that exists needs none of this: {@link resolveNamedFolder} takes its name as written.
+ */
+export function renderReplayablePath(resolved: string): string {
+  const anchored = resolved === resolved.trimStart() ? resolved : `.${path.sep}${resolved}`;
+  return anchored === anchored.trimEnd() ? anchored : `${anchored}${path.sep}.`;
 }
 
 /** Resolve the project workspace that owns a tracker root. */

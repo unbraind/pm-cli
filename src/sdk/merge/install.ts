@@ -245,10 +245,10 @@ export function resolveMergeInstallContext(options: {
   dryRun: boolean;
   environment: Readonly<Record<string, string | undefined>>;
 }): MergeInstallContextResolution {
-  const explicitPath = options.explicitPath?.trim();
+  const { explicitPath } = options;
   const sourceWorkspaceRoot =
     options.environment.PM_SOURCE_WORKSPACE_ROOT?.trim();
-  const sourcePmRoot = options.environment.PM_SOURCE_PM_PATH?.trim();
+  const sourcePmRoot = options.environment.PM_SOURCE_PM_PATH?.trim() ? options.environment.PM_SOURCE_PM_PATH : undefined;
   const sourcePolicy = resolveSourceContextWritePolicy(options.environment);
   const sourceCoordinatesAvailable = Boolean(
     sourceWorkspaceRoot && sourcePmRoot,

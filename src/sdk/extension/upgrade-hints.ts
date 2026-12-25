@@ -6,6 +6,7 @@
  * package, rendered from argv for the caller's shell.
  */
 import path from "node:path";
+import { renderReplayablePath } from "../../core/store/paths.js";
 import { renderPmCommand } from "../command-line.js";
 
 /** The fields of an `extension_health` row the hints read. */
@@ -28,19 +29,9 @@ export function buildExtensionUpgradeHints(updatable: readonly ExtensionUpgradeH
     .filter((scope) => updatable.some((entry) => entry.scope === scope))
     .map((scope) => renderPmCommand([
       // Both hints name the tracker: manage's activation probe resolves it even for a global check (Codex review round 15).
-      "--pm-path", renderTrimSafeTrackerPath(pmRoot),
+      "--pm-path", renderReplayablePath(path.resolve(pmRoot)),
       // The live check runs before any activation probe, so a caller's explicit suppression carries over (round 14).
       ...(noExtensions ? ["--no-extensions"] : []),
       "package", "manage", `--${scope}`,
     ]));
-}
-
-/**
- * The absolute tracker path for a `--pm-path` hint. The path option is trimmed when
- * read, so a directory name ending in whitespace gets a trailing `/.` component that
- * names the same directory and survives the trim (Codex review round 6).
- */
-export function renderTrimSafeTrackerPath(pmRoot: string): string {
-  const absolute = path.resolve(pmRoot);
-  return /\s$/u.test(absolute) ? `${absolute}${path.sep}.` : absolute;
 }

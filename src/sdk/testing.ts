@@ -1250,7 +1250,7 @@ export async function runRegisteredCommandForTest(
  * whatever `PM_PATH` names (CodeRabbit review of PR #1815).
  */
 function harnessTrackerSelection(options: RunRegisteredCommandForTestOptions): { pmRoot: string; global: GlobalOptions } {
-  const requestedRoot = (options.pmRoot ?? "").trim();
+  const requestedRoot = options.pmRoot?.trim() ? options.pmRoot : "";
   const global: GlobalOptions = { json: true, quiet: true, noPager: true, ...options.global };
   if (requestedRoot.length === 0) return { pmRoot: "", global };
   if (typeof global.path !== "string" || global.path.trim().length === 0) global.path = requestedRoot;

@@ -105,7 +105,7 @@ export function resolveLinkedTestRestoreScope(
 ): LinkedTestRestoreScope {
   // Same precedence as resolvePmRoot: a blank --path falls through to PM_PATH.
   const trackerPath =
-    global.path?.trim() || (process.env.PM_PATH?.trim() ? pmRoot : undefined);
+    global.path?.trim() ? global.path : process.env.PM_PATH?.trim() ? pmRoot : undefined;
   return { trackerPath, noExtensions: global.noExtensions };
 }
 
@@ -119,14 +119,13 @@ export function renderLinkedTestRestoreCommand(
   itemId: string,
   scope: LinkedTestRestoreScope = {},
 ): string {
-  const trackerPath = scope.trackerPath?.trim();
   return renderPmCommand(
     [
       "test",
       itemId,
       "--list",
       ...(scope.noExtensions === true ? ["--no-extensions"] : []),
-      ...(trackerPath ? ["--pm-path", trackerPath] : []),
+      ...(scope.trackerPath?.trim() ? ["--pm-path", scope.trackerPath] : []),
     ],
     scope.platform,
   );

@@ -215,6 +215,27 @@ describe("semantic session attribution", () => {
     ).toBeUndefined();
   });
 
+  it("reads the session of the workspace PM_PATH selects, and none of the current one in its place (GH-1902)", async () => {
+    const { workspace, pmRoot, principal } = await semanticWorkspace();
+    const selected = path.join(workspace, "selected");
+    const key = semanticAttributionKey(principal);
+    const attribution = { role: "implementer", topic: "here", confidence: "high", rule_version: "v2", evidence: ["claim:pm-a"], active_item_ids: ["pm-a"] };
+    const write = async (root: string, topic: string): Promise<void> => {
+      await mkdir(path.dirname(getSessionStatePath(root)), { recursive: true });
+      await writeFile(path.join(root, "settings.json"), '{"id_prefix": "pm-"}');
+      await writeFile(getSessionStatePath(root), JSON.stringify({ semantic_attribution: { [key]: { ...attribution, topic } } }));
+    };
+    await write(pmRoot, "here");
+    await mkdir(selected);
+    // Another tool's settings do not make the selected folder a tracker.
+    await writeFile(path.join(selected, "settings.json"), '{"editor.tabSize": 2}');
+    const read = (env: Record<string, string>): string | undefined => readAgentSemanticAttributionSync({ cwd: workspace, env, key })?.topic;
+    expect(read({})).toBe("here");
+    expect(read({ PM_PATH: selected })).toBeUndefined();
+    await write(path.join(selected, ".agents", "pm"), "selected");
+    expect(read({ PM_PATH: selected })).toBe("selected");
+  });
+
   it("fails open for missing, malformed, and unrelated session state", async () => {
     const { workspace, pmRoot, principal } = await semanticWorkspace();
     expect(

@@ -4,6 +4,7 @@
  * Recovers bounded extension activation failures for parse-time diagnostics.
  */
 import path from "node:path";
+import { quoteCommandArg, renderReplayablePath } from "../sdk/command-line.js";
 import { normalizeHelpCommandPath } from "./help-content.js";
 import {
   activateExtensions,
@@ -174,7 +175,7 @@ export async function loadUnknownCommandRecoveryFailures(
         `storage_root=${path.resolve(pmRoot)} extension_discovery_root=${selected.roots.project}; ` +
         `cwd_storage_root=${path.resolve(workspacePmRoot)} cwd_extension_discovery_root=${workspace.roots.project}; ` +
         `the selected --pm-path runtime is missing ${missingCommands.length} workspace command path(s): ${missingCommands.slice(0, 8).join(", ")}${missingCommands.length > 8 ? ", ..." : ""}. ` +
-        `--pm-path selects extension discovery as well as item storage; omit it, point --pm-path at ${path.resolve(workspacePmRoot)}, or install the extension into the selected tracker with "pm --pm-path ${path.resolve(pmRoot)} install <package> --project".`,
+        `--pm-path selects extension discovery as well as item storage; omit it, use --pm-path ${quoteCommandArg(path.resolve(workspacePmRoot))}, or install the extension into the selected tracker with "pm --pm-path ${quoteCommandArg(renderReplayablePath(path.resolve(pmRoot)))} install <package> --project".`,
     });
   } catch {
     // The ordinary extension failures remain useful when comparison is unavailable.
