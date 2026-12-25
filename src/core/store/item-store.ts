@@ -9,7 +9,7 @@ import { normalizeHistoryOperationForWrite } from "../history/operation-contract
 import type { WorkflowPolicyDecision } from "../policy/workflow-policy.js";
 import { enforceWorkflowMutation } from "../policy/workflow-policy-store.js";
 import { recordItemMetadataEnumeration } from "./item-metadata-read-work.js";
-import { isExactItemLookup, outsideExactItemLookup, runWithExactItemLookup } from "./exact-item-lookup-scope.js";
+import { isExactItemLookup, outsideExactItemLookup, pinnedStorageId, runWithExactItemLookup } from "./exact-item-lookup-scope.js";
 import { advanceItemMutationPreconditions, assertItemMutationPreconditions, itemMutationPreconditionHistoryContext, transactionCompensationHistoryContext } from "./item-mutation-precondition.js";
 import { attributedHistoryContext, historyMessageOf } from "../checkpoint/mutation-context.js";
 import { assertStoredContentsReadable, type StoredContentsCandidate } from "./required-field-guard.js";
@@ -150,7 +150,8 @@ export async function locateItem(
   preferredFormat?: ItemFormat,
   typeToFolder: Record<string, string> = TYPE_TO_FOLDER,
 ): Promise<LocatedItem | null> {
-  if (isExactItemLookup(pmRoot, rawId)) return locateExactItem(pmRoot, rawId, preferredFormat, typeToFolder);
+  const pinned = pinnedStorageId(pmRoot, rawId);
+  if (pinned !== undefined) return locateExactItem(pmRoot, pinned, preferredFormat, typeToFolder);
   const trimmedRawId = rawId.trim();
   const exactRawId = trimmedRawId.startsWith("#")
     ? trimmedRawId.slice(1)

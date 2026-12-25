@@ -128,9 +128,24 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       const mutations: BulkItemMutation[] = [{ op: "update", id: "PM-Alpha", options: { status: "in_progress" } }, { op: "update", id: "pm-alpha", options: { status: "closed" } }];
       const settings = await readSettings(pmPath);
       const state = { status: "closed", close_reason: "Done" } as const;
-      const judge = (identity: (id: string) => string) => assertPlannedCloseReasons(mutations, settings, { identity: (id) => Promise.resolve(identity(id)), readState: () => Promise.resolve(state) }, (_mutation, _index, run) => run());
+      const judge = (fileOf: (id: string) => string) => assertPlannedCloseReasons(mutations, settings, { locate: (id) => Promise.resolve({ storageId: id, file: fileOf(id) }), readState: () => Promise.resolve(state) }, (_mutation, _index, run) => run());
       await expect(judge((id) => `file of ${id}`)).resolves.toBeUndefined();
       await expect(judge(() => "one file")).rejects.toThrow("Close reason text is required");
+    });
+  });
+
+  it("leaves a row to its own write when an earlier row creates an item its id can reach first", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const settings = await readSettings(pmPath);
+      const created: BulkItemMutation = { op: "create", id: "task-pm-alpha", options: { title: "Shadow", type: "Task" } };
+      const judge = (id: string, ...before: BulkItemMutation[]) => assertPlannedCloseReasons([...before, { op: "update", id, options: { status: "closed" } }], settings, {
+        locate: (raw) => Promise.resolve(raw === created.id ? undefined : { storageId: "pm-alpha", file: "stored" }), readState: () => Promise.resolve({ status: "open" }),
+      }, (_mutation, _index, run) => run());
+      await expect(judge("PM-ALPHA", created)).resolves.toBeUndefined();
+      const refused = { context: { code: "close_reason_required", examples: expect.arrayContaining([expect.stringContaining("pm update")]) } };
+      // The stored id reaches its item before any other, and without a create nothing changes what an id reaches.
+      await expect(judge("pm-alpha", created)).rejects.toMatchObject(refused);
+      await expect(judge("PM-ALPHA")).rejects.toMatchObject(refused);
     });
   });
 

@@ -10,7 +10,7 @@ import { withCheckpointMutation } from "../../core/checkpoint/mutation-context.j
 import { resolveCheckpointRollbackId } from "../../core/checkpoint/mutation-checkpoint.js";
 import { rollbackMutationCheckpoint } from "./checkpoint-rollback.js";
 import { committedCloseDependentConflict, type DependentRevisionConflict } from "./close.js";
-import { requireTerminalReason, type ReleasedClaimReceipt } from "../lifecycle-policy.js";
+import { requireTerminalReasonWithRecovery, type ReleasedClaimReceipt } from "../lifecycle-policy.js";
 import { assertRoutedCloseKeepsRequiredReason, companionUpdateOptions, describesCurrentTerminalState } from "./repeated-terminal-state.js";
 import {
   createCheckpointId,
@@ -1185,7 +1185,7 @@ const assertBulkCloseReason = (plan: UpdateManyPlan, update: UpdateCommandOption
   });
   if (!needsReason) return;
   const { close_reason: fieldCloseReason } = collectRuntimeUpdateFieldValues(update as Record<string, unknown>, runtimeFieldRegistry, runtimeFieldCommands);
-  requireTerminalReason({ explicit: typeof fieldCloseReason === "string" && fieldCloseReason.trim().length > 0 ? fieldCloseReason : update.closeReason, message: update.message }, settings.governance.require_close_reason);
+  requireTerminalReasonWithRecovery({ explicit: typeof fieldCloseReason === "string" && fieldCloseReason.trim().length > 0 ? fieldCloseReason : update.closeReason, message: update.message }, settings.governance.require_close_reason, { operation: "update" });
 };
 
 /** Applies a prepared plan, checkpointing actionable rows when requested. */

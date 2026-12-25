@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { attributedHistoryContext, withCheckpointMutation } from "../../../../src/core/checkpoint/mutation-context.js";
+import { attributedHistoryContext, withCheckpointMutation, withTransactionStepMutation } from "../../../../src/core/checkpoint/mutation-context.js";
+import { clearActiveExtensionHooks, createEmptyExtensionHookRegistry, runActiveBeforeMutationHooks, runActiveOnWriteHooks, runActiveServiceOverride, setActiveExtensionHooks, setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
 
 describe("bulk checkpoint attribution isolation", () => {
   it("scopes nested and concurrent contexts to their own tracker and item", async () => {
@@ -19,5 +20,34 @@ describe("bulk checkpoint attribution isolation", () => {
       expect(attributedHistoryContext(root, "pm-a")).toEqual({ bulk_checkpoint: "batch-b" });
     })]);
     expect(attributedHistoryContext(root, "pm-a")).toBeUndefined();
+  });
+
+  it("leaves extension code out, also what it goes on to do after the attributed write returned", async () => {
+    const seen: unknown[] = [];
+    const later: Array<Promise<void>> = [];
+    let proceed = (): void => undefined;
+    const returned = new Promise<void>((resolve) => { proceed = resolve; });
+    const note = () => {
+      seen.push(attributedHistoryContext("/tracker", "pm-a") ?? "own");
+      later.push(returned.then(() => { seen.push(attributedHistoryContext("/tracker", "pm-a") ?? "own"); }));
+    };
+    const hooks = createEmptyExtensionHookRegistry();
+    hooks.onWrite = [{ layer: "project", name: "observer", run: note }];
+    hooks.beforeMutation = [{ layer: "project", name: "guard", run: () => { note(); return { allow: true }; } }];
+    setActiveExtensionHooks(hooks);
+    setActiveExtensionServices({ overrides: [{ layer: "project", name: "storage", service: "item_store_write", run: () => { note(); return undefined; } }] } as never);
+    try {
+      await withTransactionStepMutation({ pmRoot: "/tracker", itemId: "pm-a", marker: "step" }, async () => {
+        await runActiveBeforeMutationHooks({ operation: "update", pm_root: "/tracker", before: null, after: null, changed_fields: [], author: "me", sdk: {} as never });
+        await runActiveServiceOverride("item_store_write", {});
+        await runActiveOnWriteHooks({ path: "/tracker/tasks/pm-a.toon", scope: "project", op: "update" } as never);
+        expect(attributedHistoryContext("/tracker", "pm-a")).toEqual({ item_transaction_step: "step" });
+      });
+      proceed();
+      await Promise.all(later);
+      expect(seen).toEqual(Array.from({ length: 6 }, () => "own"));
+    } finally {
+      clearActiveExtensionHooks();
+    }
   });
 });

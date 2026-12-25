@@ -1,8 +1,9 @@
 /** The receipts of the single-item commands on the outcomes of a transaction's update and close rows (pm-dox5dd). */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PmClient, WorkspaceTransactionInterruptedError, commitImportedItem, commitItemMutations, previewItemMutations, type BulkItemMutation, type CommitItemMutationsOptions } from "../../../../src/sdk/index.js";
+import { runWithExactItemLookup } from "../../../../src/core/store/item-store.js";
 import { getItemPath } from "../../../../src/core/store/paths.js";
 import { readSettings } from "../../../../src/core/store/settings.js";
 import { runWorkflowPolicyAction } from "../../../../src/sdk/governance/workflow-policy.js";
@@ -24,6 +25,17 @@ async function claimed(context: TempPmContext, titles: string[]) {
     commitItemMutations({ pmRoot: context.pmPath, author: "agent-b", transactionId, mutations, ...options });
   return { ids, closer, commit };
 }
+
+/** Store the item `alpha`, without the prefix of the workspace, as an import can. */
+async function importBare(pmRoot: string, fields: Record<string, unknown> = {}): Promise<void> {
+  const metadata = { id: "alpha", title: "Imported", description: "", type: "Task", status: "open", priority: 2, tags: [], created_at: "2026-11-16T00:00:00.000Z", updated_at: "2026-11-16T00:00:00.000Z", ...fields };
+  await commitImportedItem({
+    pmRoot, id: "alpha", itemPath: getItemPath(pmRoot, "Task", "alpha", "toon"), document: { metadata, body: "" } as never,
+    author: "agent-a", message: "Import", settings: await readSettings(pmRoot), conflictWarningPrefix: "spec_import_lock_conflict",
+  });
+}
+
+afterEach(() => { vi.restoreAllMocks(); });
 
 describe("receipts of transaction rows (pm-dox5dd)", () => {
   it("reports what the single command reports for the same closure, and nothing beside a plain edit", async () => {
@@ -118,19 +130,37 @@ describe("receipts of transaction rows (pm-dox5dd)", () => {
   it("names the item a recorded row reached when a later row created one its id reaches first", async () => {
     await withTempPmPath(async (context) => {
       const { commit } = await claimed(context, []);
-      // An import can store an item without the prefix of the workspace.
       const bare = "alpha";
-      const metadata = { id: bare, title: "Imported", description: "", type: "Task", status: "open", priority: 2, tags: [], created_at: "2026-11-16T00:00:00.000Z", updated_at: "2026-11-16T00:00:00.000Z" };
-      await commitImportedItem({
-        pmRoot: context.pmPath, id: bare, itemPath: getItemPath(context.pmPath, "Task", bare, "toon"), document: { metadata, body: "" } as never,
-        author: "agent-a", message: "Import", settings: await readSettings(context.pmPath), conflictWarningPrefix: "spec_import_lock_conflict",
-      });
+      await importBare(context.pmPath);
       const mutations: BulkItemMutation[] = [{ op: "update", id: "ALPHA", options: { status: "closed", closeReason: "done" } }, { op: "create", id: "ALPHA", options: { title: "Row", type: "Task" } }];
       await expect(commit("later-create", mutations, { onTransition: ({ transition }) => { if (transition === "committing") throw new WorkspaceTransactionInterruptedError("stopped"); } })).rejects.toThrow("stopped");
       const preview = await previewItemMutations({ pmRoot: context.pmPath, author: "agent-b", transactionId: "later-create", mutations });
       expect(preview.records.map((record) => record.item.title)).toEqual(["Imported", "Row"]);
       const { results } = await commit("later-create", mutations);
       expect(Object.values(results).map((outcome) => outcome.id)).toEqual([bare, `pm-${bare}`]);
+    });
+  });
+
+  it.each<[string, BulkItemMutation, Record<string, unknown>]>([
+    ["update", { op: "update", id: "ALPHA", options: { title: "Renamed" } }, { title: "Renamed" }],
+    ["close", { op: "close", id: "ALPHA", reason: "done" }, { status: "closed" }],
+    ["release", { op: "release", id: "ALPHA" }, { status: "open" }],
+  ])("writes the item an %s row was inspected for although another writer creates one its id reaches first", async (op, row, expected) => {
+    await withTempPmPath(async (context) => {
+      const { commit } = await claimed(context, []);
+      await importBare(context.pmPath, { assignee: "agent-b" });
+      const runtime = await import("../../../../src/sdk/runtime.js");
+      const write = runtime[op as "update"];
+      vi.spyOn(runtime, op as "update").mockImplementationOnce(async (...args) => {
+        await new PmClient({ pmRoot: context.pmPath, author: "agent-c" }).create({ id: "alpha", title: "Late", type: "Task" } as never);
+        return write(...args);
+      });
+      const { results } = await commit("raced", [row]);
+      expect(Object.values(results)).toEqual([expect.objectContaining({ id: "alpha", op })]);
+      const stored = async (id: string) => await runWithExactItemLookup(context.pmPath, id, async () => (await new PmClient({ pmRoot: context.pmPath }).get(id)).item);
+      expect(await stored("alpha")).toMatchObject(expected);
+      expect((await stored("alpha")).assignee).toBe(op === "update" ? "agent-b" : undefined);
+      expect(await stored("pm-alpha")).toMatchObject({ title: "Late", status: "open" });
     });
   });
 

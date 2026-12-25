@@ -165,6 +165,21 @@ describe("an update that closes its item (pm-9u18ud)", () => {
     });
   });
 
+  it("judges the transition for the type a schema field stores", async () => {
+    await withTempPmPath(async (context) => {
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "chosen_type", metadata_key: "type", type: "string", cli_flag: "chosen-type", commands: ["update"] }] }));
+      const settingsFile = path.join(context.pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(settingsFile, "utf8")) as { schema?: object };
+      await writeFile(settingsFile, JSON.stringify({ ...settings, schema: { ...settings.schema, type_workflows: [{ type: "Issue", allowed_transitions: [["open", "in_progress"]] }] } }));
+      await governance(context, { workflow_enforcement: "strict" });
+      const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
+      const id = await create(client);
+      const before = await bytes(context, id);
+      await expect(client.update(id, { status: "closed", closeReason: "Shipped", chosenType: "Issue" } as never)).rejects.toThrow('Disallowed transition for type "Issue"');
+      expect(await bytes(context, id)).toEqual(before);
+    });
+  });
+
   it.each([{}, { title: "Renamed" }])("refuses a strict closure over a child reopened while it waited for the lock: %j", async (fields) => {
     await withTempPmPath(async (context) => {
       const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });

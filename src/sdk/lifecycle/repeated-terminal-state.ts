@@ -23,7 +23,7 @@ import {
 } from "../runtime-primitives.js";
 import { isCloseStatus } from "../../core/item/status.js";
 import type { ItemMetadata } from "../../types/index.js";
-import { requireTerminalReason } from "../lifecycle-policy.js";
+import { requireTerminalReasonWithRecovery } from "../lifecycle-policy.js";
 import { CLOSE_REASON_UNSET_ALIASES, expandUnsetFieldTokens } from "./shared-unset-fields.js";
 import type { CloseRouteContext, UpdateCommandOptions, UpdateResult } from "./update.js";
 
@@ -95,7 +95,7 @@ export function assertRoutedCloseKeepsRequiredReason(context: Pick<CloseRouteCon
   if (!context.settings.governance.require_close_reason || !unsetsCloseReason(context.options)) {
     return;
   }
-  requireTerminalReason({ explicit: context.options.closeReason }, true);
+  requireTerminalReasonWithRecovery({ explicit: context.options.closeReason }, true, { operation: "update" });
 }
 
 /**

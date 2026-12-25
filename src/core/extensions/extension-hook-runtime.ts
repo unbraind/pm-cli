@@ -4,7 +4,7 @@
  * Implements extension runtime contracts and governance for Extension Hook Runtime.
  */
 import { unicodeSafePrefix } from "../shared/text-normalization.js";
-import { outsideExactItemLookup } from "../store/exact-item-lookup-scope.js";
+import { runAsExtensionCallback } from "./callback-scope.js";
 import { cloneMutationActor } from "./mutation-actor-snapshot.js";
 import {
   cloneCommandOptionsSnapshot,
@@ -62,8 +62,8 @@ async function executeRegisteredHooks<TContext>(
   for (const entry of entries) {
     try {
       // A hook observes a read or write; its own lookups, and any its returned value runs when awaited, resolve as
-      // they do outside any exact write scope.
-      await outsideExactItemLookup(async () => {
+      // they do outside any write.
+      await runAsExtensionCallback(async () => {
         await entry.run(cloneContextSnapshot(context));
       });
     } catch {
@@ -200,10 +200,10 @@ async function evaluateMutationGuard(
 ): Promise<void> {
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   try {
-    // Every piece of guard code runs outside any exact write scope, as its SDK reads already do: the call, the
+    // Every piece of guard code runs outside the scopes of the write, as its SDK reads already do: the call, the
     // returned value's adoption, the decision's accessors and the classification of a rejection (a proxied error's
     // prototype trap is guard code too).
-    await outsideExactItemLookup(async () => {
+    await runAsExtensionCallback(async () => {
       try {
         const guardPromise = Promise.resolve().then(() =>
           entry.run({

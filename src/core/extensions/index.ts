@@ -7,6 +7,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import path from "node:path";
 import { ownedTransactionCompensation } from "../store/item-mutation-precondition.js";
+import { runAsExtensionCallback } from "./callback-scope.js";
 import {
   findCommandHandler,
   isImportExportCommand,
@@ -883,7 +884,7 @@ export async function runActiveServiceOverride(
       warnings: [],
     };
   }
-  return runServiceOverride(services, buildServiceContext(service, payload));
+  return runAsExtensionCallback(() => runServiceOverride(services, buildServiceContext(service, payload)));
 }
 
 /** Implements run active service override sync for the public runtime surface of this module. */

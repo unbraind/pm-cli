@@ -117,7 +117,7 @@ export interface TerminalReasonResolution {
 /** Presentation context used to make terminal-policy recovery actionable. */
 export interface TerminalReasonRecoveryContext {
   /** Operation whose input failed terminal-reason governance. */
-  operation: "close" | "create";
+  operation: "close" | "create" | "update";
   /** Terminal status requested by a create operation. */
   status?: string;
 }
@@ -185,8 +185,13 @@ export function requireTerminalReasonWithRecovery(
   if (!required || resolution.closeReason !== undefined) {
     return resolution;
   }
-  const examples =
-    recovery.operation === "create"
+  const updates = recovery.operation === "update";
+  const examples = updates
+    ? [
+        'pm update <id> --status closed --close-reason "<closing summary>"',
+        'pm update <id> --status closed --message "<closing summary>"',
+      ]
+    : recovery.operation === "create"
       ? [
           `pm create --title "<title>" --type <type> --status ${recovery.status ?? "closed"} --close-reason "<closing summary>"`,
           `pm create --title "<title>" --type <type> --status ${recovery.status ?? "closed"} --resolution "<resolution summary>"`,
@@ -203,8 +208,9 @@ export function requireTerminalReasonWithRecovery(
     EXIT_CODE.USAGE,
     {
       code: "close_reason_required",
-      required:
-        "Provide an author-controlled closing summary as the reason, message, resolution, or duplicate target.",
+      required: updates
+        ? "Provide an author-controlled closing summary as the close reason. A message counts as one unless the update unsets the reason."
+        : "Provide an author-controlled closing summary as the reason, message, resolution, or duplicate target.",
       why: "governance.require_close_reason is enabled, so tools must not invent immutable closure evidence.",
       examples,
       nextSteps: [

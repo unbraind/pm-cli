@@ -1613,7 +1613,7 @@ function buildUpdateStep(
             },
           // An update that sets the close status routes to close, which looks its located id up again, so the write
           // stays on the storage id the guard and the receipt name.
-          }, () => writeAsStep(config, stepId, { id: mutation.id, storageId }, () => writeAtStorageTarget(config.pmRoot, storageId, applyUpdate)));
+          }, () => writeAsStep(config, stepId, { id: mutation.id, storageId }, () => writeAtStorageTarget(config.pmRoot, mutation.id, storageId, applyUpdate)));
       const updatedItem = updated.item as Record<string, unknown>;
       config.uniqueIndex.invalidate();
       return lifecycleOutcome(String(updatedItem.id), "update", updated);
@@ -1641,13 +1641,14 @@ async function targetStorageId(pmRoot: string, id: string): Promise<string | und
  * routes to close) locates its operand, then writes under the located id, and
  * that second lookup may normalize the id again (a stored `#Beta` reaches
  * `beta`); the exact scope pins a lookup of the storage id to that file. The
- * write keeps the row's own operand, so its first lookup and every check that
- * reads the operand (a self-parent check, say) see what the row wrote. A row
+ * write keeps the row's own operand, so every check that reads the operand (a
+ * self-parent check, say) sees what the row wrote, and the scope pins that
+ * operand too: an item another writer creates meanwhile can answer to it. A row
  * whose lookup finds nothing runs unscoped, and the command reports the
  * missing item as usual.
  */
-function writeAtStorageTarget<T>(pmRoot: string, storageId: string | undefined, write: () => Promise<T>): Promise<T> {
-  return storageId === undefined ? write() : runWithExactItemLookup(pmRoot, storageId, write);
+function writeAtStorageTarget<T>(pmRoot: string, operand: string, storageId: string | undefined, write: () => Promise<T>): Promise<T> {
+  return storageId === undefined ? write() : runWithExactItemLookup(pmRoot, storageId, write, operand);
 }
 
 /**
@@ -1692,7 +1693,7 @@ function buildFinalizeStep(
         validate: (document) => { if (match !== undefined) assertUpsertMatchCurrent(document, mutation.id, match); },
         historyContext: { item_transaction_step: marker },
       // The write resolves exactly the storage id the row reached, never another item a fallback spelling of it names.
-      }, () => storageId === undefined ? write() : runWithExactItemLookup(config.pmRoot, storageId, write)));
+      }, () => writeAtStorageTarget(config.pmRoot, mutation.id, storageId, write)));
       config.uniqueIndex.invalidate();
       // The outcome names the written item's own id, as an update row's does.
       return { id: String(finalized.item.id), op: mutation.op };
@@ -1740,7 +1741,7 @@ function buildCloseStep(
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
       const storageId = await targetStorageId(config.pmRoot, mutation.id);
-      const closed = (await writeAsStep(config, stepId, { id: mutation.id, storageId }, () => writeAtStorageTarget(config.pmRoot, storageId, () => close(
+      const closed = (await writeAsStep(config, stepId, { id: mutation.id, storageId }, () => writeAtStorageTarget(config.pmRoot, mutation.id, storageId, () => close(
         mutation.id,
         mutation.reason,
         mergeTransactionMutationOptions(mutation.options, { author: config.author }),
@@ -1792,14 +1793,13 @@ function buildReleaseStep(
       return prepareRestoreCompensation(config.pmRoot, mutation);
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
-      // Release writes under its own operand with one lookup, so it already reaches the item inspection judged.
       const storageId = await targetStorageId(config.pmRoot, mutation.id);
-      const released = await writeAsStep(config, stepId, { id: mutation.id, storageId }, () => release(
+      const released = await writeAsStep(config, stepId, { id: mutation.id, storageId }, () => writeAtStorageTarget(config.pmRoot, mutation.id, storageId, () => release(
         mutation.id,
         // A handoff needs a message, so a row without one keeps the marker as its message.
         mergeTransactionMutationOptions(mutation.options, { author: config.author, message: mutation.options?.message ?? bulkHistoryMarker(config.transactionId, stepId, "apply") }),
         { pmRoot: config.pmRoot },
-      ));
+      )));
       const releasedItem = released.item as Record<string, unknown>;
       config.uniqueIndex.invalidate();
       return { id: String(releasedItem.id), op: "release" };
@@ -2395,9 +2395,9 @@ async function assertFreshBatchCloseReasons(identity: { pmRoot: string; transact
   if (existing !== undefined && existing.status !== "compensated") return;
   const { schema } = settings;
   await assertPlannedCloseReasons(mutations, settings, {
-    identity: async (id) => {
+    locate: async (id) => {
       const located = await locateItemFile(identity.pmRoot, id);
-      return located && storedFileIdentity(located.itemPath);
+      return located && { storageId: located.id, file: await storedFileIdentity(located.itemPath) };
     },
     readState: async (id) => {
       const located = await locateItemFile(identity.pmRoot, id);

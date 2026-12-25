@@ -2050,6 +2050,7 @@ function blockedByResolutionWarnings(resolution: {
  */
 function resolveTransitionRule(params: {
   options: UpdateCommandOptions;
+  runtimeFieldUpdates: Record<string, unknown>;
   fieldFlags: Record<string, boolean>;
   workflowEnforcement: GovernanceWorkflowEnforcement;
   typeWorkflows: NormalizedTypeWorkflow[];
@@ -2066,15 +2067,14 @@ function resolveTransitionRule(params: {
     return undefined;
   }
   const toStatus = options.status;
+  // A schema field that stores the type is written after the option.
+  const type = [params.runtimeFieldUpdates.type, options.type].find((value) => typeof value === "string");
   return (metadata) => {
     const warning = enforceTypeWorkflowTransition({
       enforcement: params.workflowEnforcement,
       typeWorkflows: params.typeWorkflows,
       statusRegistry: params.statusRegistry,
-      typeName:
-        options.type !== undefined
-          ? (resolveTypeName(options.type, typeRegistry) ?? options.type)
-          : metadata.type,
+      typeName: type === undefined ? metadata.type : (resolveTypeName(type, typeRegistry) ?? type),
       fromStatus: metadata.status,
       toStatus,
     });
@@ -3341,7 +3341,7 @@ async function runUpdateWithContext(
     return buildNoopUpdateResult({ pmRoot, id, settings, typeRegistry });
   }
 
-  const admitTransition = resolveTransitionRule({ options, fieldFlags, workflowEnforcement, typeWorkflows, statusRegistry, typeRegistry });
+  const admitTransition = resolveTransitionRule({ options, runtimeFieldUpdates, fieldFlags, workflowEnforcement, typeWorkflows, statusRegistry, typeRegistry });
   workflowTransitionWarnings.push(
     ...(await collectWorkflowTransitionWarnings({ admitTransition, typeRegistry, pmRoot, id, settings })),
   );

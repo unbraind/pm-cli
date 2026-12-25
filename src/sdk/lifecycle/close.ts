@@ -30,7 +30,7 @@ import {
 import { collectBlockedByIds, indexBlockedByIds, resolveItemBlockers } from "../actionability.js";
 import {
   applyTerminalOrderingPolicy,
-  requireTerminalReason,
+  requireTerminalReasonWithRecovery,
   type CloseOperationOptions,
   type CloseOperationResult,
   type CloseEvidenceFollowUp,
@@ -1141,7 +1141,7 @@ export async function planClose(
       settings.governance.require_close_reason,
     orderingEdges: options.lifecyclePolicy?.orderingEdges ?? "preserve",
   };
-  const closeReason = requireTerminalReason(
+  const closeReason = requireTerminalReasonWithRecovery(
     {
       explicit: closeReasonText,
       duplicateOf,
@@ -1149,6 +1149,7 @@ export async function planClose(
       message: options.message,
     },
     lifecyclePolicy.requireCloseReason,
+    { operation: routed ? "update" : "close" },
   ).closeReason;
   const validateCloseMode =
     parseValidateCloseMode(options.validateClose) ??

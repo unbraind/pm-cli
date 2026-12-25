@@ -20,11 +20,20 @@ interface MutationAttribution extends MutationTarget {
   historyContext: Record<string, unknown>;
 }
 
-const mutationAttribution = new AsyncLocalStorage<MutationAttribution>();
+const mutationAttribution = new AsyncLocalStorage<MutationAttribution | undefined>();
 
 /** Carry an attribution through nested lifecycle writers in this async operation only. */
 function withAttribution<T>(attribution: MutationAttribution, operation: () => Promise<T>): Promise<T> {
   return mutationAttribution.run({ ...attribution, pmRoot: path.resolve(attribution.pmRoot) }, operation);
+}
+
+/**
+ * Run `operation`, and every continuation it starts, without an attribution. An
+ * extension callback can write the same item on its own account, also after the
+ * attributed write returned, and a rollback must not take that for the step's.
+ */
+export function outsideMutationAttribution<T>(operation: () => T): T {
+  return mutationAttribution.run(undefined, operation);
 }
 
 /** Attribute the writes to one item to the bulk checkpoint that covers them. */
