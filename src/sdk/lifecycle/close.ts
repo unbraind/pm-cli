@@ -892,12 +892,13 @@ function assertNotClosedYet(document: ItemDocument, plan: ClosePlan, hasOtherEdi
 /**
  * Drop what another terminal status, such as canceled, recorded about its own
  * end, so that a reason or time of the cancellation never stands as evidence of
- * the closure (GH-1904). Resolution and result texts stay: the caller sees them
- * and can replace them.
+ * the closure (GH-1904). What a schema field of the closing update supplies is
+ * evidence of the closure, also when the cancellation recorded the same.
+ * Resolution and result texts stay: the caller sees them and can replace them.
  */
-function dropOtherTerminalClosure(metadata: ItemMetadata, statusRegistry: RuntimeStatusRegistry, ownEvidence: ReadonlySet<string>): string[] {
+function dropOtherTerminalClosure(metadata: ItemMetadata, statusRegistry: RuntimeStatusRegistry, supplied: ReadonlySet<string> | undefined): string[] {
   if (!endedAnotherWay(metadata, statusRegistry)) return [];
-  const dropped = CLOSURE_EVIDENCE.filter((key) => metadata[key] !== undefined && !ownEvidence.has(key));
+  const dropped = CLOSURE_EVIDENCE.filter((key) => metadata[key] !== undefined && supplied?.has(key) !== true);
   for (const key of dropped) delete metadata[key];
   return dropped;
 }
@@ -1021,6 +1022,8 @@ export interface ClosePlan {
   readonly options: CloseOperationOptions;
   /** Whether an update asked for this closure. */
   readonly routed: boolean;
+  /** Judges the transition an update asked for from the item as it is stored; throws where it is refused, else returns its warnings. */
+  readonly admitTransition?: (metadata: ItemMetadata) => string[];
   /** Item this one duplicates, when the closure says so. */
   readonly duplicateOf: string | undefined;
   /** Terminal transition policy in effect. */
@@ -1041,6 +1044,8 @@ export interface ClosingEdits {
   mutate: ItemMutationCallback;
   /** Extension fields the update may store. */
   extensionFieldNames: readonly string[];
+  /** Metadata keys the update's schema fields store a value for, also one the item already has. */
+  suppliedKeys: ReadonlySet<string>;
 }
 
 /** What the locked write of a closure stored. */
@@ -1051,6 +1056,8 @@ export interface WrittenClose {
   completion: CloseCompletionReceipt;
   /** Claim of another principal the closure cleared. */
   releasedClaim: ReleasedClaimReceipt | undefined;
+  /** Warnings about the transition from the status the lock found. */
+  transitionWarnings: string[];
 }
 
 /** Public contract for test only close command, shared by SDK and presentation-layer consumers. */
@@ -1201,13 +1208,14 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
   let completion!: CloseCompletionReceipt;
   let releasedClaim: ReleasedClaimReceipt | undefined;
   let foundOwnership: ClaimOwnership;
-  const ownEvidence = new Set<string>();
+  let transitionWarnings: string[] = [];
   /** Judge the item as the lock found it, before its first edit. */
   const meetLockedItem = (document: ItemDocument): void => {
     releasedClaim = undefined;
-    ownEvidence.clear();
     foundOwnership = { assignee: document.metadata.assignee, claim_principal: document.metadata.claim_principal };
     assertNotClosedYet(document, plan, edits !== undefined);
+    // Another writer can have moved the item since the update was judged, for example canceled it.
+    transitionWarnings = plan.admitTransition?.(document.metadata) ?? [];
   };
   const result = await mutateItemWithHistoryContextResolver({
     pmRoot,
@@ -1223,21 +1231,16 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
     // The field edits are an update of the item as it was; the closure starts from what they leave.
     precededBy: edits && {
       op: "update",
-      mutate: async (document, location) => {
+      mutate: (document, location) => {
         meetLockedItem(document);
-        const { metadata } = document;
-        const recorded = { close_reason: metadata.close_reason, completed_at: metadata.completed_at };
-        const edited = await edits.mutate(document, location);
-        // A schema field can store the evidence of the closure, which is not the one the item ended with before.
-        for (const key of CLOSURE_EVIDENCE) if (metadata[key] !== recorded[key]) ownEvidence.add(key);
-        return edited;
+        return edits.mutate(document, location);
       },
     },
     async mutate(document) {
       if (edits === undefined) meetLockedItem(document);
       const { metadata } = document;
       const activeChildIds = await activeChildrenAtWrite(plan, metadata);
-      const dropped = dropOtherTerminalClosure(metadata, statusRegistry, ownEvidence);
+      const dropped = dropOtherTerminalClosure(metadata, statusRegistry, edits?.suppliedKeys);
       completion = options.completedAt === undefined && metadata.completed_at !== undefined
         ? { timestamp: metadata.completed_at, source: "existing" }
         : describeCompletion(plan, completedAt);
@@ -1271,7 +1274,7 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
       };
     },
   });
-  return { result, completion, releasedClaim };
+  return { result, completion, releasedClaim, transitionWarnings };
 }
 
 /** Unblock what the committed closure resolves and build its result. */

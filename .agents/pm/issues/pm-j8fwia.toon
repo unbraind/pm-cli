@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[4]: concurrency,gc,sdk,transactions
 created_at: "2026-12-24T02:33:37.720Z"
-updated_at: "2026-12-25T18:55:23.740Z"
+updated_at: "2026-12-25T20:08:14.581Z"
 closed_at: "2026-12-25T18:19:38.412Z"
 completed_at: "2026-12-25T18:19:38.412Z"
 author: "harness:claude-code"
@@ -36,6 +36,11 @@ files[7]{path,scope,note}:
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/sdk/workspace-transaction-gc.spec.ts,project,300,"harness:claude-code","2026-12-25T18:18:59.295Z",local_mutation,fix/lifecycle-closure-and-transactions
 close_reason: The journal sweep of pm gc never removes the recovery state of a running transaction
+contract_change:
+  api: WorkspaceTransactionGcEntry.reason
+  before: A journal was kept or removed without regard to a transaction that was just running it
+  after: A sweep that cannot take the coordinator lock keeps the journal with the new reason locked
+  migrate: Handle locked where code lists every reason
 escape_class: review_caught_late
 gate_evidence:
   disposition: gate_added

@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[3]: "area:claims","area:sdk-transactions",receipt-contract
 created_at: "2026-12-14T14:28:54.827Z"
-updated_at: "2026-12-25T19:27:14.006Z"
+updated_at: "2026-12-25T20:08:13.265Z"
 closed_at: "2026-12-25T18:19:34.780Z"
 completed_at: "2026-12-25T18:19:34.780Z"
 author: "harness:claude-code"
@@ -20,11 +20,12 @@ expected_result: A row that closes a claimed item of another principal reports t
 actual_result: "It reports released_claim and the claim_released warning, also through pm item complete with a transaction id"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1851,discovered_from,"2026-12-14T14:28:54.827Z","harness:claude-code","cli:create:dep",detected
-notes[4]{created_at,author,text}:
+notes[5]{created_at,author,text}:
   "2026-12-25T18:18:43.244Z","harness:claude-code","Outcomes of update and close rows carry released_claim, completion, follow_up and non-empty warnings, by the names of the single commands. changed_fields stays out: it is no receipt, and a batch would repeat it for every row."
   "2026-12-25T18:18:43.818Z","harness:claude-code","A resume inspects every row again and used to replace the recorded results. inspect now receives the result the journal recorded, so a receipt survives an interruption. Only a row written but not yet recorded loses it, since the history does not hold the previous holder."
   "2026-12-25T18:55:23.084Z","harness:claude-code","A resumed batch keeps the outcome of an update that found its item closed as asked, since such a row writes no history that could prove it. A close row with releaseAssignment reports the receipts of its closure; it ended in a type error before."
   "2026-12-25T19:27:14.006Z","harness:claude-code","A journaled result alone proves that a row finished: one that found nothing to change wrote no history, and running it again after a later row changed the item would undo that row. A preview of an interrupted batch passes the recorded results on, so it judges the batch as the resume does."
+  "2026-12-25T19:58:06.782Z","harness:claude-code","Correction of the note before: a journaled result counts only for the unbroken run of finished rows from the start of the batch. A row that was found done before an earlier row had run, such as a closure of an item that the row before it reopens, is judged when its turn comes. The rule sits in one wrapper around update, close, release and finalize rows, so the result keeps the id of the item the row reached."
 files[4]{path,scope,note}:
   docs/SDK.md,project,what an outcome carries
   src/sdk/item-transaction.ts,project,outcomes with receipts
@@ -35,8 +36,8 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
 close_reason: Update and close rows of an item transaction report the receipts of the single commands
 contract_change:
   api: BulkItemMutationOutcome and WorkspaceTransactionStep.inspect
-  before: Outcomes of update and close rows held only id and op
-  after: "They also carry released_claim, completion, follow_up and warnings when present, and inspect receives the journaled result"
+  before: Outcomes of update and close rows held only id and op. A row that looked done was skipped although an earlier row of the batch was still to change its item
+  after: "Outcomes also carry released_claim, completion, follow_up and warnings when present. inspect receives the journaled result and can report a partial step. Only the leading finished steps are skipped"
   migrate: Read members by name. Code that compares a whole outcome has to allow the new members
 escape_class: review_caught_late
 gate_evidence:

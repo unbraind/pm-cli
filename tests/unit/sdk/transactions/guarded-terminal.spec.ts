@@ -5,6 +5,7 @@ import { PmClient, WorkspaceTransactionInterruptedError, _testOnlyItemTransactio
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
+import { runWorkflowPolicyAction } from "../../../../src/sdk/governance/workflow-policy.js";
 import { readJournalFile } from "../../../helpers/transactionJournal.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
@@ -227,6 +228,10 @@ describe("guarded transaction lifecycle continuity (pm-pllp78)", () => {
       twoWrites.next = { failure: new WorkspaceTransactionInterruptedError("Crash") };
       await expect(commitItemMutations(batch)).rejects.toThrow("Crash");
       expect((await client.get(id)).item).toMatchObject({ title: "Renamed", status: "open" });
+      // Undoing the half is the batch's own rollback, so a rule about restores judges it without stopping the batch.
+      await runWorkflowPolicyAction("policy-put", "restores", { definition: { id: "restores", description: "Reviewed restores.", effect: "refuse", subject: { operations: ["restore"] }, rule: { kind: "authors", authors: ["reviewer"] } } }, { path: pmPath });
+      await runWorkflowPolicyAction("policy-mode", "refuse", {}, { path: pmPath });
+      await expect(client.restore(id, "1")).rejects.toMatchObject({ context: { code: "workflow_policy_refused" } });
       if (outcome === "resume") {
         await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
         expect((await client.get(id, { full: true })).item).toMatchObject({ title: "Renamed", status: "closed", close_reason: "Done", comments: [expect.objectContaining({ text: "Shipped" })] });

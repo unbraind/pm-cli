@@ -38,6 +38,12 @@ export interface WorkspaceTransactionStepInspection {
   state: WorkspaceTransactionStepState;
   /** Reconstructed result when the mutation is already applied. */
   result?: WorkspaceTransactionJsonValue;
+  /**
+   * For a pending step, that an interrupted attempt left a part of its
+   * mutation behind. The coordinator compensates that part before it applies
+   * the step again, so nothing of it is applied twice.
+   */
+  partial?: boolean;
 }
 
 /** One idempotent forward mutation with an append-only compensation. */
@@ -46,16 +52,13 @@ export interface WorkspaceTransactionStep {
   id: string;
   /**
    * Inspect durable domain state without mutating it. `recorded` is the result
-   * the interrupted attempt journaled for this step, absent when it recorded
-   * none, for facts that durable state no longer shows.
+   * the interrupted attempt journaled for this step, for facts that durable
+   * state no longer shows. It is absent when that attempt recorded none, and
+   * for every step after the first that is not applied yet.
    */
   inspect(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection>;
-  /**
-   * Capture journal-safe pre-mutation data required by compensation.
-   * `recorded` is the data an interrupted attempt captured before it started
-   * this step, which the returned data replaces.
-   */
-  prepareCompensation?(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionJsonValue | undefined>;
+  /** Capture journal-safe pre-mutation data required by compensation. */
+  prepareCompensation?(): Promise<WorkspaceTransactionJsonValue | undefined>;
   /** Opt in when compensation can reconcile partial apply effects still inspected as pending. */
   compensatePending?: boolean;
   /** Apply the forward mutation and return a journal-safe result, or store nothing. */
@@ -503,8 +506,9 @@ async function applyPreparedTransaction(
         `Step ${step.id} result`,
       );
       if (inspection.state !== "applied") {
+        if (inspection.partial === true) await compensateStep(options, journal, step);
         const compensationData = cloneOptionalJournalValue(
-          await step.prepareCompensation?.(cloneOptionalJournalValue(journal.compensationData[step.id], `Step ${step.id} compensation data`)),
+          await step.prepareCompensation?.(),
           `Step ${step.id} compensation data`,
         );
         // Until its start is stored the step owns nothing, so a failed record never leads to its compensation.
@@ -591,15 +595,31 @@ async function emitTransition(
   });
 }
 
+/** Undo one step with the data captured for it. Only the coordinator's own compensation may claim a rollback exemption (pm-wb6ktl). */
+function compensateStep(options: CommitWorkspaceTransactionOptions, journal: WorkspaceTransactionJournal, step: WorkspaceTransactionStep): Promise<void> {
+  return runAsCoordinatorCompensation(
+    { pmRoot: options.pmRoot, transactionId: journal.transactionId, step },
+    () => step.compensate(journal.compensationData[step.id]),
+  );
+}
+
+/**
+ * Take the leading steps that are applied already as done. Every step is
+ * inspected, so one that cannot run refuses the plan before any step writes,
+ * but a step after the first unfinished one is judged again when its turn
+ * comes: the steps before it can still change what it finds.
+ */
 async function discoverAppliedSteps(
   journal: WorkspaceTransactionJournal,
   steps: readonly WorkspaceTransactionStep[],
 ): Promise<void> {
   const completed = new Set<string>();
   const results = createResultMap();
+  let leading = true;
   for (const step of steps) {
-    const inspection = await step.inspect(cloneOptionalJournalValue(journal.results[step.id], `Step ${step.id} result`));
-    if (inspection.state === "applied") {
+    const inspection = await step.inspect(leading ? cloneOptionalJournalValue(journal.results[step.id], `Step ${step.id} result`) : undefined);
+    leading &&= inspection.state === "applied";
+    if (leading) {
       completed.add(step.id);
       setJournalEntry(
         results,
@@ -635,11 +655,7 @@ async function compensateAppliedSteps(
     }
     if (shouldCompensate) {
       await emitTransition(options, journal, "step_compensating", step.id);
-      // Only the coordinator's own compensation may claim a rollback exemption (pm-wb6ktl).
-      await runAsCoordinatorCompensation(
-        { pmRoot: options.pmRoot, transactionId: journal.transactionId, step },
-        () => step.compensate(journal.compensationData[step.id]),
-      );
+      await compensateStep(options, journal, step);
     }
     completed.delete(step.id);
     started.delete(step.id);

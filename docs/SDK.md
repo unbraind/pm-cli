@@ -1662,6 +1662,15 @@ Compensations are new item-history or relationship events: the
 coordinator never deletes or rewrites immutable history. A crash during
 compensation resumes compensation before a new attempt begins.
 
+A resumed transaction passes `inspect()` the result it journaled for the step.
+Report `applied` with it when tracker state cannot show that the step finished,
+for example because it found nothing to change. Only the leading applied steps
+count as done; a later one is inspected again when its turn comes, since the
+steps before it can still change what it finds. When a crash left a part of a
+step behind that `apply()` would repeat, report `state: "pending"` with
+`partial: true`: the coordinator runs `compensate()` first and then applies the
+step from the start.
+
 Guarded terminal updates are tracked by
 [pm-pllp78](../.agents/pm/issues/pm-pllp78.toon). A bulk update's `match` guard
 is checked under each item lock and advances to the operation's own committed
@@ -2049,9 +2058,15 @@ row, or the same step marker where the row gives none. Only the events of a
 rollback, and of a create row applied again after its rollback deleted the item,
 name the step in the message alone. The marker is never
 stored as a close reason. While `governance.require_close_reason` is on, an
-update row that closes an open item needs `closeReason` or `message`: the batch
-is refused with `close_reason_required` before its first write, and a create
-row with a closed status is refused by its own write, which undoes the batch.
+update row that closes an open item needs `closeReason`, `message` or a schema
+field that stores the reason, or it is refused with `close_reason_required`. In
+a new batch that happens before the first write where the stored item and the
+earlier update rows tell the state the row will find. A row after a create, a
+closure or a finalization of the same item, a create row with a closed status,
+and a row of a resumed batch are refused by their own write, which undoes the
+batch. Finish a batch with the release that began it or a later one: releases up
+to 2026.12.25 look for the step in the message alone, so they would run a row
+that has a message of its own a second time.
 Updates are compensated by restoring the captured pre-mutation version; closes treat an already closed target as
 applied and are likewise compensated by version restore; releases restore the
 prior claim when a later step fails. A version-restore receipt records the
@@ -2986,8 +3001,9 @@ api.hooks.beforeMutation(({ operation, before, actor }) => {
 An update that closes an item is one write that performs two operations. When it
 changes other fields too, the guard runs first with `operation: "update"`, from
 the item as it was to the item with those fields changed, and then with
-`"close"`, from there to the closed item, which `sdk.get` and `sdk.list` return
-to it as well. A refusal of either stores nothing
+`"close"`, from there to the closed item. For the `"close"` guard, `sdk.get` and
+`sdk.list` return the edited item before its closure, the guard's `before`. A
+refusal of either stores nothing
 ([pm-9u18ud](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-9u18ud.toon)).
 
 Hosts never supply a placeholder: an unattributed write reports

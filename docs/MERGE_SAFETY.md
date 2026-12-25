@@ -729,7 +729,7 @@ pm gc --scope transactions --dry-run
 pm gc --scope transactions
 ```
 
-Only aged `committed` or `compensated` journals are removed. `applying`, `compensating`, unreadable, and unparseable journals are always retained so cleanup cannot destroy live recovery state. Each journal is judged once more and removed under the lock that running transactions hold, so a retry that began in between keeps its journal. The sweep never takes over a lock before the time its holder asked for has passed. While a transaction runs longer than three seconds, the sweep keeps every aged journal and reports each as `transaction_journal_locked:<file>`; the next sweep removes them.
+Only aged `committed` or `compensated` journals are removed. `applying`, `compensating`, unreadable, and unparseable journals are always retained so cleanup cannot destroy live recovery state. Each journal is judged once more and removed under the lock that running transactions hold, so a retry that began in between keeps its journal. The sweep never takes over a lock before the time its holder asked for has passed. While a transaction runs longer than three seconds, the sweep keeps every aged journal and reports each as `transaction_journal_locked:<file>`; the next sweep removes them. The SDK entry of such a journal has the reason `locked`, which code that lists all reasons of a `WorkspaceTransactionGcEntry` has to handle.
 
 ## Temporary-clone acceptance test
 

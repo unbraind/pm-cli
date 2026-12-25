@@ -1,6 +1,10 @@
 /** The receipts of the single-item commands on the outcomes of a transaction's update and close rows (pm-dox5dd). */
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { PmClient, WorkspaceTransactionInterruptedError, commitItemMutations, previewItemMutations, type BulkItemMutation, type CommitItemMutationsOptions } from "../../../../src/sdk/index.js";
+import { PmClient, WorkspaceTransactionInterruptedError, commitImportedItem, commitItemMutations, previewItemMutations, type BulkItemMutation, type CommitItemMutationsOptions } from "../../../../src/sdk/index.js";
+import { getItemPath } from "../../../../src/core/store/paths.js";
+import { readSettings } from "../../../../src/core/store/settings.js";
 import { runWorkflowPolicyAction } from "../../../../src/sdk/governance/workflow-policy.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
 
@@ -69,11 +73,12 @@ describe("receipts of transaction rows (pm-dox5dd)", () => {
   it.each<[string, BulkItemMutation, string[], string]>([
     ["an update", { op: "update", id: "", options: { status: "closed" } }, ["terminal_state_unchanged"], "open"],
     ["a close", { op: "close", id: "", reason: "done" }, [], "canceled"],
+    ["a release", { op: "release", id: "" }, [], "open"],
   ])("keeps the outcome of %s row that found its item closed when the batch resumes after a later row changed it", async (_name, row, warnings, status) => {
     await withTempPmPath(async (context) => {
       const { ids: [id], closer, commit } = await claimed(context, ["Closed"]);
       await closer.close(id!, "done");
-      const mutations: BulkItemMutation[] = [{ ...row, id: id! }, { op: "update", id: id!, options: { status } }];
+      const mutations: BulkItemMutation[] = [{ ...row, id: id! }, { op: "update", id: id!, options: { status, assignee: "agent-b" } }];
       await expect(commit("unchanged", mutations, { onTransition: ({ transition }) => { if (transition === "committing") throw new WorkspaceTransactionInterruptedError("stopped"); } })).rejects.toThrow("stopped");
       // A preview of the interrupted batch judges it as the resume does.
       await previewItemMutations({ pmRoot: context.pmPath, author: "agent-b", transactionId: "unchanged", mutations });
@@ -82,12 +87,57 @@ describe("receipts of transaction rows (pm-dox5dd)", () => {
       expect(first).toMatchObject({ id, op: row.op });
       expect(first!.warnings ?? []).toEqual(expect.arrayContaining(warnings));
       expect((await closer.get(id!)).item.status).toBe(status);
+      if (row.op === "release") expect((await closer.get(id!)).item.assignee).toBe("agent-b");
+    });
+  });
+
+  it.each([undefined, "step_recorded"])("closes an item that an earlier row reopens, also when the batch stops at %s", async (stop) => {
+    await withTempPmPath(async (context) => {
+      const { ids: [id], closer, commit } = await claimed(context, ["Closed"]);
+      await closer.close(id!, "First", { force: true });
+      const mutations: BulkItemMutation[] = [{ op: "update", id: id!, options: { status: "open", assignee: "agent-b" } }, { op: "release", id: id! }, { op: "close", id: id!, reason: "Second" }];
+      if (stop !== undefined) await expect(commit("reopened", mutations, { onTransition: ({ transition }) => { if (transition === stop) throw new WorkspaceTransactionInterruptedError("stopped"); } })).rejects.toThrow("stopped");
+      const { results } = await commit("reopened", mutations);
+      expect(Object.values(results).at(-1)).toMatchObject({ id, op: "close", completion: { source: "close_time" } });
+      const { item } = await closer.get(id!);
+      expect(item).toMatchObject({ status: "closed", close_reason: "Second" });
+      expect(item.assignee).toBeUndefined();
+    });
+  });
+
+  it("refuses a create that cannot run before an earlier row writes", async () => {
+    await withTempPmPath(async (context) => {
+      const { ids: [first, second], commit } = await claimed(context, ["First", "Second"]);
+      const history = () => readFile(path.join(context.pmPath, "history", `${first}.jsonl`), "utf8");
+      const before = await history();
+      await expect(commit("occupied", [{ op: "update", id: first!, options: { title: "Renamed" } }, { op: "create", id: second!, options: { title: "New", type: "Task" } }], { createConflict: "refuse" })).rejects.toThrow();
+      expect(await history()).toBe(before);
+    });
+  });
+
+  it("names the item a recorded row reached when a later row created one its id reaches first", async () => {
+    await withTempPmPath(async (context) => {
+      const { commit } = await claimed(context, []);
+      // An import can store an item without the prefix of the workspace.
+      const bare = "alpha";
+      const metadata = { id: bare, title: "Imported", description: "", type: "Task", status: "open", priority: 2, tags: [], created_at: "2026-11-16T00:00:00.000Z", updated_at: "2026-11-16T00:00:00.000Z" };
+      await commitImportedItem({
+        pmRoot: context.pmPath, id: bare, itemPath: getItemPath(context.pmPath, "Task", bare, "toon"), document: { metadata, body: "" } as never,
+        author: "agent-a", message: "Import", settings: await readSettings(context.pmPath), conflictWarningPrefix: "spec_import_lock_conflict",
+      });
+      const mutations: BulkItemMutation[] = [{ op: "update", id: "ALPHA", options: { status: "closed", closeReason: "done" } }, { op: "create", id: "ALPHA", options: { title: "Row", type: "Task" } }];
+      await expect(commit("later-create", mutations, { onTransition: ({ transition }) => { if (transition === "committing") throw new WorkspaceTransactionInterruptedError("stopped"); } })).rejects.toThrow("stopped");
+      const preview = await previewItemMutations({ pmRoot: context.pmPath, author: "agent-b", transactionId: "later-create", mutations });
+      expect(preview.records.map((record) => record.item.title)).toEqual(["Imported", "Row"]);
+      const { results } = await commit("later-create", mutations);
+      expect(Object.values(results).map((outcome) => outcome.id)).toEqual([bare, `pm-${bare}`]);
     });
   });
 
   it("reports the closure of a row that also releases the assignment", async () => {
     await withTempPmPath(async (context) => {
-      const { ids: [id], commit } = await claimed(context, ["Released"]);
+      const { ids: [id, quiet], commit } = await claimed(context, ["Released", "Quiet"]);
+      expect(Object.values((await commit("quiet", [{ op: "close", id: quiet!, reason: "done", options: { releaseAssignment: true } }])).results)).toEqual([expect.objectContaining({ id: quiet, op: "close", released_claim: released })]);
       const global = { path: context.pmPath };
       await runWorkflowPolicyAction("policy-put", "release", { definition: { id: "release", description: "Reviewed releases.", effect: "warn", subject: { operations: ["release"] }, rule: { kind: "authors", authors: ["reviewer"] } } }, global);
       const { results } = await commit("released", [{ op: "close", id: id!, reason: "done", options: { releaseAssignment: true } }]);

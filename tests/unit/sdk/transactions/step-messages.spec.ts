@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { PmClient, WorkspaceTransactionInterruptedError, commitItemMutations, readItemTransaction, type BulkItemMutation } from "../../../../src/sdk/index.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
+import { assertPlannedCloseReasons } from "../../../../src/sdk/transactions/planned-close-reasons.js";
 import type { HistoryEntry } from "../../../../src/types/index.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
@@ -119,6 +120,17 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       await expect(commit("twins", [{ op: "update", id: open!, options: { status: "review" } }, { op: "update", id: twin, options: { status: "closed" } }])).resolves.toMatchObject({ status: "committed" });
       // A status of the workspace is read as such, and a single value stands for a list.
       await expect(commit("own-status", [{ op: "update", id: open!, options: { status: "closed", closeReason: "Delivered", unset: "goal" } as never }])).resolves.toMatchObject({ status: "committed" });
+    });
+  });
+
+  it("judges items apart whose ids differ only in case, and as one item where both spellings reach one file", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const mutations: BulkItemMutation[] = [{ op: "update", id: "PM-Alpha", options: { status: "in_progress" } }, { op: "update", id: "pm-alpha", options: { status: "closed" } }];
+      const settings = await readSettings(pmPath);
+      const state = { status: "closed", close_reason: "Done" } as const;
+      const judge = (identity: (id: string) => string) => assertPlannedCloseReasons(mutations, settings, { identity: (id) => Promise.resolve(identity(id)), readState: () => Promise.resolve(state) }, (_mutation, _index, run) => run());
+      await expect(judge((id) => `file of ${id}`)).resolves.toBeUndefined();
+      await expect(judge(() => "one file")).rejects.toThrow("Close reason text is required");
     });
   });
 

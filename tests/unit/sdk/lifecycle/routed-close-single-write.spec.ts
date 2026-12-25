@@ -2,7 +2,7 @@
  * An update that closes an item stores its other fields and the closure in one locked write (pm-9u18ud), and an item
  * that ended another way, such as a canceled one, is closed without force (GH-1904).
  */
-import { readFile, writeFile } from "node:fs/promises";
+import { link, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { clearActiveExtensionHooks, createEmptyExtensionHookRegistry, setActiveExtensionHooks } from "../../../../src/core/extensions/index.js";
@@ -119,19 +119,49 @@ describe("an update that closes its item (pm-9u18ud)", () => {
 
   it("shows a guard for the closure the edited item wherever it reads it, and stores nothing when that guard refuses", async () => {
     await withTempPmPath(async (context) => {
-      const id = await create(new PmClient({ pmRoot: context.pmPath, author: "holder" }));
+      const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
+      const id = await create(client);
+      const other = await create(client, { title: "Other" });
+      // Another spelling reaches the same file, as on a file system that ignores case.
+      const alias = id.toUpperCase();
+      if (!(await stat(itemFile(context, alias)).then(() => true, () => false))) await link(itemFile(context, id), itemFile(context, alias));
       const read: unknown[] = [];
       const hooks = createEmptyExtensionHookRegistry();
       hooks.beforeMutation = [{ layer: "project", name: "reader", run: async ({ operation, sdk }) => {
-        const listed = (await sdk.list()).find((item) => item.id === id);
-        read.push([operation, (await sdk.get(id))?.item.title, listed?.title]);
+        const listed = await sdk.list();
+        const titleOf = async (spelling: string) => (await sdk.get(spelling))?.item.title;
+        read.push([operation, await titleOf(id), await titleOf(alias), listed.find((item) => item.id === id)?.title, await titleOf(other), listed.find((item) => item.id === other)?.title]);
         return operation === "close" ? { allow: false, code: "gate_denied", remediation: "Never." } : { allow: true };
       } }];
       setActiveExtensionHooks(hooks);
       const before = await bytes(context, id);
       await expect(runUpdate(id, { status: "closed", closeReason: "Shipped", title: "Draft" }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "gate_denied" } });
-      expect(read).toEqual([["update", "Work", "Work"], ["close", "Draft", "Draft"]]);
+      expect(read).toEqual([["update", "Work", "Work", "Work", "Other", "Other"], ["close", "Draft", "Draft", "Draft", "Other", "Other"]]);
       expect(await bytes(context, id)).toEqual(before);
+    });
+  });
+
+  it.each([
+    ["strict", {}], ["strict", { title: "Renamed" }], ["warn", {}], ["warn", { title: "Renamed" }],
+  ] as const)("judges the transition from the status the lock finds, under %s rules with %j", async (enforcement, fields) => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
+      const id = await create(client);
+      const settingsFile = path.join(context.pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(settingsFile, "utf8")) as { schema?: object };
+      await writeFile(settingsFile, JSON.stringify({ ...settings, schema: { ...settings.schema, type_workflows: [{ type: "Task", allowed_transitions: [["open", "canceled"], ["open", "closed"]] }] } }));
+      await governance(context, { workflow_enforcement: enforcement });
+      const release = await acquireLock(context.pmPath, id, 60, "another", false, false, 0);
+      const closing = client.update(id, { status: "closed", closeReason: "Shipped", ...fields }).then((result) => result.warnings, (error: Error) => error.message);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      // The holder of the lock cancels the item.
+      await writeFile(itemFile(context, id), (await readFile(itemFile(context, id), "utf8")).replace(/^(\s*status:\s*)open$/mu, "$1canceled"));
+      await release();
+      const outcome = await closing;
+      const refused = "Disallowed transition for type \"Task\": canceled -> closed";
+      if (enforcement === "strict") expect(outcome).toContain(refused);
+      else expect((outcome as string[]).filter((warning) => warning.includes(refused))).toHaveLength(1);
+      expect((await client.get(id)).item.status).toBe(enforcement === "strict" ? "canceled" : "closed");
     });
   });
 
@@ -170,6 +200,10 @@ describe("an update that closes its item (pm-9u18ud)", () => {
       await client.update(ended, { status: "canceled", closeReason: "Not needed" });
       const delivery = "2026-01-01T00:00:00.000Z";
       expect((await client.update(ended, { status: "closed", closeReason: "Shipped", delivery } as never)).item).toMatchObject({ status: "closed", close_reason: "Shipped", completed_at: delivery });
+      const same = await create(client);
+      await client.update(same, { status: "canceled", closeReason: "Not needed" });
+      await client.update(same, { completedAt: delivery });
+      expect((await client.update(same, { status: "closed", closeReason: "Shipped", title: "Renamed", delivery } as never)).item).toMatchObject({ title: "Renamed", completed_at: delivery });
       // A link the same update removes blocks nothing any more, so the closure has nothing to unblock.
       const kept = await create(client, { status: "blocked", blockedReason: "Waits" });
       const unlinked = await create(client, { dep: [`id=${kept},kind=blocks`] });

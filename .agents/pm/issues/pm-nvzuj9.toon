@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: governance,lifecycle,sdk,transactions
 created_at: "2026-12-24T04:02:04.922Z"
-updated_at: "2026-12-25T19:27:14.604Z"
+updated_at: "2026-12-25T20:08:12.649Z"
 closed_at: "2026-12-25T18:19:37.016Z"
 completed_at: "2026-12-25T18:19:37.016Z"
 author: "harness:claude-code"
@@ -23,11 +23,12 @@ dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
 comments[2]{created_at,author,text}:
   "2026-12-25T11:33:14.532Z","harness:claude-code","Compatibility fact for the stricter rule: the Jira connector package sends a close reason for imported closed issues since its release 2026.12.25 (pull request 309 in its repository, merged 2026-12-25). Its earlier releases send none, so on a tracker whose policy requires a reason, their import of a closed issue would be refused once this item is fixed."
   "2026-12-25T18:18:49.109Z","harness:claude-code","Compatibility with the Jira package: its atomic import sends a close reason since its connector release 2026.12.25 (its pull request 309). Earlier connector releases send none and are refused where a reason is required. An import they left interrupted resumes with its saved rows unchanged. Such a batch has begun, so each row is judged by its own write: a row still to be closed is refused with close_reason_required and the batch is undone. Finish or abandon such an import before upgrading, or start it again with a new connector."
-notes[4]{created_at,author,text}:
+notes[5]{created_at,author,text}:
   "2026-12-25T18:18:47.838Z","harness:claude-code","The step marker goes to the history beside the options of the row: always in context.item_transaction_step, and as the message only where the row gives none. Recovery and rollback recognize a step by its context as well as by its message, so batches begun by an earlier release continue."
   "2026-12-25T18:18:48.472Z","harness:claude-code","With the policy on, an update row that closes an open item needs closeReason or message. The batch is refused with close_reason_required before its first write. A row whose item an earlier row creates or finalizes, a create row with a closed status and any row of a batch that has begun are judged by their own write, and a refusal there undoes the batch."
   "2026-12-25T18:55:21.738Z","harness:claude-code","Recovery decides by context.item_transaction_step and falls back to the message only where an entry has no such context, so a row that repeats the marker of another transaction is never taken for its step. The first of the two entries that earlier releases stored for a closing row has the context and no message: it belongs to the step but does not complete it."
   "2026-12-25T19:27:14.603Z","harness:claude-code","The half of a closure that an earlier release was interrupted in is undone before the row runs again as a whole. No comment repeats, and a rollback returns to the item before the batch. Resuming on the earlier release repeated such edits and lost the undo point."
+  "2026-12-25T19:58:07.358Z","harness:claude-code","The half of an old closure is undone by the coordinator itself, through the new partial member of a step inspection. It is the batch's own rollback, so a workflow policy about restores cannot stop the batch. The preflight compares the files that ids reach, not their spelling."
 files[7]{path,scope,note}:
   docs/SDK.md,project,messages and markers of rows
   src/core/checkpoint/mutation-context.ts,project,the step beside the message
@@ -42,8 +43,8 @@ close_reason: "A step marker never becomes a close reason, and a row keeps its o
 contract_change:
   api: commitItemMutations history messages and close reasons
   before: "Every row stored the step marker as its message, and a closure without a reason as its close_reason"
-  after: The marker is in context.item_transaction_step and is the message only where a row gives none. An update row that closes an open item needs closeReason or message where the policy requires a reason
-  migrate: Read context.item_transaction_step instead of the message. Send a closeReason with closing rows
+  after: "The marker is in context.item_transaction_step and is the message only where a row gives none. An update row that closes an open item needs closeReason, message or a schema field that stores the reason where the policy requires one"
+  migrate: Read context.item_transaction_step instead of the message. Send a closeReason with closing rows. Finish a batch with the release that began it or a later one
 escape_class: review_caught_late
 gate_evidence:
   disposition: gate_added

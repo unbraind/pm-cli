@@ -84,6 +84,12 @@ export interface LocatedItem {
   item_format: ItemFormat;
 }
 
+/** Identity of a stored item's file: the same for each spelling that reaches it, also where the file system ignores case. */
+export async function storedFileIdentity(itemPath: string): Promise<string> {
+  const { dev, ino } = await fs.stat(itemPath, { bigint: true });
+  return `${dev}:${ino}`;
+}
+
 async function fileExists(targetPath: string): Promise<boolean> {
   try {
     await fs.access(targetPath);
@@ -407,7 +413,7 @@ export function createMutationGuardSdk(params: {
   pmRoot: string;
   settings: PmSettings;
   typeToFolder: Record<string, string>;
-  staged?: { storageId: string; document: ItemDocument };
+  staged?: { itemPath: string; document: ItemDocument };
 }): ExtensionMutationGuardSdk {
   const { staged } = params;
   return {
@@ -423,7 +429,7 @@ export function createMutationGuardSdk(params: {
           params.typeToFolder,
         );
         if (!located) return null;
-        const { document } = staged !== undefined && located.id === staged.storageId
+        const { document } = staged !== undefined && (await storedFileIdentity(located.itemPath)) === (await storedFileIdentity(staged.itemPath))
           ? structuredClone(staged)
           : await readLocatedItem(located, { schema: params.settings.schema });
         return { item: document.metadata, body: document.body };
@@ -989,7 +995,7 @@ interface AdmittedMutation {
  */
 async function performOperations(
   params: DeferredItemMutationParams,
-  locked: { document: ItemDocument; before: ItemDocument; storageId: string; callerClaimScoped: boolean; typeToFolder: Record<string, string> },
+  locked: { document: ItemDocument; before: ItemDocument; located: LocatedItem; callerClaimScoped: boolean; typeToFolder: Record<string, string> },
 ): Promise<AdmittedMutation> {
   const { pmRoot, settings, author } = params;
   const { typeToFolder, callerClaimScoped } = locked;
@@ -999,7 +1005,7 @@ async function performOperations(
   for (const operation of params.precededBy === undefined ? [params] : [params.precededBy, params]) {
     const before = admitted.document;
     const document = canonicalDocument(structuredClone(source), form);
-    const { changedFields, warnings } = await operation.mutate(document, itemMutationLocation(locked.storageId, callerClaimScoped));
+    const { changedFields, warnings } = await operation.mutate(document, itemMutationLocation(locked.located.id, callerClaimScoped));
     settleDeferralsUnlessScopedNoop(document, changedFields, callerClaimScoped);
     admitted.warnings.push(...(warnings ?? []));
     if (changedFields.length === 0 && (operation !== params || skipsUnchangedWrite(params.skipNoop, callerClaimScoped))) continue;
@@ -1015,7 +1021,7 @@ async function performOperations(
       after,
       changed_fields: changedFields,
       author,
-      sdk: createMutationGuardSdk({ pmRoot, settings, typeToFolder, ...(before === locked.before ? {} : { staged: { storageId: locked.storageId, document: before } }) }),
+      sdk: createMutationGuardSdk({ pmRoot, settings, typeToFolder, ...(before === locked.before ? {} : { staged: { itemPath: locked.located.itemPath, document: before } }) }),
     });
     admitted.document = source = after;
     admitted.changedFields = [...new Set([...admitted.changedFields, ...changedFields])];
@@ -1059,7 +1065,7 @@ async function mutateItemWithDeferredHistoryContext(
       schema: params.settings.schema,
       extensionFieldNames: params.extensionFieldNames,
     });
-    const mutation = await performOperations(params, { document, before: beforeDocument, storageId: located.id, callerClaimScoped, typeToFolder });
+    const mutation = await performOperations(params, { document, before: beforeDocument, located, callerClaimScoped, typeToFolder });
     const afterDocument = mutation.document;
     if (afterDocument === beforeDocument) {
       return {

@@ -6,13 +6,12 @@
  */
 import { normalizeItemId } from "../../core/item/id.js";
 import { isCloseStatus, normalizeStatusInput } from "../../core/item/status.js";
-import { collectRuntimeUpdateFieldValues } from "../../core/schema/runtime-field-values.js";
 import { resolveRuntimeFieldRegistry, resolveRuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
 import type { ItemMetadata, PmSettings } from "../../types/index.js";
 import type { BulkItemMutation, BulkItemUpdateMutation } from "../item-transaction.js";
 import { requireTerminalReason } from "../lifecycle-policy.js";
 import { assertRoutedCloseKeepsRequiredReason, describesCurrentTerminalState } from "../lifecycle/repeated-terminal-state.js";
-import { settleRequestedStatus } from "../lifecycle/requested-status.js";
+import { settleUpdateStatus } from "../lifecycle/requested-status.js";
 import { foldNullClearsIntoUnset } from "../lifecycle/shared-unset-fields.js";
 import type { UpdateCommandOptions } from "../lifecycle/update.js";
 import { normalizeMcpUpdateOptions } from "../runtime-input.js";
@@ -20,9 +19,9 @@ import { normalizeMcpUpdateOptions } from "../runtime-input.js";
 /** The stored fields that decide whether a closure repeats the state an item already has. */
 type ClosedState = Pick<ItemMetadata, "status" | "close_reason" | "completed_at">;
 
-/** How the store finds an item: the id it is stored under, and its state there. */
+/** What the store finds for an id: the identity of the item's file, and the state it holds. */
 interface StoredItems {
-  storageId(id: string): Promise<string | undefined>;
+  identity(id: string): Promise<string | undefined>;
   readState(id: string): Promise<ClosedState | undefined>;
 }
 
@@ -69,14 +68,12 @@ export async function assertPlannedCloseReasons(
     return state !== undefined && edited.has(key) && isCloseStatus(state.status, statusRegistry) ? undefined : state;
   };
   const judge = async (mutation: BulkItemUpdateMutation, key: string): Promise<void> => {
-    const options = asUpdateTakes(mutation);
-    const fields = collectRuntimeUpdateFieldValues(mutation.options as Record<string, unknown>, fieldRegistry);
-    const requested = settleRequestedStatus(options.status, fields, statusRegistry);
-    if (requested === undefined) {
+    const { options, runtimeFieldUpdates: fields } = settleUpdateStatus(asUpdateTakes(mutation), fieldRegistry, statusRegistry, false);
+    if (options.status === undefined) {
       if (canCorrectClosure(options, fields)) edited.add(key);
       return;
     }
-    const status = normalizeStatusInput(requested, statusRegistry);
+    const status = normalizeStatusInput(options.status, statusRegistry);
     if (status === statusRegistry.close_status) {
       assertRoutedCloseKeepsRequiredReason({ options, settings });
       const state = await stateBefore(mutation.id, key);
@@ -86,8 +83,8 @@ export async function assertPlannedCloseReasons(
     planned.set(key, status === undefined || status === statusRegistry.close_status ? undefined : { status });
   };
   for (const [index, mutation] of mutations.entries()) {
-    // Two spellings are one item only where the store finds the same one for both.
-    const key = ((await stored.storageId(mutation.id)) ?? normalizeItemId(mutation.id, settings.id_prefix)).toLowerCase();
+    // Two spellings are one item only where the store finds the same file for both.
+    const key = (await stored.identity(mutation.id)) ?? normalizeItemId(mutation.id, settings.id_prefix);
     if (mutation.op === "update") await forRow(mutation, index, () => judge(mutation, key));
     // Releasing a claim leaves the state of the item as it is.
     else if (mutation.op !== "release") planned.set(key, undefined);

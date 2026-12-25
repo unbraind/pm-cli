@@ -18,7 +18,7 @@ import {
 } from "../core/item/parse.js";
 import { EXIT_CODE, PM_REQUIRED_SUBDIRS, SETTINGS_DEFAULTS, SETTINGS_FILENAME } from "../core/shared/constants.js";
 import { resolveItemTypeRegistry } from "../core/item/type-registry.js";
-import { listAllItemStorageLight, locateExactItem, locateItem, readLocatedItem, runWithExactItemLookup, type LocatedItem } from "../core/store/item-store.js";
+import { listAllItemStorageLight, locateExactItem, locateItem, readLocatedItem, runWithExactItemLookup, storedFileIdentity, type LocatedItem } from "../core/store/item-store.js";
 import { assertInitializedTracker } from "../core/store/tracker-preflight.js";
 import { runWithItemMutationPrecondition, type OwnedTransactionCompensation } from "../core/store/item-mutation-precondition.js";
 import { withTransactionStepMutation } from "../core/checkpoint/mutation-context.js";
@@ -479,9 +479,9 @@ export interface BulkItemMutationOutcome {
 /** The receipts of a single-item command that its row's outcome repeats. */
 type LifecycleReceipts = Pick<BulkItemMutationOutcome, "released_claim" | "completion" | "follow_up" | "warnings">;
 
-/** Report an update or close row with the receipts its command returned, or that an earlier attempt journaled. */
-function lifecycleOutcome(id: string, op: "update" | "close", source: object | null | undefined): WorkspaceTransactionJsonValue {
-  const { released_claim, completion, follow_up, warnings } = (source ?? {}) as LifecycleReceipts;
+/** Report an update or close row with the receipts its command returned. */
+function lifecycleOutcome(id: string, op: "update" | "close", source: object): WorkspaceTransactionJsonValue {
+  const { released_claim, completion, follow_up, warnings } = source as LifecycleReceipts;
   const receipts = { released_claim, completion, follow_up, warnings: warnings?.length ? warnings : undefined };
   // A journal stores no undefined member.
   return { id, op, ...Object.fromEntries(Object.entries(receipts).filter(([, value]) => value !== undefined)) } as WorkspaceTransactionJsonValue;
@@ -1578,28 +1578,25 @@ function buildUpdateStep(
   return {
     id: stepId,
     compensatePending: true,
-    async inspect(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection> {
+    async inspect(): Promise<WorkspaceTransactionStepInspection> {
       const snapshot = await readItemSnapshot(config.pmRoot, mutation.id);
       if (snapshot === undefined) {
         return { state: "pending" };
       }
-      const applied = await isUpdateMarkerApplied(
+      const progress = await stepProgress(
         config.pmRoot,
         snapshot.storageId,
         config.transactionId,
         stepId,
       );
-      // A row that found nothing to change wrote no history, but a journaled result proves that it finished.
-      if (!applied && recorded === undefined) {
-        return { state: "pending" };
-      }
-      return { state: "applied", result: lifecycleOutcome(snapshot.id, "update", recorded as object | undefined) };
-    },
-    async prepareCompensation(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionJsonValue> {
-      const storageId = recorded === undefined ? undefined : await targetStorageId(config.pmRoot, mutation.id);
       // The row runs as a whole, so the half an earlier release was interrupted in is undone first: no edit repeats,
       // and a rollback returns to the item as it was before the batch.
-      if (storageId !== undefined && (await stepProgress(config.pmRoot, storageId, config.transactionId, stepId)) === "partial") await compensateByRestore(config, mutation.id, stepId, recorded);
+      if (progress !== "applied") {
+        return { state: "pending", partial: progress === "partial" };
+      }
+      return { state: "applied", result: { id: snapshot.id, op: "update" } };
+    },
+    async prepareCompensation(): Promise<WorkspaceTransactionJsonValue> {
       return prepareRestoreCompensation(config.pmRoot, mutation);
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
@@ -1717,7 +1714,7 @@ function buildCloseStep(
     // An already closed target counts as applied: closing it again would
     // fight legitimate prior closure, and recovery must adopt completed work.
     // Another terminal status, such as canceled, is no closure yet (GH-1904).
-    async inspect(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection> {
+    async inspect(): Promise<WorkspaceTransactionStepInspection> {
       const snapshot = await readItemSnapshot(config.pmRoot, mutation.id);
       if (snapshot === undefined) {
         return { state: "pending" };
@@ -1730,14 +1727,13 @@ function buildCloseStep(
           stepId,
         )
       ) {
-        return { state: "applied", result: lifecycleOutcome(snapshot.id, "close", recorded as object | undefined) };
+        return { state: "applied", result: { id: snapshot.id, op: "close" } };
       }
-      // A journaled result proves that the row finished, whatever a later row made of the item.
       const { schema } = await readSettings(config.pmRoot);
-      if (recorded === undefined && !isCloseStatus(snapshot.status, resolveRuntimeStatusRegistry(schema))) {
+      if (!isCloseStatus(snapshot.status, resolveRuntimeStatusRegistry(schema))) {
         return { state: "pending" };
       }
-      return { state: "applied", result: lifecycleOutcome(snapshot.id, "close", recorded as object | undefined) };
+      return { state: "applied", result: { id: snapshot.id, op: "close" } };
     },
     async prepareCompensation(): Promise<WorkspaceTransactionJsonValue> {
       return prepareRestoreCompensation(config.pmRoot, mutation);
@@ -1821,7 +1817,13 @@ function buildStepForMutation(
   index: number,
 ): WorkspaceTransactionStep {
   const stepId = deriveStepId(mutation, index);
-  const step = buildPlannedStep(config, mutation, stepId);
+  const planned = buildPlannedStep(config, mutation, stepId);
+  // A journaled result proves that a row finished and names the item it reached, whatever a later row or another writer
+  // made of either since. A create proves itself by the history of its item, which its inspection also registers.
+  const step: WorkspaceTransactionStep = mutation.op === "create" ? planned : {
+    ...planned,
+    inspect: (recorded) => recorded === undefined ? planned.inspect() : Promise.resolve({ state: "applied", result: recorded }),
+  };
   // Only steps built here from the plan may claim a rollback exemption while the coordinator compensates them.
   coordinatorOwnedSteps.set(step, {
     transactionId: config.transactionId,
@@ -2278,10 +2280,11 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
           ...step,
           inspect: (recorded) => validateMutationOperation(mutation, index, async () => {
             const inspection = await step.inspect(recorded);
-            if (mutation.op !== "create" && inspection.state === "applied") await recordLocatedTarget(index, mutation.id);
+            // A recorded row names the item it reached, which a later row's create can have hidden from its own id since.
+            if (mutation.op !== "create" && inspection.state === "applied") await recordLocatedTarget(index, (recorded as { id: string } | undefined)?.id ?? mutation.id);
             return inspection;
           }),
-          prepareCompensation: (recorded) => validateMutationOperation(mutation, index, async () => step.prepareCompensation?.(recorded)),
+          prepareCompensation: () => validateMutationOperation(mutation, index, async () => step.prepareCompensation?.()),
           apply: () => validateMutationOperation(mutation, index, async () => {
             const outcome = await step.apply();
             applied.add(index);
@@ -2392,7 +2395,10 @@ async function assertFreshBatchCloseReasons(identity: { pmRoot: string; transact
   if (existing !== undefined && existing.status !== "compensated") return;
   const { schema } = settings;
   await assertPlannedCloseReasons(mutations, settings, {
-    storageId: (id) => locateStorageId(identity.pmRoot, id),
+    identity: async (id) => {
+      const located = await locateItemFile(identity.pmRoot, id);
+      return located && storedFileIdentity(located.itemPath);
+    },
     readState: async (id) => {
       const located = await locateItemFile(identity.pmRoot, id);
       return located === undefined ? undefined : (await runInActiveExtensionScope(identity.pmRoot, () => readLocatedItem(located, { schema }))).document.metadata;

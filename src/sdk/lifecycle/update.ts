@@ -1375,6 +1375,8 @@ export interface CloseRouteContext {
   statusRegistry: RuntimeStatusRegistry;
   /** Workflow transition warnings collected before routing. */
   workflowTransitionWarnings: readonly string[];
+  /** Judges the requested status change from an item's state; absent where the workspace has no rule for it. */
+  admitTransition?: ((metadata: ItemMetadata) => string[]) | undefined;
   /** Global CLI options forwarded to nested commands. */
   global: GlobalOptions;
   /** Target item id. */
@@ -2041,23 +2043,54 @@ function blockedByResolutionWarnings(resolution: {
     : [`blocked_by_unresolved:${resolution.unresolved}`];
 }
 
-async function collectWorkflowTransitionWarnings(params: {
+/**
+ * The rule the workspace has for the status change this update asks for, or
+ * undefined where it has none. It is judged from the item it is given, so the
+ * same rule serves the stored item and the locked one.
+ */
+function resolveTransitionRule(params: {
   options: UpdateCommandOptions;
   fieldFlags: Record<string, boolean>;
   workflowEnforcement: GovernanceWorkflowEnforcement;
   typeWorkflows: NormalizedTypeWorkflow[];
   statusRegistry: RuntimeStatusRegistry;
   typeRegistry: ReturnType<typeof resolveItemTypeRegistry>;
-  pmRoot: string;
-  id: string;
-  settings: Awaited<ReturnType<typeof readSettings>>;
-}): Promise<string[]> {
+}): ((metadata: ItemMetadata) => string[]) | undefined {
+  const { options, typeRegistry } = params;
   if (
     params.workflowEnforcement === "off" ||
     params.typeWorkflows.length === 0 ||
     !params.fieldFlags.status ||
-    params.options.status === undefined
+    options.status === undefined
   ) {
+    return undefined;
+  }
+  const toStatus = options.status;
+  return (metadata) => {
+    const warning = enforceTypeWorkflowTransition({
+      enforcement: params.workflowEnforcement,
+      typeWorkflows: params.typeWorkflows,
+      statusRegistry: params.statusRegistry,
+      typeName:
+        options.type !== undefined
+          ? (resolveTypeName(options.type, typeRegistry) ?? options.type)
+          : metadata.type,
+      fromStatus: metadata.status,
+      toStatus,
+    });
+    return warning ? [warning] : [];
+  };
+}
+
+/** Judge the status change of an update from the item as it is stored. */
+async function collectWorkflowTransitionWarnings(params: {
+  admitTransition: ((metadata: ItemMetadata) => string[]) | undefined;
+  typeRegistry: ReturnType<typeof resolveItemTypeRegistry>;
+  pmRoot: string;
+  id: string;
+  settings: Awaited<ReturnType<typeof readSettings>>;
+}): Promise<string[]> {
+  if (params.admitTransition === undefined) {
     return [];
   }
   const located = await locateItem(
@@ -2078,20 +2111,7 @@ async function collectWorkflowTransitionWarnings(params: {
   const { document } = await readLocatedItem(located, {
     schema: params.settings.schema,
   });
-  const effectiveType =
-    params.options.type !== undefined
-      ? (resolveTypeName(params.options.type, params.typeRegistry) ??
-        params.options.type)
-      : (document.metadata?.type ?? "");
-  const warning = enforceTypeWorkflowTransition({
-    enforcement: params.workflowEnforcement,
-    typeWorkflows: params.typeWorkflows,
-    statusRegistry: params.statusRegistry,
-    typeName: effectiveType,
-    fromStatus: document.metadata?.status ?? "",
-    toStatus: params.options.status,
-  });
-  return warning ? [warning] : [];
+  return params.admitTransition(document.metadata);
 }
 
 /** Route an update that asks for the close status to the closure writer, which stores its other fields in the same write. */
@@ -2131,7 +2151,7 @@ async function routeCloseStatusUpdate(
  */
 async function closeRoutedItem(context: CloseRouteContext, hasOtherFields: boolean): Promise<UpdateResult> {
   const { author, message, force, completedAt, closeReason } = context.options;
-  const plan = await planClose(context.id, closeReason, { author, message, force, completedAt }, context.global, true);
+  const plan = { ...await planClose(context.id, closeReason, { author, message, force, completedAt }, context.global, true), admitTransition: context.admitTransition };
   let written: WrittenClose | undefined;
   let fieldWarnings: string[] = [];
   if (hasOtherFields) {
@@ -2149,13 +2169,14 @@ async function closeRoutedItem(context: CloseRouteContext, hasOtherFields: boole
     fieldWarnings = fields.warnings.filter((warning) => !warning.startsWith("literal_sentinel_stored:"));
   }
   // Fields that turn out to name nothing to store leave the closure to be written alone.
-  const closed = await finishClose(plan, written ?? await writeClose(plan));
+  written ??= await writeClose(plan);
+  const closed = await finishClose(plan, written);
   return {
     item: closed.item,
     changed_fields: closed.changed_fields,
     warnings: [
       ...literalSentinelAdvisories("update", context.options as Record<string, unknown>, mutationInputAudience(context.options) === "sdk", closed.item),
-      ...context.workflowTransitionWarnings,
+      ...written.transitionWarnings,
       ...fieldWarnings,
       ...closed.warnings,
       "auto_routed_from_update_to_close",
@@ -3320,18 +3341,9 @@ async function runUpdateWithContext(
     return buildNoopUpdateResult({ pmRoot, id, settings, typeRegistry });
   }
 
+  const admitTransition = resolveTransitionRule({ options, fieldFlags, workflowEnforcement, typeWorkflows, statusRegistry, typeRegistry });
   workflowTransitionWarnings.push(
-    ...(await collectWorkflowTransitionWarnings({
-      options,
-      fieldFlags,
-      workflowEnforcement,
-      typeWorkflows,
-      statusRegistry,
-      typeRegistry,
-      pmRoot,
-      id,
-      settings,
-    })),
+    ...(await collectWorkflowTransitionWarnings({ admitTransition, typeRegistry, pmRoot, id, settings })),
   );
   const routedClose = await routeCloseStatusUpdate({
     options,
@@ -3339,6 +3351,7 @@ async function runUpdateWithContext(
     fieldFlags,
     statusRegistry,
     workflowTransitionWarnings,
+    admitTransition,
     global,
     id,
     pmRoot,
@@ -3378,6 +3391,7 @@ async function runUpdateWithContext(
     let recurrenceHistoryContext: RecurrenceHistoryContext | undefined;
     const edits: ClosingEdits = {
       extensionFieldNames,
+      suppliedKeys: new Set(Object.keys(runtimeFieldUpdates)),
       async mutate(document) {
         releasedClaim = undefined;
         const fromStatus = document.metadata.status;

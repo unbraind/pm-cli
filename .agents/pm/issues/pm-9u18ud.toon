@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[4]: atomicity,close,data-integrity,lifecycle
 created_at: "2026-12-23T11:20:53.189Z"
-updated_at: "2026-12-25T19:27:13.430Z"
+updated_at: "2026-12-25T20:08:13.909Z"
 closed_at: "2026-12-25T18:19:32.767Z"
 completed_at: "2026-12-25T18:19:32.767Z"
 author: "harness:claude-code"
@@ -24,12 +24,13 @@ dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-tjj008,discovered_from,"2026-12-23T11:20:53.189Z","harness:claude-code","cli:create:dep",detected
 comments[1]{created_at,author,text}:
   "2026-12-24T00:59:04.196Z","harness:claude-code","Also seen in review, unchanged from the previous release: a bulk close that names only the status and a reason reports a row whose message advises the close option for validation mode, which the bulk update does not take. One atomic closing write would give both routes one refusal text."
-notes[5]{created_at,author,text}:
+notes[6]{created_at,author,text}:
   "2026-12-25T18:18:31.627Z","harness:claude-code","Design: the closure is split into planClose (reads before the lock), writeClose (one locked write) and finishClose (unblocks dependents after it). An update hands its locked edit to writeClose instead of writing it, so fields and closure share one before and after document and one history entry with op close. Update locks for a parent change are released before dependents are unblocked."
   "2026-12-25T18:18:32.296Z","harness:claude-code","The one write performs two operations. Mutation guards run once as update and once as close with the same change, and workflow policies match rules for either, recording a refusal once. Without a changed field only close applies."
   "2026-12-25T18:18:32.873Z","harness:claude-code","The helpers that judged a released claim across two writes are gone. The claim is judged from the ownership the lock found, before the edits, so a guard for closures always sees the original holder."
   "2026-12-25T18:55:19.449Z","harness:claude-code","Correction of the note on two operations, found by three reviewers: judging one change under both names let an update escape rules for the status it had, and refused allowed ones, since a rule for updates saw a status change. The store now performs the operations in order (precededBy). Each starts from the canonical document the one before it left and is judged as its own change, so rules, guards and normalization match those of two writes. Nine rules were compared with the previous release and agree."
   "2026-12-25T19:27:13.430Z","harness:claude-code","Guards for the closure read the edited item through their SDK, as they did when it was stored in between. A strict closure looks for open children again under the lock, also a plain one. The reason and the claim of a canceled item stay in place during the edits, so rules for updates judge what the update itself changes about them."
+  "2026-12-25T19:58:07.950Z","harness:claude-code","The transition rule of a type is judged again from the status the lock finds. Before, an item canceled while the closure waited was closed although the workspace forbids that step. A completion time that a schema field supplies counts as evidence of the closure also when the cancellation recorded the same time."
 learnings[1]{created_at,author,text}:
   "2026-12-25T18:18:33.448Z","harness:claude-code","resolveAuthor enters the identity of a detected agent into the async context of its caller. A helper that is awaited loses it on return, so a closure split into steps recorded no agent instance and judged claims by the wrong principal. Every step that writes resolves the author itself. The full suite found this, no spec of the closure did, so the new spec covers it for each route."
 files[12]{path,scope,note}:
@@ -52,7 +53,7 @@ close_reason: An update that closes an item stores its other fields and the clos
 contract_change:
   api: "pm update --status closed together with other fields, and the SDK update"
   before: "Two history entries, update and close. A refused closure left the other fields stored"
-  after: "One close entry carries every change, and a refused closure stores nothing. Guards and workflow policies judge the edits and then the closure, as before"
+  after: "One close entry carries every change, and a refused closure stores nothing. Guards and workflow policies judge the edits and then the closure, as before. The item_store_write override is called once, with op close"
   migrate: Read field changes of such an update from its close entry
 escape_class: review_caught_late
 gate_evidence:
