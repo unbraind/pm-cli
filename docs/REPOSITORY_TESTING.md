@@ -160,17 +160,17 @@ profiles do not claim complete equivalence with hosted analyzers.
 See [pm-xspd](../.agents/pm/chores/pm-xspd.toon) for calibration evidence.
 
 The local parity rules catch analyzer classes before push. The mandatory hosted
-proof runs after the final commit is pushed and both apps have finished:
+proof runs after the final commit is pushed and CodeFactor has finished:
 
 ```bash
 pnpm quality:hosted-analysis
 ```
 
 This command reads commit-scoped GitHub results for `git rev-parse HEAD`. It
-passes only when DeepScan explicitly reports `0 new` issues and CodeFactor
-completes successfully with `No issues found.` The exact commit is authoritative.
-For GitHub merge and squash commits whose apps report only on the reviewed PR
-head, the gate accepts that evidence only after proving the source and target
+passes only when CodeFactor completes successfully with zero outstanding
+annotations and a title that reports no issues or only fixed ones. The exact
+commit is authoritative. For GitHub merge and squash commits that CodeFactor
+analyzed only as the reviewed PR head, the gate accepts that evidence only after proving the source and target
 have the same immutable Git tree. Squash commits also require one unambiguous
 GitHub PR association to a closed PR merged into `main`. Missing, pending,
 failed, skipped, stale, ambiguous, and different-tree results all fail.

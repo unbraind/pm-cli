@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createScriptHarness } from "../../../helpers/scriptModule";
 
@@ -41,7 +41,7 @@ function packageManifest(
 const STRICT_PROTECTION = {
   required_status_checks: {
     strict: true,
-    contexts: ["DeepScan"],
+    contexts: ["Trivy"],
     checks: [{ context: "CodeFactor" }],
   },
 };
@@ -51,16 +51,11 @@ const EFFECTIVE_BRANCH_SUMMARY = {
   protection: {
     enabled: true,
     required_status_checks: {
-      contexts: ["DeepScan"],
+      contexts: ["Trivy"],
       checks: [{ context: "CodeFactor" }],
       enforcement_level: "non_admins",
     },
   },
-};
-const SUCCESSFUL_DEEPSCAN = {
-  statuses: [
-    { context: "DeepScan", state: "success", description: "0 new issues" },
-  ],
 };
 const SUCCESSFUL_CODEFACTOR = {
   check_runs: [
@@ -85,12 +80,9 @@ const FAILED_CODEFACTOR = {
 
 /** Return successful hosted analyzer evidence for one exact commit API target. */
 function successfulAnalyzerResponse(target: string, sha: string, status = 0) {
-  if (target.includes(`/commits/${sha}/status`)) {
-    return { status, stdout: JSON.stringify(SUCCESSFUL_DEEPSCAN), stderr: "" };
-  }
   if (target.includes(`/commits/${sha}/check-runs`)) {
     return {
-      status: 0,
+      status,
       stdout: JSON.stringify(SUCCESSFUL_CODEFACTOR),
       stderr: "",
     };
@@ -125,9 +117,6 @@ function analyzerEvidenceOrEmpty(
   const analyzed = successfulAnalyzerResponse(target, analyzedSha, status);
   if (analyzed !== null) {
     return analyzed;
-  }
-  if (target.endsWith("/status")) {
-    return { status: 0, stdout: JSON.stringify({ statuses: [] }), stderr: "" };
   }
   if (target.includes("/check-runs")) {
     return {
@@ -201,19 +190,7 @@ interface GatePayload {
   };
   default_branch_advanced?: { candidate_sha: string; current_sha: string };
   analyzers?: {
-    deepscan: {
-      new_issues: number | null;
-      waived?: boolean;
-      waiver?: { owner: string; expires_at: string };
-      corroborated_by?: { analyzer: string; completed_at: string };
-    };
-    codefactor: { new_issues: number; completed_at?: string };
-  };
-  outage_waivers?: {
-    path: string;
-    declared: number;
-    live: Array<{ owner: string }>;
-    findings: Array<{ kind: string }>;
+    codefactor: { new_issues: number };
   };
   branch_protection?: {
     source: string;
@@ -256,7 +233,6 @@ type MockCommandFailure = Partial<
   Record<
     | "repo"
     | "sha"
-    | "statuses"
     | "checks"
     | "protection"
     | "graphqlProtection"
@@ -303,45 +279,10 @@ function policyCommandResponse(
   return null;
 }
 
-/** Serve the candidate's outage waiver blob; null models an absent registry file. */
-function outageRegistryResponse(registry: unknown) {
-  if (registry === null) {
-    return { status: 128, stdout: "", stderr: "fatal: path does not exist" };
-  }
-  return {
-    status: 0,
-    // Strings and raw bytes pass through unchanged, so byte-level cases reach
-    // the gate's strict decoder.
-    stdout:
-      typeof registry === "string" || Buffer.isBuffer(registry)
-        ? registry
-        : JSON.stringify(registry),
-    stderr: "",
-  };
-}
-
-/** List the registry path in the candidate tree exactly when the registry exists. */
-function registryTreeResponse(registry: unknown) {
-  return {
-    status: 0,
-    stdout: registry === null ? "" : "config/hosted-analyzer-outage-waivers.json\n",
-    stderr: "",
-  };
-}
-
 /** Install deterministic command responses for one hosted-analysis gate run. */
 function mockCommands({
   repository = "unbraind/pm-cli",
   sha = SHA,
-  statuses = {
-    statuses: [
-      {
-        context: "DeepScan",
-        state: "success",
-        description: "0 new and 2 fixed issues",
-      },
-    ],
-  },
   checks = {
     check_runs: [
       {
@@ -355,7 +296,7 @@ function mockCommands({
   protection = {
     required_status_checks: {
       strict: true,
-      contexts: ["DeepScan"],
+      contexts: ["Trivy"],
       checks: [{ context: "CodeFactor", app_id: 25603 }],
     },
   },
@@ -369,7 +310,7 @@ function mockCommands({
                 {
                   pattern: "main",
                   requiresStrictStatusChecks: true,
-                  requiredStatusCheckContexts: ["CodeFactor", "DeepScan"],
+                  requiredStatusCheckContexts: ["CodeFactor", "Trivy"],
                 },
               ],
               pageInfo: { hasNextPage: false, endCursor: "cursor-1" },
@@ -381,25 +322,16 @@ function mockCommands({
   },
   branchSummary = EFFECTIVE_BRANCH_SUMMARY,
   failures = {},
-  outageRegistry = null,
 }: {
   repository?: string;
   sha?: string;
-  statuses?: unknown;
   checks?: unknown;
   protection?: unknown;
   graphqlProtection?: unknown;
   branchSummary?: unknown;
   failures?: MockCommandFailure;
-  outageRegistry?: unknown;
 } = {}) {
   const spawnSync = vi.fn((_command: string, args: string[]) => {
-    if (args[1] === "cat-file") {
-      return outageRegistryResponse(outageRegistry);
-    }
-    if (args[1] === "ls-tree") {
-      return registryTreeResponse(outageRegistry);
-    }
     if (args[0] === "repo") {
       return {
         status: failures.repo ?? 0,
@@ -409,14 +341,6 @@ function mockCommands({
     }
     if (args[0] === "rev-parse") {
       return { status: failures.sha ?? 0, stdout: `${sha}\n`, stderr: "" };
-    }
-    if (String(args[1]).endsWith("/status")) {
-      return {
-        status: failures.statuses ?? 0,
-        stdout:
-          typeof statuses === "string" ? statuses : JSON.stringify(statuses),
-        stderr: "",
-      };
     }
     const policyResponse = policyCommandResponse(
       args,
@@ -456,10 +380,7 @@ interface ReleaseCandidateControls {
   unreadableBlob?: string;
   versionlessBlob?: string;
   parentEvidenceStatus?: number;
-  parentStatuses?: unknown;
   parentChecks?: unknown;
-  candidateStatuses?: unknown;
-  outageRegistry?: unknown;
 }
 
 interface ReleaseCandidateFixture {
@@ -603,27 +524,13 @@ function releaseApiResponse(
   if (target === `repos/unbraind/pm-cli/commits/${SHA}/pulls?per_page=100`) {
     return { status: 0, stdout: "[]", stderr: "" };
   }
-  if (target === `repos/unbraind/pm-cli/commits/${PARENT_SHA}/status`) {
-    return {
-      status: controls.parentEvidenceStatus ?? 0,
-      stdout: JSON.stringify(controls.parentStatuses ?? SUCCESSFUL_DEEPSCAN),
-      stderr: "",
-    };
-  }
   if (
     target ===
     `repos/unbraind/pm-cli/commits/${PARENT_SHA}/check-runs?per_page=100`
   ) {
     return {
-      status: 0,
+      status: controls.parentEvidenceStatus ?? 0,
       stdout: JSON.stringify(controls.parentChecks ?? SUCCESSFUL_CODEFACTOR),
-      stderr: "",
-    };
-  }
-  if (target.endsWith("/status")) {
-    return {
-      status: 0,
-      stdout: JSON.stringify(controls.candidateStatuses ?? { statuses: [] }),
       stderr: "",
     };
   }
@@ -645,12 +552,6 @@ function mockGeneratedReleaseCandidate(
   const spawnSync = vi.fn((_command: string, args: string[]) => {
     if (args[0] === "repo") {
       return { status: 0, stdout: "unbraind/pm-cli\n", stderr: "" };
-    }
-    if (args[1] === "cat-file") {
-      return outageRegistryResponse(controls.outageRegistry ?? null);
-    }
-    if (args[1] === "ls-tree") {
-      return registryTreeResponse(controls.outageRegistry ?? null);
     }
     return (
       releaseGitResponse(args, fixture, controls) ??
@@ -711,7 +612,6 @@ describe("scripts/release/hosted-analysis-gate", () => {
         direct_main_policy: "refuse_without_exact_commit_analyzer_evidence",
       },
       analyzers: {
-        deepscan: { new_issues: 0 },
         codefactor: { new_issues: 0, outstanding_annotations: 0 },
       },
       branch_protection: {
@@ -720,7 +620,7 @@ describe("scripts/release/hosted-analysis-gate", () => {
         strict: true,
         strict_verified: true,
         verification_scope: "strict_admin_policy",
-        required_analyzers: ["CodeFactor", "DeepScan"],
+        required_analyzers: ["CodeFactor"],
         candidate_tree: {
           sha: SHA,
           analyzed_sha: SHA,
@@ -730,7 +630,7 @@ describe("scripts/release/hosted-analysis-gate", () => {
       },
     });
     expect(process.exitCode).toBe(0);
-    expect(spawnSync).toHaveBeenCalledTimes(3);
+    expect(spawnSync).toHaveBeenCalledTimes(2);
   });
 
   it.each([
@@ -1082,10 +982,7 @@ describe("scripts/release/hosted-analysis-gate", () => {
     },
     {
       label: "missing parent analyzer results",
-      controls: {
-        parentStatuses: { statuses: [] },
-        parentChecks: { check_runs: [] },
-      },
+      controls: { parentChecks: { check_runs: [] } },
     },
   ])(
     "rejects generated release provenance for $label",
@@ -1116,7 +1013,7 @@ describe("scripts/release/hosted-analysis-gate", () => {
       "hostedAnalysisDefaults",
     );
     expect(String(logSpy.mock.calls.at(-1)?.[0] ?? "")).toContain(
-      "DeepScan 0 new issues",
+      ": CodeFactor 0 outstanding annotations.",
     );
     expect(process.exitCode).toBe(0);
   });
@@ -1133,7 +1030,7 @@ describe("scripts/release/hosted-analysis-gate", () => {
         source: "graphql",
         branch: "main",
         strict: true,
-        required_analyzers: ["CodeFactor", "DeepScan"],
+        required_analyzers: ["CodeFactor"],
       },
     });
     expect(
@@ -1157,7 +1054,7 @@ describe("scripts/release/hosted-analysis-gate", () => {
                     {
                       pattern: "main",
                       requiresStrictStatusChecks: true,
-                      requiredStatusCheckContexts: ["CodeFactor", "DeepScan"],
+                      requiredStatusCheckContexts: ["CodeFactor", "Trivy"],
                     },
                   ],
                   pageInfo: { hasNextPage: true, endCursor: "cursor-1" },
@@ -1202,7 +1099,7 @@ describe("scripts/release/hosted-analysis-gate", () => {
         strict: null,
         strict_verified: false,
         verification_scope: "effective_required_checks",
-        required_analyzers: ["CodeFactor", "DeepScan"],
+        required_analyzers: ["CodeFactor"],
         candidate_tree: {
           sha: SHA,
           analyzed_sha: SHA,
@@ -1322,13 +1219,6 @@ describe("scripts/release/hosted-analysis-gate", () => {
       }
       const parentResponse = successfulAnalyzerResponse(target, PARENT_SHA);
       if (parentResponse !== null) return parentResponse;
-      if (target.endsWith("/status")) {
-        return {
-          status: 0,
-          stdout: JSON.stringify({ statuses: [] }),
-          stderr: "",
-        };
-      }
       if (target.includes("/check-runs")) {
         return {
           status: 0,
@@ -1354,7 +1244,6 @@ describe("scripts/release/hosted-analysis-gate", () => {
     {
       label:
         "validates the squash-message PR when GitHub has not published commit association",
-      reviewedStatuses: SUCCESSFUL_DEEPSCAN,
       reviewedChecks: SUCCESSFUL_CODEFACTOR,
       expected: {
         ok: true,
@@ -1364,20 +1253,7 @@ describe("scripts/release/hosted-analysis-gate", () => {
       },
     },
     {
-      label: "reports reviewed squash provenance when DeepScan is absent",
-      reviewedStatuses: { statuses: [] },
-      reviewedChecks: SUCCESSFUL_CODEFACTOR,
-      expected: {
-        ok: false,
-        reason: expect.stringContaining("DeepScan status is missing"),
-        sha: SHA,
-        analyzed_sha: PARENT_SHA,
-        analysis_source: "identical_tree_squash_pr_head",
-      },
-    },
-    {
       label: "reports reviewed squash provenance when CodeFactor fails",
-      reviewedStatuses: SUCCESSFUL_DEEPSCAN,
       reviewedChecks: FAILED_CODEFACTOR,
       expected: {
         ok: false,
@@ -1387,7 +1263,7 @@ describe("scripts/release/hosted-analysis-gate", () => {
         analysis_source: "identical_tree_squash_pr_head",
       },
     },
-  ])("$label", async ({ reviewedStatuses, reviewedChecks, expected }) => {
+  ])("$label", async ({ reviewedChecks, expected }) => {
     const treeSha = "c61cdc0c58252072456661a4c08f4b431625f276";
     const spawnSync = vi.fn((_command: string, args: string[]) => {
       const base = squashBaseResponse(args, {
@@ -1416,13 +1292,6 @@ describe("scripts/release/hosted-analysis-gate", () => {
           stderr: "",
         };
       }
-      if (target === `repos/unbraind/pm-cli/commits/${PARENT_SHA}/status`) {
-        return {
-          status: 0,
-          stdout: JSON.stringify(reviewedStatuses),
-          stderr: "",
-        };
-      }
       if (
         target ===
         `repos/unbraind/pm-cli/commits/${PARENT_SHA}/check-runs?per_page=100`
@@ -1430,13 +1299,6 @@ describe("scripts/release/hosted-analysis-gate", () => {
         return {
           status: 0,
           stdout: JSON.stringify(reviewedChecks),
-          stderr: "",
-        };
-      }
-      if (target.endsWith("/status")) {
-        return {
-          status: 0,
-          stdout: JSON.stringify({ statuses: [] }),
           stderr: "",
         };
       }
@@ -1705,7 +1567,7 @@ describe("scripts/release/hosted-analysis-gate", () => {
           required_arrival:
             "reviewed_pull_request_to_main_or_exact_commit_analysis",
           direct_main_policy: "refuse_without_exact_commit_analyzer_evidence",
-          required_analyzers: ["CodeFactor", "DeepScan"],
+          required_analyzers: ["CodeFactor"],
         },
       });
       expect(process.exitCode).toBe(1);
@@ -1802,13 +1664,6 @@ describe("scripts/release/hosted-analysis-gate", () => {
         ) {
           return reviewedPullRequestResponse();
         }
-        if (target.endsWith("/status")) {
-          return {
-            status: 0,
-            stdout: JSON.stringify({ statuses: [] }),
-            stderr: "",
-          };
-        }
         if (target.includes("/check-runs")) {
           return {
             status: 0,
@@ -1837,7 +1692,7 @@ describe("scripts/release/hosted-analysis-gate", () => {
 
   it("fails closed when identical-tree parent analyzer evidence cannot be read", async () => {
     const treeSha = "c61cdc0c58252072456661a4c08f4b431625f276";
-    let statusReads = 0;
+    let evidenceReads = 0;
     const spawnSync = vi.fn((_command: string, args: string[]) => {
       const target = String(args[1] ?? "");
       if (args[0] === "rev-parse") {
@@ -1859,18 +1714,11 @@ describe("scripts/release/hosted-analysis-gate", () => {
       ) {
         return reviewedPullRequestResponse();
       }
-      if (target.endsWith("/status")) {
-        statusReads += 1;
-        return statusReads === 1
-          ? { status: 0, stdout: JSON.stringify({ statuses: [] }), stderr: "" }
-          : { status: 1, stdout: "", stderr: "unavailable" };
-      }
       if (target.includes("/check-runs")) {
-        return {
-          status: 0,
-          stdout: JSON.stringify({ check_runs: [] }),
-          stderr: "",
-        };
+        evidenceReads += 1;
+        return evidenceReads === 1
+          ? { status: 0, stdout: JSON.stringify({ check_runs: [] }), stderr: "" }
+          : { status: 1, stdout: "", stderr: "unavailable" };
       }
       return { status: 0, stdout: "unbraind/pm-cli\n", stderr: "" };
     });
@@ -1890,52 +1738,18 @@ describe("scripts/release/hosted-analysis-gate", () => {
     expect(process.exitCode).toBe(1);
   });
 
-  it.each([
-    {
-      label: "DeepScan failure with missing CodeFactor",
-      statuses: {
-        statuses: [
-          {
-            context: "DeepScan",
-            state: "failure",
-            description: "2 new issues",
-          },
-        ],
-      },
-      checks: { check_runs: [] },
-      reason: "DeepScan is not successful",
-    },
-    {
-      label: "missing DeepScan with CodeFactor failure",
-      statuses: { statuses: [] },
-      checks: {
-        check_runs: [
-          {
-            name: "CodeFactor",
-            status: "completed",
-            conclusion: "failure",
-            output: { title: "2 issues found." },
-          },
-        ],
-      },
-      reason: "DeepScan status is missing for the exact commit",
-    },
-  ])(
-    "does not replace partial exact evidence for $label",
-    async ({ label, statuses, checks, reason }) => {
-      const spawnSync = mockCommands({ statuses, checks });
-      const payload = await runJson([], `hostedAnalysisPartialExact-${label}`);
-      expect(payload.ok).toBe(false);
-      expect(payload.reason).toContain(reason);
-      expect(
-        spawnSync.mock.calls.some(
-          ([, args]) =>
-            args[0] === "rev-parse" && String(args[1]).endsWith("^2"),
-        ),
-      ).toBe(false);
-      expect(process.exitCode).toBe(1);
-    },
-  );
+  it("does not replace a failed exact result with a reviewed one", async () => {
+    const spawnSync = mockCommands({ checks: FAILED_CODEFACTOR });
+    const payload = await runJson([], "hostedAnalysisFailedExact");
+    expect(payload).toMatchObject({ ok: false, reason: "CodeFactor did not succeed (failure)", analysis_source: "exact_commit" });
+    expect(
+      spawnSync.mock.calls.some(
+        ([, args]) =>
+          args[0] === "rev-parse" && String(args[1]).endsWith("^2"),
+      ),
+    ).toBe(false);
+    expect(process.exitCode).toBe(1);
+  });
 
   it.each([
     {
@@ -1967,11 +1781,6 @@ describe("scripts/release/hosted-analysis-gate", () => {
       failures: { sha: 1 },
       expected: "resolve the current Git HEAD",
     },
-    {
-      label: "statuses",
-      failures: { statuses: 1 },
-      expected: "read commit statuses",
-    },
     { label: "checks", failures: { checks: 1 }, expected: "read check runs" },
     {
       label: "protection",
@@ -1997,41 +1806,25 @@ describe("scripts/release/hosted-analysis-gate", () => {
 
   it.each([
     {
-      label: "statusSyntax",
-      statuses: "{",
-      checks: undefined,
-      expected: "commit status API returned invalid JSON",
-    },
-    {
-      label: "statusArray",
-      statuses: [],
-      checks: undefined,
-      expected: "commit status API returned a non-object",
-    },
-    {
       label: "checksSyntax",
-      statuses: undefined,
       checks: "{",
       expected: "check-runs API returned invalid JSON",
     },
     {
       label: "checksNull",
-      statuses: undefined,
       checks: null,
       expected: "check-runs API returned a non-object",
     },
     {
       label: "protectionSyntax",
-      statuses: undefined,
       checks: undefined,
       protection: "{",
       expected: "branch protection API returned invalid JSON",
     },
   ])(
     "rejects malformed $label payloads",
-    async ({ label, statuses, checks, protection, expected }) => {
+    async ({ label, checks, protection, expected }) => {
       mockCommands({
-        ...(statuses === undefined ? {} : { statuses }),
         ...(checks === undefined ? {} : { checks }),
         ...(protection === undefined ? {} : { protection }),
       });
@@ -2107,7 +1900,7 @@ describe("scripts/release/hosted-analysis-gate", () => {
         protection: {
           ...EFFECTIVE_BRANCH_SUMMARY.protection,
           required_status_checks: {
-            contexts: ["DeepScan"],
+            contexts: ["Trivy"],
             checks: [],
             enforcement_level: "everyone",
           },
@@ -2375,65 +2168,13 @@ describe("scripts/release/hosted-analysis-gate", () => {
   it.each([
     {
       label: "missing",
-      statuses: { statuses: [] },
-      expected: "DeepScan status is missing",
-    },
-    {
-      label: "missingStatusesArray",
-      statuses: {},
-      expected: "DeepScan status is missing",
-    },
-    {
-      label: "failed",
-      statuses: {
-        statuses: [
-          {
-            context: "DeepScan",
-            state: "failure",
-            description: "2 new and 0 fixed issues",
-          },
-        ],
-      },
-      expected: "2 new and 0 fixed issues",
-    },
-    {
-      label: "unknownState",
-      statuses: { statuses: [{ context: "DeepScan" }] },
-      expected: "unknown: no description",
-    },
-    {
-      label: "ambiguous",
-      statuses: {
-        statuses: [
-          {
-            context: "DeepScan",
-            state: "success",
-            description: "Analysis passed",
-          },
-        ],
-      },
-      expected: "does not explicitly prove 0 new",
-    },
-  ])(
-    "rejects DeepScan $label evidence",
-    async ({ label, statuses, expected }) => {
-      mockCommands({ statuses });
-      const payload = await runJson([], `hostedAnalysisDeepScan${label}`);
-      expect(payload.reason).toContain(expected);
-      expect(process.exitCode).toBe(1);
-    },
-  );
-
-  it.each([
-    {
-      label: "missing",
       checks: { check_runs: [] },
-      expected: "CodeFactor check run is missing",
+      expected: "Release analyzer provenance precondition failed",
     },
     {
       label: "missingCheckRunsArray",
       checks: {},
-      expected: "CodeFactor check run is missing",
+      expected: "Release analyzer provenance precondition failed",
     },
     {
       label: "pending",
@@ -2528,7 +2269,7 @@ describe("scripts/release/hosted-analysis-gate", () => {
   );
 
   it("prints a bounded human failure without dumping hosted payloads", async () => {
-    mockCommands({ statuses: { statuses: [] } });
+    mockCommands({ checks: FAILED_CODEFACTOR });
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     process.argv = ["node", "scripts/release/hosted-analysis-gate.mjs"];
     await harness.importModule(
@@ -2536,7 +2277,7 @@ describe("scripts/release/hosted-analysis-gate", () => {
       "hostedAnalysisHumanFailure",
     );
     expect(String(errorSpy.mock.calls.at(-1)?.[0] ?? "")).toBe(
-      "Hosted analysis gate failed: DeepScan status is missing for the exact commit",
+      "Hosted analysis gate failed: CodeFactor did not succeed (failure)",
     );
   });
 
@@ -2556,26 +2297,26 @@ describe("scripts/release/hosted-analysis-gate", () => {
       protection: {
         required_status_checks: {
           strict: false,
-          contexts: ["CodeFactor", "DeepScan"],
+          contexts: ["CodeFactor"],
         },
       },
       expected: "does not require branches to be up to date",
     },
     {
-      label: "missingBoth",
+      label: "missingContexts",
       protection: { required_status_checks: { strict: true } },
-      expected: "CodeFactor, DeepScan",
+      expected: "missing required analyzer checks: CodeFactor",
     },
     {
-      label: "missingDeepScan",
+      label: "missingCodeFactor",
       protection: {
         required_status_checks: {
           strict: true,
           contexts: [42],
-          checks: [null, { context: "CodeFactor" }, { context: 42 }],
+          checks: [null, { context: "Trivy" }, { context: 42 }],
         },
       },
-      expected: "DeepScan",
+      expected: "missing required analyzer checks: CodeFactor",
     },
   ])(
     "rejects branch protection $label policy",
@@ -2586,106 +2327,68 @@ describe("scripts/release/hosted-analysis-gate", () => {
       expect(process.exitCode).toBe(1);
     },
   );
+
+  it.each([
+    {
+      label: "a failed CodeFactor result",
+      controls: { parentChecks: FAILED_CODEFACTOR },
+      refusal: "CodeFactor did not succeed (failure)",
+    },
+    {
+      label: "a missing CodeFactor result",
+      controls: { parentChecks: { check_runs: [] } },
+      refusal: "CodeFactor check run is missing for the exact commit",
+    },
+    {
+      label: "unreadable evidence",
+      controls: { parentEvidenceStatus: 1 },
+      refusal: "unable to read check runs with gh api",
+    },
+  ])("names the parent of a release transform that is refused for $label", async ({ label, controls, refusal }) => {
+    mockGeneratedReleaseCandidate(controls);
+    const payload = (await runJson([], `hostedAnalysisReleaseParent-${label}`)) as GatePayload & Record<string, unknown>;
+    expect(payload).toMatchObject({ ok: false, releasable: false, release_parent_sha: PARENT_SHA, release_parent_refusal: refusal });
+    expect(payload.reason).toContain(`its parent ${PARENT_SHA.slice(0, 12)} was refused: ${refusal}`);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("neither reads nor requires commit statuses, so another analyzer's result cannot decide a release", async () => {
+    const spawnSync = mockCommands();
+    const payload = await runJson([], "hostedAnalysisCodeFactorOnly");
+    expect(payload.ok).toBe(true);
+    expect(Object.keys(payload.analyzers ?? {})).toEqual(["codefactor"]);
+    expect(payload.release_precondition?.required_analyzers).toEqual(["CodeFactor"]);
+    expect(spawnSync.mock.calls.filter(([, args]) => String(args[1]).endsWith("/status"))).toEqual([]);
+  });
 });
 
-describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bnp)", () => {
+describe("scripts/release/hosted-analysis-gate evidence inherited from a reviewed head", () => {
   const PR_HEAD_SHA = "d61cdc0c58252072456661a4c08f4b431625f277";
   const TREE_SHA = "c61cdc0c58252072456661a4c08f4b431625f276";
-  const OUTAGE_WAIVER = {
-    analyzer: "DeepScan",
-    covers: "missing_status",
-    owner: "pm-sx9bnp",
-    reason: "DeepScan webhook deliveries fail with EOF since the outage began.",
-    outage_started_at: "2026-12-18T02:15:00Z",
-    declared_at: "2026-12-20T11:00:00Z",
-    expires_at: "2026-12-27T11:00:00Z",
-  };
-  const OUTAGE_REGISTRY = { version: 1, waivers: [OUTAGE_WAIVER] };
-  const EXPIRED_SIBLING = {
-    ...OUTAGE_WAIVER,
-    outage_started_at: "2026-12-11T00:00:00Z",
-    declared_at: "2026-12-12T00:00:00Z",
-    expires_at: "2026-12-19T00:00:00Z",
-  };
-  /** A complete, empty combined-status list: DeepScan proven absent. */
-  const PROVEN_ABSENT = { statuses: [], total_count: 0 };
-  /** A posted DeepScan failure under a case-variant context. */
-  const CASE_VARIANT_FAILURE = {
-    statuses: [
-      { context: "deepscan", state: "failure", description: "1 new issue" },
-    ],
-    total_count: 1,
-  };
-  /** A complete combined-status list with no DeepScan context. */
-  const NO_DEEPSCAN = {
-    statuses: [{ context: "Hound", state: "success", description: "ok" }],
-    total_count: 1,
-  };
-  const IN_WINDOW = "2026-12-20T07:49:19Z";
-  /** CodeFactor passed, completed at the given GitHub-recorded instant. */
-  const codeFactorAt = (completedAt?: string) => ({
-    check_runs: [
-      {
-        ...SUCCESSFUL_CODEFACTOR.check_runs[0],
-        ...(completedAt === undefined ? {} : { completed_at: completedAt }),
-      },
-    ],
-  });
+  const HEAD_CHECKS = `repos/unbraind/pm-cli/commits/${PR_HEAD_SHA}/check-runs?per_page=100`;
   const json = (value: unknown) => ({
     status: 0,
     stdout: typeof value === "string" ? value : JSON.stringify(value),
     stderr: "",
   });
-  /** The refusal naming a commit whose status list does not prove absence, and why. */
-  const unproven = (sha: string, gap: string) =>
-    `DeepScan status is missing for the exact commit; no DeepScan outage waiver can apply because the status list of ${sha.slice(0, 12)} ${gap}`;
-  const CASE_VARIANT_GAP = 'names "deepscan" (failure: 1 new issue)';
-  const readsRegistry = (spawnSync: ReturnType<typeof vi.fn>) =>
-    spawnSync.mock.calls.some(([, args]) => (args as string[])[1] === "cat-file");
 
-  interface ReviewedFallback {
-    candidateStatuses?: unknown;
-    headStatuses?: unknown;
-    headChecks?: unknown;
-    registry?: unknown;
-    protection?: unknown;
-  }
-
-  /**
-   * Route a merge candidate with no analyzer results of its own whose
-   * identical-tree second parent is the reviewed pull-request head.
-   */
-  function mockReviewedFallback({
-    candidateStatuses = PROVEN_ABSENT,
-    headStatuses = NO_DEEPSCAN,
-    headChecks = codeFactorAt(IN_WINDOW),
-    registry = OUTAGE_REGISTRY,
+  /** Route a merge commit without a result of its own; each read of its reviewed head takes the next response. */
+  function mockReviewedMerge({
+    headReads = [json(SUCCESSFUL_CODEFACTOR)],
     protection = STRICT_PROTECTION,
-  }: ReviewedFallback = {}) {
-    const spawnSync = vi.fn((_command: string, args: string[]) => {
+  }: { headReads?: Array<{ status: number; stdout: string; stderr: string }>; protection?: unknown } = {}) {
+    let reads = 0;
+    const spawnSync = vi.fn((_command: string, args: string[], _options?: { env?: NodeJS.ProcessEnv }) => {
       const target = String(args[1] ?? "");
-      if (args[1] === "cat-file") return outageRegistryResponse(registry);
-      if (args[1] === "ls-tree") return registryTreeResponse(registry);
       if (args[0] === "repo") return json("unbraind/pm-cli\n");
       if (args[0] === "rev-parse") {
         if (target.endsWith("^2")) return json(`${PR_HEAD_SHA}\n`);
-        if (target.endsWith("^{tree}")) return json(`${TREE_SHA}\n`);
-        return json(`${SHA}\n`);
+        return json(`${target.endsWith("^{tree}") ? TREE_SHA : SHA}\n`);
       }
       if (target.endsWith("/protection")) return json(protection);
-      if (target === `repos/unbraind/pm-cli/commits/${SHA}/pulls?per_page=100`) {
-        return reviewedPullRequestResponse(PR_HEAD_SHA);
-      }
-      if (target === `repos/unbraind/pm-cli/commits/${PR_HEAD_SHA}/status`) {
-        return json(headStatuses);
-      }
-      if (
-        target ===
-        `repos/unbraind/pm-cli/commits/${PR_HEAD_SHA}/check-runs?per_page=100`
-      ) {
-        return json(headChecks);
-      }
-      if (target.endsWith("/status")) return json(candidateStatuses);
+      if (target === `repos/unbraind/pm-cli/commits/${SHA}/pulls?per_page=100`) return reviewedPullRequestResponse(PR_HEAD_SHA);
+      if (target.includes("/git/commits/")) return json({ tree: { sha: TREE_SHA } });
+      if (target === HEAD_CHECKS) return headReads[Math.min(reads++, headReads.length - 1)];
       if (target.includes("/check-runs")) return json({ check_runs: [] });
       return { status: 1, stdout: "", stderr: "unexpected command" };
     });
@@ -2693,813 +2396,67 @@ describe("scripts/release/hosted-analysis-gate analyzer outage waivers (pm-sx9bn
     return spawnSync;
   }
 
-  interface ReleaseWithReviewedParent {
-    candidateStatuses?: unknown;
-    headChecks?: unknown;
-    registry?: unknown;
-  }
-
-  /**
-   * Route a validated release cut whose parent (a merge commit with no
-   * analyzer results) inherits evidence from its reviewed pull-request head.
-   */
-  function mockReleaseWithReviewedParent({
-    candidateStatuses = PROVEN_ABSENT,
-    headChecks = codeFactorAt(IN_WINDOW),
-    registry = OUTAGE_REGISTRY,
-  }: ReleaseWithReviewedParent = {}) {
-    const base = mockGeneratedReleaseCandidate({
-      candidateStatuses,
-      parentStatuses: PROVEN_ABSENT,
-      parentChecks: { check_runs: [] },
-      outageRegistry: registry,
-    });
-    const route = base.getMockImplementation()!;
-    base.mockImplementation((command: string, args: string[]) => {
-      const target = String(args[1] ?? "");
-      if (args[0] === "rev-parse" && target === `${PARENT_SHA}^2`) {
-        return json(`${PR_HEAD_SHA}\n`);
-      }
-      if (
-        target === `repos/unbraind/pm-cli/commits/${PARENT_SHA}/pulls?per_page=100`
-      ) {
-        return json([
-          {
-            state: "closed",
-            merged_at: "2026-12-20T08:31:44Z",
-            merge_commit_sha: PARENT_SHA,
-            base: { ref: "main" },
-            head: { sha: PR_HEAD_SHA },
-          },
-        ]);
-      }
-      if (target === `repos/unbraind/pm-cli/commits/${PR_HEAD_SHA}/status`) {
-        return json(NO_DEEPSCAN);
-      }
-      if (
-        target ===
-        `repos/unbraind/pm-cli/commits/${PR_HEAD_SHA}/check-runs?per_page=100`
-      ) {
-        return json(headChecks);
-      }
-      return route(command, args);
-    });
-    return base;
-  }
-
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-12-20T12:00:00Z"));
+  it("compares the committed trees, whatever a local replacement ref says", async () => {
+    const spawnSync = mockReviewedMerge();
+    const payload = await runJson([], "hostedAnalysisInheritedTrees");
+    expect(payload).toMatchObject({ ok: true, analyzed_sha: PR_HEAD_SHA, analysis_source: "identical_tree_merge_parent" });
+    const treeReads = spawnSync.mock.calls.filter(([, args]) => args[0] === "rev-parse" && args[1].endsWith("^{tree}"));
+    expect(treeReads.map(([, args]) => args[1])).toEqual([`${SHA}^{tree}`, `${PR_HEAD_SHA}^{tree}`]);
+    for (const [, , options] of treeReads) expect(options?.env?.GIT_NO_REPLACE_OBJECTS).toBe("1");
   });
 
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("releases a proven-missing DeepScan on a reviewed head under a live waiver", async () => {
-    const spawnSync = mockReviewedFallback();
-    const payload = await runJson(
-      ["--repo", "unbraind/pm-cli", "--sha", SHA],
-      "hostedAnalysisOutageWaived",
-    );
-    expect(payload).toMatchObject({
-      ok: true,
-      releasable: true,
-      analyzed_sha: PR_HEAD_SHA,
-      analysis_source: "identical_tree_merge_parent",
-      release_precondition: {
-        analyzer_outage_policy:
-          "accept_declared_time_bounded_missing_deepscan_waiver_corroborated_by_codefactor",
-      },
-      analyzers: {
-        deepscan: {
-          waived: true,
-          new_issues: null,
-          waiver: { owner: "pm-sx9bnp", expires_at: OUTAGE_WAIVER.expires_at },
-          corroborated_by: { analyzer: "CodeFactor", completed_at: IN_WINDOW },
-        },
-        codefactor: { new_issues: 0 },
-      },
-      outage_waivers: {
-        path: "config/hosted-analyzer-outage-waivers.json",
-        declared: 1,
-        live: [{ owner: "pm-sx9bnp" }],
-        findings: [],
-      },
-    });
-    expect(payload.analyzers?.codefactor).not.toHaveProperty("completed_at");
-    expect(process.exitCode).toBe(0);
-    expect(spawnSync).toHaveBeenCalledWith(
-      expect.any(String),
-      [
-        "--no-replace-objects",
-        "cat-file",
-        "blob",
-        `${SHA}:config/hosted-analyzer-outage-waivers.json`,
-      ],
-      expect.any(Object),
-    );
-    // The tree comparison behind the reviewed label ignores replace refs too.
-    const treeReads = spawnSync.mock.calls.filter(
-      ([, args]) => args[0] === "rev-parse" && String(args[1]).endsWith("^{tree}"),
-    );
-    expect(treeReads.length).toBeGreaterThan(0);
-    for (const call of treeReads) {
-      const options = (call as unknown[])[2] as { env: Record<string, string> };
-      expect(options.env.GIT_NO_REPLACE_OBJECTS).toBe("1");
-    }
-  });
-
-  it("samples the clock when the registry is read, not before evidence resolution", async () => {
-    const nowSpy = vi.spyOn(Date, "now");
-    const spawnSync = mockReviewedFallback();
-    await runJson([], "hostedAnalysisOutageClock");
-    const readOrder =
-      spawnSync.mock.invocationCallOrder[
-        spawnSync.mock.calls.findIndex(([, args]) => args[1] === "cat-file")
-      ];
-    expect(nowSpy.mock.invocationCallOrder.at(-1)).toBeGreaterThan(
-      Number(readOrder),
-    );
-  });
-
-  it("prints the waiver in the human success line", async () => {
-    mockReviewedFallback();
-    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-    process.argv = ["node", "scripts/release/hosted-analysis-gate.mjs"];
-    await harness.importModule(
-      "scripts/release/hosted-analysis-gate.mjs",
-      "hostedAnalysisOutageHuman",
-    );
-    expect(String(logSpy.mock.calls.at(-1)?.[0] ?? "")).toBe(
-      `Hosted analysis gate passed for unbraind/pm-cli@${SHA.slice(0, 12)}: DeepScan waived (outage waiver owned by pm-sx9bnp, expires ${OUTAGE_WAIVER.expires_at}); CodeFactor 0 outstanding annotations.`,
-    );
-  });
-
-  it("keeps complete-evidence receipts and calls unchanged", async () => {
-    const spawnSync = mockCommands({
-      checks: codeFactorAt(IN_WINDOW),
-      outageRegistry: OUTAGE_REGISTRY,
-    });
-    const payload = await runJson(
-      ["--repo", "unbraind/pm-cli", "--sha", SHA],
-      "hostedAnalysisOutageUnread",
-    );
-    expect(payload.ok).toBe(true);
-    expect(payload).not.toHaveProperty("outage_waivers");
-    expect(payload.release_precondition).not.toHaveProperty(
-      "analyzer_outage_policy",
-    );
-    expect(payload.analyzers?.deepscan).not.toHaveProperty("waived");
-    expect(payload.analyzers?.codefactor).not.toHaveProperty("completed_at");
-    expect(readsRegistry(spawnSync)).toBe(false);
-  });
-
-  it("never waives exact-commit evidence: the direct-main rule needs both analyzers", async () => {
-    const spawnSync = mockCommands({
-      statuses: NO_DEEPSCAN,
-      checks: codeFactorAt(IN_WINDOW),
-      outageRegistry: OUTAGE_REGISTRY,
-    });
-    const payload = await runJson([], "hostedAnalysisOutageExactCommit");
+  it("reports the reviewed head's own failure instead of a missing result", async () => {
+    mockReviewedMerge({ headReads: [json(FAILED_CODEFACTOR)] });
+    const payload = await runJson([], "hostedAnalysisInheritedFailure");
     expect(payload).toMatchObject({
       ok: false,
-      reason: "DeepScan status is missing for the exact commit",
-      analysis_source: "exact_commit",
+      reason: "CodeFactor did not succeed (failure)",
+      analyzed_sha: PR_HEAD_SHA,
+      analysis_source: "identical_tree_merge_parent",
     });
-    expect(payload).not.toHaveProperty("outage_waivers");
-    expect(readsRegistry(spawnSync)).toBe(false);
-  });
-
-  it.each([
-    {
-      label: "a later status page",
-      headStatuses: {
-        statuses: [{ context: "Hound", state: "success" }],
-        total_count: 31,
-      },
-      gap: "is incomplete",
-    },
-    { label: "no total count", headStatuses: { statuses: [] }, gap: "is incomplete" },
-    {
-      label: "a non-array status list",
-      headStatuses: { statuses: null, total_count: 0 },
-      gap: "is incomplete",
-    },
-    {
-      label: "a case-variant DeepScan context",
-      headStatuses: CASE_VARIANT_FAILURE,
-      gap: CASE_VARIANT_GAP,
-    },
-    {
-      label: "an entry without a context",
-      headStatuses: { statuses: [{ state: "failure" }], total_count: 1 },
-      gap: "is incomplete",
-    },
-  ])("never waives DeepScan when absence is unproven: $label", async ({ label, headStatuses, gap }) => {
-    const spawnSync = mockReviewedFallback({ headStatuses });
-    const payload = await runJson([], `hostedAnalysisOutageUnproven${label}`);
-    expect(payload.ok).toBe(false);
-    expect(payload.reason).toBe(unproven(PR_HEAD_SHA, gap));
-    expect(payload).not.toHaveProperty("outage_waivers");
-    expect(readsRegistry(spawnSync)).toBe(false);
     expect(process.exitCode).toBe(1);
   });
 
-  it("still refuses a posted DeepScan failure while a waiver is declared", async () => {
-    mockReviewedFallback({
-      headStatuses: {
-        statuses: [
-          { context: "DeepScan", state: "failure", description: "1 new issue" },
-        ],
-        total_count: 1,
-      },
-    });
-    const payload = await runJson([], "hostedAnalysisOutagePostedFailure");
-    expect(payload.ok).toBe(false);
-    expect(payload.reason).toBe(
-      "DeepScan is not successful (failure: 1 new issue)",
-    );
-    expect(payload).not.toHaveProperty("outage_waivers");
-    expect(process.exitCode).toBe(1);
+  it("reads the reviewed head again through GitHub's trees after a failed read", async () => {
+    const spawnSync = mockReviewedMerge({ headReads: [{ status: 1, stdout: "", stderr: "HTTP 502" }, json(SUCCESSFUL_CODEFACTOR)] });
+    const payload = await runJson([], "hostedAnalysisInheritedRetry");
+    expect(payload).toMatchObject({ ok: true, analyzed_sha: PR_HEAD_SHA, analysis_source: "identical_tree_squash_pr_head" });
+    expect(spawnSync.mock.calls.filter(([, args]) => args[1] === HEAD_CHECKS)).toHaveLength(2);
   });
 
-  it.each([
-    {
-      label: "outside the window",
-      headChecks: codeFactorAt("2026-12-17T23:00:00Z"),
-      registry: OUTAGE_REGISTRY as unknown,
-      expected:
-        "CodeFactor completed at 2026-12-17T23:00:00Z, outside every live DeepScan outage window",
-    },
-    {
-      label: "without a completion time",
-      headChecks: codeFactorAt(),
-      registry: OUTAGE_REGISTRY,
-      expected:
-        "the DeepScan outage waiver needs CodeFactor's completion time to place the analysis inside the outage window",
-    },
-    {
-      label: "with a failed CodeFactor",
-      headChecks: FAILED_CODEFACTOR,
-      registry: OUTAGE_REGISTRY,
-      expected:
-        "the DeepScan outage waiver needs a passing CodeFactor result (CodeFactor did not succeed (failure))",
-    },
-    {
-      label: "with only an expired waiver",
-      headChecks: codeFactorAt(IN_WINDOW),
-      registry: { version: 1, waivers: [EXPIRED_SIBLING] },
-      expected: "no DeepScan outage waiver is in effect (expired_waiver)",
-    },
-    {
-      label: "with an unparsable registry",
-      headChecks: codeFactorAt(IN_WINDOW),
-      registry: "{not json",
-      expected: "no DeepScan outage waiver is in effect (invalid_registry)",
-    },
-    {
-      label: "with a repeated member name",
-      headChecks: codeFactorAt(IN_WINDOW),
-      registry: JSON.stringify(OUTAGE_REGISTRY).replace(
-        '"expires_at"',
-        '"expires_at":"2026-12-20T12:01:00Z","expires_at"',
-      ),
-      expected: "no DeepScan outage waiver is in effect (duplicate_member)",
-    },
-    {
-      label: "with a literal null registry",
-      headChecks: codeFactorAt(IN_WINDOW),
-      registry: "null",
-      expected: "no DeepScan outage waiver is in effect (invalid_registry)",
-    },
-    {
-      label: "with registry bytes that are not UTF-8",
-      headChecks: codeFactorAt(IN_WINDOW),
-      // The invalid byte sits inside the reason string, so a lossy decode
-      // would still parse; only the strict decoder refuses it.
-      registry: Buffer.concat([
-        Buffer.from(JSON.stringify(OUTAGE_REGISTRY).split("EOF")[0]),
-        Buffer.from([0xe9]),
-        Buffer.from(`EOF${JSON.stringify(OUTAGE_REGISTRY).split("EOF")[1]}`),
-      ]),
-      expected: "no DeepScan outage waiver is in effect (invalid_registry)",
-      detail: "config/hosted-analyzer-outage-waivers.json is not valid UTF-8.",
-    },
-  ])("refuses a missing DeepScan result $label", async ({ label, headChecks, registry, expected, detail }) => {
-    mockReviewedFallback({ headChecks, registry });
-    const payload = await runJson([], `hostedAnalysisOutageRefused${label}`);
-    expect(payload.ok).toBe(false);
-    expect(payload.reason).toBe(
-      `DeepScan status is missing for the exact commit; ${expected}`,
-    );
-    expect(payload.outage_waivers?.path).toBe(
-      "config/hosted-analyzer-outage-waivers.json",
-    );
-    if (detail !== undefined) {
-      expect(payload.outage_waivers?.findings).toEqual([
-        { kind: "invalid_registry", detail },
-      ]);
-    }
-    expect(process.exitCode).toBe(1);
-  });
-
-  it("keeps the plain refusal and no summary when no registry exists", async () => {
-    const spawnSync = mockReviewedFallback({ registry: null });
-    const payload = await runJson([], "hostedAnalysisOutageAbsent");
-    // Absence is confirmed from the repository root, like the blob read.
-    expect(spawnSync).toHaveBeenCalledWith(
-      expect.any(String),
-      [
-        "--no-replace-objects",
-        "ls-tree",
-        "--full-tree",
-        "--name-only",
-        SHA,
-        "--",
-        "config/hosted-analyzer-outage-waivers.json",
-      ],
-      expect.any(Object),
-    );
-    expect(payload.reason).toBe("DeepScan status is missing for the exact commit");
-    expect(payload).not.toHaveProperty("outage_waivers");
-    expect(payload).not.toHaveProperty("missing");
-  });
-
-  it("reports an empty registry as read", async () => {
-    mockReviewedFallback({ registry: { version: 1, waivers: [] } });
-    const payload = await runJson([], "hostedAnalysisOutageEmpty");
-    expect(payload.reason).toBe("DeepScan status is missing for the exact commit");
-    expect(payload.outage_waivers).toEqual({
-      path: "config/hosted-analyzer-outage-waivers.json",
-      declared: 0,
-      live: [],
-      findings: [],
-    });
-  });
-
-  it("reports the registry on a branch-protection refusal", async () => {
-    mockReviewedFallback({
-      protection: {
-        required_status_checks: {
-          strict: false,
-          contexts: ["CodeFactor", "DeepScan"],
-        },
-      },
-    });
-    const payload = await runJson([], "hostedAnalysisOutageProtection");
+  it("still requires branch protection for inherited evidence", async () => {
+    mockReviewedMerge({ protection: { required_status_checks: { strict: false, contexts: ["CodeFactor"] } } });
+    const payload = await runJson([], "hostedAnalysisInheritedProtection");
     expect(payload.ok).toBe(false);
     expect(payload.reason).toContain("does not require branches to be up to date");
-    expect(payload.outage_waivers).toMatchObject({ declared: 1 });
-  });
-
-  it("keeps the provenance refusal when both analyzers are missing", async () => {
-    mockCommands({
-      statuses: PROVEN_ABSENT,
-      checks: { check_runs: [] },
-      outageRegistry: OUTAGE_REGISTRY,
-    });
-    const payload = await runJson([], "hostedAnalysisOutageBothMissing");
-    expect(payload.ok).toBe(false);
-    expect(payload.reason).toContain(
-      "Release analyzer provenance precondition failed",
-    );
+    expect(process.exitCode).toBe(1);
   });
 
   it.each([
-    {
-      label: "a case-variant DeepScan failure",
-      candidateStatuses: CASE_VARIANT_FAILURE,
-      gap: CASE_VARIANT_GAP,
-    },
-    {
-      label: "an incomplete status list",
-      candidateStatuses: { statuses: [], total_count: 1 },
-      gap: "is incomplete",
-    },
-  ])("never waives inherited evidence when the candidate carries $label", async ({ label, candidateStatuses, gap }) => {
-    const spawnSync = mockReviewedFallback({ candidateStatuses });
-    const payload = await runJson([], `hostedAnalysisOutageMergeParent${label}`);
-    expect(payload).toMatchObject({
-      ok: false,
-      reason: unproven(SHA, gap),
-      analysis_source: "identical_tree_merge_parent",
-    });
-    expect(payload).not.toHaveProperty("outage_waivers");
-    expect(readsRegistry(spawnSync)).toBe(false);
-  });
-
-  it("accepts a release transform whose reviewed parent was waived and reports sibling findings", async () => {
-    mockReleaseWithReviewedParent({
-      registry: { version: 1, waivers: [OUTAGE_WAIVER, EXPIRED_SIBLING] },
-    });
-    const payload = await runJson([], "hostedAnalysisOutageReleaseTransform");
-    expect(payload).toMatchObject({
-      ok: true,
-      analyzed_sha: PR_HEAD_SHA,
-      analysis_source: "deterministic_release_transform",
-      release_precondition: {
-        analyzer_outage_policy:
-          "accept_declared_time_bounded_missing_deepscan_waiver_corroborated_by_codefactor",
-      },
-      analyzers: { deepscan: { waived: true } },
-      branch_protection: {
-        candidate_tree: {
-          release_parent_sha: PARENT_SHA,
-          release_parent_analysis_source: "identical_tree_merge_parent",
-        },
-      },
-      outage_waivers: {
-        declared: 2,
-        live: [{ owner: "pm-sx9bnp" }],
-        findings: [{ kind: "expired_waiver" }],
-      },
-    });
-    expect(process.exitCode).toBe(0);
-  });
-
-  it("names the parent's unapplied waiver when a release transform is refused", async () => {
-    mockReleaseWithReviewedParent({
-      headChecks: codeFactorAt("2026-12-17T23:00:00Z"),
-    });
-    const payload = (await runJson(
-      [],
-      "hostedAnalysisOutageReleaseUncovered",
-    )) as GatePayload & Record<string, unknown>;
-    expect(payload.ok).toBe(false);
-    expect(payload.reason).toContain(
-      "Release analyzer provenance precondition failed",
-    );
-    expect(payload.reason).toContain(
-      `The candidate is a validated release transform, but its parent ${PARENT_SHA.slice(0, 12)} was refused: DeepScan status is missing for the exact commit; CodeFactor completed at 2026-12-17T23:00:00Z, outside every live DeepScan outage window`,
-    );
-    expect(payload.release_parent_sha).toBe(PARENT_SHA);
-    expect(payload.outage_waivers).toMatchObject({ declared: 1 });
-  });
-
-  it("never waives a release parent when the cut commit disproves absence", async () => {
-    const spawnSync = mockReleaseWithReviewedParent({
-      candidateStatuses: CASE_VARIANT_FAILURE,
-    });
-    const payload = (await runJson(
-      [],
-      "hostedAnalysisOutageReleaseDisproved",
-    )) as GatePayload & Record<string, unknown>;
-    expect(payload.ok).toBe(false);
-    expect(payload.release_parent_refusal).toBe(unproven(SHA, CASE_VARIANT_GAP));
-    expect(payload).not.toHaveProperty("outage_waivers");
-    expect(readsRegistry(spawnSync)).toBe(false);
-  });
-
-  it("never waives a reviewed head that is the candidate commit itself", async () => {
-    let candidateCheckReads = 0;
-    const spawnSync = vi.fn((_command: string, args: string[]) => {
-      const target = String(args[1] ?? "");
-      if (args[1] === "cat-file") return outageRegistryResponse(OUTAGE_REGISTRY);
-      if (args[0] === "repo") return json("unbraind/pm-cli\n");
-      if (args[0] === "rev-parse") {
-        if (target.endsWith("^2")) return { status: 128, stdout: "", stderr: "" };
-        if (target.endsWith("^{tree}")) return json(`${TREE_SHA}\n`);
-        return json(`${SHA}\n`);
-      }
-      if (target.endsWith("/protection")) return json(STRICT_PROTECTION);
-      if (target === `repos/unbraind/pm-cli/commits/${SHA}/pulls?per_page=100`) {
-        return reviewedPullRequestResponse(SHA);
-      }
-      if (target === `repos/unbraind/pm-cli/git/commits/${SHA}`) {
-        return json({ tree: { sha: TREE_SHA } });
-      }
-      if (target === `repos/unbraind/pm-cli/commits/${SHA}/status`) {
-        return json(NO_DEEPSCAN);
-      }
-      if (target === `repos/unbraind/pm-cli/commits/${SHA}/check-runs?per_page=100`) {
-        candidateCheckReads += 1;
-        // CodeFactor becomes visible between the exact read and the re-read.
-        return json(candidateCheckReads === 1 ? { check_runs: [] } : codeFactorAt(IN_WINDOW));
-      }
-      return { status: 1, stdout: "", stderr: "unexpected command" };
-    });
-    vi.doMock("node:child_process", () => ({ spawnSync }));
-    const payload = await runJson([], "hostedAnalysisOutageSelfHead");
-    expect(candidateCheckReads).toBe(2);
-    expect(payload).toMatchObject({
-      ok: false,
-      reason: "DeepScan status is missing for the exact commit",
-      analyzed_sha: SHA,
-      analysis_source: "identical_tree_squash_pr_head",
-    });
-    expect(payload).not.toHaveProperty("outage_waivers");
-    expect(readsRegistry(spawnSync)).toBe(false);
-  });
-
-  it("names a release parent's CodeFactor refusal without reading the registry", async () => {
-    const spawnSync = mockGeneratedReleaseCandidate({
-      parentChecks: FAILED_CODEFACTOR,
-      outageRegistry: OUTAGE_REGISTRY,
-    });
-    const payload = (await runJson(
-      [],
-      "hostedAnalysisOutageReleaseCodeFactor",
-    )) as GatePayload & Record<string, unknown>;
-    expect(payload.ok).toBe(false);
-    expect(payload.release_parent_refusal).toBe(
-      "CodeFactor did not succeed (failure)",
-    );
-    expect(payload).not.toHaveProperty("outage_waivers");
-    expect(readsRegistry(spawnSync)).toBe(false);
-  });
-
-  it("names the parent when a release transform's parent evidence cannot be read", async () => {
-    mockGeneratedReleaseCandidate({ parentEvidenceStatus: 1 });
-    const payload = (await runJson(
-      [],
-      "hostedAnalysisOutageReleaseUnreadable",
-    )) as GatePayload & Record<string, unknown>;
-    expect(payload.ok).toBe(false);
-    expect(payload.release_parent_sha).toBe(PARENT_SHA);
-    expect(payload.release_parent_refusal).toBe(
-      "unable to read commit statuses with gh api",
-    );
-  });
-  it.each([
-    {
-      label: "a repeated context member",
-      headStatuses:
-        '{"total_count":1,"statuses":[{"context":"DeepScan","state":"failure","context":"Hound"}]}',
-    },
-    {
-      label: "a non-canonical total count",
-      headStatuses:
-        '{"total_count":1.00000000000000001,"statuses":[{"context":"Hound","state":"success"}]}',
-    },
-  ])("never waives DeepScan on ambiguous status JSON: $label", async ({ label, headStatuses }) => {
-    const spawnSync = mockReviewedFallback({ headStatuses });
-    const payload = await runJson([], `hostedAnalysisOutageAmbiguous${label}`);
-    expect(payload.ok).toBe(false);
-    expect(payload.reason).toBe(unproven(PR_HEAD_SHA, "is ambiguous JSON"));
-    expect(readsRegistry(spawnSync)).toBe(false);
-  });
-
-  it("proves absence from a fresh read, so a later disproof on the candidate wins", async () => {
-    const spawnSync = mockReviewedFallback();
+    { label: "accepts a clean result", checks: SUCCESSFUL_CODEFACTOR, refusal: undefined },
+    { label: "refuses a failed result", checks: FAILED_CODEFACTOR, refusal: "CodeFactor did not succeed (failure)" },
+  ])("$label of the reviewed head behind a release transform's parent", async ({ label, checks, refusal }) => {
+    const spawnSync = mockGeneratedReleaseCandidate({ parentChecks: { check_runs: [] } });
     const route = spawnSync.getMockImplementation()!;
-    let candidateStatusReads = 0;
-    spawnSync.mockImplementation((command: string, args: string[]) => {
-      if (String(args[1] ?? "") === `repos/unbraind/pm-cli/commits/${SHA}/status`) {
-        candidateStatusReads += 1;
-        return json(candidateStatusReads === 1 ? PROVEN_ABSENT : CASE_VARIANT_FAILURE);
-      }
-      return route(command, args);
-    });
-    const payload = await runJson([], "hostedAnalysisOutageFreshProof");
-    expect(candidateStatusReads).toBe(2);
-    expect(payload.reason).toBe(unproven(SHA, CASE_VARIANT_GAP));
-    expect(readsRegistry(spawnSync)).toBe(false);
-  });
-
-  it.each([
-    {
-      label: "a failed read",
-      response: { status: 1, stdout: "", stderr: "HTTP 502" },
-      gap: "could not be read",
-    },
-    {
-      label: "a capture error",
-      response: {
-        status: 0,
-        stdout: JSON.stringify(NO_DEEPSCAN),
-        stderr: "",
-        error: Object.assign(new Error("spawnSync gh ENOBUFS"), { code: "ENOBUFS" }),
-      },
-      gap: "could not be read",
-    },
-    {
-      label: "unparsable JSON",
-      response: { status: 0, stdout: "{", stderr: "" },
-      gap: "is not valid JSON",
-    },
-    {
-      label: "a literal null",
-      response: { status: 0, stdout: "null", stderr: "" },
-      gap: "is not a status object",
-    },
-    {
-      label: "bytes that are not UTF-8",
-      response: {
-        status: 0,
-        stdout: Buffer.concat([
-          Buffer.from('{"total_count":1,"statuses":[{"context":"Deep'),
-          Buffer.from([0xff]),
-          Buffer.from('Scan","state":"failure"}]}'),
-        ]),
-        stderr: Buffer.alloc(0),
-      },
-      gap: "is not strict UTF-8",
-    },
-    {
-      label: "a newly posted DeepScan result",
-      response: json({
-        statuses: [
-          { context: "DeepScan", state: "failure", description: "5 new issues" },
-        ],
-        total_count: 1,
-      }),
-      gap: 'names "DeepScan" (failure: 5 new issues)',
-    },
-    {
-      label: "a DeepScan entry without state or description",
-      response: json({ statuses: [{ context: "DeepScan/beta" }], total_count: 1 }),
-      gap: 'names "DeepScan/beta" (unknown)',
-    },
-    {
-      label: "a clean list after an earlier disproof",
-      response: json(NO_DEEPSCAN),
-      first: json(CASE_VARIANT_FAILURE) as unknown,
-      gap: CASE_VARIANT_GAP,
-    },
-    {
-      label: "a clean list after an earlier ambiguous read",
-      response: json(NO_DEEPSCAN),
-      first: json('{"total_count":0.0,"statuses":[]}'),
-      gap: "is ambiguous JSON",
-    },
-    {
-      label: "a clean list after an earlier interrupted read",
-      response: json(NO_DEEPSCAN),
-      first: {
-        status: 0,
-        stdout: JSON.stringify(NO_DEEPSCAN),
-        stderr: "",
-        error: Object.assign(new Error("spawnSync gh ENOBUFS"), { code: "ENOBUFS" }),
-      },
-      gap: "could not be read",
-    },
-  ])("never waives when the analyzed head's proof read yields $label", async ({ label, response, first, gap }) => {
-    const spawnSync = mockReviewedFallback();
-    const route = spawnSync.getMockImplementation()!;
-    let headStatusReads = 0;
-    spawnSync.mockImplementation((command: string, args: string[]) => {
-      if (String(args[1] ?? "") === `repos/unbraind/pm-cli/commits/${PR_HEAD_SHA}/status`) {
-        headStatusReads += 1;
-        if (headStatusReads > 1) return response;
-        if (first !== undefined) return first;
-      }
-      return route(command, args);
-    });
-    const payload = await runJson([], `hostedAnalysisOutageProofRead${label}`);
-    expect(payload.reason).toBe(unproven(PR_HEAD_SHA, gap));
-    expect(readsRegistry(spawnSync)).toBe(false);
-  });
-
-  it("names a reviewed release-parent head whose status list disproves absence", async () => {
-    const spawnSync = mockReleaseWithReviewedParent();
-    const route = spawnSync.getMockImplementation()!;
-    spawnSync.mockImplementation((command: string, args: string[]) =>
-      String(args[1] ?? "") === `repos/unbraind/pm-cli/commits/${PR_HEAD_SHA}/status`
-        ? json(CASE_VARIANT_FAILURE)
-        : route(command, args),
-    );
-    const payload = (await runJson(
-      [],
-      "hostedAnalysisOutageReleaseHeadDisproved",
-    )) as GatePayload & Record<string, unknown>;
-    expect(payload.ok).toBe(false);
-    expect(payload.release_parent_refusal).toBe(
-      unproven(PR_HEAD_SHA, CASE_VARIANT_GAP),
-    );
-    expect(readsRegistry(spawnSync)).toBe(false);
-  });
-
-  it.each([
-    {
-      label: "a capture error",
-      blob: {
-        status: 0,
-        stdout: Buffer.from(JSON.stringify(OUTAGE_REGISTRY)),
-        stderr: Buffer.alloc(0),
-        error: Object.assign(new Error("spawnSync git ENOBUFS"), { code: "ENOBUFS" }),
-      },
-    },
-    {
-      label: "a failure after writing bytes",
-      blob: { status: 1, stdout: Buffer.from('{"version":1,'), stderr: Buffer.alloc(0) },
-    },
-    {
-      label: "a signal",
-      blob: { status: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) },
-    },
-    {
-      label: "a listed blob Git cannot retrieve",
-      blob: { status: 128, stdout: Buffer.alloc(0), stderr: Buffer.from("fatal: unable to read") },
-    },
-    {
-      label: "a failure whose tree listing also fails",
-      blob: { status: 128, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) },
-      listing: { status: 128, stdout: "", stderr: "fatal: not a tree object" },
-    },
-  ])("refuses a registry read that ends in $label", async ({ label, blob, listing }) => {
-    const spawnSync = mockReviewedFallback();
-    const route = spawnSync.getMockImplementation()!;
-    spawnSync.mockImplementation((command: string, args: string[]) => {
-      if (args[1] === "cat-file") return blob;
-      if (args[1] === "ls-tree" && listing !== undefined) return listing;
-      return route(command, args);
-    });
-    const payload = await runJson([], `hostedAnalysisOutageTruncatedRegistry${label}`);
-    expect(payload.reason).toBe(
-      "DeepScan status is missing for the exact commit; no DeepScan outage waiver is in effect (invalid_registry)",
-    );
-    expect(payload.outage_waivers).toMatchObject({
-      declared: 0,
-      findings: [
-        {
-          kind: "invalid_registry",
-          detail: "config/hosted-analyzer-outage-waivers.json could not be read.",
-        },
-      ],
-    });
-  });
-  it("records an earlier disproof even when that evidence read fails afterwards", async () => {
-    const spawnSync = mockReviewedFallback();
-    const route = spawnSync.getMockImplementation()!;
-    let headStatusReads = 0;
-    let headCheckReads = 0;
     spawnSync.mockImplementation((command: string, args: string[]) => {
       const target = String(args[1] ?? "");
-      if (target === `repos/unbraind/pm-cli/commits/${PR_HEAD_SHA}/status`) {
-        headStatusReads += 1;
-        return json(headStatusReads === 1 ? CASE_VARIANT_FAILURE : NO_DEEPSCAN);
+      if (target === `${PARENT_SHA}^2`) return json(`${PR_HEAD_SHA}\n`);
+      if (target === `repos/unbraind/pm-cli/commits/${PARENT_SHA}/pulls?per_page=100`) {
+        const [pullRequest] = JSON.parse(reviewedPullRequestResponse(PR_HEAD_SHA).stdout) as Array<Record<string, unknown>>;
+        return json([{ ...pullRequest, merge_commit_sha: PARENT_SHA }]);
       }
-      if (
-        target ===
-        `repos/unbraind/pm-cli/commits/${PR_HEAD_SHA}/check-runs?per_page=100`
-      ) {
-        headCheckReads += 1;
-        return headCheckReads === 1
-          ? { status: 1, stdout: "", stderr: "HTTP 502" }
-          : json(codeFactorAt(IN_WINDOW));
-      }
-      if (
-        target === `repos/unbraind/pm-cli/git/commits/${SHA}` ||
-        target === `repos/unbraind/pm-cli/git/commits/${PR_HEAD_SHA}`
-      ) {
-        return json({ tree: { sha: TREE_SHA } });
-      }
-      return route(command, args);
+      return target === HEAD_CHECKS ? json(checks) : route(command, args);
     });
-    const payload = await runJson([], "hostedAnalysisOutageFailedEvidenceRead");
-    expect(headCheckReads).toBe(2);
-    expect(payload).toMatchObject({
-      ok: false,
-      reason: unproven(PR_HEAD_SHA, CASE_VARIANT_GAP),
-      analysis_source: "identical_tree_squash_pr_head",
-    });
-    expect(readsRegistry(spawnSync)).toBe(false);
-  });
-  it("decodes raw status bytes on the evidence path as main did", async () => {
-    const spawnSync = mockCommands({ checks: codeFactorAt(IN_WINDOW) });
-    const route = spawnSync.getMockImplementation()!;
-    spawnSync.mockImplementation((command: string, args: string[]) => {
-      const response = route(command, args) as { stdout: unknown };
-      return String(args[1] ?? "").endsWith("/status")
-        ? { ...response, stdout: Buffer.from(String(response.stdout)) }
-        : response;
-    });
-    const payload = await runJson([], "hostedAnalysisOutageRawStatusBytes");
-    expect(payload).toMatchObject({
-      ok: true,
-      analysis_source: "exact_commit",
-      analyzers: { deepscan: { new_issues: 0 } },
-    });
-    expect(readsRegistry(spawnSync)).toBe(false);
-  });
-  it("recognizes a Unicode case variant of the DeepScan context", async () => {
-    const spawnSync = mockReviewedFallback({
-      headStatuses: {
-        statuses: [{ context: "Deep\u017fcan", state: "failure" }],
-        total_count: 1,
-      },
-    });
-    const payload = await runJson([], "hostedAnalysisOutageLongS");
-    expect(payload.reason).toBe(
-      unproven(PR_HEAD_SHA, 'names "Deep\u017fcan" (failure)'),
-    );
-    expect(readsRegistry(spawnSync)).toBe(false);
-  });
-
-  it("reports the earliest gap across commits, not the first in chain order", async () => {
-    const spawnSync = mockReviewedFallback({ headStatuses: CASE_VARIANT_FAILURE });
-    const route = spawnSync.getMockImplementation()!;
-    let candidateStatusReads = 0;
-    spawnSync.mockImplementation((command: string, args: string[]) => {
-      if (String(args[1] ?? "") === `repos/unbraind/pm-cli/commits/${SHA}/status`) {
-        candidateStatusReads += 1;
-        if (candidateStatusReads > 1) return { status: 1, stdout: "", stderr: "HTTP 502" };
-      }
-      return route(command, args);
-    });
-    const payload = await runJson([], "hostedAnalysisOutageEarliestGap");
-    expect(candidateStatusReads).toBe(2);
-    expect(payload.reason).toBe(unproven(PR_HEAD_SHA, CASE_VARIANT_GAP));
+    const payload = (await runJson([], `hostedAnalysisReleaseReviewedParent-${label}`)) as GatePayload & Record<string, unknown>;
+    if (refusal === undefined) {
+      expect(payload).toMatchObject({
+        ok: true,
+        analyzed_sha: PR_HEAD_SHA,
+        analysis_source: "deterministic_release_transform",
+        branch_protection: { candidate_tree: { release_parent_sha: PARENT_SHA, release_parent_analysis_source: "identical_tree_merge_parent" } },
+      });
+    } else {
+      expect(payload).toMatchObject({ ok: false, releasable: false, release_parent_sha: PARENT_SHA, release_parent_refusal: refusal });
+    }
   });
 });

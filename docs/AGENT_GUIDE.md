@@ -268,7 +268,7 @@ node scripts/release/hosted-analysis-gate.mjs --repo unbraind/pm-cli --sha <full
 
 Both receipts must pass for the exact current head before merge. A successful
 CodeFactor check can still contain a notice: the stricter analyzer gate requires
-zero outstanding annotations and verifies DeepScan plus branch protection.
+zero outstanding annotations and verifies branch protection.
 Do not substitute a green check conclusion for that proof. This escape and its
 correction are recorded in [pm-08mt4k](../.agents/pm/issues/pm-08mt4k.toon).
 

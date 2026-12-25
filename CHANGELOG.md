@@ -16,6 +16,10 @@
 - A writer without the index lock is not recognized by another SDK entry point ([pm-77b4fc](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-77b4fc.toon))
 - Two source files contain a raw NUL byte, so git and GitHub show no diff for them ([pm-6m2ud3](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6m2ud3.toon))
 
+### Removed
+
+- Release analyzer gate requires CodeFactor alone; DeepScan and its outage waiver are removed ([pm-dyap8i](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-dyap8i.toon))
+
 ## 2026.12.25 - 2026-12-25
 
 ### Changed
