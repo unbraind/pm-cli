@@ -269,7 +269,7 @@ export function resolveMergeInstallContext(options: {
   }
   if (sourceContextSelected) {
     return {
-      pm_root: resolvePmRoot(options.cwd, options.environment.PM_SOURCE_PM_PATH),
+      pm_root: path.resolve(sourcePmRoot as string),
       workspace_start: path.resolve(sourceWorkspaceRoot as string),
       source_coordinates_available: true,
       source_context_selected: true,

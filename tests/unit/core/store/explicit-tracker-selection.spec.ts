@@ -140,7 +140,8 @@ describe("the tracker an explicit path selects (GH-1902)", () => {
       const [plain, nested] = [path.join(parent, "plain"), path.join(parent, "plain", ".agents", "pm")];
       await runInit(undefined, { path: nested }, { defaults: true, agentGuidance: "skip" });
       const before = readFileSync(path.join(nested, "settings.json"), "utf8");
-      await expect(runInit(plain, {}, { defaults: true, agentGuidance: "skip" })).rejects.toMatchObject({ context: { code: "workspace_root_pm_path" } });
+      const refusal = await runInit(plain, {}, { defaults: true, agentGuidance: "skip" }).catch((error: { context?: unknown }) => error.context);
+      expect(refusal).toMatchObject({ code: "workspace_root_pm_path", examples: [expect.any(String), "pm init --yes", renderPmCommand(["init", plain, "--yes", "--force"])] });
       expect((await runInit(plain, {}, { defaults: true, agentGuidance: "skip", force: true, idPrefix: "other" })).path).toBe(plain);
       expect(readFileSync(path.join(nested, "settings.json"), "utf8")).toBe(before);
     });
@@ -291,7 +292,7 @@ describe("a tracker whose name begins or ends in whitespace (pm-5fb5jz)", () => 
       mkdirSync(path.join(workspace, ".git"));
       const refusal = await runInit(undefined, { path: renderReplayablePath(workspace) }, { defaults: true, agentGuidance: "skip" }).catch((error: { context?: { examples?: string[] } }) => error.context);
       expect(refusal).toMatchObject({
-        examples: [renderPmCommand(["--pm-path", path.join(workspace, ".agents", "pm"), "init", "--yes"]), "pm init --yes", renderPmCommand(["--pm-path", `${workspace}/.`, "init", "--yes", "--force"])],
+        examples: [renderPmCommand(["--pm-path", path.join(workspace, ".agents", "pm"), "init", "--yes"]), "pm init --yes", renderPmCommand(["init", `${workspace}/.`, "--yes", "--force"])],
       });
       const cwd = process.cwd();
       process.chdir(workspace);

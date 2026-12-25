@@ -42,7 +42,7 @@ import {
 import type { GlobalOptions } from "../core/shared/command-types.js";
 import { readAuthorEnvironment, resolveAuthor } from "../core/shared/author.js";
 import { PmCliError } from "../core/shared/errors.js";
-import { renderReplayablePath, resolveGlobalPmRoot, resolvePmRoot } from "../core/store/paths.js";
+import { renderReplayablePath, resolveGlobalPmRoot, resolveNamedFolder, resolvePmRoot } from "../core/store/paths.js";
 import { resolveTelemetryEnvironmentPolicy } from "../core/telemetry/policy.js";
 import { isSettingsReadFallback, readSettings, writeSettings, type WriteSettingsOptions } from "../core/store/settings.js";
 import { ensurePmGitignore } from "./workspace.js";
@@ -494,7 +494,7 @@ function resolveInitInvocation(
     };
   }
   if (global.path === undefined && isPathLikeInitTarget(prefixArg)) {
-    const named = path.resolve(cwd, prefixArg!.trim());
+    const named = resolveNamedFolder(cwd, prefixArg!);
     // The folder itself is the target, which --force may turn into a root-level tracker. Only the settings.json of
     // another tool is never taken over (GH-1902).
     const positionalTarget = existsSync(path.join(named, "settings.json")) ? resolvePmRoot(cwd, named) : named;
@@ -734,7 +734,8 @@ async function assertExplicitTrackerPathIsNotWorkspaceRoot(
       examples: [
         initializeNested,
         "pm init --yes",
-        renderPmCommand(["--pm-path", renderReplayablePath(pmRoot), "init", "--yes", "--force"]),
+        // As an option, the folder would stand for the tracker below it.
+        renderPmCommand(["init", renderReplayablePath(pmRoot), "--yes", "--force"]),
       ],
       nextSteps: [
         "Use --pm-path <repo>/.agents/pm for repository-local tracker storage.",

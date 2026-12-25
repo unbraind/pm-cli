@@ -162,7 +162,7 @@ function hasTrackerData(root: string): boolean {
  * SDK, by a worker process, or in a command that pm printed. Windows has no names that end in whitespace, and a lookup
  * of one finds the folder without it.
  */
-function resolveNamedFolder(cwd: string, value: string): string {
+export function resolveNamedFolder(cwd: string, value: string): string {
   const written = process.platform === "win32" ? value.trimEnd() : value;
   const literal = path.resolve(cwd, written);
   // The lookup takes the unresolved spelling: resolving ` ../..` first would fold a missing ` ..` away.
