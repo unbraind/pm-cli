@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { PmClient, WorkspaceTransactionInterruptedError, commitItemMutations, readItemTransaction, type BulkItemMutation } from "../../../../src/sdk/index.js";
+import { mutateItemWithHistoryContext } from "../../../../src/core/store/item-store.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { assertPlannedCloseReasons } from "../../../../src/sdk/transactions/planned-close-reasons.js";
 import type { HistoryEntry } from "../../../../src/types/index.js";
@@ -153,12 +154,13 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       const settings = { ...await readSettings(pmPath), id_prefix: "task-" };
       const created: BulkItemMutation = { op: "create", id: "task-pm-alpha", options: { title: "Shadow", type: "Task" } };
       const judge = (id: string, ...before: BulkItemMutation[]) => assertPlannedCloseReasons([...before, { op: "update", id, options: { status: "closed" } }], { settings, author }, {
-        locate: (raw) => Promise.resolve(raw.toLowerCase() !== "pm-alpha" ? undefined : { storageId: "pm-alpha", file: "stored", readState: () => Promise.resolve({ status: "open" }) }),
+        locate: (raw) => Promise.resolve(raw.trim().replace("#", "").toLowerCase() !== "pm-alpha" ? undefined : { storageId: "pm-alpha", file: "stored", readState: () => Promise.resolve({ status: "open" }) }),
       }, (_mutation, _index, run) => run());
       await expect(judge("PM-ALPHA", created)).resolves.toBeUndefined();
       const refused = { context: { code: "close_reason_required", examples: expect.arrayContaining([expect.stringContaining("pm update")]) } };
       // The stored id reaches its item before any other, and only an item that the id also names can take its place.
       await expect(judge("pm-alpha", created)).rejects.toMatchObject(refused);
+      await expect(judge(" #pm-alpha", created)).rejects.toMatchObject(refused);
       await expect(judge("PM-ALPHA")).rejects.toMatchObject(refused);
       await expect(judge("PM-ALPHA", { ...created, id: "beta" })).rejects.toMatchObject(refused);
       // A create named like the stored item creates another one, with the prefix.
@@ -216,6 +218,23 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       const abort = commitItemMutations({ ...first, onTransition: ({ transition }) => { if (transition === "committing") throw new Error("Abort"); } });
       await expect(abort).rejects.toBeInstanceOf(AggregateError);
       expect((await client.get(id!)).item.title).toBe("By second");
+    });
+  });
+
+  it("takes a completed row for done although a later entry names its step, and runs a rolled back one again", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, true, "Seeded");
+      const batch = { pmRoot: pmPath, author, transactionId: "again", mutations: [{ op: "update", id: id!, options: { title: "By the batch" } }] as BulkItemMutation[] };
+      const title = async () => (await client.get(id!)).item.title;
+      await expect(commitItemMutations({ ...batch, onTransition: ({ transition }) => { if (transition === "committing") throw new Error("Abort"); } })).rejects.toThrow("Abort");
+      expect(await title()).toBe("Seeded");
+      await expect(commitItemMutations({ ...batch, onTransition: ({ transition }) => { if (transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash"); } })).rejects.toThrow("Crash");
+      expect(await title()).toBe("By the batch");
+      // An earlier release let what a hook wrote afterwards inherit the context of the step, without a message.
+      const { item_transaction_step } = (await historyOf(pmPath, id!)).at(-1)!.context!;
+      await mutateItemWithHistoryContext({ pmRoot: pmPath, settings: await readSettings(pmPath), id: id!, op: "update", author: "hook", historyContext: { item_transaction_step }, mutate: ({ metadata }) => { metadata.title = "By a hook"; return { changedFields: ["title"] }; } });
+      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
+      expect(await title()).toBe("By a hook");
     });
   });
 

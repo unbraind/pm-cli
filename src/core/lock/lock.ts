@@ -1620,7 +1620,7 @@ export async function acquireLockLease(
     ...(maxWaitMs === undefined ? {} : { max_wait_ms: maxWaitMs }),
   });
   if (lockOverride.handled) {
-    const release = resolveLockOverrideRelease(lockOverride.result);
+    const release = runAsExtensionCallback(() => resolveLockOverrideRelease(lockOverride.result));
     if (release) {
       return {
         release: async () => {

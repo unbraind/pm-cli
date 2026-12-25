@@ -2080,16 +2080,30 @@ function resolveTransitionRule(params: {
   };
 }
 
-/** Judge the status change of an update from the item as it is stored. */
+/** The type an update stores, or undefined where it leaves the type alone. A schema field that stores it is written after the option, as it is. */
+function requestedTypeName(option: string | undefined, fieldType: unknown, typeRegistry: ReturnType<typeof resolveItemTypeRegistry>): string | undefined {
+  if (typeof fieldType === "string") return fieldType;
+  return option === undefined ? undefined : (resolveTypeName(option, typeRegistry) ?? option);
+}
+
+/**
+ * Judge the status change of an update from the item as it is stored. Whether a
+ * closure writes the type that a schema field supplies shows only in the locked
+ * write, which judges every closure once more and reports its warnings.
+ */
 async function collectWorkflowTransitionWarnings(params: {
   admitTransition: TransitionRule | undefined;
-  type: string | undefined;
+  options: UpdateCommandOptions;
+  /** What a schema field that stores the type supplies. */
+  fieldType: unknown;
+  statusRegistry: RuntimeStatusRegistry;
   typeRegistry: ReturnType<typeof resolveItemTypeRegistry>;
   pmRoot: string;
   id: string;
   settings: Awaited<ReturnType<typeof readSettings>>;
 }): Promise<string[]> {
-  if (params.admitTransition === undefined) {
+  const { admitTransition, options, fieldType } = params;
+  if (admitTransition === undefined || (fieldType !== undefined && isCloseStatus(options.status, params.statusRegistry))) {
     return [];
   }
   const located = await locateItem(
@@ -2111,10 +2125,7 @@ async function collectWorkflowTransitionWarnings(params: {
     schema: params.settings.schema,
   });
   const { status, type } = document.metadata;
-  return params.admitTransition({
-    status,
-    type: params.type === undefined ? type : (resolveTypeName(params.type, params.typeRegistry) ?? params.type),
-  });
+  return admitTransition({ status, type: requestedTypeName(options.type, fieldType, params.typeRegistry) ?? type });
 }
 
 /** Route an update that asks for the close status to the closure writer, which stores its other fields in the same write. */
@@ -3345,6 +3356,7 @@ async function runUpdateWithContext(
 
   const attributed = attributedReader();
   const admitTransition = resolveTransitionRule({ options, fieldFlags, workflowEnforcement, typeWorkflows, statusRegistry });
+  const workflowTransitionWarnings = await collectWorkflowTransitionWarnings({ admitTransition, options, fieldType: runtimeFieldUpdates.type, statusRegistry, typeRegistry, pmRoot, id, settings });
   const routedClose = await routeCloseStatusUpdate({
     options,
     fieldCloseReason: runtimeFieldUpdates.close_reason,
@@ -3360,9 +3372,6 @@ async function runUpdateWithContext(
   if (routedClose) {
     return routedClose;
   }
-  // A schema field that stores the type is written after the option. A closure judges its transition as it is written.
-  const type = [runtimeFieldUpdates.type, options.type].find((value) => typeof value === "string");
-  const workflowTransitionWarnings = await collectWorkflowTransitionWarnings({ admitTransition, type, typeRegistry, pmRoot, id, settings });
   assertMatchingOrderRank(options);
 
   const relationshipRegistry = resolveWorkspaceRelationshipKindRegistry();

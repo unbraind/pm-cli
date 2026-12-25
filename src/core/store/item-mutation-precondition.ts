@@ -20,8 +20,6 @@ interface ItemMutationPrecondition {
   validate: (document: ItemDocument) => void;
   /** Advance the guard only after this operation durably commits under the item lock. */
   committed?: (document: ItemDocument) => void;
-  /** Immutable attribution for every internal write to this target. */
-  historyContext?: Record<string, unknown>;
   /**
    * Set only by the transaction coordinator once immutable history proves the
    * scoped write undoes the step's own effects (pm-wb6ktl). Guards and workflow
@@ -457,9 +455,4 @@ export function transactionCompensationHistoryContext(pmRoot: string, ids: reado
   const compensation = ownedTransactionCompensation(pmRoot, ids, operation);
   if (compensation === undefined) return {};
   return { transaction_compensation: { transaction_id: compensation.transaction_id, step_id: compensation.step_id, overridden: structuredClone(compensation.overrides) } };
-}
-
-/** Collect target-scoped immutable attribution (keyed by either identity of the locked item) without attributing another caller's writes. */
-export function itemMutationPreconditionHistoryContext(pmRoot: string, ids: readonly unknown[]): Record<string, unknown> {
-  return Object.assign({}, ...conditionsFor(pmRoot, ids).map((condition) => condition.historyContext));
 }

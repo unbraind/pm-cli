@@ -10,10 +10,11 @@ import type { WorkflowPolicyDecision } from "../policy/workflow-policy.js";
 import { enforceWorkflowMutation } from "../policy/workflow-policy-store.js";
 import { recordItemMetadataEnumeration } from "./item-metadata-read-work.js";
 import { isExactItemLookup, outsideExactItemLookup, pinnedStorageId, runWithExactItemLookup } from "./exact-item-lookup-scope.js";
-import { advanceItemMutationPreconditions, assertItemMutationPreconditions, itemMutationPreconditionHistoryContext, transactionCompensationHistoryContext } from "./item-mutation-precondition.js";
+import { advanceItemMutationPreconditions, assertItemMutationPreconditions, transactionCompensationHistoryContext } from "./item-mutation-precondition.js";
 import { attributedHistoryContext, historyMessageOf, withOwnAttribution, type AttributedReader } from "../checkpoint/mutation-context.js";
 import { assertStoredContentsReadable, type StoredContentsCandidate } from "./required-field-guard.js";
 import path from "node:path";
+import { runAsExtensionCallback } from "../extensions/callback-scope.js";
 import {
   getActiveExtensionRegistrations,
   hasActiveService,
@@ -1085,7 +1086,6 @@ async function mutateLockedItem(
     const historyContext = {
       ...params.resolveHistoryContext?.(),
       ...attributed(() => attributedHistoryContext(params.pmRoot, located.id, document.metadata.id)),
-      ...itemMutationPreconditionHistoryContext(params.pmRoot, [located.id, document.metadata.id]),
     };
     const targetItemFormat: ItemFormat = "toon";
     const serializedAfter = serializeItemDocument(afterDocument, {
@@ -1134,11 +1134,11 @@ async function mutateLockedItem(
           effectiveTargetItemPath,
           effectiveSerializedAfter,
           skipItemWrite,
-        } = resolveItemStoreWriteOverride(
+        } = runAsExtensionCallback(() => resolveItemStoreWriteOverride(
           serviceWriteOverride,
           targetItemPath,
           serializedAfter,
-        );
+        ));
         const overridden = skipItemWrite || effectiveTargetItemPath !== targetItemPath || effectiveSerializedAfter !== serializedAfter;
         return finishCommit(params.pmRoot, overridden, async () => {
           const releaseDerivedIndexLock = await acquireItemMetadataDerivedIndexLock(

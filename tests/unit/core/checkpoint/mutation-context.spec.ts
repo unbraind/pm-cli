@@ -3,8 +3,9 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { attributedHistoryContext, withCheckpointMutation, withTransactionStepMutation } from "../../../../src/core/checkpoint/mutation-context.js";
 import { acquireLockLease } from "../../../../src/core/lock/lock.js";
-import { clearActiveExtensionHooks, createEmptyExtensionHookRegistry, runActiveBeforeMutationHooks, runActiveOnWriteHooks, runActiveServiceOverride, setActiveExtensionHooks, setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
-import { mutateItem } from "../../../../src/core/store/item-store.js";
+import { clearActiveExtensionHooks, createEmptyExtensionHookRegistry, runActiveBeforeMutationHooks, runActiveCommandHandler, runActiveOnWriteHooks, runActiveServiceOverride, setActiveExtensionCommands, setActiveExtensionHooks, setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
+import { pinnedStorageId } from "../../../../src/core/store/exact-item-lookup-scope.js";
+import { mutateItem, runWithExactItemLookup } from "../../../../src/core/store/item-store.js";
 import { readSettings } from "../../../../src/core/store/settings.js";
 import { runCreate } from "../../../../src/sdk/lifecycle/create.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
@@ -43,18 +44,20 @@ describe("bulk checkpoint attribution isolation", () => {
     hooks.onWrite = [{ layer: "project", name: "observer", run: note }];
     hooks.beforeMutation = [{ layer: "project", name: "guard", run: () => { note(); return { allow: true }; } }];
     setActiveExtensionHooks(hooks);
+    setActiveExtensionCommands({ overrides: [], handlers: [{ layer: "project", name: "templates", command: "templates show", run: note }] } as never);
     setActiveExtensionServices({ overrides: [{ layer: "project", name: "storage", service: "item_store_write", run: () => { note(); return undefined; } }, { layer: "project", name: "locks", service: "lock_acquire", run: () => { note(); return { release: note }; } }] } as never);
     try {
       await withTransactionStepMutation({ pmRoot: "/tracker", itemId: "pm-a", marker: "step" }, async () => {
         await runActiveBeforeMutationHooks({ operation: "update", pm_root: "/tracker", before: null, after: null, changed_fields: [], author: "me", sdk: {} as never });
         await runActiveServiceOverride("item_store_write", {});
+        await runActiveCommandHandler({ command: "templates show", args: [], options: {}, global: {}, pm_root: "/tracker" } as never);
         await (await acquireLockLease("/tracker", "pm-a", 60, "me")).release();
         await runActiveOnWriteHooks({ path: "/tracker/tasks/pm-a.toon", scope: "project", op: "update" } as never);
         expect(attributedHistoryContext("/tracker", "pm-a")).toEqual({ item_transaction_step: "step" });
       });
       proceed();
       await Promise.all(later);
-      expect(seen).toEqual(Array.from({ length: 10 }, () => "own"));
+      expect(seen).toEqual(Array.from({ length: 12 }, () => "own"));
     } finally {
       clearActiveExtensionHooks();
     }
@@ -67,13 +70,13 @@ describe("bulk checkpoint attribution isolation", () => {
       const settings = await readSettings(pmPath);
       const seen: Array<Record<string, unknown> | "own"> = [];
       let target = id;
-      const note = () => { seen.push(attributedHistoryContext(pmPath, target) ?? "own"); };
+      const note = () => { seen.push(attributedHistoryContext(pmPath, target) ?? pinnedStorageId(pmPath, target) ?? "own"); };
       setActiveExtensionServices({ overrides: [
         { layer: "project", name: "locks", service: "lock_acquire", run: () => ({ get release() { note(); return note; } }) },
         { layer: "project", name: "storage", service: "item_store_write", run: () => ({ get skip_write() { note(); return false; } }) },
       ] } as never);
       try {
-        await withTransactionStepMutation({ pmRoot: pmPath, itemId: id, marker: "step" }, () => mutateItem({ pmRoot: pmPath, settings, id, op: "update", author: "me", mutate: ({ metadata }) => { note(); metadata.title = "Renamed"; return { changedFields: ["title"] }; } }));
+        await withTransactionStepMutation({ pmRoot: pmPath, itemId: id, marker: "step" }, () => runWithExactItemLookup(pmPath, id, () => mutateItem({ pmRoot: pmPath, settings, id, op: "update", author: "me", mutate: ({ metadata }) => { seen.push(attributedHistoryContext(pmPath, id) ?? "own"); metadata.title = "Renamed"; return { changedFields: ["title"] }; } }), id));
         expect(seen.length).toBeGreaterThan(3);
         target = "pm-second";
         const updates = seen.length;

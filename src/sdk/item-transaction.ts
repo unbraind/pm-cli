@@ -609,7 +609,8 @@ function bulkHistoryMarker(
  * Run a step's write so that its history names the step in its context, and
  * as its message where the row gives none. The marker never reaches the write
  * as an option: a closure without a reason would store it as one (pm-nvzuj9).
- * Extensions start and stop outside, so what they write then is their own.
+ * Extensions start and stop outside, so what they write then is their own. A
+ * finalization, which bypasses action dispatch, gets their scope from here.
  */
 function writeAsStep<T>(config: { pmRoot: string; transactionId: string }, stepId: string, target: { id: string; storageId: string | undefined }, write: () => Promise<T>): Promise<T> {
   // An item no lookup finds is refused by the write, which names it as the row does.
@@ -643,9 +644,10 @@ async function isUpdateMarkerApplied(
 }
 
 /**
- * How far history shows a step got. Releases before pm-9u18ud closed an item in
- * two writes and stored the first, its field edits, with the step in the
- * context and no message; every other write of a step has one.
+ * How far history shows a step got since it was last rolled back. Releases
+ * before pm-9u18ud closed an item in two writes and stored the first, its field
+ * edits, with the step in the context and no message; the write that completes
+ * a step has one.
  */
 async function stepProgress(
   pmRoot: string,
@@ -660,9 +662,10 @@ async function stepProgress(
     stepId,
     "compensate",
   );
-  const latest = entries.filter((entry) => namesStep(entry, applyMarker) || namesStep(entry, compensateMarker)).at(-1);
-  if (latest === undefined || namesStep(latest, compensateMarker)) return "none";
-  return latest.message === undefined ? "partial" : "applied";
+  const undoneAt = entries.map((entry) => namesStep(entry, compensateMarker)).lastIndexOf(true);
+  const attempt = entries.slice(undoneAt + 1).filter((entry) => namesStep(entry, applyMarker));
+  if (attempt.length === 0) return "none";
+  return attempt.some((entry) => entry.message !== undefined) ? "applied" : "partial";
 }
 
 /** Capture the restore target used to compensate an update or close mutation. */
@@ -1686,14 +1689,11 @@ function buildFinalizeStep(
         ...(mutation.set === undefined ? {} : { set: mutation.set }),
         ...(mutation.unset === undefined ? {} : { unset: mutation.unset }),
       });
-      // The store write bypasses action dispatch, so it opens the extension scope an update row's dispatch would.
-      // Activation stays outside the step's attribution scope: only the finalization write carries the marker.
-      const finalized = await runInActiveExtensionScope(config.pmRoot, () => runWithItemMutationPrecondition({
+      const finalized = await writeAsStep(config, stepId, { id: mutation.id, storageId }, () => runWithItemMutationPrecondition({
         pmRoot: config.pmRoot,
         id,
         // A finalization is one locked write, so the guard judges exactly the document it is about to change.
         validate: (document) => { if (match !== undefined) assertUpsertMatchCurrent(document, mutation.id, match); },
-        historyContext: { item_transaction_step: marker },
       // The write resolves exactly the storage id the row reached, never another item a fallback spelling of it names.
       }, () => writeAtStorageTarget(config.pmRoot, mutation.id, storageId, write)));
       config.uniqueIndex.invalidate();

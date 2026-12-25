@@ -767,10 +767,10 @@ export async function runActiveCommandHandler(
       warnings: [],
     };
   }
-  return runCommandHandler(commands, {
+  return runAsExtensionCallback(() => runCommandHandler(commands, {
     ...context,
     ...resolvePortableWorkspaceContext(context.pm_root),
-  });
+  }));
 }
 
 /** Implements run active parser override for the public runtime surface of this module. */

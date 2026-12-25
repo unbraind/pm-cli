@@ -166,6 +166,40 @@ describe("receipts of transaction rows (pm-dox5dd)", () => {
     });
   });
 
+  it.each<BulkItemMutation>([{ op: "finalize", id: "pm-first", set: { title: "Imported" } }, { op: "update", id: "pm-first", options: { title: "Imported" } }])("attributes to a row nothing that a hook of its write goes on to write: %j", async (row) => {
+    await withTempPmPath(async (context) => {
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "observer"), name: "observer", manifestOverrides: { capabilities: ["hooks"] },
+        entrySource: "export default { activate(api) { api.hooks.onWrite((written) => globalThis.pmSpecNote?.(written)); } };",
+      });
+      const client = new PmClient({ pmRoot: context.pmPath, author: "agent-a" });
+      await client.create({ id: "pm-first", title: "First", type: "Task" } as never);
+      let later: Promise<unknown> | undefined;
+      let proceed = (): void => undefined;
+      const written = new Promise<void>((resolve) => { proceed = resolve; });
+      const scope = globalThis as { pmSpecNote?: () => void };
+      scope.pmSpecNote = () => { later ??= written.then(() => new PmClient({ pmRoot: context.pmPath, author: "observer", noExtensions: true }).update("pm-first", { title: "Observed" })); };
+      const batch = { pmRoot: context.pmPath, author: "agent-a", transactionId: "continued", mutations: [row] };
+      try {
+        await expect(commitItemMutations({ ...batch, onTransition: async ({ transition }) => {
+          if (transition !== "step_applied") return;
+          proceed();
+          await later;
+          throw new WorkspaceTransactionInterruptedError("Crash");
+        } })).rejects.toThrow("Crash");
+        expect(later).toBeDefined();
+      } finally {
+        delete scope.pmSpecNote;
+      }
+      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
+      expect((await client.get("pm-first")).item.title).toBe("Observed");
+      const entries = (await readFile(path.join(context.pmPath, "history", "pm-first.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as { author: string; context?: Record<string, unknown> });
+      expect(entries).toHaveLength(3);
+      expect(entries.at(-1)).toMatchObject({ author: "observer" });
+      expect(entries.at(-1)?.context?.item_transaction_step).toBeUndefined();
+    });
+  });
+
   it("attributes to a row nothing that an extension writes while it starts and stops", async () => {
     await withTempPmPath(async (context) => {
       await writeTestExtension({
@@ -181,6 +215,7 @@ describe("receipts of transaction rows (pm-dox5dd)", () => {
         for (const id of ids.slice(0, 3)) await client.create({ id, title: id, type: "Task", assignee: "agent-a" } as never);
         await expect(commitItemMutations({ pmRoot: context.pmPath, author: "agent-a", transactionId: "observed", mutations: [
           { op: "update", id: ids[0]!, options: { title: "Renamed" } }, { op: "close", id: ids[1]!, reason: "done" }, { op: "release", id: ids[2]! }, { op: "create", id: ids[3]!, options: { title: "Fourth", type: "Task" } },
+          { op: "finalize", id: ids[0]!, set: { title: "Imported" } },
         ] })).resolves.toMatchObject({ status: "committed" });
       } finally {
         delete scope.pmSpecNote;

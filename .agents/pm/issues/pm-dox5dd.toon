@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[3]: "area:claims","area:sdk-transactions",receipt-contract
 created_at: "2026-12-14T14:28:54.827Z"
-updated_at: "2026-12-25T21:57:36.554Z"
+updated_at: "2026-12-25T22:25:08.125Z"
 closed_at: "2026-12-25T18:19:34.780Z"
 completed_at: "2026-12-25T18:19:34.780Z"
 author: "harness:claude-code"
@@ -20,7 +20,7 @@ expected_result: A row that closes a claimed item of another principal reports t
 actual_result: "It reports released_claim and the claim_released warning, also through pm item complete with a transaction id"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1851,discovered_from,"2026-12-14T14:28:54.827Z","harness:claude-code","cli:create:dep",detected
-notes[8]{created_at,author,text}:
+notes[9]{created_at,author,text}:
   "2026-12-25T18:18:43.244Z","harness:claude-code","Outcomes of update and close rows carry released_claim, completion, follow_up and non-empty warnings, by the names of the single commands. changed_fields stays out: it is no receipt, and a batch would repeat it for every row."
   "2026-12-25T18:18:43.818Z","harness:claude-code","A resume inspects every row again and used to replace the recorded results. inspect now receives the result the journal recorded, so a receipt survives an interruption. Only a row written but not yet recorded loses it, since the history does not hold the previous holder."
   "2026-12-25T18:55:23.084Z","harness:claude-code","A resumed batch keeps the outcome of an update that found its item closed as asked, since such a row writes no history that could prove it. A close row with releaseAssignment reports the receipts of its closure; it ended in a type error before."
@@ -29,6 +29,7 @@ notes[8]{created_at,author,text}:
   "2026-12-25T20:41:20.340Z","harness:claude-code","Extension code that a row's write calls (hooks, guards, the storage override) runs outside the attribution of the step, also in what it goes on to do later. A rollback therefore keeps an edit that an extension makes on its own account. The spelling a row uses stays pinned to the item that was inspected, although another writer creates one that answers to it first."
   "2026-12-25T21:23:54.101Z","harness:claude-code",The release callback that a lock override returns runs outside the attribution of the step as well.
   "2026-12-25T21:57:36.554Z","harness:claude-code","A locked write now takes the attribution when it begins and runs everything it calls outside it: guards, hooks, storage overrides, the getters of the results they return, and lock callbacks. Isolating each call to an extension one by one had left another path open in every review round. The extensions of a row also start and stop outside its attribution."
+  "2026-12-25T22:25:08.125Z","harness:claude-code","A finalize row uses the same attribution as every other row. The second mechanism, a history context on the write precondition, is removed: every write of the same item inherited it, also one an extension made later. Command handlers of extensions, such as the one that loads a template, run outside the attribution too. A row counts as done once its completing entry is in the history, whatever entry follows."
 files[5]{path,scope,note}:
   docs/SDK.md,project,what an outcome carries
   src/core/extensions/callback-scope.ts,project,Runs extension code outside the scopes of the write that calls it

@@ -187,6 +187,16 @@ describe("an update that closes its item (pm-9u18ud)", () => {
       await expect(client.update(id, { status: "closed", closeReason: "Shipped", chosenType: "Issue" } as never)).rejects.toThrow('Disallowed transition for type "Issue"');
       await expect(client.update(id, { status: "blocked", chosenType: "Issue" } as never)).rejects.toThrow('Disallowed transition for type "Issue": open -> blocked');
       expect(await bytes(context, id)).toEqual(before);
+      // The field stores its value as it is, also where the option would take that for the alias of a type with a rule.
+      const configured = JSON.parse(await readFile(settingsFile, "utf8")) as { schema: { type_workflows: object[] } };
+      configured.schema.type_workflows.push({ type: "Review", allowed_transitions: [] });
+      await writeFile(settingsFile, JSON.stringify({ ...configured, item_types: { definitions: [{ name: "Review", folder: "reviews", aliases: ["issues"] }] } }));
+      await expect(client.update(await create(client), { status: "blocked", type: "issues" })).rejects.toThrow('Disallowed transition for type "Review"');
+      await expect(client.update(await create(client), { status: "blocked", chosenType: "issues" } as never)).resolves.toMatchObject({ item: { type: "issues", status: "blocked" } });
+      // A forbidden transition is named before a missing reason, which would not help it.
+      await governance(context, { require_close_reason: true });
+      await expect(client.update(id, { status: "closed", type: "Issue" })).rejects.toThrow('Disallowed transition for type "Issue"');
+      expect(await bytes(context, id)).toEqual(before);
       // The rule of the type that the item leaves does not hold it back.
       const issue = await create(client, { type: "Issue", createMode: "progressive" });
       await expect(client.update(issue, { status: "closed", closeReason: "Shipped", chosenType: "Task" } as never)).resolves.toMatchObject({ item: { type: "Task", status: "closed" } });
@@ -206,6 +216,8 @@ describe("an update that closes its item (pm-9u18ud)", () => {
       const before = await bytes(context, id);
       await expect(client.update(id, { title: "Renamed", status: "closed", closeReason: "Shipped", message: "Issue" })).rejects.toThrow('Disallowed transition for type "Task"');
       expect(await bytes(context, id)).toEqual(before);
+      const issue = await create(client, { type: "Issue" });
+      await expect(client.update(issue, { title: "Renamed", status: "closed", closeReason: "Shipped", message: "Task" })).resolves.toMatchObject({ item: { type: "Issue", status: "closed" } });
     });
   });
 

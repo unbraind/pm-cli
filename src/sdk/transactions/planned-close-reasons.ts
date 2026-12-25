@@ -69,7 +69,7 @@ export async function assertPlannedCloseReasons(
     const prefixedId = normalizeItemId(mutation.id, settings.id_prefix);
     if (mutation.op === "create") created.add(prefixedId);
     if (item === undefined || mutation.op === "create" || mutation.op === "release") continue;
-    const isFirst = !reached.has(item.file) && (item.storageId === mutation.id || !created.has(prefixedId));
+    const isFirst = !reached.has(item.file) && (item.storageId === mutation.id.trim().replace(/^#/u, "") || !created.has(prefixedId));
     if (mutation.op === "update" && isFirst) await forRow(mutation, index, () => judge(mutation, item));
     reached.add(item.file);
   }
