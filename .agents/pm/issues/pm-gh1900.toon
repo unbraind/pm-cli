@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: "area:locks","area:sdk",error-quality,"gh:1900"
 created_at: "2026-12-24T15:14:05.055Z"
-updated_at: "2026-12-25T06:02:06.056Z"
+updated_at: "2026-12-25T07:11:31.770Z"
 closed_at: "2026-12-24T19:15:04.451Z"
 completed_at: "2026-12-24T19:15:04.451Z"
 author: "harness:claude-code"
@@ -43,6 +43,11 @@ files[5]:
   - path: tests/unit/core/lock/lock-storage-errors.spec.ts
     scope: project
 close_reason: A lock folder that cannot be written is reported at once with its file error
+contract_change:
+  api: Error codes of lock acquisition
+  before: A lock folder that cannot be written ends in lock_conflict after the wait
+  after: "It ends at once in lock_storage_failed, with the file error as cause"
+  migrate: Handle lock_storage_failed as a storage fault. Keep the retry for lock_conflict only
 escape_class: production_defect
 gate_evidence:
   disposition: gate_added

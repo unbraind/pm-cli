@@ -1614,6 +1614,9 @@ describe("public merge-safety SDK primitives", () => {
             source_context_selected: true,
             source_policy: { write_override_applied: true },
           });
+          // Whitespace around the inherited tracker path selects the same tracker.
+          const padded = { ...process.env, PM_SOURCE_PM_PATH: `${process.env.PM_SOURCE_PM_PATH} ` };
+          expect(resolveMergeInstallContext({ cwd: sandboxRoot, dryRun: false, environment: padded }).pm_root).toBe(process.env.PM_SOURCE_PM_PATH);
         } finally {
           process.chdir(previousCwd);
         }

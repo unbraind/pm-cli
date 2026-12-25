@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[5]: agent-ux,"area:sdk",data-integrity,"gh:1902",tracker-scope
 created_at: "2026-12-25T05:29:02.561Z"
-updated_at: "2026-12-25T06:52:12.587Z"
+updated_at: "2026-12-25T07:11:32.367Z"
 closed_at: "2026-12-25T06:52:12.567Z"
 completed_at: "2026-12-25T06:52:12.567Z"
 author: "harness:claude-code"
@@ -24,7 +24,7 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-5fb5jz,related,"2026-12-25T05:29:02.561Z","harness:claude-code","cli:create:dep",detected
   pm-kvev,related,"2026-12-25T05:29:02.561Z","harness:claude-code","cli:create:dep",detected
   pm-ryik,related,"2026-12-25T05:29:02.561Z","harness:claude-code","cli:create:dep",detected
-notes[2]:
+notes[3]:
   - created_at: "2026-12-25T06:05:51.236Z"
     author: "harness:claude-code"
     text: "An explicit path goes through selectExplicitPmRoot in src/core/store/paths.ts. A settings.json with top-level keys but without id_prefix or item_format belongs to another tool, and the path stands for .agents/pm below the folder. Keys in comments and nested keys do not count. An empty, keyless or unreadable settings file does not count as foreign, so health and the repair commands still reach a tracker with damaged settings. A folder with item history or the schema files of init stays selected when no tracker is below it.\n\nReproduced side by side with release 2026.12.24 and the branch. Release: list returned no items, and create through the CLI and the SDK client wrote tasks, history, locks and runtime into the project folder. Branch: the CLI, the SDK client and MCP all read and wrote the tracker in .agents/pm, and the project folder held nothing new."
@@ -32,6 +32,9 @@ notes[2]:
   - created_at: "2026-12-25T06:35:41.321Z"
     author: "harness:claude-code"
     text: Three more readers chose a root by their own rule and now use resolvePmRoot. A standalone commitItemMutations call kept its lock and journal in the named project folder while its items went to the tracker below it. pm init with a positional folder wrote into a project that holds another tool's settings. The session attribution of a selected workspace without a tracker fell back to the session of the current workspace.
+  - created_at: "2026-12-25T07:10:23.746Z"
+    author: "harness:claude-code"
+    text: "A review of the pull request found that pm init with a positional folder and force had stopped creating root-level storage and updated the tracker below the folder instead. The folder itself is the target again, and only the settings.json of another tool sends it to .agents/pm. A transaction that an earlier release recorded in the named project folder continues there, so a retry finds its journal."
 learnings[1]{created_at,author,text}:
   "2026-12-25T06:05:53.511Z","harness:claude-code","A file name alone does not identify the owner of a file. settings.json is a common name, so a check that adopts a folder must look for a key that only pm writes, and a check that rejects one must leave damaged pm files selectable."
 files[5]{path,scope,note}:
@@ -46,6 +49,11 @@ docs[2]{path,scope,note}:
   docs/CONFIGURATION.md,project,Which tracker an explicit path selects
   docs/SDK.md,project,The same selection for every SDK and MCP call
 close_reason: An explicit path never takes another tool's settings.json for a tracker
+contract_change:
+  api: "resolvePmRoot, the pmRoot and path options, --pm-path and PM_PATH"
+  before: Any folder with a settings.json is taken for the tracker
+  after: "A settings.json with keys but without id_prefix and item_format belongs to another tool, and the path stands for .agents/pm below the folder"
+  migrate: Add id_prefix to the settings of a root-level tracker that names neither key
 escape_class: production_defect
 gate_evidence:
   disposition: gate_added

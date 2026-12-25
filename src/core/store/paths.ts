@@ -148,7 +148,7 @@ function isForeignSettingsFile(settingsPath: string): boolean {
 
 /** Return whether a folder holds what only a tracker root does: item history, or the schema that `pm init` writes. */
 function hasTrackerData(root: string): boolean {
-  if (pathExists(path.join(root, "schema", "workflows.json"))) return true;
+  if (["statuses.json", "workflows.json"].some((name) => pathExists(path.join(root, "schema", name)))) return true;
   try {
     return readdirSync(path.join(root, "history")).some((name) => name.endsWith(".jsonl"));
   } catch {
@@ -190,7 +190,7 @@ function selectExplicitPmRoot(named: string): string {
   const nestedRoot = path.join(named, PM_DIRNAME);
   const settingsPath = getSettingsPath(named);
   // The default location is a tracker root, never a project, so a root selected below keeps selecting itself.
-  if (path.join(path.dirname(path.dirname(named)), PM_DIRNAME) === named) return named;
+  if (named.toLowerCase().endsWith(path.join(path.sep, PM_DIRNAME))) return named;
   if (!pathExists(settingsPath)) {
     return pathExists(getSettingsPath(nestedRoot)) ? nestedRoot : named;
   }

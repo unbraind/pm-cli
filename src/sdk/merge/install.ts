@@ -248,7 +248,7 @@ export function resolveMergeInstallContext(options: {
   const { explicitPath } = options;
   const sourceWorkspaceRoot =
     options.environment.PM_SOURCE_WORKSPACE_ROOT?.trim();
-  const sourcePmRoot = options.environment.PM_SOURCE_PM_PATH?.trim() ? options.environment.PM_SOURCE_PM_PATH : undefined;
+  const sourcePmRoot = options.environment.PM_SOURCE_PM_PATH?.trim();
   const sourcePolicy = resolveSourceContextWritePolicy(options.environment);
   const sourceCoordinatesAvailable = Boolean(
     sourceWorkspaceRoot && sourcePmRoot,
@@ -269,7 +269,7 @@ export function resolveMergeInstallContext(options: {
   }
   if (sourceContextSelected) {
     return {
-      pm_root: path.resolve(sourcePmRoot as string),
+      pm_root: resolvePmRoot(options.cwd, options.environment.PM_SOURCE_PM_PATH),
       workspace_start: path.resolve(sourceWorkspaceRoot as string),
       source_coordinates_available: true,
       source_context_selected: true,

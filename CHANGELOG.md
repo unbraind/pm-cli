@@ -2,16 +2,19 @@
 
 ## Unreleased
 
+### Changed (SDK contract)
+
+- GH-1902: an explicit --pm-path accepts any settings.json as a tracker, hides the real one and writes beside it: Any folder with a settings.json is taken for the tracker → A settings.json with keys but without id_prefix and item_format belongs to another tool, and the path stands for .agents/pm below the folder. Migrate: Add id_prefix to the settings of a root-level tracker that names neither key ([pm-gh1902](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1902.toon))
+- GH-1900: an unwritable locks folder is reported as a lock held by an unknown owner: A lock folder that cannot be written ends in lock_conflict after the wait → It ends at once in lock_storage_failed, with the file error as cause. Migrate: Handle lock_storage_failed as a storage fault. Keep the retry for lock_conflict only ([pm-gh1900](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1900.toon))
+- GH-1894: a verified read-through of SDK mutation events verifies every selected history chain again for each page: Verified pages and the fallback for an unusable index ordered events of one instant by language and issued version-1 cursors → All pages order them by the bytes of their stream ids and issue version-2 cursors, which an earlier release refuses. Migrate: Continue a saved version-1 cursor as before, and expect events of its instant once more. Read a cursor that this release issued with this release or a later one ([pm-gh1894](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1894.toon))
+- A recurring event disappears from calendar and context when its series began long before the window: The limit counted the occurrences of a rule from the start of its series, so an old series had none left in the window → The limit counts the occurrences inside the requested window. Migrate: Remove a limit that was raised only to reach a later window ([pm-3kh2h3](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-3kh2h3.toon))
+- GH-1898: pm context builds a year of rows for every recurring event before it applies the agenda limit: A calendar cursor of an earlier release continues a window with recurring events → It is refused once with invalid_query_cursor, because its digest covered rows that are no longer built. Migrate: Repeat the query without after. To read only the agenda of a context, call readCalendarAgenda ([pm-gh1898](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1898.toon))
+
 ### Fixed
 
 - Recovery commands name a resolved tracker root that --pm-path trimming re-resolves to another directory ([pm-5fb5jz](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-5fb5jz.toon))
-- GH-1902: an explicit --pm-path accepts any settings.json as a tracker, hides the real one and writes beside it ([pm-gh1902](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1902.toon))
 - A writer without the index lock is not recognized by another SDK entry point ([pm-77b4fc](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-77b4fc.toon))
 - Two source files contain a raw NUL byte, so git and GitHub show no diff for them ([pm-6m2ud3](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6m2ud3.toon))
-- GH-1900: an unwritable locks folder is reported as a lock held by an unknown owner ([pm-gh1900](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1900.toon))
-- GH-1894: a verified read-through of SDK mutation events verifies every selected history chain again for each page ([pm-gh1894](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1894.toon))
-- A recurring event disappears from calendar and context when its series began long before the window ([pm-3kh2h3](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-3kh2h3.toon))
-- GH-1898: pm context builds a year of rows for every recurring event before it applies the agenda limit ([pm-gh1898](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1898.toon))
 
 ## 2026.12.25 - 2026-12-25
 

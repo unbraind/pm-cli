@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: "area:calendar","area:context","gh:1898",performance
 created_at: "2026-12-24T07:58:33.012Z"
-updated_at: "2026-12-25T06:02:05.176Z"
+updated_at: "2026-12-25T07:11:29.698Z"
 closed_at: "2026-12-24T19:15:00.963Z"
 completed_at: "2026-12-24T19:15:00.963Z"
 author: "harness:claude-code"
@@ -42,6 +42,11 @@ files[5]{path,scope,note}:
 docs[1]{path,scope,note}:
   docs/SDK.md,project,readCalendarAgenda
 close_reason: "A limited agenda costs what it shows, not every occurrence in its window"
+contract_change:
+  api: "runCalendar and PmClient.calendar, option after"
+  before: A calendar cursor of an earlier release continues a window with recurring events
+  after: "It is refused once with invalid_query_cursor, because its digest covered rows that are no longer built"
+  migrate: "Repeat the query without after. To read only the agenda of a context, call readCalendarAgenda"
 escape_class: production_defect
 gate_evidence:
   disposition: gate_added

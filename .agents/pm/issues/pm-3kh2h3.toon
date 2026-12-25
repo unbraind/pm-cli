@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: calendar,data-visibility,recurrence,sdk
 created_at: "2026-12-24T10:59:37.456Z"
-updated_at: "2026-12-24T23:18:36.660Z"
+updated_at: "2026-12-25T07:11:30.307Z"
 closed_at: "2026-12-24T19:15:02.034Z"
 completed_at: "2026-12-24T19:15:02.034Z"
 author: "harness:claude-code"
@@ -28,6 +28,11 @@ files[2]{path,scope,note}:
 docs[1]{path,scope,note}:
   docs/COMMANDS.md,project,Series of any age
 close_reason: A recurring event of any age shows its occurrences in the window
+contract_change:
+  api: "runCalendar and PmClient.calendar, option occurrenceLimit"
+  before: "The limit counted the occurrences of a rule from the start of its series, so an old series had none left in the window"
+  after: The limit counts the occurrences inside the requested window
+  migrate: Remove a limit that was raised only to reach a later window
 escape_class: production_defect
 gate_evidence:
   disposition: gate_added

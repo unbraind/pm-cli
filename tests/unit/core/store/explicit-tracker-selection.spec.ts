@@ -1,7 +1,7 @@
 /** Which tracker an explicitly named folder stands for, and how a printed command names one (GH-1902, pm-5fb5jz). */
 import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { formatPmCliErrorForJson } from "../../../../src/cli/error-guidance.js";
@@ -9,7 +9,7 @@ import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 import { renderReplayablePath, resolvePmRoot } from "../../../../src/core/store/paths.js";
 import { buildTrackerInitializationRecovery } from "../../../../src/core/store/tracker-preflight.js";
 import { runInit } from "../../../../src/sdk/init.js";
-import { commitItemMutations } from "../../../../src/sdk/item-transaction.js";
+import { commitItemMutations, readItemTransaction } from "../../../../src/sdk/item-transaction.js";
 import { quoteCommandArg, renderPmCommand, resolvePmCommandScopeArgs } from "../../../../src/sdk/command-line.js";
 import { buildPlanMutationReceipt } from "../../../../src/sdk/lifecycle/plan-mutation-receipt.js";
 import { _testOnlyWorkspacePosition as workspacePositionTestOnly } from "../../../../src/sdk/governance/workspace-position.js";
@@ -80,7 +80,11 @@ describe("the tracker an explicit path selects (GH-1902)", () => {
       await runInit(undefined, { path: path.dirname(settings) }, { defaults: true, agentGuidance: "status" });
       await writeFile(settings, '{"version": 1,');
       await rm(path.join(root, "tracker", "history"), { recursive: true });
-      expect(resolvePmRoot("/", path.dirname(settings))).toBe(path.dirname(settings));
+      // Either of the schema files that only pm writes is enough, also after a partial restore.
+      for (const lost of ["workflows.json", "types.json"]) {
+        await rm(path.join(root, "tracker", "schema", lost));
+        expect(resolvePmRoot("/", path.dirname(settings))).toBe(path.dirname(settings));
+      }
     });
   });
 
@@ -97,6 +101,10 @@ describe("the tracker an explicit path selects (GH-1902)", () => {
       write(tracker, FOREIGN);
       expect(resolvePmRoot("/", tracker)).toBe(tracker);
       expect(resolvePmRoot("/", project)).toBe(tracker);
+      // A volume that ignores case reaches the same folder by this name.
+      const upper = path.join(project, ".AGENTS", "PM");
+      write(upper, FOREIGN);
+      expect(resolvePmRoot("/", upper)).toBe(upper);
       // Without settings of its own it stays selected too, whatever is below it.
       await rm(path.join(tracker, "settings.json"));
       write(path.join(tracker, ".agents", "pm"), PM_SETTINGS);
@@ -115,6 +123,10 @@ describe("the tracker an explicit path selects (GH-1902)", () => {
       await commitItemMutations({ pmRoot: project, author: "importer", transactionId: "standalone", mutations: [{ op: "create", id: "batch", options: { title: "Batch", type: "Task" } }] });
       expect(await readdir(project)).toEqual(before);
       expect((await new PmClient({ pmRoot: tracker }).itemTransactions.status("standalone"))?.journal.status).toBe("committed");
+      // Releases up to 2026.12.25 kept the journal in the named project folder, where a retry still has to find it.
+      await rename(path.join(tracker, "transactions"), path.join(project, "transactions"));
+      expect((await readItemTransaction(project, "standalone"))?.journal.status).toBe("committed");
+      expect(await readItemTransaction(tracker, "standalone")).toBeUndefined();
     });
   });
 
@@ -124,6 +136,13 @@ describe("the tracker an explicit path selects (GH-1902)", () => {
       const { path: initialized } = await runInit(path.join(parent, "project"), {}, { defaults: true, agentGuidance: "skip" });
       expect(initialized).toBe(path.join(parent, "project", ".agents", "pm"));
       expect(readFileSync(path.join(parent, "project", "settings.json"), "utf8")).toBe(FOREIGN);
+      // Without such a file the folder itself is the target: refused beside a tracker, and created there with force.
+      const [plain, nested] = [path.join(parent, "plain"), path.join(parent, "plain", ".agents", "pm")];
+      await runInit(undefined, { path: nested }, { defaults: true, agentGuidance: "skip" });
+      const before = readFileSync(path.join(nested, "settings.json"), "utf8");
+      await expect(runInit(plain, {}, { defaults: true, agentGuidance: "skip" })).rejects.toMatchObject({ context: { code: "workspace_root_pm_path" } });
+      expect((await runInit(plain, {}, { defaults: true, agentGuidance: "skip", force: true, idPrefix: "other" })).path).toBe(plain);
+      expect(readFileSync(path.join(nested, "settings.json"), "utf8")).toBe(before);
     });
   });
 

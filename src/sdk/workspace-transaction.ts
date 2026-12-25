@@ -5,6 +5,7 @@
  * mutation primitives without rewriting immutable item or relationship history.
  */
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { appendWorkspaceAuditEvent, getWorkspaceHistoryPath, WORKSPACE_HISTORY_ID } from "../core/history/workspace-history.js";
 import { readHistoryEntries } from "./history-read.js";
 import { acquireLock } from "../core/lock/lock.js";
@@ -204,10 +205,12 @@ function requiredText(value: unknown, label: string): string {
 export function validateWorkspaceTransactionIdentity(options: Pick<CommitWorkspaceTransactionOptions, "pmRoot" | "transactionId" | "author">): Pick<CommitWorkspaceTransactionOptions, "pmRoot" | "transactionId" | "author"> {
   const { pmRoot } = options;
   requiredText(pmRoot, "Transaction pmRoot");
+  const transactionId = requiredIdentifier(options.transactionId, "Transaction id");
   return {
-    // The journal and the lock belong to the tracker that the steps write to.
-    pmRoot: resolvePmRoot(process.cwd(), pmRoot),
-    transactionId: requiredIdentifier(options.transactionId, "Transaction id"),
+    // The journal and the lock belong to the tracker that the steps write to. A transaction that an earlier release began
+    // beside that tracker, in the project folder the caller named, continues where its journal is.
+    pmRoot: existsSync(journalPath(pmRoot, transactionId)) ? pmRoot : resolvePmRoot(process.cwd(), pmRoot),
+    transactionId,
     author: requiredText(options.author, "Transaction author"),
   };
 }

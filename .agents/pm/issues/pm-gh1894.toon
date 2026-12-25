@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: "area:sdk","gh:1894",history,integrity,performance
 created_at: "2026-12-24T02:42:51.293Z"
-updated_at: "2026-12-25T00:45:04.131Z"
+updated_at: "2026-12-25T07:11:31.013Z"
 closed_at: "2026-12-24T19:15:03.234Z"
 completed_at: "2026-12-24T19:15:03.234Z"
 author: "harness:claude-code"
@@ -41,6 +41,11 @@ files[4]{path,scope,note}:
 docs[1]{path,scope,note}:
   docs/SDK_CONTEXT_COORDINATION.md,project,Cost of verification and the state digest
 close_reason: Verified event pages verify only what changed since this process verified it
+contract_change:
+  api: Mutation event cursors of listMutationEvents
+  before: Verified pages and the fallback for an unusable index ordered events of one instant by language and issued version-1 cursors
+  after: "All pages order them by the bytes of their stream ids and issue version-2 cursors, which an earlier release refuses"
+  migrate: "Continue a saved version-1 cursor as before, and expect events of its instant once more. Read a cursor that this release issued with this release or a later one"
 escape_class: production_defect
 gate_evidence:
   disposition: gate_added

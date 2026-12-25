@@ -4,6 +4,7 @@
  * Implements the pm init command surface and its agent-facing runtime behavior.
  */
 import fs from "node:fs/promises";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
@@ -493,7 +494,10 @@ function resolveInitInvocation(
     };
   }
   if (global.path === undefined && isPathLikeInitTarget(prefixArg)) {
-    const positionalTarget = resolvePmRoot(cwd, prefixArg);
+    const named = path.resolve(cwd, prefixArg!.trim());
+    // The folder itself is the target, which --force may turn into a root-level tracker. Only the settings.json of
+    // another tool is never taken over (GH-1902).
+    const positionalTarget = existsSync(path.join(named, "settings.json")) ? resolvePmRoot(cwd, named) : named;
     return {
       pmRoot: positionalTarget,
       prefixArg: undefined,
