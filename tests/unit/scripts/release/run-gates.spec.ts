@@ -175,7 +175,7 @@ describe("scripts/release/run-gates", () => {
         return {
           status: 0,
           stdout:
-            '{"ok":true,"analyzers":{"deepscan":{"new_issues":0},"codefactor":{"new_issues":0}}}',
+            '{"ok":true,"analyzers":{"codefactor":{"new_issues":0}}}',
           stderr: "",
         };
       }

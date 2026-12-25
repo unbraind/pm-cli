@@ -85,12 +85,10 @@ describe("release manifest inventory (pm-t4prek)", () => {
     const sha = execFileSync("git", ["rev-parse", "HEAD"], options).trim();
     execFileSync("git", ["-c", "tag.gpgsign=false", "tag", "v2026.9.26"], options);
     const responses = new Map<string, unknown>([
-      [`commits/${sha}/status`, { statuses: [] }],
       [`commits/${sha}/check-runs?per_page=100`, { check_runs: [] }],
       [`commits/${sha}/pulls?per_page=100`, []],
-      [`commits/${parent}/status`, { statuses: [{ context: "DeepScan", state: "success", description: "0 new issues" }] }],
       [`commits/${parent}/check-runs?per_page=100`, { check_runs: [{ name: "CodeFactor", status: "completed", conclusion: "success", output: { title: "No issues found.", annotations_count: 0 } }] }],
-      ["branches/main/protection", { required_status_checks: { strict: true, contexts: ["DeepScan", "CodeFactor"] } }],
+      ["branches/main/protection", { required_status_checks: { strict: true, contexts: ["CodeFactor"] } }],
     ]);
     vi.doMock("node:child_process", () => ({
       spawnSync: (command: string, args: string[]) => {

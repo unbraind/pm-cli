@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[4]: governance,lifecycle,sdk,transactions
 created_at: "2026-12-24T04:02:04.922Z"
-updated_at: "2026-12-24T04:56:45.681Z"
+updated_at: "2026-12-25T11:33:14.533Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "With the policy on, a batch whose update row closes an item without a reason or message is refused before anything is written; with it off the item stores no close_reason; a row's own message is its evidence; recovery and rollback still recognize the step"
@@ -17,4 +17,6 @@ expected_result: "The row is refused before the first write when the policy requ
 actual_result: The item closes with the internal step marker as its close reason
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-zm2q04,discovered_from,"2026-12-24T04:02:04.922Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-25T11:33:14.532Z","harness:claude-code","Compatibility fact for the stricter rule: the Jira connector package sends a close reason for imported closed issues since its release 2026.12.25 (pull request 309 in its repository, merged 2026-12-25). Its earlier releases send none, so on a tracker whose policy requires a reason, their import of a closed issue would be refused once this item is fixed."
 body: "The step passes its marker as the message of the update, and a routed close takes the message as closure evidence. The marker also replaces a message the row itself gives, so the caller's words are lost. update-many and close-many had the same defect and now carry their text apart from the caller's message. A transaction needs more: history must keep the marker, since recovery finds an applied step by it, and a row without the required reason has to be refused before the first write, with the rows the batch checks up front. A close row always has a reason and is not affected."

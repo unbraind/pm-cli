@@ -1,0 +1,46 @@
+id: pm-dyap8i
+title: Release analyzer gate requires CodeFactor alone; DeepScan and its outage waiver are removed
+description: "DeepScan has posted no commit status since 2026-12-18 02:15Z: GitHub's delivery log records an error for every webhook call, and nothing announces a recovery. The gate depended on a waiver that had to be renewed every seven days, each time through a reviewed pull request and a maintainer decision. Maintainer decision 2026-12-25: drop DeepScan from the release requirements for good instead of renewing the waiver."
+type: Task
+status: closed
+priority: 1
+tags[5]: analyzer-outage,"area:release",ci,provenance,release
+created_at: "2026-12-25T11:04:40.473Z"
+updated_at: "2026-12-25T11:10:43.096Z"
+closed_at: "2026-12-25T11:10:43.070Z"
+completed_at: "2026-12-25T11:10:43.070Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "The hosted analysis gate reads no commit status and requires CodeFactor alone, on the commit, on a reviewed pull-request head with an identical tree, or on the analyzed parent of a release transform; A missing, pending or failed CodeFactor result still refuses a release, and a refused release parent is still named with its cause; Branch protection of main must still require CodeFactor and strict updates; The waiver registry, its module, its specification, the DeepScan configuration file and the badge are gone, and no document describes a waiver"
+value: A release depends only on services that answer
+parent: pm-2ksptv
+risk: medium
+confidence: high
+resolution: "The gate reads check runs only and requires CodeFactor alone, in the receipt, in the refusal text and in the branch protection it verifies. The waiver module, its registry and specification, .deepscan.json and the README badge are removed. A release transform's refused parent is still named with its cause."
+expected_result: "A release depends on analyzers that answer, without a waiver that must be renewed every seven days."
+actual_result: "The gate required a DeepScan status that no longer arrives, and passed only through a waiver ending 2026-12-27T12:00Z."
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-39cqqx,related,"2026-12-25T11:10:29.023Z","harness:claude-code","cli:update:dep",detected
+  pm-sx9bnp,related,"2026-12-25T11:10:29.023Z","harness:claude-code","cli:update:dep",detected
+  pm-u1baah,related,"2026-12-25T11:10:29.023Z","harness:claude-code","cli:update:dep",detected
+notes[2]{created_at,author,text}:
+  "2026-12-25T11:10:35.864Z","harness:claude-code","Decision and its cost: CodeFactor is now the only hosted analyzer a release needs, so an outage of CodeFactor stops every cut. That happened from 2026-12-24T21:56Z to 2026-12-25T09:17Z, and no waiver covers it, on purpose: with one analyzer there is no second result left that could corroborate a missing one. CodeQL, Semgrep, Trivy and the local static gates still run on every pull request."
+  "2026-12-25T11:10:36.389Z","harness:claude-code","The gate was run against live commits before the change was merged: the exact commit b551b2ba7 passes on its CodeFactor result, and the release commit d09170535 passes through its analyzed parent, both without a waiver."
+learnings[1]{created_at,author,text}:
+  "2026-12-25T11:10:36.941Z","harness:claude-code","A waiver that expires every seven days turns a dead service into a recurring release risk. When a required service gives no sign of recovery, decide within the first waiver whether the requirement itself still earns its place."
+files[6]{path,scope}:
+  scripts/release/hosted-analysis-gate.mjs,project
+  scripts/release/package-artifact-budget.json,project
+  scripts/release/run-gates.mjs,project
+  tests/unit/scripts/release/hosted-analysis-gate.spec.ts,project
+  tests/unit/scripts/release/run-gates.spec.ts,project
+  tests/unit/scripts/release/version-manifests.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/scripts/release/hosted-analysis-gate.spec.ts tests/unit/scripts/release/version-manifests.spec.ts tests/unit/scripts/release/run-gates.spec.ts,project,600,"harness:claude-code","2026-12-25T11:10:35.217Z",local_mutation,chore/drop-deepscan
+docs[4]{path,scope}:
+  docs/AGENT_GUIDE.md,project
+  docs/RELEASING.md,project
+  docs/REPOSITORY_TESTING.md,project
+  README.md,project
+close_reason: "The hosted analysis gate requires CodeFactor alone; DeepScan, its outage waiver and their configuration are removed"
+body: ""

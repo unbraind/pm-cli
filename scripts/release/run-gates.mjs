@@ -30,8 +30,8 @@ function usage() {
     [--max-telemetry-missing-error-rows 0]
 
 Runs strict release readiness quality gates used by local and CI automation.
-The exact Git HEAD must already be pushed so DeepScan and CodeFactor results
-exist for the hosted-analysis gate.
+The exact Git HEAD must already be pushed so a CodeFactor result exists
+for the hosted-analysis gate.
 `);
 }
 
