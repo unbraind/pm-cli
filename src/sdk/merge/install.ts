@@ -269,8 +269,8 @@ export function resolveMergeInstallContext(options: {
   }
   if (sourceContextSelected) {
     return {
-      // The source tracker is exactly the folder named, never one below it.
-      pm_root: resolveNamedFolder(options.cwd, options.environment.PM_SOURCE_PM_PATH as string),
+      // The source tracker is exactly the folder named, never one below it. Both coordinates share the process directory.
+      pm_root: resolveNamedFolder(process.cwd(), options.environment.PM_SOURCE_PM_PATH as string),
       workspace_start: path.resolve(sourceWorkspaceRoot as string),
       source_coordinates_available: true,
       source_context_selected: true,

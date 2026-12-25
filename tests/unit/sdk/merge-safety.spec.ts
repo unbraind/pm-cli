@@ -1617,12 +1617,15 @@ describe("public merge-safety SDK primitives", () => {
           // Whitespace around the inherited tracker path selects the same tracker.
           const padded = { ...process.env, PM_SOURCE_PM_PATH: `${process.env.PM_SOURCE_PM_PATH} ` };
           expect(resolveMergeInstallContext({ cwd: sandboxRoot, dryRun: false, environment: padded }).pm_root).toBe(process.env.PM_SOURCE_PM_PATH);
-          // A folder of exactly that name wins, and a tracker below the source never takes its place.
-          const spaced = path.join(sandboxRoot, "source ");
-          const environment = { ...process.env, PM_SOURCE_PM_PATH: spaced };
-          await mkdir(path.join(spaced, ".agents", "pm"), { recursive: true });
-          await writeFile(path.join(spaced, ".agents", "pm", "settings.json"), '{"id_prefix": "pm-"}');
-          if (process.platform !== "win32") expect(resolveMergeInstallContext({ cwd: sandboxRoot, dryRun: false, environment }).pm_root).toBe(spaced);
+          const relative = { ...process.env, PM_SOURCE_PM_PATH: "source", PM_SOURCE_WORKSPACE_ROOT: "." };
+          expect(resolveMergeInstallContext({ cwd: sandboxRoot, dryRun: false, environment: relative })).toMatchObject({ pm_root: path.resolve("source"), workspace_start: process.cwd() });
+          // A folder of exactly that name wins, and a tracker below the source never takes its place. Windows has no such names.
+          if (process.platform !== "win32") {
+            const spaced = path.join(sandboxRoot, "source ");
+            await mkdir(path.join(spaced, ".agents", "pm"), { recursive: true });
+            await writeFile(path.join(spaced, ".agents", "pm", "settings.json"), '{"id_prefix": "pm-"}');
+            expect(resolveMergeInstallContext({ cwd: sandboxRoot, dryRun: false, environment: { ...process.env, PM_SOURCE_PM_PATH: spaced } }).pm_root).toBe(spaced);
+          }
         } finally {
           process.chdir(previousCwd);
         }
