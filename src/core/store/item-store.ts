@@ -11,7 +11,7 @@ import { enforceWorkflowMutation } from "../policy/workflow-policy-store.js";
 import { recordItemMetadataEnumeration } from "./item-metadata-read-work.js";
 import { isExactItemLookup, outsideExactItemLookup, pinnedStorageId, runWithExactItemLookup } from "./exact-item-lookup-scope.js";
 import { advanceItemMutationPreconditions, assertItemMutationPreconditions, itemMutationPreconditionHistoryContext, transactionCompensationHistoryContext } from "./item-mutation-precondition.js";
-import { attributedHistoryContext, historyMessageOf } from "../checkpoint/mutation-context.js";
+import { attributedHistoryContext, historyMessageOf, withOwnAttribution, type AttributedReader } from "../checkpoint/mutation-context.js";
 import { assertStoredContentsReadable, type StoredContentsCandidate } from "./required-field-guard.js";
 import path from "node:path";
 import {
@@ -1032,8 +1032,14 @@ async function performOperations(
   return admitted;
 }
 
-async function mutateItemWithDeferredHistoryContext(
+function mutateItemWithDeferredHistoryContext(params: DeferredItemMutationParams): Promise<ItemMutationResult> {
+  return withOwnAttribution((attributed) => mutateLockedItem(params, attributed));
+}
+
+/** Perform one locked item mutation; `attributed` reads what the bulk operation or transaction step around it says about it. */
+async function mutateLockedItem(
   params: DeferredItemMutationParams,
+  attributed: AttributedReader,
 ): Promise<ItemMutationResult> {
   normalizeHistoryOperationForWrite(params.op);
   const prepared = await prepareLockedItem({
@@ -1078,7 +1084,7 @@ async function mutateItemWithDeferredHistoryContext(
     }
     const historyContext = {
       ...params.resolveHistoryContext?.(),
-      ...attributedHistoryContext(params.pmRoot, located.id, document.metadata.id),
+      ...attributed(() => attributedHistoryContext(params.pmRoot, located.id, document.metadata.id)),
       ...itemMutationPreconditionHistoryContext(params.pmRoot, [located.id, document.metadata.id]),
     };
     const targetItemFormat: ItemFormat = "toon";
@@ -1159,7 +1165,7 @@ async function mutateItemWithDeferredHistoryContext(
               op: params.op,
               before: beforeDocument,
               after: afterDocument,
-              message: historyMessageOf(params.message, params.pmRoot, located.id, document.metadata.id),
+              message: attributed(() => historyMessageOf(params.message, params.pmRoot, located.id, document.metadata.id)),
               context: historyContextOrUndefined({
                 ...historyContext,
                 ...(mutation.policyDecisions.length === 0 ? {} : { workflow_policies: mutation.policyDecisions }),

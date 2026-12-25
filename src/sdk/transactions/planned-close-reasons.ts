@@ -19,10 +19,11 @@ import { normalizeMcpUpdateOptions } from "../runtime-input.js";
 /** The stored fields that decide whether a closure repeats the state an item already has. */
 type ClosedState = Pick<ItemMetadata, "status" | "close_reason" | "completed_at">;
 
-/** What the store finds for an id: the storage id and the identity of the item's file, and the state it holds. */
-interface StoredItems {
-  locate(id: string): Promise<{ storageId: string; file: string } | undefined>;
-  readState(id: string): Promise<ClosedState | undefined>;
+/** An item the store finds for an id: its storage id, the identity of its file, and the state it holds. */
+interface StoredItem {
+  storageId: string;
+  file: string;
+  readState(): Promise<ClosedState>;
 }
 
 /** The options as the update takes them: by the author of the batch, a single value for a list, and a null as the unset of its field. */
@@ -40,36 +41,36 @@ function suppliedReason(options: UpdateCommandOptions, fields: Readonly<Record<s
 /**
  * Raise the refusal the update itself would raise under a policy that requires close reasons.
  *
- * Only the first row of a batch that reaches an item is judged here, from the
- * state the item is stored in. Any other row is refused by its own write, which
- * undoes the rows before it. So is a row whose id can reach an item that an
+ * Only the first row of a batch that can change an item's state is judged here,
+ * from the state the item is stored in. Any other row is refused by its own
+ * write, which undoes the rows before it. So is a row whose id can reach an item that an
  * earlier row creates, unless the id is the stored one, which comes first.
  */
 export async function assertPlannedCloseReasons(
   mutations: readonly BulkItemMutation[],
   { settings, author }: { settings: PmSettings; author: string },
-  stored: StoredItems,
+  stored: { locate(id: string): Promise<StoredItem | undefined> },
   forRow: (mutation: BulkItemMutation, index: number, judge: () => Promise<void>) => Promise<void>,
 ): Promise<void> {
   const statusRegistry = resolveRuntimeStatusRegistry(settings.schema);
   const fieldRegistry = resolveRuntimeFieldRegistry(settings.schema);
-  const judge = async (mutation: BulkItemUpdateMutation): Promise<void> => {
+  const judge = async (mutation: BulkItemUpdateMutation, item: StoredItem): Promise<void> => {
     const { options, runtimeFieldUpdates: fields } = settleUpdateStatus(asUpdateTakes(mutation, author), fieldRegistry, statusRegistry, false);
     if (options.status === undefined || !isCloseStatus(options.status, statusRegistry)) return;
     assertRoutedCloseKeepsRequiredReason({ options, settings });
-    const state = await stored.readState(mutation.id);
-    if (state === undefined || describesCurrentTerminalState(state, options, { statusRegistry, settings })) return;
+    if (describesCurrentTerminalState(await item.readState(), options, { statusRegistry, settings })) return;
     requireTerminalReasonWithRecovery({ explicit: suppliedReason(options, fields), message: options.message }, true, { operation: "update", status: statusRegistry.close_status });
   };
-  // Files of the items that earlier rows reach. Several spellings can reach one file.
+  // Files of the items that earlier rows can change the state of, which a release does not. Several spellings can reach one file.
   const reached = new Set<string>();
   const created = new Set<string>();
   for (const [index, mutation] of mutations.entries()) {
     const item = await stored.locate(mutation.id);
     const prefixedId = normalizeItemId(mutation.id, settings.id_prefix);
-    const isFirst = item !== undefined && !reached.has(item.file) && (item.storageId === mutation.id || !created.has(prefixedId));
-    if (mutation.op === "update" && isFirst) await forRow(mutation, index, () => judge(mutation));
     if (mutation.op === "create") created.add(prefixedId);
-    if (item !== undefined) reached.add(item.file);
+    if (item === undefined || mutation.op === "create" || mutation.op === "release") continue;
+    const isFirst = !reached.has(item.file) && (item.storageId === mutation.id || !created.has(prefixedId));
+    if (mutation.op === "update" && isFirst) await forRow(mutation, index, () => judge(mutation, item));
+    reached.add(item.file);
   }
 }

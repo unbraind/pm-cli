@@ -2054,15 +2054,16 @@ just before the interruption, with no recorded result, reports only `id` and `op
 ([pm-dox5dd](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-dox5dd.toon)).
 Each row's history event names its step in `context.item_transaction_step`,
 which recovery reads to tell an applied row. Its message is the `message` of the
-row, or the same step marker where the row gives none. Only the events of a
+row, or the same step marker where the row gives none. A create row that unsets
+fields appends ` | explicit_unset=` and their names to either. Only the events of a
 rollback, and of a create row applied again after its rollback deleted the item,
 name the step in the message alone. The marker is never
 stored as a close reason. While `governance.require_close_reason` is on, an
 update row that closes an open item needs `closeReason`, `message` or a schema
 field that stores the reason, or it is refused with `close_reason_required`. In
-a new batch that happens before the first write for the first row that reaches a
-stored item. A later row of the same item, a row whose id can also reach an item
-that an earlier row creates, a create row with a closed status, and a row of a
+a new batch that happens before the first write for the first row that can change
+the state of a stored item, which a release does not. A later row of the same
+item, a row whose id can also reach an item that an earlier row creates, a create row with a closed status, and a row of a
 resumed batch are refused by their own write, which undoes the batch. Finish a batch with the release that began it or a later one: releases up
 to 2026.12.25 look for the step in the message alone, so they would run a row
 that has a message of its own a second time.

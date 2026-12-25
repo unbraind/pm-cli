@@ -185,7 +185,11 @@ describe("an update that closes its item (pm-9u18ud)", () => {
       const id = await create(client);
       const before = await bytes(context, id);
       await expect(client.update(id, { status: "closed", closeReason: "Shipped", chosenType: "Issue" } as never)).rejects.toThrow('Disallowed transition for type "Issue"');
+      await expect(client.update(id, { status: "blocked", chosenType: "Issue" } as never)).rejects.toThrow('Disallowed transition for type "Issue": open -> blocked');
       expect(await bytes(context, id)).toEqual(before);
+      // The rule of the type that the item leaves does not hold it back.
+      const issue = await create(client, { type: "Issue", createMode: "progressive" });
+      await expect(client.update(issue, { status: "closed", closeReason: "Shipped", chosenType: "Task" } as never)).resolves.toMatchObject({ item: { type: "Task", status: "closed" } });
     });
   });
 

@@ -1057,7 +1057,7 @@ describe("runUpdate", () => {
         steps.push("closed");
         return { item: { ...left, status: "closed" }, changed_fields: ["title", "status"], warnings: ["auto_routed_from_update_to_close"] };
       });
-      const context = { options, id: "pm-race", global: {}, statusRegistry, settings, workflowTransitionWarnings: [] } as unknown as CloseRouteContext;
+      const context = { options, id: "pm-race", global: {}, statusRegistry, settings } as unknown as CloseRouteContext;
       const result = await applyRepeatedTerminalStateUpdate(context, stored, ["title"], runFieldUpdate as never, close as never);
       expect(runFieldUpdate).toHaveBeenCalledWith(
         "pm-race",

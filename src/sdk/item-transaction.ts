@@ -609,20 +609,22 @@ function bulkHistoryMarker(
  * Run a step's write so that its history names the step in its context, and
  * as its message where the row gives none. The marker never reaches the write
  * as an option: a closure without a reason would store it as one (pm-nvzuj9).
+ * Extensions start and stop outside, so what they write then is their own.
  */
 function writeAsStep<T>(config: { pmRoot: string; transactionId: string }, stepId: string, target: { id: string; storageId: string | undefined }, write: () => Promise<T>): Promise<T> {
   // An item no lookup finds is refused by the write, which names it as the row does.
-  return withTransactionStepMutation({ pmRoot: config.pmRoot, itemId: target.storageId ?? target.id, marker: bulkHistoryMarker(config.transactionId, stepId, "apply") }, write);
+  const step = { pmRoot: config.pmRoot, itemId: target.storageId ?? target.id, marker: bulkHistoryMarker(config.transactionId, stepId, "apply") };
+  return runInActiveExtensionScope(config.pmRoot, () => withTransactionStepMutation(step, write));
 }
 
 /**
- * True when a history message is the step marker. A create that clears a
+ * True when the message of an entry is the step marker. A create that clears a
  * collection appends ` | explicit_unset=...` to the message it was given, so
  * the marker is a prefix there; an exact match alone left such a create
- * uncompensatable (pm-chdp87).
+ * uncompensatable (pm-chdp87). No other entry extends its marker.
  */
-function isStepMarkerMessage(message: string | undefined, marker: string): boolean {
-  return message === marker || (message?.startsWith(`${marker} | `) ?? false);
+function isStepMarkerMessage({ op, message }: HistoryEntry, marker: string): boolean {
+  return message === marker || (op === "create" && message?.startsWith(`${marker} | `) === true);
 }
 
 /**
@@ -899,7 +901,7 @@ interface CreateHistoryProof {
  */
 function namesStep(entry: HistoryEntry, marker: string): boolean {
   const attributed = entry.context?.item_transaction_step;
-  return attributed === undefined ? isStepMarkerMessage(entry.message, marker) : attributed === marker;
+  return attributed === undefined ? isStepMarkerMessage(entry, marker) : attributed === marker;
 }
 
 /** A create target's located fields and the exact document stored under its id. */
@@ -2397,11 +2399,11 @@ async function assertFreshBatchCloseReasons(identity: { pmRoot: string; transact
   await assertPlannedCloseReasons(mutations, { settings, author: identity.author }, {
     locate: async (id) => {
       const located = await locateItemFile(identity.pmRoot, id);
-      return located && { storageId: located.id, file: await storedFileIdentity(located.itemPath) };
-    },
-    readState: async (id) => {
-      const located = await locateItemFile(identity.pmRoot, id);
-      return located === undefined ? undefined : (await runInActiveExtensionScope(identity.pmRoot, () => readLocatedItem(located, { schema }))).document.metadata;
+      return located && {
+        storageId: located.id,
+        file: await storedFileIdentity(located.itemPath),
+        readState: async () => (await runInActiveExtensionScope(identity.pmRoot, () => readLocatedItem(located, { schema }))).document.metadata,
+      };
     },
   }, validateMutationOperation);
 }

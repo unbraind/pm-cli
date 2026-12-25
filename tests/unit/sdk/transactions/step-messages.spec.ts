@@ -78,6 +78,7 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
         ["other spelling", [{ op: "update", id: second!.replace(/^pm-/u, ""), options: { status: "CLOSED" } }]],
         ["blank words", [{ op: "update", id: second!, options: { status: "closed", closeReason: " ", message: " " } }]],
         ["after a create of another item", [{ op: "create", id: "pm-new", options: { title: "New", type: "Task" } }, { op: "update", id: second!.replace(/^pm-/u, ""), options: { status: "closed" } }]],
+        ["after a released claim", [{ op: "release", id: second! }, { op: "update", id: second!, options: { status: "closed" } }]],
         ["reason null beside a message", [{ op: "update", id: second!, options: { status: "closed", message: "Shipped", closeReason: null } as never }]],
         ["reason unset beside a message", [{ op: "update", id: second!, options: { status: "closed", message: "Shipped", unset: ["close-reason"] } }]],
       ];
@@ -94,7 +95,6 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       };
       await undone("created", [{ op: "create", id: "pm-later", options: { title: "New", type: "Task" } }, { op: "update", id: "pm-later", options: { status: "closed" } }]);
       await undone("moved", [{ op: "update", id: second!, options: { status: "in_progress" } }, { op: "update", id: second!, options: { status: "closed" } }]);
-      await undone("released", [{ op: "release", id: second! }, { op: "update", id: second!, options: { status: "closed" } }]);
       // A closed item that an earlier row opens again needs a reason like any open one.
       await client.close(second!, "Delivered");
       await undone("reopened", [{ op: "update", id: second!, options: { status: "open" } }, { op: "update", id: second!, options: { status: "closed" } }]);
@@ -131,7 +131,7 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     await withTempPmPath(async ({ pmPath }) => {
       const mutations: BulkItemMutation[] = [{ op: "update", id: "PM-Alpha", options: { status: "in_progress" } }, { op: "update", id: "pm-alpha", options: { status: "closed" } }];
       const settings = await readSettings(pmPath);
-      const judge = (fileOf: (id: string) => string) => assertPlannedCloseReasons(mutations, { settings, author }, { locate: (id) => Promise.resolve({ storageId: id, file: fileOf(id) }), readState: () => Promise.resolve({ status: "open" }) }, (_mutation, _index, run) => run());
+      const judge = (fileOf: (id: string) => string) => assertPlannedCloseReasons(mutations, { settings, author }, { locate: (id) => Promise.resolve({ storageId: id, file: fileOf(id), readState: () => Promise.resolve({ status: "open" }) }) }, (_mutation, _index, run) => run());
       await expect(judge((id) => `file of ${id}`)).rejects.toThrow("Close reason text is required");
       await expect(judge(() => "one file")).resolves.toBeUndefined();
     });
@@ -153,7 +153,7 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       const settings = { ...await readSettings(pmPath), id_prefix: "task-" };
       const created: BulkItemMutation = { op: "create", id: "task-pm-alpha", options: { title: "Shadow", type: "Task" } };
       const judge = (id: string, ...before: BulkItemMutation[]) => assertPlannedCloseReasons([...before, { op: "update", id, options: { status: "closed" } }], { settings, author }, {
-        locate: (raw) => Promise.resolve(raw.toLowerCase() !== "pm-alpha" ? undefined : { storageId: "pm-alpha", file: "stored" }), readState: () => Promise.resolve({ status: "open" }),
+        locate: (raw) => Promise.resolve(raw.toLowerCase() !== "pm-alpha" ? undefined : { storageId: "pm-alpha", file: "stored", readState: () => Promise.resolve({ status: "open" }) }),
       }, (_mutation, _index, run) => run());
       await expect(judge("PM-ALPHA", created)).resolves.toBeUndefined();
       const refused = { context: { code: "close_reason_required", examples: expect.arrayContaining([expect.stringContaining("pm update")]) } };
@@ -161,6 +161,8 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       await expect(judge("pm-alpha", created)).rejects.toMatchObject(refused);
       await expect(judge("PM-ALPHA")).rejects.toMatchObject(refused);
       await expect(judge("PM-ALPHA", { ...created, id: "beta" })).rejects.toMatchObject(refused);
+      // A create named like the stored item creates another one, with the prefix.
+      await expect(judge("pm-alpha", { ...created, id: "pm-alpha" })).rejects.toMatchObject(refused);
     });
   });
 
@@ -214,6 +216,19 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       const abort = commitItemMutations({ ...first, onTransition: ({ transition }) => { if (transition === "committing") throw new Error("Abort"); } });
       await expect(abort).rejects.toBeInstanceOf(AggregateError);
       expect((await client.get(id!)).item.title).toBe("By second");
+    });
+  });
+
+  it("takes no message that only begins like the marker of a rollback for one", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, true, "Interrupted");
+      const batch = { pmRoot: pmPath, author, transactionId: "quoted", mutations: [{ op: "update", id: id!, options: { title: "By the batch" } }] as BulkItemMutation[] };
+      await expect(commitItemMutations({ ...batch, onTransition: ({ transition }) => { if (transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash"); } })).rejects.toThrow("Crash");
+      const marker = (await historyOf(pmPath, id!)).at(-1)!.message!;
+      expect(marker).toMatch(/ apply$/u);
+      await client.update(id!, { title: "By a peer", message: `${marker.replace(/apply$/u, "compensate")} | note` });
+      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
+      expect((await client.get(id!)).item.title).toBe("By a peer");
     });
   });
 

@@ -10,7 +10,7 @@ import { isLiteralMutationInput, mutationInputAudience, mutationOptionLabel, typ
 import { assertStoredContentsReadable } from "../../core/store/required-field-guard.js";
 import { assertMutationStringOperand, prepareNativeMutationOptions } from "../runtime/mutation-value-validation.js";
 import { enforceWorkflowMutation } from "../../core/policy/workflow-policy-store.js";
-import { attributedHistoryContext, historyMessageOf } from "../../core/checkpoint/mutation-context.js";
+import { attributedHistoryContext, historyMessageOf, withOwnAttribution, type AttributedReader } from "../../core/checkpoint/mutation-context.js";
 import { historyContextOrUndefined } from "../../core/store/item-store.js";
 import { assertNoCreateDeferralConflicts, buildCreateDeferredFieldEntries, resolveCreateDeferrals, resolveRuntimeClearConstraints, withoutDeferredRuntimeRequirements } from "./create-deferrals.js";
 import {
@@ -2456,8 +2456,8 @@ function resolveCreateCloseReason(
   };
 }
 
-/** Commit a freshly built item under its per-id lock: write the serialized document, append the create history entry (rolling back the item file if the history append throws), run the item + history `onWrite` hooks, and record the after-command affected item. Returns the collected hook warnings; the lock is always released. */
-async function writeCreatedItem(params: {
+/** Everything one create commits. */
+interface CreatedItemWrite {
   pmRoot: string;
   type: string;
   id: string;
@@ -2476,7 +2476,15 @@ async function writeCreatedItem(params: {
     body: string;
   };
   allowDuplicate: boolean | undefined;
-}): Promise<string[]> {
+}
+
+/** Commit a freshly built item under its per-id lock: write the serialized document, append the create history entry (rolling back the item file if the history append throws), run the item + history `onWrite` hooks, and record the after-command affected item. Returns the collected hook warnings; the lock is always released. */
+function writeCreatedItem(params: CreatedItemWrite): Promise<string[]> {
+  return withOwnAttribution((attributed) => commitCreatedItem(params, attributed));
+}
+
+/** Perform the locked write of one create; `attributed` reads what the bulk operation or transaction step around it says about it. */
+async function commitCreatedItem(params: CreatedItemWrite, attributed: AttributedReader): Promise<string[]> {
   const {
     pmRoot,
     type,
@@ -2620,7 +2628,7 @@ async function writeCreatedItem(params: {
               after: afterDocument,
               message: historyMessage,
               context: historyContextOrUndefined({
-                ...attributedHistoryContext(pmRoot, id),
+                ...attributed(() => attributedHistoryContext(pmRoot, id)),
                 ...(workflowPolicy.decisions.length === 0 ? {} : { workflow_policies: workflowPolicy.decisions }),
               }),
             });

@@ -15,7 +15,7 @@ import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
 import type { ReleasedClaimReceipt } from "../lifecycle-policy.js";
 import { settleUpdateStatus } from "./requested-status.js";
-import { historyMessageOf } from "../../core/checkpoint/mutation-context.js";
+import { attributedReader, historyMessageOf, type AttributedReader } from "../../core/checkpoint/mutation-context.js";
 import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning } from "./released-claim.js";
 import { applyRegisteredItemFieldDefaultsForWrite } from "../../core/extensions/item-fields.js";
 import { emptyMutationOptionMessage, isLiteralMutationInput, mutationInputAudience } from "../../core/item/literal-mutation-input.js";
@@ -1361,6 +1361,8 @@ interface UpdateMutationContext {
   closing: boolean;
   /** Receives the claim a canceled transition clears from another principal. */
   onReleasedClaim: (receipt: ReleasedClaimReceipt) => void;
+  /** Reads what the bulk operation or transaction step around the update says about it, from inside the locked write. */
+  attributed: AttributedReader;
 }
 
 /** Judges a requested status change for an item of this type in this status: throws where it is forbidden, else returns warnings. */
@@ -1376,8 +1378,6 @@ export interface CloseRouteContext {
   fieldFlags: Record<string, boolean>;
   /** Runtime status registry that names the configured close status. */
   statusRegistry: RuntimeStatusRegistry;
-  /** Workflow transition warnings collected before routing. */
-  workflowTransitionWarnings: readonly string[];
   /** Judges the requested status change from an item's state; absent where the workspace has no rule for it. */
   admitTransition?: TransitionRule | undefined;
   /** Global CLI options forwarded to nested commands. */
@@ -2370,7 +2370,7 @@ function applyPriorityTypeAndOptions(
     context.typeRegistry,
     context.runtimeFieldRegistry,
     context.extensionFieldNames,
-    historyMessageOf(context.options.message, context.pmRoot, document.metadata.id),
+    context.attributed(() => historyMessageOf(context.options.message, context.pmRoot, document.metadata.id)),
   );
   applyTypeOptionMutation(document, context, activeTypeName, changedFields);
   return activeTypeName;
@@ -3310,7 +3310,6 @@ async function runUpdateWithContext(
     nowIso,
   );
   const docUpdates = parseDocs(options.doc);
-  const workflowTransitionWarnings: string[] = [];
   const parentReference = await resolveParentReferenceForUpdate({
     id,
     options,
@@ -3344,16 +3343,13 @@ async function runUpdateWithContext(
     return buildNoopUpdateResult({ pmRoot, id, settings, typeRegistry });
   }
 
+  const attributed = attributedReader();
   const admitTransition = resolveTransitionRule({ options, fieldFlags, workflowEnforcement, typeWorkflows, statusRegistry });
-  workflowTransitionWarnings.push(
-    ...(await collectWorkflowTransitionWarnings({ admitTransition, type: options.type, typeRegistry, pmRoot, id, settings })),
-  );
   const routedClose = await routeCloseStatusUpdate({
     options,
     fieldCloseReason: runtimeFieldUpdates.close_reason,
     fieldFlags,
     statusRegistry,
-    workflowTransitionWarnings,
     admitTransition,
     global,
     id,
@@ -3364,6 +3360,9 @@ async function runUpdateWithContext(
   if (routedClose) {
     return routedClose;
   }
+  // A schema field that stores the type is written after the option. A closure judges its transition as it is written.
+  const type = [runtimeFieldUpdates.type, options.type].find((value) => typeof value === "string");
+  const workflowTransitionWarnings = await collectWorkflowTransitionWarnings({ admitTransition, type, typeRegistry, pmRoot, id, settings });
   assertMatchingOrderRank(options);
 
   const relationshipRegistry = resolveWorkspaceRelationshipKindRegistry();
@@ -3438,6 +3437,7 @@ async function runUpdateWithContext(
           author,
           pmRoot,
           closing: execution.closeWith !== undefined,
+          attributed,
           onReleasedClaim: (receipt) => {
             releasedClaim = receipt;
           },

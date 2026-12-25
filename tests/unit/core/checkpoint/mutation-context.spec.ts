@@ -1,7 +1,14 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { attributedHistoryContext, withCheckpointMutation, withTransactionStepMutation } from "../../../../src/core/checkpoint/mutation-context.js";
 import { acquireLockLease } from "../../../../src/core/lock/lock.js";
 import { clearActiveExtensionHooks, createEmptyExtensionHookRegistry, runActiveBeforeMutationHooks, runActiveOnWriteHooks, runActiveServiceOverride, setActiveExtensionHooks, setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
+import { mutateItem } from "../../../../src/core/store/item-store.js";
+import { readSettings } from "../../../../src/core/store/settings.js";
+import { runCreate } from "../../../../src/sdk/lifecycle/create.js";
+import { PmClient } from "../../../../src/sdk/runtime.js";
+import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 describe("bulk checkpoint attribution isolation", () => {
   it("scopes nested and concurrent contexts to their own tracker and item", async () => {
@@ -51,5 +58,35 @@ describe("bulk checkpoint attribution isolation", () => {
     } finally {
       clearActiveExtensionHooks();
     }
+  });
+
+  it("attributes a locked write and nothing that the write calls, a result an extension returned included", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "me", noExtensions: true });
+      const { item: { id } } = await client.create({ title: "Work", type: "Task" } as never);
+      const settings = await readSettings(pmPath);
+      const seen: Array<Record<string, unknown> | "own"> = [];
+      let target = id;
+      const note = () => { seen.push(attributedHistoryContext(pmPath, target) ?? "own"); };
+      setActiveExtensionServices({ overrides: [
+        { layer: "project", name: "locks", service: "lock_acquire", run: () => ({ get release() { note(); return note; } }) },
+        { layer: "project", name: "storage", service: "item_store_write", run: () => ({ get skip_write() { note(); return false; } }) },
+      ] } as never);
+      try {
+        await withTransactionStepMutation({ pmRoot: pmPath, itemId: id, marker: "step" }, () => mutateItem({ pmRoot: pmPath, settings, id, op: "update", author: "me", mutate: ({ metadata }) => { note(); metadata.title = "Renamed"; return { changedFields: ["title"] }; } }));
+        expect(seen.length).toBeGreaterThan(3);
+        target = "pm-second";
+        const updates = seen.length;
+        await withTransactionStepMutation({ pmRoot: pmPath, itemId: target, marker: "step" }, () => runCreate({ id: target, title: "Second", type: "Task", createMode: "progressive" } as never, { path: pmPath }));
+        expect(seen.length).toBeGreaterThan(updates);
+      } finally {
+        clearActiveExtensionHooks();
+      }
+      expect(new Set(seen)).toEqual(new Set(["own"]));
+      for (const written of [id, target]) {
+        const [last] = (await readFile(path.join(pmPath, "history", `${written}.jsonl`), "utf8")).trim().split("\n").slice(-1);
+        expect(JSON.parse(last!)).toMatchObject({ message: "step", context: { item_transaction_step: "step" } });
+      }
+    });
   });
 });

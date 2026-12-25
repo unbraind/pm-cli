@@ -36,6 +36,25 @@ export function outsideMutationAttribution<T>(operation: () => T): T {
   return mutationAttribution.run(undefined, operation);
 }
 
+/** Reads something inside the attribution of the operation that made the reader, wherever it is called. */
+export type AttributedReader = <V>(read: () => V) => V;
+
+/** Keep the attribution of this operation for a later read from code that runs outside it. */
+export function attributedReader(): AttributedReader {
+  const own = mutationAttribution.getStore();
+  return (read) => mutationAttribution.run(own, read);
+}
+
+/**
+ * Run one locked write outside the attribution that covers it. Whatever the
+ * write calls, extension code included, then writes on its own account. The
+ * write names its own entry through the reader it is given.
+ */
+export function withOwnAttribution<T>(write: (attributed: AttributedReader) => T): T {
+  const attributed = attributedReader();
+  return outsideMutationAttribution(() => write(attributed));
+}
+
 /** Attribute the writes to one item to the bulk checkpoint that covers them. */
 export function withCheckpointMutation<T>({ checkpointId, ...target }: MutationTarget & { checkpointId: string; historyMessage?: string }, operation: () => Promise<T>): Promise<T> {
   return withAttribution({ ...target, historyContext: { bulk_checkpoint: checkpointId } }, operation);

@@ -3,10 +3,12 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PmClient, WorkspaceTransactionInterruptedError, commitImportedItem, commitItemMutations, previewItemMutations, type BulkItemMutation, type CommitItemMutationsOptions } from "../../../../src/sdk/index.js";
+import { attributedHistoryContext } from "../../../../src/core/checkpoint/mutation-context.js";
 import { runWithExactItemLookup } from "../../../../src/core/store/item-store.js";
 import { getItemPath } from "../../../../src/core/store/paths.js";
 import { readSettings } from "../../../../src/core/store/settings.js";
 import { runWorkflowPolicyAction } from "../../../../src/sdk/governance/workflow-policy.js";
+import { writeTestExtension } from "../../../helpers/extensions.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
 
 const released = { previous_assignee: "agent-a", previous_principal: "agent-a" };
@@ -161,6 +163,29 @@ describe("receipts of transaction rows (pm-dox5dd)", () => {
       expect(await stored("alpha")).toMatchObject(expected);
       expect((await stored("alpha")).assignee).toBe(op === "update" ? "agent-b" : undefined);
       expect(await stored("pm-alpha")).toMatchObject({ title: "Late", status: "open" });
+    });
+  });
+
+  it("attributes to a row nothing that an extension writes while it starts and stops", async () => {
+    await withTempPmPath(async (context) => {
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions", "observer"), name: "observer",
+        entrySource: "export default { activate() { globalThis.pmSpecNote('start'); }, deactivate() { globalThis.pmSpecNote('stop'); } };",
+      });
+      const seen: Record<string, unknown> = {};
+      const ids = ["pm-first", "pm-second", "pm-third", "pm-fourth"];
+      const scope = globalThis as { pmSpecNote?: (phase: string) => void };
+      scope.pmSpecNote = (phase) => { for (const id of ids) seen[phase] = attributedHistoryContext(context.pmPath, id) ?? seen[phase] ?? "own"; };
+      try {
+        const client = new PmClient({ pmRoot: context.pmPath, author: "agent-a" });
+        for (const id of ids.slice(0, 3)) await client.create({ id, title: id, type: "Task", assignee: "agent-a" } as never);
+        await expect(commitItemMutations({ pmRoot: context.pmPath, author: "agent-a", transactionId: "observed", mutations: [
+          { op: "update", id: ids[0]!, options: { title: "Renamed" } }, { op: "close", id: ids[1]!, reason: "done" }, { op: "release", id: ids[2]! }, { op: "create", id: ids[3]!, options: { title: "Fourth", type: "Task" } },
+        ] })).resolves.toMatchObject({ status: "committed" });
+      } finally {
+        delete scope.pmSpecNote;
+      }
+      expect(seen).toEqual({ start: "own", stop: "own" });
     });
   });
 

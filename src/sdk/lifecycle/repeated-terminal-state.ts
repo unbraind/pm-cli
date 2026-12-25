@@ -209,10 +209,7 @@ export async function applyRepeatedTerminalStateUpdate(
     return {
       item: toItemRecord(metadata),
       changed_fields: [],
-      warnings: [
-        ...context.workflowTransitionWarnings,
-        TERMINAL_STATE_UNCHANGED_WARNING,
-      ],
+      warnings: [TERMINAL_STATE_UNCHANGED_WARNING],
     };
   }
   const repeatsState = (state: TerminalState): boolean => describesCurrentTerminalState(state, context.options, context);
@@ -233,10 +230,6 @@ export async function applyRepeatedTerminalStateUpdate(
   return {
     item: result.item,
     changed_fields: result.changed_fields,
-    warnings: [
-      ...context.workflowTransitionWarnings,
-      ...result.warnings,
-      TERMINAL_STATE_UNCHANGED_WARNING,
-    ],
+    warnings: [...result.warnings, TERMINAL_STATE_UNCHANGED_WARNING],
   };
 }
