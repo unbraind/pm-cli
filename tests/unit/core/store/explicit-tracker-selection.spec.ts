@@ -228,6 +228,10 @@ describe("a tracker whose name begins or ends in whitespace (pm-5fb5jz)", () => 
       write(`${plain} `, PM_SETTINGS);
       expect(resolvePmRoot("/", `${plain} `)).toBe(`${plain} `);
       expect(resolvePmRoot("/", plain)).toBe(plain);
+      // Windows finds the folder without the space by either name, so the path must not keep it.
+      const { platform } = process;
+      Object.defineProperty(process, "platform", { value: "win32" });
+      try { expect(resolvePmRoot("/", `${plain} `)).toBe(plain); } finally { Object.defineProperty(process, "platform", { value: platform }); }
     });
   });
 
