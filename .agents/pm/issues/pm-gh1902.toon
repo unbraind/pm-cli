@@ -1,0 +1,24 @@
+id: pm-gh1902
+title: "GH-1902: an explicit --pm-path accepts any settings.json as a tracker, hides the real one and writes beside it"
+description: "With an explicit --pm-path or PM_PATH, resolvePmRoot in src/core/store/paths.ts treats any folder that holds a file named settings.json as a tracker root. It checks only that the file exists. Implicit discovery already asks for id_prefix or item_format before it adopts such a folder. If the folder is a project that keeps its tracker in .agents/pm and another tool wrote settings.json beside it, list shows an empty tracker and create writes tasks, history, locks and runtime into the project folder. Both exit with code 0. Confirmed on 2026.12.25 in a sandbox. The only hint is the warning settings_read_invalid_schema, which does not say that another tracker was selected. A damaged settings file of a real tracker must stay selectable, because health and the repair commands need to reach it."
+type: Issue
+status: open
+priority: 1
+tags[5]: agent-ux,"area:sdk",data-integrity,"gh:1902",tracker-scope
+created_at: "2026-12-25T05:29:02.561Z"
+updated_at: "2026-12-25T05:29:02.561Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "An explicit path selects a folder whose settings.json belongs to another tool only when no tracker is below it in .agents/pm, and then the answer is tracker_not_initialized; the tracker in .agents/pm is selected when the settings.json beside it is not a pm settings document; a root whose own pm settings file is damaged stays selected for health and repair; reads and writes through the CLI, the SDK client and MCP select the same root; a specification covers each case"
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: high
+repro_steps: "Create a tracker in demo/.agents/pm with one item, write a settings.json of another tool into demo, then run pm --pm-path demo list and pm --pm-path demo create"
+expected_result: "The tracker in demo/.agents/pm is read and written, or the answer is tracker_not_initialized when there is none"
+actual_result: "list returns no items and create writes demo/tasks and demo/history, both with exit code 0"
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-5fb5jz,related,"2026-12-25T05:29:02.561Z","harness:claude-code","cli:create:dep",detected
+  pm-kvev,related,"2026-12-25T05:29:02.561Z","harness:claude-code","cli:create:dep",detected
+  pm-ryik,related,"2026-12-25T05:29:02.561Z","harness:claude-code","cli:create:dep",detected
+body: ""
