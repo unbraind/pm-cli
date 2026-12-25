@@ -33,6 +33,11 @@ function asUpdateTakes({ options }: BulkItemUpdateMutation): UpdateCommandOption
   return normalizeMcpUpdateOptions(given) as UpdateCommandOptions;
 }
 
+/** The close reason a row supplies. A schema field that stores it is written last, so its value comes before the option's. */
+function suppliedReason(options: UpdateCommandOptions, fields: Readonly<Record<string, unknown>>): string | undefined {
+  return [fields.close_reason, options.closeReason].find((reason): reason is string => typeof reason === "string" && reason.trim().length > 0);
+}
+
 /** True when an update without a status can change why or when its closed item was closed. */
 function canCorrectClosure(options: UpdateCommandOptions, fields: Readonly<Record<string, unknown>>): boolean {
   return [options.completedAt, options.closeReason, options.unset, fields.completed_at, fields.close_reason].some((value) => value !== undefined);
@@ -76,9 +81,7 @@ export async function assertPlannedCloseReasons(
       assertRoutedCloseKeepsRequiredReason({ options, settings });
       const state = await stateBefore(mutation.id, key);
       const repeats = state === undefined || describesCurrentTerminalState(state, options, { statusRegistry, settings });
-      // A schema field that stores the close reason is written last, so its value is the evidence before the option's.
-      const explicit = [fields.close_reason, options.closeReason].find((reason) => typeof reason === "string" && reason.trim().length > 0) as string | undefined;
-      if (!repeats) requireTerminalReason({ explicit, message: options.message }, true);
+      if (!repeats) requireTerminalReason({ explicit: suppliedReason(options, fields), message: options.message }, true);
     }
     planned.set(key, status === undefined || status === statusRegistry.close_status ? undefined : { status });
   };
