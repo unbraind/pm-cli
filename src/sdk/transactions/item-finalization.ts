@@ -9,6 +9,7 @@
 import { getActiveExtensionRegistrations } from "../../core/extensions/index.js";
 import { collectRegisteredItemFieldNames } from "../../core/extensions/item-fields.js";
 import { canonicalDocument, parseItemDocument, serializeItemDocument } from "../../core/item/item-format.js";
+import { ITEM_FILE_KEYS } from "../../core/schema/runtime-schema.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { stableStringify } from "../../core/shared/serialization.js";
@@ -103,7 +104,7 @@ export function assertValidItemFinalization(patch: ItemFinalizationPatch, label:
   for (const field of unsetFields) {
     assertFinalizationField(field, label);
     // The item format keeps these beside the front matter, so removing them from it would change nothing.
-    if (field === "body" || field === "front_matter") throw new TypeError(`${label} cannot unset "${field}"; the item format reserves that name`);
+    if (ITEM_FILE_KEYS.includes(field)) throw new TypeError(`${label} cannot unset "${field}"; the item format reserves that name`);
     if (setFields.includes(field)) throw new TypeError(`${label} both sets and unsets "${field}"`);
   }
   if (new Set(unsetFields).size !== unsetFields.length) throw new TypeError(`${label} unset repeats a field`);

@@ -1647,7 +1647,8 @@ JSON-safe result is stored atomically with that ownership marker before
 `apply(captured)`, a repeated `prepareCompensation(captured)` and, as its second
 argument, `inspect(recorded, captured)` receive it too. A step that looks its
 target up by a name should record the target there and read it back, so that all
-of its calls act on one record when another writer deletes or replaces it.
+of its calls act on one record when another writer deletes or replaces it. Every
+call receives a copy: changing it does not change what a rollback restores.
 `lockTtlSeconds` (default `30`) and `lockWaitMs` (default `3000`) let callers
 size the writer lease above their longest expected attempt and choose their
 contention budget; both must be positive integers.
@@ -2050,12 +2051,17 @@ decisions instead of silently reopening the item or reporting it committed.
 A later explicit user close or status update takes precedence over the earlier
 compensation close and is preserved when the transaction resumes.
 The outcome of an update, close or release row also carries what the single
-command reports for that change: `released_claim` when the row cleared another
-principal's claim, `completion` and `follow_up` for a close row, and `warnings`.
-A member is absent when there is nothing to report. A release row with `pause`
-returns the item to the open status first, and a close row with
-`releaseAssignment` releases the claim afterwards. Such a row is two writes: a
-batch that stopped between them undoes the first and runs the row again. A
+command reports for that change: `released_claim` when an update or close row
+cleared another principal's claim, `completion` and `follow_up` for a close row,
+and `warnings`. A member is absent when there is nothing to report. A release row
+with `pause` returns the item to the open status first, and a close row with
+`releaseAssignment` releases the claim after it closed the item. Such a row is two
+writes: a batch that stopped between them undoes the first and runs the row
+again, unless another writer claimed the item meanwhile, whose claim a release
+leaves alone. The row is refused before its first write when the file of its item
+records another id, because the release would reach the item with that id. A close
+row whose item was closed before the row started is taken for done and releases
+nothing. A
 resumed batch keeps the receipts its journal recorded and never runs a recorded
 row again; a row written just before the interruption, with no recorded result,
 reports only `id` and `op`

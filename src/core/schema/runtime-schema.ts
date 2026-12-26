@@ -565,15 +565,18 @@ export type RuntimeFieldDefinitionDropReason =
   | "value_schema_invalid";
 
 /**
+ * Names the item file uses itself: it keeps the item's text as `body`, so a field of that name would be lost, and a
+ * read takes `front_matter` for the item as an older layout wrapped it (pm-9vo99j).
+ */
+export const ITEM_FILE_KEYS: readonly string[] = ["body", "front_matter"];
+
+/**
  * Item metadata only pm writes: the item's identity, its own clocks, its format marker, the claim principal, the
  * recorded test runs and the deferral ledger. Every write and normalize pass coerces a field's metadata key to the
  * field's type, so a definition storing one of these would replace or reshape what pm computed (a string list over
  * `deferred_fields` turns each deferral into text; a string over `pm_format_version` loses the numeric marker). The
  * registry drops a definition stored as one of these, explicitly or by the field key it falls back to, and
- * `pm validate --check-metadata` names it (pm-oz8dx7).
- *
- * The item file itself uses the last two: it keeps the item's text as `body`, so a field of that name would be lost,
- * and a read takes `front_matter` for the item as an older layout wrapped it (pm-9vo99j).
+ * `pm validate --check-metadata` names it (pm-oz8dx7). The names of the item file are dropped the same way.
  */
 export const PM_OWNED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "id",
@@ -584,8 +587,7 @@ export const PM_OWNED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "claim_principal",
   "test_runs",
   "deferred_fields",
-  "body",
-  "front_matter",
+  ...ITEM_FILE_KEYS,
 ]);
 
 /** Core keys that keep a value of another type than their own, so a project may store a list under `acceptance_criteria`. */

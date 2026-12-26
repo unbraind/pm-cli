@@ -77,6 +77,32 @@ describe("workspace SDK transactions", () => {
     }
   });
 
+  it("restores what a step captured, although every call changes the copy it receives", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const seen: Array<[string, unknown]> = [];
+      const receive = (call: string, captured: unknown): void => {
+        seen.push([call, structuredClone(captured)]);
+        if (captured !== undefined) (captured as { before: string }).before = `changed by ${call}`;
+      };
+      const step: WorkspaceTransactionStep = {
+        id: "changes",
+        inspect: async (_recorded, captured) => { receive("inspect", captured); return { state: "pending" }; },
+        prepareCompensation: async (captured) => { receive("prepare", captured); return { before: "stored" }; },
+        apply: async (captured) => { receive("apply", captured); throw seen.length < 5 ? new WorkspaceTransactionInterruptedError("Crash") : new Error("Refused"); },
+        compensate: async (captured) => { receive("compensate", captured); },
+        compensatePending: true,
+      };
+      const run = () => commitWorkspaceTransaction({ pmRoot, transactionId: "changes", author: "agent", steps: [step] });
+      await expect(run()).rejects.toThrow("Crash");
+      await expect(run()).rejects.toThrow("Refused");
+      expect(seen.map(([call]) => call)).toEqual(["inspect", "inspect", "prepare", "apply", "inspect", "inspect", "prepare", "apply", "inspect", "compensate"]);
+      expect(seen.slice(3).map(([, captured]) => captured)).toEqual(Array.from({ length: 7 }, () => ({ before: "stored" })));
+    } finally {
+      await rm(pmRoot, { recursive: true, force: true });
+    }
+  });
+
   it("awaits an async recorded recovery-data check and hands it a detached copy", async () => {
     const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
     const journal = path.join(pmRoot, "transactions", "sdk", "recorded-check.json");

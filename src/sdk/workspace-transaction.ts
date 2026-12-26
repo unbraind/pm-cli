@@ -501,7 +501,7 @@ async function applyPreparedTransaction(
     const started = new Set(journal.startedStepIds);
     for (const step of options.steps) {
       if (completed.has(step.id)) continue;
-      const inspection = await step.inspect(undefined, journal.compensationData[step.id]);
+      const inspection = await step.inspect(undefined, capturedData(journal, step));
       let result = cloneOptionalJournalValue(
         inspection.result,
         `Step ${step.id} result`,
@@ -512,7 +512,7 @@ async function applyPreparedTransaction(
           await compensateStep(options, journal, step);
         }
         const compensationData = cloneOptionalJournalValue(
-          await step.prepareCompensation?.(journal.compensationData[step.id]),
+          await step.prepareCompensation?.(capturedData(journal, step)),
           `Step ${step.id} compensation data`,
         );
         // Until its start is stored the step owns nothing, so a failed record never leads to its compensation.
@@ -527,7 +527,7 @@ async function applyPreparedTransaction(
         journal.startedStepIds = options.steps
           .map((candidate) => candidate.id)
           .filter((stepId) => started.has(stepId));
-        const appliedResult = await step.apply(journal.compensationData[step.id]);
+        const appliedResult = await step.apply(capturedData(journal, step));
         result = cloneOptionalJournalValue(
           appliedResult,
           `Step ${step.id} result`,
@@ -599,11 +599,16 @@ async function emitTransition(
   });
 }
 
+/** A copy of what a step captured when it started: a callback that changes it must not change what the rollback restores. */
+function capturedData(journal: WorkspaceTransactionJournal, step: WorkspaceTransactionStep): WorkspaceTransactionJsonValue | undefined {
+  return cloneOptionalJournalValue(journal.compensationData[step.id], `Step ${step.id} compensation data`);
+}
+
 /** Undo one step with the data captured for it. Only the coordinator's own compensation may claim a rollback exemption (pm-wb6ktl). */
 function compensateStep(options: CommitWorkspaceTransactionOptions, journal: WorkspaceTransactionJournal, step: WorkspaceTransactionStep): Promise<void> {
   return runAsCoordinatorCompensation(
     { pmRoot: options.pmRoot, transactionId: journal.transactionId, step },
-    () => step.compensate(journal.compensationData[step.id]),
+    () => step.compensate(capturedData(journal, step)),
   );
 }
 
@@ -621,7 +626,7 @@ async function discoverAppliedSteps(
   const results = createResultMap();
   let leading = true;
   for (const step of steps) {
-    const inspection = await step.inspect(leading ? cloneOptionalJournalValue(journal.results[step.id], `Step ${step.id} result`) : undefined, journal.compensationData[step.id]);
+    const inspection = await step.inspect(leading ? cloneOptionalJournalValue(journal.results[step.id], `Step ${step.id} result`) : undefined, capturedData(journal, step));
     leading &&= inspection.state === "applied";
     if (leading) {
       completed.add(step.id);
@@ -652,7 +657,7 @@ async function compensateAppliedSteps(
     if (!started.has(step.id) && !completed.has(step.id)) continue;
     let shouldCompensate: boolean;
     try {
-      const state = (await step.inspect(undefined, journal.compensationData[step.id])).state;
+      const state = (await step.inspect(undefined, capturedData(journal, step))).state;
       shouldCompensate = started.has(step.id) && (state === "applied" || (state === "pending" && step.compensatePending === true));
     } catch {
       shouldCompensate = started.has(step.id);

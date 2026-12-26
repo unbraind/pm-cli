@@ -321,7 +321,7 @@ export async function readLocatedItemSnapshot(
  * List the metadata of every item of a tracker. An omitted format, folder map
  * or schema is the one of the tracker's settings, so a call with only the path
  * returns the items of custom types as well. A given folder map is kept: only
- * the types it names are read.
+ * the folders it names are read.
  */
 export async function listAllItemMetadata(
   pmRoot: string,

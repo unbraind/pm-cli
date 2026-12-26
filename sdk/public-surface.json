@@ -3884,10 +3884,11 @@
     {
       "changes": [
         "signature ./sdk:BulkItemReleaseMutation",
+        "signature ./sdk:setActiveExtensionRegistrations",
         "signature ./sdk:WorkspaceTransactionStep"
       ],
       "package_version": "2026.12.25",
-      "reason": "Additive: inspect, prepareCompensation and apply of WorkspaceTransactionStep receive the data the step captured as a trailing argument; the options of BulkItemReleaseMutation name pause and handoff"
+      "reason": "pm-dnmyau and pm-hwqp51 widen two types: a workspace-transaction step callback may read the data the step captured as an added last argument, and a release row accepts the pause and handoff options. setActiveExtensionRegistrations takes the tracker the extensions were activated for as an optional second argument. Existing callers and callbacks compile and run unchanged."
     }
   ],
   "entrypoints": {
@@ -22990,7 +22991,7 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "setActiveExtensionRegistrations",
-          "signature": "(registrations: ExtensionRegistrationRegistry | null) => void | calls: (registrations: ExtensionRegistrationRegistry | null) => void"
+          "signature": "(registrations: ExtensionRegistrationRegistry | null, pmRoot?: string) => void | calls: (registrations: ExtensionRegistrationRegistry | null, pmRoot?: string) => void"
         },
         {
           "classification": "advanced_export",

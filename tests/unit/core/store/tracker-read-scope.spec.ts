@@ -1,11 +1,13 @@
 /** A read that names only the tracker reaches the items of every type it declares (GH-1905). */
-import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { PmClient, listAllDocumentCandidatesCached, listAllItemMetadata, listAllItemMetadataLight, locateItem, migrateItemFilesToFormat } from "../../../../src/sdk/index.js";
+import { clearActiveExtensionHooks, setActiveExtensionHooks, setActiveExtensionRegistrations } from "../../../../src/core/extensions/index.js";
+import { createEmptyExtensionRegistrationRegistry } from "../../../../src/core/extensions/loader.js";
 import { parseItemDocument, serializeItemDocument } from "../../../../src/core/item/item-format.js";
 import { listAllItemMetadataWithBody } from "../../../../src/core/store/item-store.js";
-import { readSettings } from "../../../../src/core/store/settings.js";
+import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { resolveTrackerReadScope } from "../../../../src/core/store/tracker-read-scope.js";
 import { runSchemaAddType } from "../../../../src/sdk/schema.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
@@ -28,6 +30,29 @@ async function derivedFiles(pmPath: string): Promise<Record<string, number>> {
     return [path.relative(pmPath, file), (await stat(file)).mtimeMs] as const;
   })));
 }
+
+/** Replace a stored item by a file of the older layout, whose metadata can hold what the current file has no place for. */
+async function storeLegacy(pmPath: string, id: string, extra: object): Promise<{ legacy: string; contents: string }> {
+  const { schema } = await readSettings(pmPath);
+  const file = path.join(pmPath, "tasks", `${id}.toon`);
+  const legacy = file.replace(/toon$/u, "md");
+  const { metadata } = parseItemDocument(await readFile(file, "utf8"), { format: "toon", schema });
+  const contents = `${JSON.stringify({ ...metadata, ...extra }, null, 2)}\n\nText\n`;
+  await rm(file);
+  await writeFile(legacy, contents);
+  return { legacy, contents };
+}
+
+/** Refuse fields the workspace does not declare. */
+async function refuseUnknownFields(pmPath: string): Promise<void> {
+  const settings = await readSettings(pmPath);
+  await writeSettings(pmPath, { ...settings, schema: { ...settings.schema, unknown_field_policy: "reject" } });
+}
+
+afterEach(() => {
+  setActiveExtensionRegistrations(null);
+  clearActiveExtensionHooks();
+});
 
 describe("reads that name only the tracker", () => {
   it("return the items of every declared type, and only the types of a given folder map", async () => {
@@ -100,6 +125,89 @@ describe("reads that name only the tracker", () => {
       expect(await migrateItemFilesToFormat(pmPath, "toon", "migrate", { Other: "other" })).toMatchObject({ migrated: [] });
       expect(await migrateItemFilesToFormat(pmPath, "toon")).toMatchObject({ migrated: [experiment] });
       expect(parseItemDocument(await readFile(file, "utf8"), { format: "toon", schema }).metadata.title).toBe("Custom");
+    });
+  });
+
+  it.each(["body", "front_matter"])("leave a file alone whose field %s the current format has no place for (pm-9vo99j)", async (name) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, task } = await seed(pmPath);
+      const { legacy, contents } = await storeLegacy(pmPath, task, { [name]: { id: task, title: "Nested" } });
+      const skipped = { migrated: [], warnings: [expect.stringMatching(new RegExp(`^item_format_migration_skipped:tasks/${task}\\.md:.*reserves_the_name_${name}`, "u"))] };
+      for (const policy of ["allow", "reject"]) {
+        if (policy === "reject") await refuseUnknownFields(pmPath);
+        expect(await migrateItemFilesToFormat(pmPath, "toon"), policy).toMatchObject(skipped);
+        expect(await readFile(legacy, "utf8")).toBe(contents);
+        const warnings: string[] = [];
+        expect((await listAllItemMetadata(pmPath, undefined, undefined, warnings)).find(({ id }) => id === task), policy).toMatchObject({ title: "Built-in" });
+        expect(warnings).toEqual([]);
+      }
+      // A write would lose the value, so it is refused as well; an unrelated name is refused on read.
+      await expect(client.update(task, { title: "Changed" } as never)).rejects.toThrow(name);
+      expect(await readFile(legacy, "utf8")).toBe(contents);
+      await writeFile(legacy, contents.replace(`"${name}"`, '"undeclared"'));
+      expect((await listAllItemMetadata(pmPath)).map(({ id }) => id)).not.toContain(task);
+    });
+  });
+
+  it("migrate a field an active extension declares, where the workspace refuses every other", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { task } = await seed(pmPath);
+      await refuseUnknownFields(pmPath);
+      await storeLegacy(pmPath, task, { team: "Core" });
+      expect(await migrateItemFilesToFormat(pmPath, "toon")).toMatchObject({ migrated: [], warnings: [expect.stringContaining("item_format_migration_skipped")] });
+      const registrations = createEmptyExtensionRegistrationRegistry();
+      registrations.item_fields.push({ layer: "project", name: "teams", fields: [{ name: "team", type: "string" }] });
+      setActiveExtensionRegistrations(registrations);
+      expect(await migrateItemFilesToFormat(pmPath, "toon")).toMatchObject({ migrated: [task], warnings: [] });
+      expect((await listAllItemMetadata(pmPath)).find(({ id }) => id === task)).toMatchObject({ team: "Core" });
+    });
+  });
+
+  it("use the types of active extensions only in the tracker these were activated for", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      await seed(pmPath);
+      const registrations = createEmptyExtensionRegistrationRegistry();
+      registrations.item_types.push({ layer: "project", name: "tickets", types: [{ name: "Ticket", folder: "tickets" }] });
+      const folders = async () => (await resolveTrackerReadScope(pmPath, { typeToFolder: undefined })).typeToFolder;
+      expect(await folders()).not.toHaveProperty("Ticket");
+      setActiveExtensionRegistrations(registrations, path.join(pmPath, "..", "elsewhere"));
+      expect(await folders()).not.toHaveProperty("Ticket");
+      setActiveExtensionRegistrations(registrations, `${pmPath}${path.sep}.`);
+      expect(await folders()).toMatchObject({ Ticket: "tickets", Experiment: "lab" });
+      // Who publishes registrations without a tracker vouches for them.
+      setActiveExtensionRegistrations(registrations);
+      expect(await folders()).toMatchObject({ Ticket: "tickets" });
+    });
+  });
+
+  it("do not read the folders of the workspace where the caller gives its own", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      await seed(pmPath);
+      const registrations = createEmptyExtensionRegistrationRegistry();
+      registrations.item_types.push({ layer: "project", name: "outside", types: [{ name: "Outside", folder: "../outside" }] });
+      setActiveExtensionRegistrations(registrations);
+      await expect(listAllItemMetadata(pmPath)).rejects.toThrow("must stay inside the pm tracker root");
+      expect(types(await listAllItemMetadata(pmPath, undefined, { Task: "tasks" }))).toEqual(["Task"]);
+    });
+  });
+
+  it("end for a read hook that lists the tracker whose settings are read", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      await seed(pmPath);
+      const settingsPath = path.join(pmPath, "settings.json");
+      const listed: number[] = [];
+      let calls = 0;
+      setActiveExtensionHooks({ beforeCommand: [], afterCommand: [], onWrite: [], onIndex: [], onRead: [{ layer: "project", name: "lister", run: async (context: { path: string }) => {
+        if (context.path !== settingsPath) return;
+        if (++calls > 5) throw new Error("The hook runs inside itself");
+        listed.push((await listAllItemMetadata(pmPath)).length);
+      } }] } as never);
+      expect(await listAllItemMetadata(pmPath)).toHaveLength(2);
+      // Once for the read of the listing, and never for the reads the hook makes.
+      expect(listed.length).toBeGreaterThan(0);
+      expect(new Set(listed)).toEqual(new Set([2]));
+      expect(calls).toBe(listed.length);
+      expect(calls).toBeLessThan(5);
     });
   });
 });

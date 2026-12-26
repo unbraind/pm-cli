@@ -311,12 +311,12 @@ interface BulkMutationStepConfig {
   /** Collect the lifecycle's advisory facts when running a disposable preview. */
   onCreateWarnings?: (id: string, warnings: readonly string[]) => void;
   /**
-   * Receives the storage id of an existing item a create row's inspection
-   * judged. The outcome names the item's embedded id, which a damaged store
-   * can hold apart from its storage id; a staged preview reads the record by
-   * this one.
+   * Receives the storage id of the item a row's inspection judged, which for a
+   * create row is one that existed already. The outcome names the item's
+   * embedded id, which a damaged store can hold apart from its storage id; a
+   * staged preview reads the record by this one.
    */
-  onCreateTarget?: (storageId: string) => void;
+  onTarget?: (storageId: string) => void;
 }
 
 /** One atomic item update inside a bulk mutation batch. */
@@ -654,7 +654,8 @@ async function isUpdateMarkerApplied(
  * edits, with the step in the context and no message; the write that completes
  * a step has one. A row that `releases` the claim after its first write is
  * complete with the entry of the release, which is written also where no claim
- * is left.
+ * is left, or once another writer claimed the item, whose claim a release
+ * leaves alone without an entry.
  */
 async function stepProgress(
   pmRoot: string,
@@ -673,7 +674,10 @@ async function stepProgress(
   const undoneAt = entries.map((entry) => namesStep(entry, compensateMarker)).lastIndexOf(true);
   const attempt = entries.slice(undoneAt + 1).filter((entry) => namesStep(entry, applyMarker));
   if (attempt.length === 0) return "none";
-  return attempt.some((entry) => releases ? entry.op === "release" : entry.message !== undefined) ? "applied" : "partial";
+  const isComplete = releases
+    ? attempt.some(({ op }) => op === "release") || entries.slice(entries.lastIndexOf(attempt.at(-1)!)).some(({ op }) => op === "claim")
+    : attempt.some(({ message }) => message !== undefined);
+  return isComplete ? "applied" : "partial";
 }
 
 /**
@@ -691,6 +695,41 @@ async function readRowTarget(
   if (recordedId === undefined) return readItemSnapshot(config.pmRoot, mutation.id);
   const snapshot = await readExactItemSnapshot(config.pmRoot, recordedId);
   return snapshot && { ...snapshot, id: snapshot.document.metadata.id };
+}
+
+/** What an inspection finds: the item the row acts on, and how far its step got there. */
+interface InspectedRow {
+  snapshot: LocatedItemSnapshot | undefined;
+  progress: Awaited<ReturnType<typeof stepProgress>>;
+}
+
+/** Read the item a row acts on and how far its step got. */
+async function inspectRowTarget(config: BulkMutationStepConfig, mutation: BulkItemMutation, stepId: string, captured: WorkspaceTransactionJsonValue | undefined, releases = false): Promise<InspectedRow> {
+  const inspect = async (snapshot: LocatedItemSnapshot | undefined): Promise<InspectedRow> => ({
+    snapshot,
+    progress: snapshot === undefined ? "none" : await stepProgress(config.pmRoot, snapshot.storageId, config.transactionId, stepId, releases),
+  });
+  const target = await inspect(await readRowTarget(config, mutation, stepId, captured));
+  if (captured === undefined || target.progress !== "none") return reportRowTarget(config, target);
+  // Versions up to 2026.12.25 looked the id of a started row up again to write it, so the write can be on the item the
+  // id reaches now. It is taken for done there, as those versions do, and not repeated on the recorded item.
+  const reached = await inspect(await readItemSnapshot(config.pmRoot, mutation.id));
+  return reportRowTarget(config, reached.progress === "applied" ? reached : target);
+}
+
+/** Tell a preview which item the row acts on, before a later row can hide it from the row's id. */
+function reportRowTarget(config: BulkMutationStepConfig, row: InspectedRow): InspectedRow {
+  if (row.snapshot !== undefined) config.onTarget?.(row.snapshot.storageId);
+  return row;
+}
+
+/**
+ * Refuse a row that writes twice for an item whose file records another id: the
+ * second command would act on the item that has that id.
+ */
+async function assertRowNamesItsItem(config: { pmRoot: string }, storageId: string): Promise<void> {
+  const ownId = (await readExactItemSnapshot(config.pmRoot, storageId))?.document.metadata.id ?? storageId;
+  if (ownId !== storageId) throw new PmCliError(`The item stored as ${storageId} records the id ${ownId}, so a row that also releases its claim would reach ${ownId}. Repair the item or release it in a row of its own.`, EXIT_CODE.CONFLICT);
 }
 
 /** Capture the restore target used to compensate a row, which also names the item the row writes. */
@@ -1495,7 +1534,7 @@ function buildCreateStep(
       // The coordinator inspects each step just before its apply, so a key scan an earlier row cached may predate this
       // live item (a peer's restore, say), and a later keyed row must still meet it.
       await config.uniqueIndex.recordCreate(snapshot.document.metadata as Readonly<Record<string, unknown>>, snapshot.id);
-      config.onCreateTarget?.(snapshot.id);
+      config.onTarget?.(snapshot.id);
       return inspection;
     },
     async apply(): Promise<WorkspaceTransactionJsonValue> {
@@ -1614,16 +1653,8 @@ function buildUpdateStep(
     id: stepId,
     compensatePending: true,
     async inspect(_recorded, captured): Promise<WorkspaceTransactionStepInspection> {
-      const snapshot = await readRowTarget(config, mutation, stepId, captured);
-      if (snapshot === undefined) {
-        return { state: "pending" };
-      }
-      const progress = await stepProgress(
-        config.pmRoot,
-        snapshot.storageId,
-        config.transactionId,
-        stepId,
-      );
+      const { snapshot, progress } = await inspectRowTarget(config, mutation, stepId, captured);
+      if (snapshot === undefined) return { state: "pending" };
       // The row runs as a whole, so the half an earlier release was interrupted in is undone first: no edit repeats,
       // and a rollback returns to the item as it was before the batch.
       if (progress !== "applied") {
@@ -1700,8 +1731,8 @@ function buildFinalizeStep(
     id: stepId,
     compensatePending: true,
     async inspect(_recorded, captured): Promise<WorkspaceTransactionStepInspection> {
-      const snapshot = await readRowTarget(config, mutation, stepId, captured);
-      if (snapshot === undefined || !await isUpdateMarkerApplied(config.pmRoot, snapshot.storageId, config.transactionId, stepId)) return { state: "pending" };
+      const { snapshot, progress } = await inspectRowTarget(config, mutation, stepId, captured);
+      if (snapshot === undefined || progress !== "applied") return { state: "pending" };
       return { state: "applied", result: { id: snapshot.id, op: mutation.op } };
     },
     async prepareCompensation(captured): Promise<WorkspaceTransactionJsonValue> {
@@ -1746,11 +1777,8 @@ function buildCloseStep(
     // fight legitimate prior closure, and recovery must adopt completed work.
     // Another terminal status, such as canceled, is no closure yet (GH-1904).
     async inspect(_recorded, captured): Promise<WorkspaceTransactionStepInspection> {
-      const snapshot = await readRowTarget(config, mutation, stepId, captured);
-      if (snapshot === undefined) {
-        return { state: "pending" };
-      }
-      const progress = await stepProgress(config.pmRoot, snapshot.storageId, config.transactionId, stepId, releases);
+      const { snapshot, progress } = await inspectRowTarget(config, mutation, stepId, captured, releases);
+      if (snapshot === undefined) return { state: "pending" };
       if (progress === "partial") return { state: "pending", partial: true };
       if (progress === "applied") return { state: "applied", result: { id: snapshot.id, op: "close" } };
       const { schema } = await readSettings(config.pmRoot);
@@ -1764,6 +1792,7 @@ function buildCloseStep(
     },
     async apply(captured): Promise<WorkspaceTransactionJsonValue> {
       const storageId = startedTargetId(config, stepId, captured);
+      if (releases) await assertRowNamesItsItem(config, storageId);
       const closed = (await writeAsStep(config, stepId, storageId, () => writeAtStorageTarget(config.pmRoot, mutation.id, storageId, () => close(
         mutation.id,
         mutation.reason,
@@ -1792,14 +1821,12 @@ function buildReleaseStep(
     id: stepId,
     compensatePending: pause,
     async inspect(_recorded, captured): Promise<WorkspaceTransactionStepInspection> {
-      const snapshot = await readRowTarget(config, mutation, stepId, captured);
-      if (snapshot === undefined) {
-        return { state: "pending" };
-      }
+      const { snapshot, progress } = await inspectRowTarget(config, mutation, stepId, captured, pause);
+      if (snapshot === undefined) return { state: "pending" };
       const held = snapshot.assignee !== undefined || snapshot.claimPrincipal !== undefined;
-      const progress = await stepProgress(config.pmRoot, snapshot.storageId, config.transactionId, stepId, pause);
       if (progress === "partial") return { state: "pending", partial: true };
-      const done = progress === "applied" || (!held && (!pause || snapshot.status === resolveRuntimeStatusRegistry((await readSettings(config.pmRoot)).schema).open_status));
+      // A handoff needs a claim, so without one the command refuses the row.
+      const done = progress === "applied" || (!held && mutation.options?.handoff === undefined && (!pause || snapshot.status === resolveRuntimeStatusRegistry((await readSettings(config.pmRoot)).schema).open_status));
       return done ? { state: "applied", result: { id: snapshot.id, op: "release" } } : { state: "pending" };
     },
     async prepareCompensation(captured): Promise<WorkspaceTransactionJsonValue> {
@@ -1807,10 +1834,12 @@ function buildReleaseStep(
     },
     async apply(captured): Promise<WorkspaceTransactionJsonValue> {
       const storageId = startedTargetId(config, stepId, captured);
+      if (pause) await assertRowNamesItsItem(config, storageId);
       const released = (await writeAsStep(config, stepId, storageId, () => writeAtStorageTarget(config.pmRoot, mutation.id, storageId, () => release(
         mutation.id,
-        // A handoff needs a message, so a row without one keeps the marker as its message.
-        mergeTransactionMutationOptions(mutation.options, { author: config.author, message: mutation.options?.message ?? bulkHistoryMarker(config.transactionId, stepId, "apply") }),
+        // A handoff needs a message, so a row without one keeps the marker as its message. No other row passes the marker
+        // on: a pause would store it as a close reason where the open status is the close status.
+        mergeTransactionMutationOptions(mutation.options, { author: config.author, ...(mutation.options?.handoff === undefined || mutation.options.message !== undefined ? {} : { message: bulkHistoryMarker(config.transactionId, stepId, "apply") }) }),
         { pmRoot: config.pmRoot },
       )))) as ReleaseResult | (PauseTaskResult & { warnings?: string[] });
       config.uniqueIndex.invalidate();
@@ -2278,7 +2307,6 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
     // The storage id each row targeted: what a create row's inspection judged until it writes its own identity, and
     // what any other row's lookup reached when it applied (or was found applied), before later rows wrote.
     const storageIds = new Map<number, string | undefined>();
-    const recordLocatedTarget = async (index: number, rawId: string) => { storageIds.set(index, await locateStorageId(stagedRoot, rawId)); };
     await runWithPreviewMutationGuards(guards, () => runWithActiveExtensions({ path: stagedRoot, noExtensions: true }, async () => {
       setActiveExtensionRegistrations(registrations);
       // The staged copy passed the special-file guards, and reading it runs no source hooks.
@@ -2288,13 +2316,13 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
       const steps = mutations.map((mutation, index) => {
         const step = buildStepForMutation({ ...config, onCreateWarnings: (id, messages) => {
           if (messages.length > 0) warnings.push({ index, id, op: "create", warnings: messages });
-        }, onCreateTarget: (storageId) => { storageIds.set(index, storageId); } }, mutation, index);
+        }, onTarget: (storageId) => { storageIds.set(index, storageId); } }, mutation, index);
         const staged: WorkspaceTransactionStep = {
           ...step,
           inspect: (recorded, captured) => validateMutationOperation(mutation, index, async () => {
             const inspection = await step.inspect(recorded, captured);
-            // A recorded row names the item it reached, which a later row's create can have hidden from its own id since.
-            if (mutation.op !== "create" && inspection.state === "applied") await recordLocatedTarget(index, (recorded as { id: string } | undefined)?.id ?? mutation.id);
+            // A finished row is not inspected again: it names the item it started on, or the item it was found done on.
+            if (mutation.op !== "create" && recorded !== undefined) storageIds.set(index, readRestoreReceipt(captured, identity.transactionId, step.id)?.recordedId ?? await locateStorageId(stagedRoot, (recorded as { id: string }).id));
             return inspection;
           }),
           prepareCompensation: (captured) => validateMutationOperation(mutation, index, async () => step.prepareCompensation?.(captured)),
@@ -2302,9 +2330,8 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
             const outcome = await step.apply(captured);
             applied.add(index);
             // A create's write names its own identity, so an id an earlier attempt's inspection judged no longer
-            // describes the row; any other row records the item its lookup reached, before a later row writes.
+            // describes the row.
             if (mutation.op === "create") storageIds.delete(index);
-            else await recordLocatedTarget(index, mutation.id);
             return outcome;
           }),
         };

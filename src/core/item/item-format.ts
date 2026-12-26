@@ -41,6 +41,7 @@ import {
 } from "../../types/index.js";
 import { coerceRuntimeFieldValue } from "../schema/runtime-field-values.js";
 import {
+  ITEM_FILE_KEYS,
   resolveRuntimeFieldRegistry,
   resolveRuntimeStatusRegistry,
   type RuntimeFieldRegistry,
@@ -774,6 +775,14 @@ function coerceRuntimeItemMetadataFields(
       );
     }
   }
+}
+
+/**
+ * The older layouts keep the metadata of an item apart from its text, so they can hold a field under a name the
+ * current file uses itself. A schema no longer declares one, but such an item stays readable.
+ */
+function acceptingItemFileKeys(options: ItemDocumentFormatOptions): ItemDocumentFormatOptions {
+  return { ...options, extensionFieldNames: [...(options.extensionFieldNames ?? []), ...ITEM_FILE_KEYS] };
 }
 
 function assertRuntimeUnknownItemMetadataFields(
@@ -2098,13 +2107,14 @@ function parseToonItemDocument(
   }
 
   if (Object.prototype.hasOwnProperty.call(record, "front_matter")) {
-    assertValidItemMetadata(record.front_matter, runtimeContext);
+    const older = acceptingItemFileKeys(options);
+    assertValidItemMetadata(record.front_matter, resolveRuntimeSchemaValidationContext(older));
     assertItemMetadataCondition(
       record.body === undefined || typeof record.body === "string",
       "TOON item document body must be a string",
     );
     return {
-      metadata: normalizeParsedItemMetadata(record.front_matter, options),
+      metadata: normalizeParsedItemMetadata(record.front_matter, older),
       body: normalizeBody(typeof record.body === "string" ? record.body : ""),
     };
   }
@@ -2301,11 +2311,9 @@ export function parseItemDocument(
       },
     );
   }
-  const format = options.format ?? "toon";
-  const runtimeContext = resolveRuntimeSchemaValidationContext(options);
-  return format === "toon"
-    ? parseToonItemDocument(content, runtimeContext, options)
-    : parseJsonMarkdownItemDocument(content, runtimeContext, options);
+  if ((options.format ?? "toon") === "toon") return parseToonItemDocument(content, resolveRuntimeSchemaValidationContext(options), options);
+  const older = acceptingItemFileKeys(options);
+  return parseJsonMarkdownItemDocument(content, resolveRuntimeSchemaValidationContext(older), older);
 }
 
 /** Implements serialize item document for the public runtime surface of this module. */

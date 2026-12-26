@@ -3159,7 +3159,7 @@ async function withActiveExtensionsExclusively<T>(
     setActiveExtensionPreflight(activationResult.preflight);
     setActiveExtensionServices(activationResult.services);
     setActiveExtensionRenderers(activationResult.renderers);
-    setActiveExtensionRegistrations(activationResult.registrations);
+    setActiveExtensionRegistrations(activationResult.registrations, pmRoot);
     active = {
       registrations: activationResult.registrations,
       commands: activationResult.commands,

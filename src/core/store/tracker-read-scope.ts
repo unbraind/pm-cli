@@ -4,7 +4,7 @@
  * Resolves what a reader has to know about a tracker to reach every item it
  * holds, for callers that name only the tracker (GH-1905).
  */
-import { getActiveExtensionRegistrations } from "../extensions/index.js";
+import { getExtensionRegistrationsOf } from "../extensions/index.js";
 import { resolveItemTypeRegistry } from "../item/type-registry.js";
 import type { ItemFormat, RuntimeSchemaSettings } from "../../types/index.js";
 import { readSettingsWithMetadata } from "./settings.js";
@@ -24,9 +24,11 @@ export interface TrackerReadScope {
 /**
  * Complete the members a caller left undefined from the settings of the
  * tracker, so that a short call reads what every other surface reads, under the
- * same cache context. Given members are kept, and settings are read only when
- * one is missing. Warnings about those settings are appended, because a tracker
- * whose settings cannot be read falls back to the built-in types.
+ * same cache context. Given members are kept, and only the missing ones are
+ * read, so a given folder map never depends on the types the settings declare.
+ * Types of active extensions count where the extensions were activated for this
+ * tracker. Warnings about the settings are appended, because a tracker whose
+ * settings cannot be read falls back to the built-in types.
  */
 export async function resolveTrackerReadScope<Key extends keyof TrackerReadScope>(
   pmRoot: string,
@@ -37,11 +39,11 @@ export async function resolveTrackerReadScope<Key extends keyof TrackerReadScope
   if (omitted.length === 0) return given as Pick<TrackerReadScope, Key>;
   const { settings, warnings: found } = await readSettingsWithMetadata(pmRoot);
   warnings.push(...found.filter((warning) => !warnings.includes(warning)));
-  const stored: TrackerReadScope = {
-    idPrefix: settings.id_prefix,
-    preferredFormat: settings.item_format,
-    typeToFolder: resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).type_to_folder,
-    schema: settings.schema,
+  const stored: { [Member in keyof TrackerReadScope]: () => TrackerReadScope[Member] } = {
+    idPrefix: () => settings.id_prefix,
+    preferredFormat: () => settings.item_format,
+    typeToFolder: () => resolveItemTypeRegistry(settings, getExtensionRegistrationsOf(pmRoot)).type_to_folder,
+    schema: () => settings.schema,
   };
-  return { ...given, ...Object.fromEntries(omitted.map((key) => [key, stored[key]])) } as Pick<TrackerReadScope, Key>;
+  return { ...given, ...Object.fromEntries(omitted.map((key) => [key, stored[key]()])) } as Pick<TrackerReadScope, Key>;
 }

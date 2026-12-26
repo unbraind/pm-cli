@@ -31,7 +31,7 @@
     "src/core/extensions/extension-registries.ts": 7,
     "src/core/extensions/extension-runtime-helpers.ts": 5,
     "src/core/extensions/extension-types.ts": 516,
-    "src/core/extensions/index.ts": 25,
+    "src/core/extensions/index.ts": 24,
     "src/core/extensions/item-fields.ts": 2,
     "src/core/extensions/loader.ts": 5,
     "src/core/extensions/runtime-registrations.ts": 4,

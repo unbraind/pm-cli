@@ -5,7 +5,8 @@
  */
 import fs from "node:fs/promises";
 import path from "node:path";
-import { runActiveOnWriteHooks } from "../extensions/index.js";
+import { getExtensionRegistrationsOf, runActiveOnWriteHooks } from "../extensions/index.js";
+import { collectRegisteredItemFieldNames } from "../extensions/item-fields.js";
 import {
   readFileIfExists,
   removeFileIfExists,
@@ -15,6 +16,9 @@ import {
   parseItemDocument,
   serializeItemDocument,
 } from "../item/item-format.js";
+import { ITEM_FILE_KEYS } from "../schema/runtime-schema.js";
+import { EXIT_CODE } from "../shared/constants.js";
+import { PmCliError } from "../shared/errors.js";
 import { getItemFormatFromPath, getItemPath } from "./paths.js";
 import { resolveTrackerReadScope } from "./tracker-read-scope.js";
 import type {
@@ -60,13 +64,13 @@ function errorSummary(error: unknown): string {
 async function assertLegacyAlternateSafeToRemove(
   sourcePath: string,
   alternatePath: string,
-  schema?: RuntimeSchemaSettings,
+  context: { schema: RuntimeSchemaSettings; extensionFieldNames: readonly string[] },
 ): Promise<void> {
   if (sourcePath === alternatePath) return;
   parseItemDocument(await fs.readFile(alternatePath, "utf8"), {
     format: "json_markdown",
     requireSupportedFormat: true,
-    schema,
+    ...context,
   });
 }
 
@@ -90,6 +94,7 @@ export async function migrateItemFilesToFormat(
   const removedPaths = new Set<string>();
   const warnings: string[] = [];
   const scope = await resolveTrackerReadScope(pmRoot, { typeToFolder, schema }, warnings);
+  const context = { schema: scope.schema, extensionFieldNames: collectRegisteredItemFieldNames(getExtensionRegistrationsOf(pmRoot)) };
   let scanned = 0;
   const alternateFormat = alternateItemFormat(targetFormat);
   const typeEntries = Object.entries(scope.typeToFolder) as Array<[ItemType, string]>;
@@ -143,13 +148,16 @@ export async function migrateItemFilesToFormat(
         const parsedDocument = parseItemDocument(sourceRaw, {
           format: sourceFormat,
           requireSupportedFormat: true,
-          schema: scope.schema,
+          ...context,
           onWarning: (warning) =>
             warnings.push(
               `item_format_migration_parse_warning:${itemId}:${warning}`,
             ),
         });
-        await assertLegacyAlternateSafeToRemove(sourcePath, alternatePath, scope.schema);
+        // The old format kept its fields apart from these names; the new one would lose the value or read back another item.
+        const reserved = ITEM_FILE_KEYS.find((name) => Object.hasOwn(parsedDocument.metadata, name));
+        if (reserved !== undefined) throw new PmCliError(`The ${targetFormat} item file reserves the name ${reserved}`, EXIT_CODE.USAGE);
+        await assertLegacyAlternateSafeToRemove(sourcePath, alternatePath, context);
         const targetPath = getItemPath(
           pmRoot,
           itemType,
@@ -159,7 +167,7 @@ export async function migrateItemFilesToFormat(
         );
         const serializedTarget = serializeItemDocument(parsedDocument, {
           format: targetFormat,
-          schema: scope.schema,
+          ...context,
         });
         const existingTargetRaw = await readFileIfExists(targetPath);
         if (existingTargetRaw !== serializedTarget) {
