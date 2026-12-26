@@ -407,15 +407,16 @@ describe("reads that name only the tracker", () => {
   it.each([
     { name: "two mere moves", first: { priority: "1" }, other: [{ title: "Revised" }], body: "Old", title: "Revised" },
     { name: "a move after the text was cleared", first: { body: "" }, other: [{ title: "Revised" }], body: "Old", title: "Revised" },
+    { name: "a clear beside an empty field", stored: ["", "Live"], first: { priority: "1" }, other: [{ title: "Revised", body: "" }], body: "", title: "Revised" },
     { name: "a new text beside a mere move", other: [{ title: "Revised" }], body: "New", title: "Revised" },
     { name: "a move that a later edit of the same branch follows", other: [{ title: "Revised" }, { body: "Next" }, { body: "Old" }], body: "Old", title: "Revised", item: "New" },
     { name: "the same text written with the move", other: [{ title: "Revised", body: "Later" }], body: "Later", title: "Revised" },
-  ])("merge the histories of two branches that moved the text: $name", async ({ first = { body: "New" }, other, body, title, item = body }) => {
+  ])("merge the histories of two branches that moved the text: $name", async ({ stored = ["Old", ""], first = { body: "New" }, other, body, title, item = body }) => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, task, file, store } = await seedOlder(pmPath);
       const history = path.join(pmPath, "history", `${task}.jsonl`);
       const read = async () => ({ item: await readFile(file, "utf8"), history: await readFile(history, "utf8") });
-      await store("Old");
+      await store(stored[0], stored[1]);
       const base = await read();
       await client.update(task, first as never);
       const ours = await read();
@@ -446,6 +447,9 @@ describe("reads that name only the tracker", () => {
       await client.update(task, { externalId: "A-1" } as never);
       const warnings: string[] = [];
       const listed = await runWithConfigurationOnlySettings(pmPath, async () => [await listAllItemMetadata(pmPath, undefined, undefined, warnings), await listAllItemMetadataLight(pmPath, undefined, undefined, warnings)]);
+      // The limit can end while the settings are read.
+      let asked = 0;
+      listed.push(await runWithConfigurationOnlySettings(pmPath, async () => await listAllItemMetadata(pmPath, undefined, undefined, warnings), () => ++asked === 1));
       for (const items of [...listed, await listAllItemMetadata(pmPath, undefined, undefined, warnings)]) expect(items).toContainEqual(expect.objectContaining({ id: task, external_id: "A-1" }));
       expect(warnings).toEqual([]);
     });

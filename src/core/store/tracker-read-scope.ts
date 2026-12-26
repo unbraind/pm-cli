@@ -37,6 +37,8 @@ export async function resolveTrackerReadScope<Key extends keyof TrackerReadScope
 ): Promise<Pick<TrackerReadScope, Key>> {
   const omitted = (Object.keys(given) as Key[]).filter((key) => given[key] === undefined);
   if (omitted.length === 0) return given as Pick<TrackerReadScope, Key>;
+  // Asked before the read, because its host can end the limit while the read runs.
+  const isLimited = isConfigurationOnlySettingsRead(pmRoot);
   const { settings, warnings: found } = await readSettingsWithMetadata(pmRoot);
   warnings.push(...found.filter((warning) => !warnings.includes(warning)));
   const stored: { [Member in keyof TrackerReadScope]: () => TrackerReadScope[Member] } = {
@@ -44,7 +46,7 @@ export async function resolveTrackerReadScope<Key extends keyof TrackerReadScope
     preferredFormat: () => settings.item_format,
     typeToFolder: () => resolveItemTypeRegistry(settings, getExtensionRegistrationsOf(pmRoot)).type_to_folder,
     // A policy without the fields it judges by would refuse items that use a declared field.
-    schema: () => isConfigurationOnlySettingsRead(pmRoot) ? undefined : settings.schema,
+    schema: () => isLimited ? undefined : settings.schema,
   };
   return { ...given, ...Object.fromEntries(omitted.map((key) => [key, stored[key]()])) } as Pick<TrackerReadScope, Key>;
 }

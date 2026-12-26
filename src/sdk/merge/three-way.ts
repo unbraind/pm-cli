@@ -293,9 +293,10 @@ function advanceOrderedHistoryBranch(state: HistoryBranchProjection, target: num
  */
 function withoutRepeatedTextMove(patch: HistoryPatchOp[], held: unknown, current: ReplayDocument): HistoryPatchOp[] {
   // Without a text the other branch only cleared or dropped it, and the merged item keeps the one moved here (takeUpMergeBase).
-  if (typeof held !== "string" || Object.hasOwn(current.metadata, "body") || current.body === "") return patch;
+  const text = typeof held === "string" ? normalizeBody(held) : "";
+  if (text === "" || Object.hasOwn(current.metadata, "body") || current.body === "") return patch;
   const isMove = patch.some(({ op, path }) => op === "remove" && path === "/metadata/body");
-  return isMove ? patch.filter(({ path, value }) => path !== "/body" || value !== normalizeBody(held)) : patch;
+  return isMove ? patch.filter(({ path, value }) => path !== "/body" || value !== text) : patch;
 }
 
 /** Rebase collection effects from branch snapshots rather than replaying stale array positions. */
