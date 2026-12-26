@@ -434,7 +434,7 @@ jobs:
           node dist/cli.js assurance run record-integrity --trigger ci --dry-run --json --output-budget unbounded
 
       # pm-vketwv: the CodeFactor check succeeds with minor findings, which the release gate refuses after the merge.
-      # This runs last, when CodeFactor has long finished, and also when an earlier gate failed.
+      # This runs last, waits up to five minutes for a result, and also runs when an earlier gate failed.
       - name: Require a pull request without CodeFactor findings
         if: ${{ !cancelled() && matrix.gate == 'static' && github.event_name == 'pull_request' }}
         env:

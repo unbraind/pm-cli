@@ -168,7 +168,8 @@ pnpm quality:hosted-analysis
 
 On a pull request, the static gate runs it with `--pull-request-head`. That mode
 judges only what CodeFactor reports for the head, because the provenance and the
-branch policy of a release candidate exist after the merge
+branch policy of a release candidate exist after the merge. It waits up to five
+minutes for a result
 ([pm-vketwv](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-vketwv.toon)).
 
 This command reads commit-scoped GitHub results for `git rev-parse HEAD`. It

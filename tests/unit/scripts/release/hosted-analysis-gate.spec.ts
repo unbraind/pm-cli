@@ -280,6 +280,11 @@ function policyCommandResponse(
   return null;
 }
 
+/** CodeFactor's check run for a clean commit, with the given fields replaced. */
+function codeFactorRun(fields: Record<string, unknown> = {}) {
+  return { name: "CodeFactor", status: "completed", conclusion: "success", output: { title: "No issues found.", annotations_count: 0 }, ...fields };
+}
+
 /** Install deterministic command responses for one hosted-analysis gate run. */
 function mockCommands({
   repository = "unbraind/pm-cli",
@@ -649,14 +654,40 @@ describe("scripts/release/hosted-analysis-gate", () => {
   });
 
   it.each([
-    ["a finding below a successful check", [{ name: "CodeFactor", status: "completed", conclusion: "success", output: { title: "1 minor issue found.", annotations_count: 1 } }], "0 outstanding annotations (1)"],
-    ["a check that still runs", [{ name: "CodeFactor", status: "in_progress", conclusion: null }], "not complete (in_progress)"],
-    ["no result", [], "missing for the exact commit"],
-  ])("refuses the head of a pull request with %s (pm-vketwv)", async (_name, checkRuns, reason) => {
-    mockCommands({ checks: { check_runs: checkRuns } as never });
+    ["a finding, which decides at once", [codeFactorRun({ output: { title: "1 minor issue found.", annotations_count: 1 } })], "0 outstanding annotations (1)", 0],
+    ["a failed check, which decides at once", [codeFactorRun({ conclusion: "failure" })], "did not succeed (failure)", 0],
+    ["a check that never finishes", [codeFactorRun({ status: "in_progress", conclusion: null })], "not complete (in_progress)", 20],
+    ["no check at all", [], "missing for the exact commit", 20],
+  ])("refuses the head of a pull request with %s (pm-vketwv)", async (_name, checkRuns, reason, waits) => {
+    const wait = vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
+    const spawnSync = mockCommands({ checks: { check_runs: checkRuns } as never });
     const payload = await runJson(["--repo", "unbraind/pm-cli", "--sha", SHA, "--pull-request-head"], "hostedAnalysisPullRequestRefused");
     expect(payload).toEqual({ ok: false, repository: "unbraind/pm-cli", sha: SHA, analysis_source: "pull_request_head", reason: expect.stringContaining(reason) });
     expect(process.exitCode).toBe(1);
+    expect(wait).toHaveBeenCalledTimes(waits);
+    expect(spawnSync).toHaveBeenCalledTimes(waits + 1);
+  });
+
+  it("waits through a failed read, a missing and an unfinished check for the result of a pull request head (pm-vketwv)", async () => {
+    const wait = vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
+    const read = (checkRuns: unknown[], status = 0) => ({ status, stdout: JSON.stringify({ check_runs: checkRuns }), stderr: "" });
+    const spawnSync = vi.fn()
+      .mockReturnValueOnce(read([], 1))
+      .mockReturnValueOnce(read([]))
+      .mockReturnValueOnce(read([codeFactorRun({ status: "queued", conclusion: null })]))
+      .mockReturnValueOnce(read([codeFactorRun()]));
+    vi.doMock("node:child_process", () => ({ spawnSync }));
+    const payload = await runJson(["--repo", "unbraind/pm-cli", "--sha", SHA, "--pull-request-head"], "hostedAnalysisPullRequestWaits");
+    expect(payload).toMatchObject({ ok: true, analysis_source: "pull_request_head" });
+    expect(wait.mock.calls.map((call) => call[3])).toEqual([15_000, 15_000, 15_000]);
+    expect(spawnSync).toHaveBeenCalledTimes(4);
+  });
+
+  it("does not wait for a result on the release path, where a missing one refuses at once (pm-vketwv)", async () => {
+    const wait = vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
+    mockCommands({ checks: { check_runs: [codeFactorRun({ status: "in_progress", conclusion: null })] } as never });
+    expect(await runJson(["--repo", "unbraind/pm-cli", "--sha", SHA], "hostedAnalysisReleaseDoesNotWait")).toMatchObject({ ok: false });
+    expect(wait).not.toHaveBeenCalled();
   });
 
   it.each([

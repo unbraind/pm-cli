@@ -32,6 +32,9 @@ const REQUIRED_RELEASE_MANIFESTS = [
   ...FIXED_DISTRIBUTION_MANIFESTS.filter((filePath) => !filePath.endsWith("/package.json")),
 ];
 const WORKSPACE_MANIFEST_PATTERN = /^packages\/[^/]+\/package\.json$/u;
+/** How often, and how far apart, a pull request head without a CodeFactor result is read again: five minutes. */
+const CODEFACTOR_RETRIES = 20;
+const CODEFACTOR_RETRY_DELAY_MS = 15_000;
 /** Hosted analyzers a release needs, which the protection of `main` must require too. */
 const REQUIRED_ANALYZERS = ["CodeFactor"];
 const RELEASE_PRECONDITION = {
@@ -163,6 +166,7 @@ function inspectCodeFactor(checksPayload) {
   if (codeFactorStatus !== "completed") {
     return {
       ok: false,
+      pending: true,
       reason: `CodeFactor is not complete (${codeFactorStatus || "unknown"})`,
     };
   }
@@ -973,13 +977,28 @@ function readBranchProtection(repository) {
 }
 
 /**
+ * Read CodeFactor's result for one commit, and read it again while there is
+ * none yet: no check run, an unfinished one, or a failed read. A finished
+ * result decides at once, whatever it says. The last read decides after five
+ * minutes, so an analyzer that never reports refuses the pull request.
+ */
+function awaitCodeFactor(repository, sha) {
+  for (let retries = CODEFACTOR_RETRIES; ; retries -= 1) {
+    const evidence = readAnalyzerEvidence(repository, sha);
+    const result = evidence.ok ? evidence.codeFactor : { ...evidence, pending: true };
+    if (retries === 0 || !(result.missing || result.pending)) return result;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, CODEFACTOR_RETRY_DELAY_MS);
+  }
+}
+
+/**
  * Judge only what CodeFactor reports for the head of a pull request (pm-vketwv).
  * Its check run succeeds with minor findings, which a release refuses, so the
  * same rule has to hold before the merge. The commit is no release candidate
  * yet: its provenance and the protection of `main` are proved after the merge.
  */
-function reportPullRequestHead(outputJson, repository, sha, codeFactor) {
-  const { ok, analyzer, reason } = codeFactor;
+function reportPullRequestHead(outputJson, repository, sha) {
+  const { ok, analyzer, reason } = awaitCodeFactor(repository, sha);
   const scope = { repository, sha, analysis_source: "pull_request_head" };
   report(outputJson, ok ? { ok, ...scope, analyzers: { codefactor: analyzer } } : { ok, reason, ...scope }, ok ? 0 : 1);
 }
@@ -1006,6 +1025,11 @@ function main() {
     return;
   }
 
+  if (flagBool(flags, "pull-request-head", false)) {
+    reportPullRequestHead(outputJson, repository.value, sha.value);
+    return;
+  }
+
   const analyzerEvidence = readAnalyzerEvidence(repository.value, sha.value);
   if (!analyzerEvidence.ok) {
     report(
@@ -1013,10 +1037,6 @@ function main() {
       { ...analyzerEvidence, repository: repository.value, sha: sha.value },
       1,
     );
-    return;
-  }
-  if (flagBool(flags, "pull-request-head", false)) {
-    reportPullRequestHead(outputJson, repository.value, sha.value, analyzerEvidence.codeFactor);
     return;
   }
   const protectionPayload = readBranchProtection(repository.value);
