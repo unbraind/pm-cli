@@ -711,11 +711,15 @@ describe("scripts/release/hosted-analysis-gate", () => {
     expect(Date.now() - start).toBeLessThanOrEqual(300_000);
   });
 
-  it("does not wait for a result on the release path, where a missing one refuses at once (pm-vketwv)", async () => {
+  it.each([
+    ["an unfinished", [codeFactorRun({ status: "in_progress", conclusion: null })]],
+    ["a missing", []],
+  ])("refuses %s result on the release path at once, and gives its reads no limit (pm-vketwv)", async (_name, checkRuns) => {
     const wait = vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
-    mockCommands({ checks: { check_runs: [codeFactorRun({ status: "in_progress", conclusion: null })] } as never });
+    const spawnSync = mockCommands({ checks: { check_runs: checkRuns } as never });
     expect(await runJson(["--repo", "unbraind/pm-cli", "--sha", SHA], "hostedAnalysisReleaseDoesNotWait")).toMatchObject({ ok: false });
     expect(wait).not.toHaveBeenCalled();
+    expect(spawnSync.mock.calls.some((call) => "timeout" in (call as unknown as [string, string[], object])[2])).toBe(false);
   });
 
   it.each([

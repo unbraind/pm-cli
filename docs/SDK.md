@@ -2060,10 +2060,11 @@ changes are needed, the row is two writes: a batch that stopped between them
 runs the missing release when it resumes, and a rollback undoes both. The row
 releases the claim of whoever held the item after its first write, also when
 that holder claimed it again since. The one exception is a row with `pause` after a
-close ended the batch author's own latest claim on the item. A resumed row then
-keeps the claim that another principal holds, with the warning
-`release_claim_ended_by_close`, and a new row is refused before its first write.
-The claim of anyone else is kept, and the row is then done without the release.
+close ended the batch author's own latest claim on the item. If the holder that
+the first write left has claimed the item again, a resumed row keeps that claim,
+with the warning `release_claim_ended_by_close`. A new row is refused before its
+first write while another principal holds the item. The claim of anyone else is
+kept, and the row is then done without the release.
 The row is refused before its first write when the file of its item records
 another id, because the release would reach the item with that id. A
 close row whose item was closed before the row started is taken for done and
