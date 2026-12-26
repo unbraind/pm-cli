@@ -280,6 +280,18 @@ function policyCommandResponse(
   return null;
 }
 
+/** Replace the pause between two reads by a step of a frozen clock, which a test can also advance itself. */
+function mockClockedWait() {
+  let now = 1_800_000_000_000;
+  const advance = (milliseconds: number) => { now += milliseconds; };
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  const wait = vi.spyOn(Atomics, "wait").mockImplementation(((_view: Int32Array, _index: number, _value: number, milliseconds: number) => {
+    advance(milliseconds);
+    return "timed-out";
+  }) as never);
+  return Object.assign(wait, { advance });
+}
+
 /** CodeFactor's check run for a clean commit, with the given fields replaced. */
 function codeFactorRun(fields: Record<string, unknown> = {}) {
   return { name: "CodeFactor", status: "completed", conclusion: "success", output: { title: "No issues found.", annotations_count: 0 }, ...fields };
@@ -656,10 +668,10 @@ describe("scripts/release/hosted-analysis-gate", () => {
   it.each([
     ["a finding, which decides at once", [codeFactorRun({ output: { title: "1 minor issue found.", annotations_count: 1 } })], "0 outstanding annotations (1)", 0],
     ["a failed check, which decides at once", [codeFactorRun({ conclusion: "failure" })], "did not succeed (failure)", 0],
-    ["a check that never finishes", [codeFactorRun({ status: "in_progress", conclusion: null })], "not complete (in_progress)", 20],
-    ["no check at all", [], "missing for the exact commit", 20],
+    ["a check that never finishes", [codeFactorRun({ status: "in_progress", conclusion: null })], "not complete (in_progress)", 18],
+    ["no check at all", [], "missing for the exact commit", 18],
   ])("refuses the head of a pull request with %s (pm-vketwv)", async (_name, checkRuns, reason, waits) => {
-    const wait = vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
+    const wait = mockClockedWait();
     const spawnSync = mockCommands({ checks: { check_runs: checkRuns } as never });
     const payload = await runJson(["--repo", "unbraind/pm-cli", "--sha", SHA, "--pull-request-head"], "hostedAnalysisPullRequestRefused");
     expect(payload).toEqual({ ok: false, repository: "unbraind/pm-cli", sha: SHA, analysis_source: "pull_request_head", reason: expect.stringContaining(reason) });
@@ -669,7 +681,7 @@ describe("scripts/release/hosted-analysis-gate", () => {
   });
 
   it("waits through a failed read, a missing and an unfinished check for the result of a pull request head (pm-vketwv)", async () => {
-    const wait = vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
+    const wait = mockClockedWait();
     const read = (checkRuns: unknown[], status = 0) => ({ status, stdout: JSON.stringify({ check_runs: checkRuns }), stderr: "" });
     const spawnSync = vi.fn()
       .mockReturnValueOnce(read([], 1))
@@ -681,6 +693,22 @@ describe("scripts/release/hosted-analysis-gate", () => {
     expect(payload).toMatchObject({ ok: true, analysis_source: "pull_request_head" });
     expect(wait.mock.calls.map((call) => call[3])).toEqual([15_000, 15_000, 15_000]);
     expect(spawnSync).toHaveBeenCalledTimes(4);
+  });
+
+  it("ends within five minutes when every read stalls (pm-vketwv)", async () => {
+    const wait = mockClockedWait();
+    const start = Date.now();
+    const spawnSync = vi.fn((_command: string, _args: string[], options: { timeout?: number }) => {
+      // A read without a limit would stall for the rest of the job.
+      wait.advance(options.timeout ?? 1_800_000);
+      return { status: null, stdout: "", stderr: "" };
+    });
+    vi.doMock("node:child_process", () => ({ spawnSync }));
+    const payload = await runJson(["--repo", "unbraind/pm-cli", "--sha", SHA, "--pull-request-head"], "hostedAnalysisPullRequestStalls");
+    expect(payload).toMatchObject({ ok: false, reason: "unable to read check runs with gh api" });
+    expect(spawnSync.mock.calls.every(([, , options]) => (options as { killSignal?: string }).killSignal === "SIGKILL")).toBe(true);
+    expect(spawnSync.mock.calls.length).toBeGreaterThan(5);
+    expect(Date.now() - start).toBeLessThanOrEqual(300_000);
   });
 
   it("does not wait for a result on the release path, where a missing one refuses at once (pm-vketwv)", async () => {
