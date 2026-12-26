@@ -3,7 +3,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PmClient, WorkspaceTransactionInterruptedError, commitItemMutations, readItemTransaction, type BulkItemMutation } from "../../../../src/sdk/index.js";
-import { withTransactionStepMutation } from "../../../../src/core/checkpoint/mutation-context.js";
+import { withCheckpointMutation, withTransactionStepMutation } from "../../../../src/core/checkpoint/mutation-context.js";
 import { mutateItemWithHistoryContext } from "../../../../src/core/store/item-store.js";
 import { runAsExtensionCallback } from "../../../../src/core/extensions/callback-scope.js";
 import { SETTINGS_DEFAULTS } from "../../../../src/core/shared/constants.js";
@@ -507,13 +507,14 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     });
   });
 
-  it("closes an item that a hook of the row changed and another author claimed before the row wrote", async () => {
+  it.each(["on its own", "in a bulk operation"])("closes an item that a hook of the row changed %s and another author claimed before the row wrote", async (manner) => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, ids: [id] } = await seed(pmPath, false, "Claimed first");
       await client.update(id!, { status: "in_progress", author } as never);
       nested.writing = async () => {
         nested.writing = undefined;
-        await client.update(id!, { title: "By a hook", author } as never);
+        const change = async () => await client.update(id!, { title: "By a hook", author } as never);
+        await (manner === "on its own" ? change() : withCheckpointMutation({ pmRoot: pmPath, itemId: id!, checkpointId: "nested" }, change));
         await client.claim(id!, { author: "alice", force: true } as never);
       };
       await expect(commitItemMutations({ pmRoot: pmPath, author, transactionId: "claimed-first", mutations: [twice[1]!.row(id!)] })).resolves.toMatchObject({ status: "committed" });

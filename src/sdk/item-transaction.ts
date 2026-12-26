@@ -1836,6 +1836,7 @@ function withLastRelease(config: BulkMutationStepConfig, mutation: BulkItemClose
       if (progress === "applied") return done(snapshot);
       const id = progress === "partial" ? snapshot!.storageId : startedTargetId(config, step.id, captured);
       if (progress === "none") await assertRowNamesItsItem(config, id);
+      const marker = bulkHistoryMarker(config.transactionId, step.id, "apply");
       let holder = progress === "partial" ? await readHolderAfterFirstWrite(config, id, step.id) : undefined;
       try {
         return await runWithItemMutationPrecondition({
@@ -1846,7 +1847,7 @@ function withLastRelease(config: BulkMutationStepConfig, mutation: BulkItemClose
           },
           // Only the first write of the row itself tells: one nested in a hook of this row can be the claim of another holder.
           committed: ({ metadata }) => {
-            if (attributedHistoryContext(config.pmRoot, id) !== undefined) holder ??= holderOf(metadata);
+            if (attributedHistoryContext(config.pmRoot, id)?.item_transaction_step === marker) holder ??= holderOf(metadata);
           },
         }, async () => (progress === "partial" ? finishRelease(config, mutation, step.id, id) : step.apply(captured)) as Promise<WorkspaceTransactionJsonValue | undefined>);
       } catch (error: unknown) {

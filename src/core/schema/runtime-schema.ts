@@ -766,6 +766,11 @@ function resolveRuntimeFieldMetadataKey(definition: RuntimeFieldDefinition, key:
   return normalized.length > 0 ? normalized : key;
 }
 
+/** Whether a stored definition keeps its values under a name the item file uses itself, however the name is spelled. */
+export function isStoredUnderItemFileKey(definition: RuntimeFieldDefinition): boolean {
+  return isPlainRecord(definition) && ITEM_FILE_KEYS.includes(resolveRuntimeFieldMetadataKey(definition, normalizeStatusToken(definition.key)));
+}
+
 /** One line per member of a kept definition that the registry ignores or replaces. */
 function describeIgnoredFieldMembers(definition: RuntimeFieldDefinition, resolved: RuntimeFieldDefinitionResolved): string[] {
   const typeKept = typeof definition.type === "string" && definition.type.trim().toLowerCase() === resolved.type;
@@ -901,7 +906,7 @@ function normalizeRuntimeFieldDefinitions(
     const { resolved, loss } = inspectRuntimeFieldDefinition(definition);
     const key = normalizeStatusToken(definition?.key ?? "");
     // A field stored under a name of the item file was registered up to 2026.12.26.
-    const isReserved = loss.dropped === "metadata_key_pm_owned" && ITEM_FILE_KEYS.includes(resolveRuntimeFieldMetadataKey(definition, key));
+    const isReserved = loss.dropped === "metadata_key_pm_owned" && isStoredUnderItemFileKey(definition);
     if (resolved) {
       dedupedByKey.set(resolved.key, resolved);
     } else if (isReserved || loss.dropped === "metadata_key_type_mismatch") {

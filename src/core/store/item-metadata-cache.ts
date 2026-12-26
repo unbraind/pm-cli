@@ -13,7 +13,7 @@ import {
 } from "../extensions/index.js";
 import { collectRegisteredItemFieldNames } from "../extensions/item-fields.js";
 import { parseItemDocument } from "../item/item-format.js";
-import { ITEM_FILE_KEYS } from "../schema/runtime-schema.js";
+import { ITEM_FILE_KEYS, isStoredUnderItemFileKey } from "../schema/runtime-schema.js";
 import { evictOldestMemoEntries } from "../shared/memo.js";
 import { isFileMissingError, writeFileAtomic } from "../fs/fs-utils.js";
 import { acquireLock } from "../lock/lock.js";
@@ -190,11 +190,10 @@ function computeContextFingerprint(
     .join(",");
   hash.update(`|types:${sortedTypes}`);
   if (schema) {
-    const declared = JSON.stringify(schema);
-    hash.update(`|schema:${declared}`);
+    hash.update(`|schema:${JSON.stringify(schema)}`);
     // Before the older layouts kept these names, a strict schema refused such an item, and its index left it out. A field
     // declared under one of them converted the value.
-    const isAffected = schema.unknown_field_policy === "reject" || ITEM_FILE_KEYS.some((name) => declared.includes(`"${name}"`));
+    const isAffected = schema.unknown_field_policy === "reject" || schema.fields?.some(isStoredUnderItemFileKey) === true;
     if (isAffected) hash.update(`|older_layouts:${ITEM_FILE_KEYS.join(",")}`);
   }
   if (extensionFieldNames.length > 0) {

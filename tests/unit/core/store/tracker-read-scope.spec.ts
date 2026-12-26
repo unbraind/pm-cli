@@ -457,14 +457,17 @@ describe("reads that name only the tracker", () => {
     });
   });
 
-  it("keep in a merged history the text a branch restored from the field, above which its file had another one", async () => {
+  it.each([
+    { name: "restored from the field, above which its file had another one", text: "New", first: {}, keepsField: false },
+    { name: "wrote with an older version, which leaves the field", text: "", first: { body: "New" }, keepsField: true },
+  ])("keep in a merged history the text a branch $name", async ({ text, first, keepsField }) => {
     const at = (second: number) => `2026-01-01T00:00:0${second}.000Z`;
-    const older = { metadata: { id: "pm-a", title: "First", type: "Task", status: "open", priority: 2, tags: [], created_at: at(0), updated_at: at(0), body: "Old" }, body: "New" };
+    const older = { metadata: { id: "pm-a", title: "First", type: "Task", status: "open", priority: 2, tags: [], created_at: at(0), updated_at: at(0), body: "Old" }, body: text };
     const { body: _field, ...own } = older.metadata;
     const entry = (second: number, before: object, after: object) => `${JSON.stringify(createHistoryEntry({ nowIso: at(second), author: "reader", op: second === 0 ? "create" : "update", before: before as never, after: after as never }))}\n`;
     const base = entry(0, { metadata: {}, body: "" }, older);
-    const titled = `${base}${entry(1, older, { ...older, metadata: { ...older.metadata, title: "Second", updated_at: at(1) } })}`;
-    const restored = `${base}${entry(2, older, { metadata: { ...own, updated_at: at(2) }, body: "Old" })}`;
+    const titled = `${base}${entry(1, older, { ...older, ...first, metadata: { ...older.metadata, title: "Second", updated_at: at(1) } })}`;
+    const restored = `${base}${entry(2, older, { metadata: { ...(keepsField ? older.metadata : own), updated_at: at(2) }, body: "Old" })}`;
     for (const [left, right] of [[titled, restored], [restored, titled]] as const) {
       const entries = mergeHistoryStreams(base, left, right).merged.trim().split("\n").map((line) => JSON.parse(line) as HistoryEntry);
       expect(replayHistoryToTarget(entries, entries.length - 1)).toMatchObject({ metadata: { title: "Second" }, body: "Old" });
@@ -665,8 +668,9 @@ describe("reads that name only the tracker", () => {
       await seed(pmPath);
       const scope = await resolveTrackerReadScope(pmPath, { typeToFolder: undefined, schema: undefined });
       const folders = Object.entries(scope.typeToFolder).sort(([a], [b]) => a.localeCompare(b)).map(([type, folder]) => `${type}=${folder}`).join(",");
-      for (const [key, isKept] of [["front_matter", false], ["body", false], ["ticket", true]] as const) {
-        const schema = { ...scope.schema, fields: [{ key, type: "number" as const, commands: ["update" as const] }] };
+      for (const [names, isKept] of [[{ key: "front_matter" }, false], [{ key: " Body" }, false], [{ key: "ticket", metadata_key: "front-matter" }, false], [{ key: "ticket" }, true]] as const) {
+        // A null entry, which a schema file can hold, declares nothing.
+        const schema = { ...scope.schema, fields: [null as never, { ...names, type: "number" as const, commands: ["update" as const] }] };
         await listAllItemMetadata(pmPath, "toon", scope.typeToFolder, [], schema);
         const { context_fingerprint: current } = JSON.parse(await readFile(path.join(pmPath, "runtime", "metadata-cache.json"), "utf8")) as { context_fingerprint: string };
         const earlier = createHash("sha256").update(`format:toon|types:${folders}|schema:${JSON.stringify(schema)}`).digest("hex").slice(0, 16);
