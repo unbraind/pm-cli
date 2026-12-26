@@ -57,6 +57,7 @@ let activeExtensionPreflight: ExtensionPreflightRegistry | null = null;
 let activeExtensionServices: ExtensionServiceRegistry | null = null;
 let activeExtensionRenderers: ExtensionRendererRegistry | null = null;
 let activeExtensionRegistrations: ExtensionRegistrationRegistry | null = null;
+let activeExtensionRegistrationsRoot: string | undefined;
 let activeCommandContext: Omit<CommandOverrideContext, "result"> | null = null;
 let activeCommandResult: unknown = undefined;
 let activeAfterCommandAffectedItems: AfterCommandAffectedItem[] = [];
@@ -68,6 +69,7 @@ interface ExtensionRuntimeState {
   services: ExtensionServiceRegistry | null;
   renderers: ExtensionRendererRegistry | null;
   registrations: ExtensionRegistrationRegistry | null;
+  registrationsRoot?: string;
   commandContext: Omit<CommandOverrideContext, "result"> | null;
   commandResult: unknown;
   affectedItems: AfterCommandAffectedItem[];
@@ -338,16 +340,32 @@ export function setActiveExtensionRenderers(
   activeExtensionRenderers = renderers;
 }
 
-/** Implements set active extension registrations for the public runtime surface of this module. */
+/** Publish what the active extensions registered, with the tracker they were activated for where the caller knows it. */
 export function setActiveExtensionRegistrations(
   registrations: ExtensionRegistrationRegistry | null,
+  pmRoot?: string,
 ): void {
+  const root = pmRoot === undefined ? undefined : trackerIdentity(pmRoot);
   const state = runtimeState();
   if (state) {
     state.registrations = registrations;
+    state.registrationsRoot = root;
     return;
   }
   activeExtensionRegistrations = registrations;
+  activeExtensionRegistrationsRoot = root;
+}
+
+/** One name for every spelling of a tracker root, which a later change of the working directory does not move. */
+function trackerIdentity(pmRoot: string): string {
+  return physicalDirectory(pmRoot) ?? path.resolve(pmRoot);
+}
+
+/** What the active extensions registered, unless they were activated for another tracker than `pmRoot`. */
+export function getExtensionRegistrationsOf(pmRoot: string): ExtensionRegistrationRegistry | null {
+  const state = runtimeState();
+  const root = state ? state.registrationsRoot : activeExtensionRegistrationsRoot;
+  return root === undefined || root === trackerIdentity(pmRoot) ? getActiveExtensionRegistrations() : null;
 }
 
 /** Implements get active extension registrations for the public runtime surface of this module. */

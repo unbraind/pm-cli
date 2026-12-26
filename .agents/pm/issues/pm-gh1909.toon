@@ -1,0 +1,47 @@
+id: pm-gh1909
+title: "GH-1909: on Windows a stray space before .. selects the wrong tracker folder"
+description: "On Windows, --pm-path \" ../..\" selects the current folder instead of the one two levels up, because the lookup folds the segment \" ..\" away without checking that it exists. Linux and macOS select the right folder."
+type: Issue
+status: closed
+priority: 2
+tags[3]: "area:sdk","gh:1909",windows
+created_at: "2026-12-26T15:10:09.830Z"
+updated_at: "2026-12-26T15:20:11.807Z"
+closed_at: "2026-12-26T15:10:40.338Z"
+completed_at: "2026-12-26T15:10:40.338Z"
+author: "harness:claude-code"
+estimated_minutes: 30
+acceptance_criteria: On Windows a value whose first segment is whitespace and one or two dots is read without the whitespace; Linux and macOS keep a real folder of such a name; a test shows both on every platform
+parent: pm-doxj
+risk: low
+confidence: high
+severity: medium
+environment: "Windows, Node 24"
+repro_steps: "On Windows, run pm --pm-path \" ../..\" context in a folder two levels below a tracker root"
+resolution: "On Windows, a value whose first segment is whitespace and one or two dots is read without the whitespace, because no Windows folder can have such a name. Other platforms still accept a real folder of that name."
+expected_result: The tracker two levels up is selected
+actual_result: "It is, and Linux and macOS keep a real folder of such a name"
+affected_version: 2026.12.26
+component: sdk
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-2zjs0g,related,"2026-12-26T15:10:09.830Z","harness:claude-code","cli:create:dep",detected
+  pm-5fb5jz,discovered_from,"2026-12-26T15:10:09.830Z","harness:claude-code","cli:create:dep",detected
+notes[2]{created_at,author,text}:
+  "2026-12-26T15:10:37.372Z","harness:claude-code","Reproduced on Linux with a real folder named \" ..\" and the platform set to win32: the lookup then finds a folder, as Windows does, and only the new rule selects the right one. Four negative controls are noticed: the rule left out, applied on every platform, for two dots only, and for every name with leading whitespace."
+  "2026-12-26T15:20:11.257Z","harness:claude-code","The Windows job of the pull request checks did not run this spec, so only the nightly found the defect. It now runs this spec and the one for tracker read scopes."
+files[3]{path,scope,note}:
+  .github/workflows/ci.yml,project,The Windows job runs both specs
+  src/core/store/paths.ts,project,Whitespace before dots is never the name of a Windows folder
+  tests/unit/core/store/explicit-tracker-selection.spec.ts,project,Both platforms
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/core/store/explicit-tracker-selection.spec.ts,project,240,"harness:claude-code","2026-12-26T15:10:09.830Z",local_mutation,fix/sdk-list-defaults-and-transaction-rows
+close_reason: A stray space before dots no longer selects the current folder on Windows
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1909
+  gate_id: explicit-tracker-selection
+  negative_control: "With the new rule left out, the test for whitespace around a path value fails on Linux as well, because a real folder stands for what Windows folds away"
+  local_checks[1]: tests/unit/core/store/explicit-tracker-selection.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: "The scheduled nightly on Windows reported it: tests/unit/core/store/explicit-tracker-selection.spec.ts failed in both attempts. The rule keeps whitespace around a path value only when a folder of exactly that name exists. Windows normalizes the text of a path before it looks anything up, so a missing \" ..\" followed by \"..\" cancels out, the current folder is found, and the value counts as a real name."

@@ -13,6 +13,7 @@ import {
 } from "../extensions/index.js";
 import { collectRegisteredItemFieldNames } from "../extensions/item-fields.js";
 import { parseItemDocument } from "../item/item-format.js";
+import { ITEM_FILE_KEYS, isStoredUnderItemFileKey } from "../schema/runtime-schema.js";
 import { evictOldestMemoEntries } from "../shared/memo.js";
 import { isFileMissingError, writeFileAtomic } from "../fs/fs-utils.js";
 import { acquireLock } from "../lock/lock.js";
@@ -181,7 +182,8 @@ function computeContextFingerprint(
   extensionFieldNames: readonly string[],
 ): string {
   const hash = createHash("sha256");
-  hash.update(`format:${preferredFormat ?? "default"}`);
+  // A read without a format prefers toon, so it shares the index of one that names it.
+  hash.update(`format:${preferredFormat ?? "toon"}`);
   const sortedTypes = Object.entries(typeToFolder)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([type, folder]) => `${type}=${folder}`)
@@ -189,6 +191,10 @@ function computeContextFingerprint(
   hash.update(`|types:${sortedTypes}`);
   if (schema) {
     hash.update(`|schema:${JSON.stringify(schema)}`);
+    // Before the older layouts kept these names, a strict schema refused such an item, and its index left it out. A field
+    // declared under one of them converted the value.
+    const isAffected = schema.unknown_field_policy === "reject" || schema.fields?.some(isStoredUnderItemFileKey) === true;
+    if (isAffected) hash.update(`|older_layouts:${ITEM_FILE_KEYS.join(",")}`);
   }
   if (extensionFieldNames.length > 0) {
     hash.update(`|extension_fields:${extensionFieldNames.join(",")}`);

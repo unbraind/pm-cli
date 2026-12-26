@@ -1,0 +1,27 @@
+id: pm-wh7k9x
+title: "SDK listings hand out the objects of the in-memory index, so a local edit of a result changes later reads"
+description: "listAllItemMetadata and its variants return metadata that shares its nested values with the cached index of the process. A caller that appends a tag to a returned item reads that unsaved tag again in the next listing, although nothing was stored."
+type: Issue
+status: open
+priority: 2
+tags[3]: "area:sdk",cache,integrity
+created_at: "2026-12-26T15:51:46.491Z"
+updated_at: "2026-12-26T15:51:46.491Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "An edit of a value that a listing returned never changes what a later read of the same process returns; a test covers every listing, with and without bodies, and PmClient; the benchmark of a complete listing stays within its budget; the declaration comments state the rule"
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "List a tracker with one tagged task through listAllItemMetadata, push a tag into the tags of the result, and call listAllItemMetadata again"
+expected_result: The second listing returns the stored tags
+actual_result: It returns the unsaved tag as well
+affected_version: 2026.12.26
+component: sdk
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1905,discovered_from,"2026-12-26T15:51:46.491Z","harness:claude-code","cli:create:dep",detected
+files[2]{path,scope,note}:
+  src/core/store/item-metadata-cache.ts,project,Copies an item one level deep
+  src/core/store/item-store.ts,project,The listings that return the result
+body: "Found while reviewing the shared listing defaults of pm-gh1905. mergeHeavyMetadata copies an item only one level deep, so arrays and objects such as tags, dependencies and comments stay shared. Release 2026.12.26 does the same for two calls of one function, and since that change also between the function and PmClient. A fix has to keep the cost of a complete listing on large workspaces, so measure a structured copy, a copy on first access and frozen results before choosing. The declaration comments should say which of them callers get."

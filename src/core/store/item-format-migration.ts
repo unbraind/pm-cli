@@ -5,20 +5,28 @@
  */
 import fs from "node:fs/promises";
 import path from "node:path";
-import { runActiveOnWriteHooks } from "../extensions/index.js";
+import { getExtensionRegistrationsOf, runActiveOnWriteHooks } from "../extensions/index.js";
+import { collectRegisteredItemFieldNames } from "../extensions/item-fields.js";
 import {
   readFileIfExists,
   removeFileIfExists,
   writeFileAtomic,
 } from "../fs/fs-utils.js";
 import {
+  assertNoItemFileKey,
+  normalizeBody,
   parseItemDocument,
   serializeItemDocument,
+  withItemText,
 } from "../item/item-format.js";
-import { TYPE_TO_FOLDER } from "../shared/constants.js";
+import { ITEM_FILE_KEYS } from "../schema/runtime-schema.js";
 import { getItemFormatFromPath, getItemPath } from "./paths.js";
+import { isConfigurationOnlySettingsRead } from "./settings.js";
+import { resolveTrackerReadScope } from "./tracker-read-scope.js";
 import type {
+  ItemDocument,
   ItemFormat,
+  ItemMetadata,
   ItemType,
   RuntimeSchemaSettings,
 } from "../../types/index.js";
@@ -59,23 +67,55 @@ function errorSummary(error: unknown): string {
 /** Validate a legacy alternate before deleting it when a preferred current file supplied the migrated content. */
 async function assertLegacyAlternateSafeToRemove(
   sourcePath: string,
+  current: ItemDocument,
   alternatePath: string,
-  schema?: RuntimeSchemaSettings,
+  context: { schema: RuntimeSchemaSettings; extensionFieldNames: readonly string[] },
 ): Promise<void> {
   if (sourcePath === alternatePath) return;
-  parseItemDocument(await fs.readFile(alternatePath, "utf8"), {
+  const document = parseItemDocument(await fs.readFile(alternatePath, "utf8"), {
     format: "json_markdown",
     requireSupportedFormat: true,
-    schema,
+    ...context,
   });
+  const { body: field, ...metadata } = document.metadata as ItemMetadata & { body?: unknown };
+  // A field that repeats the text of either file goes with the leftover one, like that file's own text.
+  const isRepeated = typeof field === "string" && ["", document.body, current.body].includes(normalizeBody(field));
+  assertNoItemFileKey(isRepeated ? metadata as ItemMetadata : document.metadata);
 }
 
-/** Implements migrate item files to format for the public runtime surface of this module. */
+/**
+ * The contents a migration stores for an item. It writes no history, so it changes no item: the serializer refuses one
+ * whose text would move first, which waits for its next write. A current file of that kind keeps its bytes, so that the
+ * leftover beside it can go.
+ */
+function migratedContents(
+  source: { raw: string; format: ItemFormat; document: ItemDocument },
+  targetFormat: ItemFormat,
+  context: { schema: RuntimeSchemaSettings; extensionFieldNames: readonly string[] },
+): string {
+  const isKept = source.format === targetFormat && ITEM_FILE_KEYS.some((name) => Object.hasOwn(source.document.metadata, name));
+  if (isKept) return source.raw;
+  const contents = serializeItemDocument(source.document, { format: targetFormat, ...context });
+  // Refuses contents that no read accepts under this schema, so the item stays readable in its older file.
+  parseItemDocument(contents, { format: targetFormat, ...context });
+  return contents;
+}
+
+/** Whether a migration would judge items without the schema files. Nothing tells then whether a converted item still holds what its older file did. */
+function lacksSchemaFiles(pmRoot: string, given: RuntimeSchemaSettings | undefined): boolean {
+  return given === undefined && isConfigurationOnlySettingsRead(pmRoot);
+}
+
+/**
+ * Rewrite every item file that is stored in another format and report what changed. An omitted folder map or schema is
+ * the one of the tracker's settings, so items of custom types are migrated as well. While settings reads are limited to
+ * the settings file, an omitted schema is incomplete, and no file is rewritten.
+ */
 export async function migrateItemFilesToFormat(
   pmRoot: string,
   targetFormat: ItemFormat,
   op = "item_format:migrate",
-  typeToFolder: Record<string, string> = TYPE_TO_FOLDER,
+  typeToFolder?: Record<string, string>,
   schema?: RuntimeSchemaSettings,
 ): Promise<ItemFormatMigrationResult> {
   if (targetFormat !== "toon") {
@@ -83,15 +123,22 @@ export async function migrateItemFilesToFormat(
       "Only toon item-format migration targets are supported. Markdown item files are legacy read-only input.",
     );
   }
+  // The working directory can change while the migration runs.
+  const root = path.resolve(pmRoot);
   const migratedIds = new Set<string>();
   const removedPaths = new Set<string>();
   const warnings: string[] = [];
+  if (lacksSchemaFiles(root, schema)) {
+    return { target_format: targetFormat, scanned: 0, migrated: [], removed: [], warnings: ["item_format_migration_skipped:configuration_only_settings"] };
+  }
+  const scope = await resolveTrackerReadScope(root, { typeToFolder, schema }, warnings);
+  const context = { schema: scope.schema, extensionFieldNames: collectRegisteredItemFieldNames(getExtensionRegistrationsOf(root)) };
   let scanned = 0;
   const alternateFormat = alternateItemFormat(targetFormat);
-  const typeEntries = Object.entries(typeToFolder) as Array<[ItemType, string]>;
+  const typeEntries = Object.entries(scope.typeToFolder) as Array<[ItemType, string]>;
 
   for (const [itemType, folder] of typeEntries) {
-    const directoryPath = path.join(pmRoot, folder);
+    const directoryPath = path.join(root, folder);
     let files: string[] = [];
     try {
       files = await fs.readdir(directoryPath);
@@ -134,29 +181,29 @@ export async function migrateItemFilesToFormat(
       const sourcePath = variants[targetFormat] ?? alternatePath;
       const sourceFormat =
         sourcePath === variants[targetFormat] ? targetFormat : alternateFormat;
+      let examinedPath = sourcePath;
       try {
         const sourceRaw = await fs.readFile(sourcePath, "utf8");
-        const parsedDocument = parseItemDocument(sourceRaw, {
+        const document = parseItemDocument(sourceRaw, {
           format: sourceFormat,
           requireSupportedFormat: true,
-          schema,
+          ...context,
           onWarning: (warning) =>
             warnings.push(
               `item_format_migration_parse_warning:${itemId}:${warning}`,
             ),
         });
-        await assertLegacyAlternateSafeToRemove(sourcePath, alternatePath, schema);
+        examinedPath = alternatePath;
+        await assertLegacyAlternateSafeToRemove(sourcePath, withItemText(document), alternatePath, context);
+        examinedPath = sourcePath;
         const targetPath = getItemPath(
-          pmRoot,
+          root,
           itemType,
           itemId,
           targetFormat,
-          typeToFolder,
+          scope.typeToFolder,
         );
-        const serializedTarget = serializeItemDocument(parsedDocument, {
-          format: targetFormat,
-          schema,
-        });
+        const serializedTarget = migratedContents({ raw: sourceRaw, format: sourceFormat, document }, targetFormat, context);
         const existingTargetRaw = await readFileIfExists(targetPath);
         if (existingTargetRaw !== serializedTarget) {
           await writeFileAtomic(targetPath, serializedTarget);
@@ -175,7 +222,7 @@ export async function migrateItemFilesToFormat(
         // remove it unconditionally. removeFileIfExists tolerates a concurrently
         // removed file, so no pre-check is needed.
         await removeFileIfExists(alternatePath);
-        removedPaths.add(normalizeRelativePath(pmRoot, alternatePath));
+        removedPaths.add(normalizeRelativePath(root, alternatePath));
         warnings.push(
           ...(await runActiveOnWriteHooks({
             path: alternatePath,
@@ -186,7 +233,7 @@ export async function migrateItemFilesToFormat(
         migratedIds.add(itemId);
       } catch (error) {
         warnings.push(
-          `item_format_migration_skipped:${normalizeRelativePath(pmRoot, sourcePath)}:${errorSummary(error)}`,
+          `item_format_migration_skipped:${normalizeRelativePath(root, examinedPath)}:${errorSummary(error)}`,
         );
       }
     }

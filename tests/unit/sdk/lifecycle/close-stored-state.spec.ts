@@ -91,14 +91,13 @@ describe("required schema fields", () => {
   it.each<[string, string, Record<string, unknown>, string?]>([
     ["a field of its own", "needed", { unset: ["needed"] }],
     ["a core field", "deadline", { unset: ["deadline"], title: "Renamed" }],
-    // Storing drops a confidence it can't use, and the reader takes a stored body for the item's text.
+    // Storing drops a confidence it can't use.
     ["a core field whose new value storing drops", "confidence", { confidence: "80" }, "high"],
-    ["a field stored as the body", "body", { type: "Feature", needed: "text" }],
     ["a field storing what every item needs", "title", { unset: ["needed"] }, "Work"],
   ])("refuses to drop the value of %s before anything is stored", async (_name, metadataKey, update, value = "2027-01-01T00:00:00.000Z") => {
     await withTempPmPath(async (context) => {
-      const client = await requiring(context, metadataKey, metadataKey === "body" ? { required_types: ["Feature"], commands: ["update"] } : metadataKey === "title" ? { commands: ["update"] } : {});
-      const id = await create(client, ["body", "title"].includes(metadataKey) ? {} : { needed: value });
+      const client = await requiring(context, metadataKey, metadataKey === "title" ? { commands: ["update"] } : {});
+      const id = await create(client, metadataKey === "title" ? {} : { needed: value });
       const stored = async () => [await readFile(itemFile(context, id), "utf8"), await readFile(historyFile(context, id), "utf8")];
       const before = await stored();
       await expect(client.update(id, update as never)).rejects.toMatchObject({ exitCode: 2, context: { code: "required_schema_field_missing", field: "needed", recovery: { missing: ["--needed"] } } });

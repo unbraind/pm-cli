@@ -1013,6 +1013,7 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     stable: true,
     sources: [
       "cli/error-guidance.ts",
+      "core/item/item-format.ts",
       "core/item/priority.ts",
       "core/shared/url-credentials.ts",
       "core/store/item-store.ts",
@@ -1024,6 +1025,7 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
       "sdk/extension/static-inventory.ts",
       "sdk/governance/assurance-mutation-error.ts",
       "sdk/history-redact.ts",
+      "sdk/item-transaction.ts",
       "sdk/lifecycle/create.ts",
       "sdk/lifecycle/requested-status.ts",
       "sdk/lifecycle/strict-create-clear-refusal.ts",

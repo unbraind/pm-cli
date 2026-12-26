@@ -21,7 +21,7 @@ import { acquireLockLease, type LockLease } from "../core/lock/lock.js";
 import { enforceWorkflowMutation } from "../core/policy/workflow-policy-store.js";
 import { commaSeparatedTagInput, parseTags } from "../core/item/parse.js";
 import { normalizeStatusInput } from "../core/item/status.js";
-import { canonicalDocument, serializeItemDocument } from "../core/item/item-format.js";
+import { canonicalDocument, serializeItemDocument, withItemText } from "../core/item/item-format.js";
 import { deferrableItemFieldByKey, normalizeDeferredFields, pruneResolvedDeferredFields } from "../core/item/deferred-fields.js";
 import { getHistoryPath } from "../core/store/paths.js";
 import {
@@ -632,7 +632,7 @@ export async function commitImportedItem(
   pruneResolvedDeferredFields(stamped.metadata);
   stampRequiredItemFormat(stamped.metadata, pmRoot);
   // Guards, the item file and its history all see the canonical form serialization persists (GH-1719).
-  const document = canonicalDocument(stamped);
+  const document = withItemText(canonicalDocument(stamped));
   const historyPath = getHistoryPath(pmRoot, id);
   const beforeDocument = emptyImportedDocument();
   let lease: LockLease;
