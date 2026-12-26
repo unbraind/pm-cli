@@ -506,7 +506,10 @@ async function applyPreparedTransaction(
         `Step ${step.id} result`,
       );
       if (inspection.state !== "applied") {
-        if (inspection.partial === true) await compensateStep(options, journal, step);
+        if (inspection.partial === true) {
+          await emitTransition(options, journal, "step_compensating", step.id);
+          await compensateStep(options, journal, step);
+        }
         const compensationData = cloneOptionalJournalValue(
           await step.prepareCompensation?.(),
           `Step ${step.id} compensation data`,

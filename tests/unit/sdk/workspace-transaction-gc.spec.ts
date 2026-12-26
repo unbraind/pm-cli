@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceTransactionInterruptedError, commitWorkspaceTransaction, readWorkspaceTransaction, runWorkspaceTransactionGc } from "../../../src/sdk/index.js";
 import { resetActiveExtensionRuntimeState, setActiveExtensionServices } from "../../../src/core/extensions/index.js";
 import { acquireLock } from "../../../src/core/lock/lock.js";
+import { readLockHostIdentity } from "../../../src/core/lock/lock-owner.js";
 
 const JOURNAL_LOCK = "sdk-workspace-transaction";
 
@@ -97,9 +98,11 @@ describe("workspace transaction journal GC", () => {
       await writeFile(lockFile, JSON.stringify({ ...lock, ...owner, created_at: new Date(Date.now() - seconds * 1000).toISOString() }));
     };
     const sweep = () => runWorkspaceTransactionGc(pmRoot, { dryRun: false, retentionDays: 1, lockWaitMs: 50 });
-    // A process that runs on this host keeps its lease, however old that is.
-    await age(3_000);
-    expect((await sweep()).entries.map(({ reason }) => reason)).toEqual(["locked", "locked"]);
+    // A process that is known to run on this host keeps its lease, however old that is. Only Linux tells.
+    if (await readLockHostIdentity() !== null) {
+      await age(3_000);
+      expect((await sweep()).entries.map(({ reason }) => reason)).toEqual(["locked", "locked"]);
+    }
     // Whether one on another host still runs is unknown, so the time it asked for decides.
     await age(60, { host_identity: "0".repeat(64) });
     expect((await sweep()).entries.map(({ reason }) => reason)).toEqual(["locked", "locked"]);

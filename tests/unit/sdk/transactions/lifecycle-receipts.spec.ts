@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PmClient, WorkspaceTransactionInterruptedError, commitImportedItem, commitItemMutations, previewItemMutations, type BulkItemMutation, type CommitItemMutationsOptions } from "../../../../src/sdk/index.js";
+import { PmClient, WorkspaceTransactionInterruptedError, commitImportedItem, commitItemMutations, previewItemMutations, readItemRevision, type BulkItemMutation, type CommitItemMutationsOptions } from "../../../../src/sdk/index.js";
 import { attributedHistoryContext } from "../../../../src/core/checkpoint/mutation-context.js";
 import { runWithExactItemLookup } from "../../../../src/core/store/item-store.js";
 import { getItemPath } from "../../../../src/core/store/paths.js";
@@ -235,6 +235,12 @@ describe("receipts of transaction rows (pm-dox5dd)", () => {
       const claimer = new PmClient({ pmRoot: context.pmPath, author: "agent-b" });
       const { release } = await claimer.close((await claimer.create({ title: "Alone", type: "Task", createMode: "progressive" } as never)).item.id, "done", { releaseAssignment: true });
       expect(Object.values(results)[0]!.warnings).toEqual(expect.arrayContaining(release.warnings ?? []));
+      // A guard for an item that neither command writes is reported for the pair.
+      const other = (await claimer.create({ title: "Other", type: "Task", createMode: "progressive" } as never)).item.id;
+      const guard = `${other}=${(await readItemRevision(other, { pmRoot: context.pmPath })).item_hash}`;
+      const last = (await claimer.create({ title: "Last", type: "Task", createMode: "progressive" } as never)).item.id;
+      const guarded = await commit("guarded", [{ op: "close", id: last, reason: "done", options: { releaseAssignment: true, expectHash: guard } as never }]);
+      expect(Object.values(guarded.results)[0]!.warnings).toEqual(expect.arrayContaining([expect.stringMatching(/^expect_hash_unchecked/u)]));
     });
   });
 

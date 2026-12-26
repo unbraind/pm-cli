@@ -233,7 +233,9 @@ describe("guarded transaction lifecycle continuity (pm-pllp78)", () => {
       await runWorkflowPolicyAction("policy-mode", "refuse", {}, { path: pmPath });
       await expect(client.restore(id, "1")).rejects.toMatchObject({ context: { code: "workflow_policy_refused" } });
       if (outcome === "resume") {
-        await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
+        const seen: string[] = [];
+        await expect(commitItemMutations({ ...batch, onTransition: async ({ transition }) => { seen.push(`${transition}:${(await client.get(id)).item.title}`); } })).resolves.toMatchObject({ status: "committed" });
+        expect(seen.slice(0, 2)).toEqual(["step_compensating:Renamed", "step_applied:Renamed"]);
         expect((await client.get(id, { full: true })).item).toMatchObject({ title: "Renamed", status: "closed", close_reason: "Done", comments: [expect.objectContaining({ text: "Shipped" })] });
         return;
       }

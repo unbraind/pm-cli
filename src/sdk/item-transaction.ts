@@ -1265,10 +1265,10 @@ function assertCreateNotClosedByCompensation(config: BulkMutationStepConfig, sna
   const latestClose = currentIncarnation(history).filter((entry) => entry.op === "close").at(-1);
   // The attribution of the rollback decides. Earlier releases recorded none, so there the reason that the closure stored does.
   const attributed = latestClose?.context?.transaction_compensation as { transaction_id?: string } | undefined;
-  const compensated = attributed?.transaction_id === config.transactionId || (latestClose?.patch.some((change) =>
+  const compensated = attributed?.transaction_id === config.transactionId || latestClose?.patch.some((change) =>
     change.op === "add" || change.op === "replace"
       ? change.path === "/metadata/close_reason" && change.value === reason
-      : false) ?? false);
+      : false);
   if (compensated) throw new PmCliError(
     `Created item ${snapshot.id} remains closed by transaction compensation; explicitly reopen or reconcile it before retrying.`,
     EXIT_CODE.CONFLICT,
@@ -1750,10 +1750,10 @@ function buildCloseStep(
         mutation.reason,
         mergeTransactionMutationOptions(mutation.options, { author: config.author }),
         { pmRoot: config.pmRoot },
-      )))) as CloseResult | CloseTaskResult;
+      )))) as CloseResult | (CloseTaskResult & { warnings?: string[] });
       config.uniqueIndex.invalidate();
-      // A row that also releases the assignment ran two commands: it reports the closure, with the warnings of both.
-      const receipts = "close" in closed ? { ...closed.close, warnings: [...closed.close.warnings, ...(closed.release.warnings ?? [])] } : closed;
+      // A row that also releases the assignment ran two commands: it reports the closure, with the warnings of both and of the pair.
+      const receipts = "close" in closed ? { ...closed.close, warnings: [...closed.close.warnings, ...(closed.release.warnings ?? []), ...(closed.warnings ?? [])] } : closed;
       return lifecycleOutcome(String((receipts.item as Record<string, unknown>).id), "close", receipts);
     },
     async compensate(data?: WorkspaceTransactionJsonValue): Promise<void> {

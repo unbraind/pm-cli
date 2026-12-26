@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[4]: atomicity,close,data-integrity,lifecycle
 created_at: "2026-12-23T11:20:53.189Z"
-updated_at: "2026-12-25T22:58:06.117Z"
+updated_at: "2026-12-25T23:56:03.299Z"
 closed_at: "2026-12-25T18:19:32.767Z"
 completed_at: "2026-12-25T18:19:32.767Z"
 author: "harness:claude-code"
@@ -24,7 +24,7 @@ dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-tjj008,discovered_from,"2026-12-23T11:20:53.189Z","harness:claude-code","cli:create:dep",detected
 comments[1]{created_at,author,text}:
   "2026-12-24T00:59:04.196Z","harness:claude-code","Also seen in review, unchanged from the previous release: a bulk close that names only the status and a reason reports a row whose message advises the close option for validation mode, which the bulk update does not take. One atomic closing write would give both routes one refusal text."
-notes[11]{created_at,author,text}:
+notes[12]{created_at,author,text}:
   "2026-12-25T18:18:31.627Z","harness:claude-code","Design: the closure is split into planClose (reads before the lock), writeClose (one locked write) and finishClose (unblocks dependents after it). An update hands its locked edit to writeClose instead of writing it, so fields and closure share one before and after document and one history entry with op close. Update locks for a parent change are released before dependents are unblocked."
   "2026-12-25T18:18:32.296Z","harness:claude-code","The one write performs two operations. Mutation guards run once as update and once as close with the same change, and workflow policies match rules for either, recording a refusal once. Without a changed field only close applies."
   "2026-12-25T18:18:32.873Z","harness:claude-code","The helpers that judged a released claim across two writes are gone. The claim is judged from the ownership the lock found, before the edits, so a guard for closures always sees the original holder."
@@ -36,6 +36,7 @@ notes[11]{created_at,author,text}:
   "2026-12-25T21:57:37.735Z","harness:claude-code","The transition of a closing update is judged only in the locked write. The transition of any other update is judged for the type that a schema field stores, where one does."
   "2026-12-25T22:25:08.726Z","harness:claude-code","A forbidden transition of a closing update is named before a missing reason, as before. Where a schema field supplies the type, only the locked write judges it, because the closure can leave that field out of its edits."
   "2026-12-25T22:58:06.117Z","harness:claude-code","The document between the edits and the closure has to be one that a read accepts, as it had when both were stored. Otherwise the closure could replace a value that the edits may not store."
+  "2026-12-25T23:56:03.299Z","harness:claude-code","The undo of a half-written row before it is applied again is announced to the transition observer as step_compensating, like every other inverse write."
 learnings[1]{created_at,author,text}:
   "2026-12-25T18:18:33.448Z","harness:claude-code","resolveAuthor enters the identity of a detected agent into the async context of its caller. A helper that is awaited loses it on return, so a closure split into steps recorded no agent instance and judged claims by the wrong principal. Every step that writes resolves the author itself. The full suite found this, no spec of the closure did, so the new spec covers it for each route."
 files[12]{path,scope,note}:
