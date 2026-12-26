@@ -2066,7 +2066,8 @@ export async function readSettingsWithMetadata(
   const settingsPath = getSettingsPath(pmRoot);
   let trackedPathsForFailure: string[] = [settingsPath];
   if (hasActiveOnReadHooks()) {
-    // A read hook that reads the same settings again, itself or through a listing, would otherwise never end.
+    // A read hook that reads the same settings again, itself or through a listing, would otherwise never end. That
+    // includes work it leaves running: a read that work makes later runs no hook either.
     const file = await realpath(settingsPath).catch(() => path.resolve(settingsPath));
     const hooked = settingsReadHookFiles.getStore() ?? [];
     if (!hooked.includes(file)) {

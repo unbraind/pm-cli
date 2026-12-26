@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { existsSync, mkdtempSync, rmdirSync } from "node:fs";
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PmClient, WorkspaceTransactionInterruptedError, commitItemMutations, readItemTransaction, type BulkItemMutation } from "../../../../src/sdk/index.js";
@@ -82,6 +84,12 @@ async function seedRenamedPrefix(pmPath: string): Promise<{ client: PmClient; id
   await writeSettings(pmPath, { ...settings, id_prefix: "lab-" });
   return { client, id: "pm-alpha", operand: "PM-ALPHA", occupant: "lab-pm-alpha" };
 }
+
+/** Whether file names ignore case, as on Windows and macOS. There an id in capitals names its item directly, so no other one can come first. */
+const ignoresCase = ((): boolean => {
+  const folder = mkdtempSync(path.join(tmpdir(), "pm-case-"));
+  try { return existsSync(path.join(path.dirname(folder), path.basename(folder).toUpperCase())); } finally { rmdirSync(folder); }
+})();
 
 /** Create open tasks in a workspace with the given close-reason policy. */
 async function seed(pmPath: string, requireReason: boolean, ...titles: string[]) {
@@ -761,6 +769,19 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     });
   });
 
+  it.each(twice)("commits a $name that names its item in capitals, also where file names ignore case", async ({ row, status }) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "In capitals");
+      await client.claim(id!, { author } as never);
+      await client.update(id!, { status: "in_progress", author } as never);
+      const { results } = await commitItemMutations({ pmRoot: pmPath, author, transactionId: "in-capitals", mutations: [row(id!.toUpperCase())] });
+      expect(Object.values(results)).toEqual([expect.objectContaining({ id })]);
+      const { item } = await client.get(id!);
+      expect(item).toMatchObject({ id, status });
+      expect(item).not.toHaveProperty("assignee");
+    });
+  });
+
   it.each(twice)("leaves a $name done that ended for another holder, also when the first one claims the item again", async ({ row, status }) => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, ids: [id, next] } = await seed(pmPath, false, "Ended for another", "Next row");
@@ -870,7 +891,7 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     ["release", (id) => ({ op: "release", id }), { status: "open" }],
     ["finalize", (id) => ({ op: "finalize", id, set: { title: "Renamed" } }), { title: "Renamed" }],
   ];
-  it.each(reached)("keeps the %s row on its item when a peer creates one that its id reaches first (pm-dnmyau)", async (op, row, after) => {
+  it.skipIf(ignoresCase).each(reached)("keeps the %s row on its item when a peer creates one that its id reaches first (pm-dnmyau)", async (op, row, after) => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, id, operand, occupant } = await seedRenamedPrefix(pmPath);
       await client.claim(id, { author } as never);
@@ -912,7 +933,7 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     });
   });
 
-  it.each(reached)("does not repeat the %s row an earlier version wrote on the item its id reaches by then", async (_op, row) => {
+  it.skipIf(ignoresCase).each(reached)("does not repeat the %s row an earlier version wrote on the item its id reaches by then", async (_op, row) => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, id, operand, occupant } = await seedRenamedPrefix(pmPath);
       const batch = { pmRoot: pmPath, author, transactionId: "earlier", mutations: [row(operand)] };
@@ -928,7 +949,7 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     });
   });
 
-  it("refuses to call a row undone that an earlier version wrote on the item its id reaches by then", async () => {
+  it.skipIf(ignoresCase)("refuses to call a row undone that an earlier version wrote on the item its id reaches by then", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, operand, occupant } = await seedRenamedPrefix(pmPath);
       const batch = { pmRoot: pmPath, author, transactionId: "earlier-undone", mutations: [{ op: "update", id: operand, options: { title: "Renamed" } }] satisfies BulkItemMutation[] };
@@ -942,7 +963,7 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     });
   });
 
-  it("previews the item an earlier version wrote for a row that finished", async () => {
+  it.skipIf(ignoresCase)("previews the item an earlier version wrote for a row that finished", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, operand, occupant } = await seedRenamedPrefix(pmPath);
       const batch = { pmRoot: pmPath, author, transactionId: "finished", mutations: [{ op: "update", id: operand, options: { title: "Written" } }] satisfies BulkItemMutation[] };
@@ -955,7 +976,7 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     });
   });
 
-  it("takes a closure an earlier version stored on the item its id reaches by then for done, without the release", async () => {
+  it.skipIf(ignoresCase)("takes a closure an earlier version stored on the item its id reaches by then for done, without the release", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, id, operand, occupant } = await seedRenamedPrefix(pmPath);
       const batch = { pmRoot: pmPath, author, transactionId: "half-closed", mutations: [{ op: "close", id: operand, reason: "Done", options: { releaseAssignment: true } }] satisfies BulkItemMutation[] };
