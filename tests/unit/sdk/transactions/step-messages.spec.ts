@@ -1,6 +1,6 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PmClient, WorkspaceTransactionInterruptedError, commitItemMutations, readItemTransaction, type BulkItemMutation } from "../../../../src/sdk/index.js";
 import { mutateItemWithHistoryContext } from "../../../../src/core/store/item-store.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
@@ -8,6 +8,23 @@ import { readItemRevision } from "../../../../src/sdk/lifecycle/item-revision.js
 import { assertPlannedCloseReasons } from "../../../../src/sdk/transactions/planned-close-reasons.js";
 import type { HistoryEntry } from "../../../../src/types/index.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
+
+/** What a peer does right after a step's start was journaled, and right before the step writes. */
+const peer = vi.hoisted(() => ({ started: undefined as (() => Promise<void>) | undefined, writing: undefined as (() => Promise<void>) | undefined }));
+vi.mock("../../../../src/sdk/transactions/journal-store.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../../../src/sdk/transactions/journal-store.js")>();
+  return { ...original, recordJournalStep: async (...args: Parameters<typeof original.recordJournalStep>) => {
+    await original.recordJournalStep(...args);
+    if (args[1].state === "started") await peer.started?.();
+  } };
+});
+vi.mock("../../../../src/core/checkpoint/mutation-context.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../../../src/core/checkpoint/mutation-context.js")>();
+  return { ...original, withTransactionStepMutation: async (...args: Parameters<typeof original.withTransactionStepMutation>) => {
+    await peer.writing?.();
+    return await original.withTransactionStepMutation(...args);
+  } };
+});
 
 const author = "transaction-test";
 const refusal = { context: { code: "close_reason_required" } };
@@ -136,6 +153,33 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       const judge = (fileOf: (id: string) => string) => assertPlannedCloseReasons(mutations, { settings, author }, { locate: (id) => Promise.resolve({ storageId: id, file: fileOf(id), readState: () => Promise.resolve({ status: "open" }) }) }, (_mutation, _index, run) => run());
       await expect(judge((id) => `file of ${id}`)).rejects.toThrow("Close reason text is required");
       await expect(judge(() => "one file")).resolves.toBeUndefined();
+    });
+  });
+
+  it("names the step of a row whose item was gone for a moment", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Moved");
+      const file = path.join(pmPath, "tasks", `${id}.toon`);
+      const stored = await readFile(file);
+      peer.started = async () => { await rm(file); };
+      peer.writing = async () => { await writeFile(file, stored); };
+      const batch = { pmRoot: pmPath, author, transactionId: "moved", mutations: [{ op: "update", id: id!.replace("pm-", ""), options: { comment: ["Once"] } }] satisfies BulkItemMutation[] };
+      await expect(commitItemMutations({ ...batch, onTransition: ({ transition }) => { if (transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash"); } })).rejects.toThrow("Crash");
+      peer.started = peer.writing = undefined;
+      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed", recovered: true });
+      expect((await client.get(id!, { full: true })).item).toMatchObject({ comments: [expect.objectContaining({ text: "Once" })] });
+      expect((await historyOf(pmPath, id!)).map(({ op }) => op)).toEqual(["create", "update"]);
+    });
+  });
+
+  it("does not take a row's own closure for a rollback because of its message", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const batch = { pmRoot: pmPath, author, transactionId: "some", mutations: [
+        { op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } },
+        { op: "update", id: "alpha", options: { status: "closed", message: "Compensated: interrupted bulk transaction some" } },
+      ] satisfies BulkItemMutation[] };
+      await expect(commitItemMutations({ ...batch, onTransition: ({ transition }) => { if (transition === "committing") throw new WorkspaceTransactionInterruptedError("Crash"); } })).rejects.toThrow("Crash");
+      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed", recovered: true });
     });
   });
 

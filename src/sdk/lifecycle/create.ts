@@ -2383,15 +2383,17 @@ function storedCreateText(runtimeValues: Readonly<Record<string, unknown>>, meta
 }
 
 /**
- * Judge the close reason the item will hold, which a create schema field may store as it may store the status. A field
- * storing no text for it never erases the reason judged here.
+ * Judge the close reason the item will hold, which a create schema field may store as it may store the status. Closing
+ * takes a text, so a field that stores none never erases the reason judged here. In any other status the item keeps what
+ * the field stores, text or not, and nothing is lost that a warning could report.
  */
 function settleCreateCloseReason(status: ItemStatus, statusRegistry: RuntimeStatusRegistry, settings: PmSettings, resolvedOptions: CreateCommandOptions, resolution: string | undefined, nowValue: string, runtimeValues: Record<string, unknown>): ReturnType<typeof resolveCreateCloseReason> {
   const stored = storedCreateText(runtimeValues, "close_reason");
   const judged = resolveCreateCloseReason(status, statusRegistry, settings, stored === undefined ? resolvedOptions : { ...resolvedOptions, closeReason: stored }, storedCreateText(runtimeValues, "resolution") ?? resolution, nowValue);
+  const blank = runtimeValues.close_reason === undefined || (stored === undefined && typeof runtimeValues.close_reason === "string");
+  if (status !== statusRegistry.close_status && !blank) return { ...judged, closeReason: stored, warnings: [] };
   if (stored === undefined && judged.closeReason !== undefined) delete runtimeValues.close_reason;
-  // An active item keeps what a schema field stores for the reason, text or not, so nothing is lost that a warning could report.
-  return runtimeValues.close_reason === undefined || isTerminalStatus(status, statusRegistry) ? judged : { ...judged, closeReason: stored, warnings: [] };
+  return judged;
 }
 
 /**

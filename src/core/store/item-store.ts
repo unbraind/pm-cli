@@ -951,8 +951,8 @@ function assertChangedTypeRegistered(before: string, after: string, typeToFolder
  * Judge the contents before the history policy creates a missing stream, so a refusal leaves nothing behind. A storage
  * service can still supply a value, so with one active only the commit judges.
  */
-function refuseUnreadableBeforeHistory(...finished: Parameters<typeof assertStoredContentsReadable>): void {
-  if (!hasActiveService("item_store_write")) assertStoredContentsReadable(...finished);
+function refuseUnreadableBeforeHistory(...finished: Parameters<typeof assertStoredContentsReadable>): ItemDocument | undefined {
+  return hasActiveService("item_store_write") ? undefined : assertStoredContentsReadable(...finished);
 }
 
 /** Judge what a commit writes: contents pm made in pm's own format, wherever a storage service puts them, any other in the format of its path. */
@@ -989,10 +989,16 @@ interface AdmittedMutation {
   policyDecisions: WorkflowPolicyDecision[];
 }
 
-/** Refuse a document between two operations of one write that no read would accept, although the next one can replace the value. */
-function refuseUnreadableStage(id: string, document: ItemDocument, { settings, extensionFieldNames }: Pick<DeferredItemMutationParams, "settings" | "extensionFieldNames">): void {
+/**
+ * Read a document between two operations of one write back as if it were stored, so that the next one is judged by and
+ * changes what a second write would find. One that no read would accept is refused, although the next one can replace
+ * the value.
+ */
+function readBackStage(id: string, document: ItemDocument, params: Pick<DeferredItemMutationParams, "settings" | "extensionFieldNames">): ItemDocument {
+  const { settings } = params;
+  const extensionFieldNames = resolveActiveExtensionFieldNames(params.extensionFieldNames);
   const contents = serializeItemDocument(document, { format: "toon", schema: settings.schema, extensionFieldNames });
-  refuseUnreadableBeforeHistory(id, `${id}.toon`, contents, { settings, extensionFieldNames, document });
+  return refuseUnreadableBeforeHistory(id, `${id}.toon`, contents, { settings, extensionFieldNames, document }) ?? document;
 }
 
 /**
@@ -1031,8 +1037,8 @@ async function performOperations(
       author,
       sdk: createMutationGuardSdk({ pmRoot, settings, typeToFolder, ...(before === locked.before ? {} : { staged: { itemPath: locked.located.itemPath, document: before } }) }),
     });
-    if (operation !== params) refuseUnreadableStage(locked.located.id, after, params);
-    admitted.document = source = after;
+    source = operation === params ? after : readBackStage(locked.located.id, after, params);
+    admitted.document = source === after ? after : canonicalDocument(source, form);
     admitted.changedFields = [...new Set([...admitted.changedFields, ...changedFields])];
     admitted.policyWarnings = [...new Set([...admitted.policyWarnings, ...policies.warnings])];
     admitted.policyDecisions.push(...policies.decisions);

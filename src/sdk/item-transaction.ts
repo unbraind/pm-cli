@@ -612,9 +612,10 @@ function bulkHistoryMarker(
  * Extensions start and stop outside, so what they write then is their own. A
  * finalization, which bypasses action dispatch, gets their scope from here.
  */
-function writeAsStep<T>(config: { pmRoot: string; transactionId: string }, stepId: string, target: { id: string; storageId: string | undefined }, write: () => Promise<T>): Promise<T> {
-  // An item no lookup finds is refused by the write, which names it as the row does.
-  const step = { pmRoot: config.pmRoot, itemId: target.storageId ?? target.id, marker: bulkHistoryMarker(config.transactionId, stepId, "apply") };
+async function writeAsStep<T>(config: { pmRoot: string; transactionId: string }, stepId: string, target: { id: string; storageId: string | undefined }, write: () => Promise<T>): Promise<T> {
+  // An item no lookup found is refused by the write, unless a peer restores it first: then it is stored under this id.
+  const itemId = target.storageId ?? normalizeItemId(target.id, (await readSettings(config.pmRoot)).id_prefix);
+  const step = { pmRoot: config.pmRoot, itemId, marker: bulkHistoryMarker(config.transactionId, stepId, "apply") };
   return runInActiveExtensionScope(config.pmRoot, () => withTransactionStepMutation(step, write));
 }
 
@@ -1263,10 +1264,11 @@ function createReservedError(config: BulkMutationStepConfig, proof: CreateHistor
 function assertCreateNotClosedByCompensation(config: BulkMutationStepConfig, snapshot: LocatedItemSnapshot, history: readonly HistoryEntry[]): void {
   const reason = `Compensated: interrupted bulk transaction ${config.transactionId}`;
   const latestClose = currentIncarnation(history).filter((entry) => entry.op === "close").at(-1);
-  // The attribution of the rollback decides. Earlier releases recorded none, so there the reason that the closure stored does.
-  const attributed = latestClose?.context?.transaction_compensation as { transaction_id?: string } | undefined;
-  const compensated = attributed?.transaction_id === config.transactionId || latestClose?.patch.some((change) =>
-    change.path === "/metadata/close_reason" && (change as { value?: unknown }).value === reason);
+  // The attribution of the closure decides. Earlier releases recorded none, so there the reason that the closure stored does.
+  const { transaction_compensation: rollback, item_transaction_step: forward } = latestClose?.context ?? {};
+  const compensated = rollback === undefined && forward === undefined
+    ? latestClose?.patch.some((change) => change.path === "/metadata/close_reason" && (change as { value?: unknown }).value === reason)
+    : (rollback as { transaction_id?: string } | undefined)?.transaction_id === config.transactionId;
   if (compensated) throw new PmCliError(
     `Created item ${snapshot.id} remains closed by transaction compensation; explicitly reopen or reconcile it before retrying.`,
     EXIT_CODE.CONFLICT,

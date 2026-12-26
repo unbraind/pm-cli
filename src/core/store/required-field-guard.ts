@@ -25,20 +25,21 @@ export interface StoredContentsCandidate {
 /**
  * Read contents about to be stored the way every read will, and refuse them when no read would accept them. Contents a
  * storage service supplied are judged only for a missing value of a schema field a read needs, because the schema or,
- * for a field storing the title say, every item requires it.
+ * for a field storing the title say, every item requires it. Returns what a read makes of them, or undefined where that
+ * was not judged.
  */
-export function assertStoredContentsReadable(id: string, itemPath: string, contents: string, candidate: StoredContentsCandidate): void {
+export function assertStoredContentsReadable(id: string, itemPath: string, contents: string, candidate: StoredContentsCandidate): ItemDocument | undefined {
   const { settings, document, extensionFieldNames } = candidate;
   const format = getItemFormatFromPath(itemPath);
-  if (format === null) return;
+  if (format === null) return undefined;
   try {
-    parseItemDocument(contents, { format, schema: settings.schema, extensionFieldNames });
+    return parseItemDocument(contents, { format, schema: settings.schema, extensionFieldNames });
   } catch (error: unknown) {
     const refusal = error as PmCliError;
     const lacks = (key: string): boolean => key === refusal.context?.field && ITEM_METADATA_KEY_ORDER.includes(key) && (document?.metadata as Record<string, unknown> | undefined)?.[key] === undefined;
     const missing = error instanceof MissingSchemaFieldsError ? error.missing : resolveRuntimeFieldRegistry(settings.schema).definitions.filter(({ metadata_key: key }) => lacks(key));
     if (missing.length > 0) refuseMissingValue(id, missing);
-    if (document === undefined) return;
+    if (document === undefined) return undefined;
     throw new PmCliError(`${id} would hold a value no read accepts, so no changes were made. ${refusal.message}`, EXIT_CODE.USAGE, refusal.context);
   }
 }

@@ -5,7 +5,7 @@
 import { link, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearActiveExtensionHooks, createEmptyExtensionHookRegistry, setActiveExtensionHooks } from "../../../../src/core/extensions/index.js";
+import { createEmptyExtensionHookRegistry, resetActiveExtensionRuntimeState, setActiveExtensionHooks, setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
 import * as locks from "../../../../src/core/lock/lock.js";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
 import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
@@ -20,7 +20,7 @@ import { PmClient } from "../../../../src/sdk/runtime.js";
 import { withIsolatedHarnessEnvironment } from "../../../helpers/withIsolatedHarnessEnvironment.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
 
-afterEach(() => { clearActiveExtensionHooks(); vi.restoreAllMocks(); });
+afterEach(() => { resetActiveExtensionRuntimeState(); vi.restoreAllMocks(); });
 
 const acquire = locks.acquireLockLease;
 
@@ -212,7 +212,33 @@ describe("an update that closes its item (pm-9u18ud)", () => {
       const closure = { status: "closed", closeReason: "Shipped", completedAt: "2026-01-02T00:00:00.000Z" };
       await expect(client.update(id, { ...closure, delivery: "not a timestamp" } as never)).rejects.toThrow("no read accepts");
       expect(await bytes(context, id)).toEqual(before);
+      // While a storage service can still supply values, the stored contents are judged, and there the closure replaced this one.
+      const other = await create(client);
+      setActiveExtensionServices({ overrides: [{ layer: "project", name: "storage", service: "item_store_write", run: () => undefined }] });
+      await expect(runUpdate(other, { ...closure, delivery: "not a timestamp" } as never, { path: context.pmPath })).resolves.toMatchObject({ item: { status: "closed", completed_at: closure.completedAt } });
+      resetActiveExtensionRuntimeState();
       await expect(client.update(id, { ...closure, delivery: "2026-01-01T00:00:00.000Z" } as never)).resolves.toMatchObject({ item: { status: "closed" } });
+    });
+  });
+
+  it("judges and closes what a read makes of the edits", async () => {
+    await withTempPmPath(async (context) => {
+      // The item file has a body of its own, and takes this object for the wrapper of an older layout.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "evidence", metadata_key: "body", type: "string", commands: ["update"] }, { key: "front_matter", type: "object", commands: ["update"] }] }));
+      const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
+      const id = await create(client);
+      const seen: unknown[] = [];
+      const hooks = createEmptyExtensionHookRegistry();
+      hooks.beforeMutation = [{ layer: "project", name: "evidence", run: async ({ operation, before, sdk }) => {
+        if (operation === "close") seen.push((before.metadata as Record<string, unknown>).body, ((await sdk.get(id)).item as Record<string, unknown>).body);
+      } }];
+      setActiveExtensionHooks(hooks);
+      const { item } = await client.get(id, { full: true });
+      const closed = await runUpdate(id, { status: "closed", closeReason: "Shipped", evidence: "custom", frontMatter: JSON.stringify({ ...item, title: "Nested" }) } as never, { path: context.pmPath });
+      // The copy brings the empty body of the item along; what the edit stored under that key is gone.
+      expect(seen).toEqual(["", ""]);
+      expect(closed.item).toMatchObject({ status: "closed", title: "Nested" });
+      expect((await client.get(id)).item).toMatchObject({ status: "closed", title: "Nested", close_reason: "Shipped" });
     });
   });
 
@@ -446,6 +472,12 @@ describe("creating an item that already ended", () => {
       const listed = await make("open");
       expect(listed.item).toMatchObject({ status: "open", close_reason: ["First"] });
       expect(listed.warnings).toEqual([]);
+      // A canceled item keeps that list as well, in the receipt and in the file, unless the field stores a blank text.
+      const canceled = await client.create({ title: "Work", type: "Task", createMode: "progressive", status: "canceled", closeReason: "First,Second" } as never);
+      expect(canceled.item).toMatchObject({ close_reason: ["First", "Second"] });
+      expect((await client.get(canceled.item.id)).item).toMatchObject({ status: "canceled", close_reason: ["First", "Second"] });
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "closing_summary", metadata_key: "close_reason", type: "string", cli_flag: "closing-summary", commands: ["create"] }] }));
+      expect((await client.create({ title: "Work", type: "Task", createMode: "progressive", status: "canceled", closeReason: "First", closingSummary: " " } as never)).item).toMatchObject({ close_reason: "First" });
     });
   });
 });
