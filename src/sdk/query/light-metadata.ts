@@ -16,6 +16,7 @@ export async function listClientItemMetadataLight(
   isIsolated: boolean,
 ): Promise<ItemMetadata[]> {
   const pmRoot = resolvePmRoot(cwdOverride ?? process.cwd(), pmRootOverride);
-  const coreFolders = isIsolated ? resolveItemTypeRegistry(await readSettings(pmRoot), null).type_to_folder : undefined;
-  return listAllItemMetadataLight(pmRoot, undefined, coreFolders);
+  if (!isIsolated) return listAllItemMetadataLight(pmRoot);
+  const settings = await readSettings(pmRoot);
+  return listAllItemMetadataLight(pmRoot, settings.item_format, resolveItemTypeRegistry(settings, null).type_to_folder, undefined, settings.schema);
 }

@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PmClient, WorkspaceTransactionInterruptedError, commitItemMutations, readItemTransaction, type BulkItemMutation } from "../../../../src/sdk/index.js";
@@ -732,6 +732,29 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
         },
       });
       await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
+      const { item } = await client.get(id!);
+      expect(item).toMatchObject({ status });
+      expect(item).not.toHaveProperty("assignee");
+    });
+  });
+
+  it.each(twice)("finishes a $name whose release another holder prevented, also when that one gives the item back at once", async ({ row, status }) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Given back");
+      await client.claim(id!, { author } as never);
+      await client.update(id!, { status: "in_progress", author } as never);
+      peer.releasing = async () => {
+        peer.releasing = undefined;
+        await client.claim(id!, { author: "bob", force: true } as never);
+        // The next read of the history without the item lock comes after the refusal.
+        peer.reading = async () => {
+          if ((await readdir(path.join(pmPath, "locks"))).some((name) => name.startsWith(id!))) return;
+          peer.reading = undefined;
+          await client.release(id!, { author: "bob" } as never);
+        };
+      };
+      await expect(commitItemMutations({ pmRoot: pmPath, author, transactionId: "given-back", mutations: [row(id!)] })).resolves.toMatchObject({ status: "committed" });
+      expect(peer.reading).toBeUndefined();
       const { item } = await client.get(id!);
       expect(item).toMatchObject({ status });
       expect(item).not.toHaveProperty("assignee");

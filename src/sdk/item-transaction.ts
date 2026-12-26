@@ -1807,6 +1807,7 @@ function guardRowHolder(config: BulkMutationStepConfig, stepId: string, id: stri
   isTakenOver: () => Promise<boolean>;
 } {
   let holder = left;
+  let isRefused = false;
   const isOwnWrite = (): boolean => attributedHistoryContext(config.pmRoot, id)?.item_transaction_step === bulkHistoryMarker(config.transactionId, stepId, "apply");
   return {
     condition: {
@@ -1816,14 +1817,17 @@ function guardRowHolder(config: BulkMutationStepConfig, stepId: string, id: stri
         if (!isOwnWrite()) return;
         // Judged under the lock, because the second command of the row acts on the id that the first one stores.
         if (holder === undefined) assertRowNamesItsItem(id, metadata.id);
-        if (hasOtherHolder(metadata, holder)) throw new PmCliError(`Item ${id} has another holder by now`, EXIT_CODE.CONFLICT);
+        isRefused = hasOtherHolder(metadata, holder);
+        if (isRefused) throw new PmCliError(`Item ${id} has another holder by now`, EXIT_CODE.CONFLICT);
       },
       committed: ({ metadata }) => {
         if (isOwnWrite()) holder ??= holderOf(metadata);
       },
     },
-    // Read again after an error, because the ownership check of the release can refuse another holder as well.
+    // What was judged under the lock stands. Otherwise the item is read again after an error, because the ownership check
+    // of the release can refuse another holder as well.
     isTakenOver: async () => {
+      if (isRefused) return true;
       const current = await readExactItemSnapshot(config.pmRoot, id);
       return current !== undefined && hasOtherHolder(current.document.metadata, holder);
     },
