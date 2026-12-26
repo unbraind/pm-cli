@@ -1244,11 +1244,11 @@ function parseItemMergeSide(
 
 /**
  * Take up a branch whose text an older layout holds in its metadata. A field the branch left as the base has it is not
- * its edit, so a text of its own beside that field is the one it means.
+ * its edit, so the text it has beside that field is the one it means, also when it emptied a text of the base.
  */
 function takeUpMergeSide(side: ItemDocument, base: ItemDocument): ItemDocument {
   const { body: field, ...metadata } = side.metadata as ItemMetadata & { body?: unknown };
-  const isStale = side.body !== "" && field === (base.metadata as { body?: unknown }).body && withItemText(base) !== base;
+  const isStale = [side.body, base.body].some((text) => text !== "") && field === (base.metadata as { body?: unknown }).body && withItemText(base) !== base;
   return isStale ? { metadata: metadata as ItemMetadata, body: side.body } : withItemText(side);
 }
 

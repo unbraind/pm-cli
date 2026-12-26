@@ -600,6 +600,8 @@ function resolveHistoryRedactNextItem(params: {
   settings: Awaited<ReturnType<typeof readSettings>>;
   typeToFolder: Record<string, string>;
   finalDocument: ReplayDocument;
+  /** The item its history records, before the redaction. */
+  recordedDocument: ReplayDocument;
   currentDocument: ItemDocument | null;
 }): HistoryRedactNextItem {
   if (!hasItemMetadata(params.finalDocument)) {
@@ -615,11 +617,12 @@ function resolveHistoryRedactNextItem(params: {
       EXIT_CODE.USAGE,
     );
   }
-  // The file as it was decides what the item holds under a reserved name. The history can still have a value that an older
-  // migration dropped from the file, and a redaction that empties the text must not bring it back from the metadata.
+  // Judged by the item before the redaction, which can empty the text and must not bring it back from the metadata.
+  const { metadata, body } = withItemText(canonical, replayToItemDocument(params.recordedDocument));
+  // The history can still have a value under a reserved name that an older migration dropped from the file.
   const held = params.currentDocument ?? canonical;
-  const kept = Object.entries(canonical.metadata).filter(([name]) => !ITEM_FILE_KEYS.includes(name) || Object.hasOwn(held.metadata, name));
-  const document = withItemText({ metadata: Object.fromEntries(kept) as unknown as ItemMetadata, body: canonical.body }, held);
+  const kept = Object.entries(metadata).filter(([name]) => !ITEM_FILE_KEYS.includes(name) || Object.hasOwn(held.metadata, name));
+  const document = { metadata: Object.fromEntries(kept) as unknown as ItemMetadata, body };
   return {
     document,
     recorded: canonical,
@@ -952,6 +955,7 @@ function buildHistoryRedactPlan(
     settings,
     typeToFolder: typeRegistry.type_to_folder,
     finalDocument: rewritten.finalDocument,
+    recordedDocument: integritySnapshot.finalDocument,
     currentDocument: currentItem.document,
   });
 

@@ -9,6 +9,7 @@ import { runAsExtensionCallback } from "../../../../src/core/extensions/callback
 import { SETTINGS_DEFAULTS } from "../../../../src/core/shared/constants.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { runWorkflowPolicyAction } from "../../../../src/sdk/governance/workflow-policy.js";
+import { runSchemaAddField, runSchemaRemoveField } from "../../../../src/sdk/schema.js";
 import { readItemRevision } from "../../../../src/sdk/lifecycle/item-revision.js";
 import { assertPlannedCloseReasons } from "../../../../src/sdk/transactions/planned-close-reasons.js";
 import type { HistoryEntry } from "../../../../src/types/index.js";
@@ -407,6 +408,27 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       };
       await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
       expect((await client.get(id!)).item).toMatchObject({ status, assignee: "next-holder" });
+    });
+  });
+
+  it.each(twice)("resumes a $name whose item had a field that the schema no longer declares", async ({ row, first, status }) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Field removed");
+      const settings = await readSettings(pmPath);
+      await writeSettings(pmPath, { ...settings, schema: { ...settings.schema, unknown_field_policy: "reject" } });
+      await runSchemaAddField("custom_team", { type: "string", commands: ["update"] } as never, { path: pmPath });
+      await client.claim(id!, { author } as never);
+      await client.update(id!, { status: "in_progress", customTeam: "Red", author } as never);
+      expect((await client.get(id!)).item).toMatchObject({ custom_team: "Red" });
+      const batch = { pmRoot: pmPath, author, transactionId: "field-removed", mutations: [row(id!)] };
+      const marker = await start(pmPath, batch);
+      await withTransactionStepMutation({ pmRoot: pmPath, itemId: id!, marker }, () => first(client, id!, marker));
+      await client.update(id!, { unset: ["custom_team"], author } as never);
+      await runSchemaRemoveField("custom_team", {} as never, { path: pmPath });
+      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
+      const { item } = await client.get(id!);
+      expect(item).toMatchObject({ status });
+      expect(item).not.toHaveProperty("assignee");
     });
   });
 

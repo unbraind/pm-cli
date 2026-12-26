@@ -50,7 +50,7 @@ import { isPmCliErrorDetails } from "../../core/shared/error-details.js";
 import { unicodeSafePrefix } from "../../core/shared/text-normalization.js";
 import type { PmCliErrorDetails, PmCliErrorDetailValue } from "../../core/shared/errors.js";
 import { renderPmCommand, resolvePmCommandScopeArgs } from "../command-line.js";
-import { mutateItemWithHistoryContextResolver, type ItemMutationCallback } from "../../core/store/item-store.js";
+import { mutateItemWithHistoryContextResolver, storedItemOf, type ItemMutationCallback } from "../../core/store/item-store.js";
 import { activeItemRevisionExpectations, itemRevisionConflictGuidance, ownedTransactionCompensation } from "../../core/store/item-mutation-precondition.js";
 
 /** Compatibility options for command-shaped close consumers. */
@@ -880,7 +880,7 @@ function assertNotClosedYet(document: ItemDocument, plan: ClosePlan, hasOtherEdi
     throw new PmCliError(
       `Item ${metadata.id} is already terminal; use pm update to append acceptance evidence, or --force only for an intentional repeat closure.`,
       EXIT_CODE.CONFLICT,
-      { code: "terminal_state_conflict", recovery: closeEvidenceRecovery(metadata, plan.commandScope, plan.options, hashDocument(document)) },
+      { code: "terminal_state_conflict", recovery: closeEvidenceRecovery(metadata, plan.commandScope, plan.options, hashDocument(storedItemOf(document))) },
     );
   }
   // No command is offered: only the caller's own update carries every edit that was not written.

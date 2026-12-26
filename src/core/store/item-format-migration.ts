@@ -17,7 +17,9 @@ import {
   normalizeBody,
   parseItemDocument,
   serializeItemDocument,
+  withItemText,
 } from "../item/item-format.js";
+import { ITEM_FILE_KEYS } from "../schema/runtime-schema.js";
 import { getItemFormatFromPath, getItemPath } from "./paths.js";
 import { resolveTrackerReadScope } from "./tracker-read-scope.js";
 import type {
@@ -78,6 +80,20 @@ async function assertLegacyAlternateSafeToRemove(
   // A field that repeats the text of either file goes with the leftover one, like that file's own text.
   const isRepeated = typeof field === "string" && ["", document.body, current.body].includes(normalizeBody(field));
   assertNoItemFileKey(isRepeated ? metadata as ItemMetadata : document.metadata);
+}
+
+/**
+ * The contents a migration stores for an item. It writes no history, so it changes no item: the serializer refuses one
+ * whose text would move first, which waits for its next write. A current file of that kind keeps its bytes, so that the
+ * leftover beside it can go.
+ */
+function migratedContents(
+  source: { raw: string; format: ItemFormat; document: ItemDocument },
+  targetFormat: ItemFormat,
+  context: { schema: RuntimeSchemaSettings; extensionFieldNames: readonly string[] },
+): string {
+  const isKept = source.format === targetFormat && ITEM_FILE_KEYS.some((name) => Object.hasOwn(source.document.metadata, name));
+  return isKept ? source.raw : serializeItemDocument(source.document, { format: targetFormat, ...context });
 }
 
 /**
@@ -162,7 +178,7 @@ export async function migrateItemFilesToFormat(
             ),
         });
         examinedPath = alternatePath;
-        await assertLegacyAlternateSafeToRemove(sourcePath, document, alternatePath, context);
+        await assertLegacyAlternateSafeToRemove(sourcePath, withItemText(document), alternatePath, context);
         examinedPath = sourcePath;
         const targetPath = getItemPath(
           pmRoot,
@@ -171,11 +187,7 @@ export async function migrateItemFilesToFormat(
           targetFormat,
           scope.typeToFolder,
         );
-        // A migration writes no history, so it changes no item: one whose text would move first waits here for its next write.
-        const serializedTarget = serializeItemDocument(document, {
-          format: targetFormat,
-          ...context,
-        });
+        const serializedTarget = migratedContents({ raw: sourceRaw, format: sourceFormat, document }, targetFormat, context);
         const existingTargetRaw = await readFileIfExists(targetPath);
         if (existingTargetRaw !== serializedTarget) {
           await writeFileAtomic(targetPath, serializedTarget);

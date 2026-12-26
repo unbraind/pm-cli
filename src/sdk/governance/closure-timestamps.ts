@@ -10,7 +10,7 @@ import { resolveAuthor } from "../../core/shared/author.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { isMillisecondPrecisionRfc3339DateTime } from "../../core/shared/time.js";
-import { mutateItem } from "../../core/store/item-store.js";
+import { mutateItem, storedItemOf } from "../../core/store/item-store.js";
 import { getHistoryPath, resolvePmRoot } from "../../core/store/paths.js";
 import { readSettings } from "../../core/store/settings.js";
 import type { GlobalOptions } from "../../core/shared/command-types.js";
@@ -133,7 +133,7 @@ export async function applyClosureTimestampFix(fix: ValidateFixRecord, global: G
       if (document.metadata.closed_at) return { changedFields: [] };
       const history = await readHistoryEntries(getHistoryPath(pmRoot, document.metadata.id), document.metadata.id);
       const terminalStatuses = closureTerminalStatuses(registry);
-      const evidence = deriveClosureTimestamp(history, document, terminalStatuses);
+      const evidence = deriveClosureTimestamp(history, storedItemOf(document), terminalStatuses);
       if (!("timestamp" in evidence) || evidence.timestamp !== fix.value) {
         throw new PmCliError("Closure timestamp evidence changed or cannot be verified; rerun the timestamp repair preview.", EXIT_CODE.GENERIC_FAILURE);
       }

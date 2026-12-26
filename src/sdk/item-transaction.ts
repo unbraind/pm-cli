@@ -24,6 +24,7 @@ import { runWithItemMutationPrecondition, type OwnedTransactionCompensation } fr
 import { withTransactionStepMutation } from "../core/checkpoint/mutation-context.js";
 import { activeCoordinatorStep } from "../core/store/transaction-coordinator-scope.js";
 import { hashDocument, hashHistoryStream } from "../core/history/history.js";
+import { replayHistoryToTarget } from "../core/history/projection.js";
 import { historyVersionOffset } from "../core/history/version-address.js";
 import { EXPLICIT_ITEM_ID_PATTERN, normalizeItemId, normalizePrefix, normalizeRawItemId } from "../core/item/id.js";
 import { isPlaceholderReferenceToken } from "../core/item/parent-reference-policy.js";
@@ -43,7 +44,7 @@ import { bindOptionalToReceiver } from "../core/shared/primitives.js";
 import type { HistoryEntry, ItemDocument, ItemTypeDefinition, PmSettings } from "../types/index.js";
 import { stableUpsertValue, type ItemMutationUpsertCandidate } from "./structured-mutations.js";
 import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-validation.js";
-import { getItemAt, readHistoryEntries, verifyHistoryEntries } from "./history-read.js";
+import { readHistoryEntries, verifyHistoryEntries } from "./history-read.js";
 import { readHistorySnapshot } from "../core/history/read.js";
 import { applyItemFinalization, assertValidItemFinalization, isJournalValue } from "./transactions/item-finalization.js";
 import { assertPlannedCloseReasons } from "./transactions/planned-close-reasons.js";
@@ -1774,14 +1775,14 @@ function buildFinalizeStep(
 /**
  * Who holds an item after the first write of a row, as its history records it.
  * The document alone can show the claim of a writer that has not recorded it
- * yet, which the row must not take for its own.
+ * yet, which the row must not take for its own. The recorded item is not judged
+ * by the schema of today, which can lack a field it had.
  */
 async function readHolderAfterFirstWrite(config: BulkMutationStepConfig, storageId: string, stepId: string): Promise<{ assignee?: string; principal?: string }> {
   const history = await readHistoryEntries(getHistoryPath(config.pmRoot, storageId), storageId);
   const marker = bulkHistoryMarker(config.transactionId, stepId, "apply");
-  const version = historyVersionOffset(history) + history.map((entry) => namesStep(entry, marker)).lastIndexOf(true) + 1;
-  const { document } = await runWithExactItemLookup(config.pmRoot, storageId, () => getItemAt(storageId, String(version), { pmRoot: config.pmRoot }));
-  return { assignee: document.metadata.assignee, principal: document.metadata.claim_principal };
+  const { metadata } = replayHistoryToTarget(history, history.map((entry) => namesStep(entry, marker)).lastIndexOf(true)) as unknown as ItemDocument;
+  return { assignee: metadata.assignee, principal: metadata.claim_principal };
 }
 
 /** Run the release of a row whose first write is stored already, whatever other writers added to the item since. */

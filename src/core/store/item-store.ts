@@ -1017,12 +1017,16 @@ function readBackStage(id: string, document: ItemDocument, params: Pick<Deferred
   return refuseUnreadableBeforeHistory(id, `${id}.toon`, contents, { settings, extensionFieldNames, document }) ?? document;
 }
 
-/** Documents given to a mutation whose text the stored file still holds in a metadata field. */
-const documentsWithMovingText = new WeakSet<ItemDocument>();
+/** The stored item behind each document given to a mutation that the writer converted from an older layout. */
+const storedItems = new WeakMap<ItemDocument, ItemDocument>();
 
-/** Whether the text of a document under mutation moves with the write, so that an edit which asks for that text is a change. */
-export function movesItemText(document: ItemDocument): boolean {
-  return documentsWithMovingText.has(document);
+/**
+ * The item as its file and its history have it, for a document a mutation callback received. It differs from the
+ * document while text of an older layout moves with the write, so a callback that checks a revision or the history,
+ * or asks whether an edit changes the text, asks this one.
+ */
+export function storedItemOf(document: ItemDocument): ItemDocument {
+  return storedItems.get(document) ?? document;
 }
 
 /**
@@ -1040,18 +1044,18 @@ async function performOperations(
   const form = { schema: settings.schema, extensionFieldNames: params.extensionFieldNames };
   const admitted: AdmittedMutation = { document: locked.before, changedFields: [], warnings: [], policyWarnings: [], policyDecisions: [] };
   let source = withItemText(locked.document);
-  // Text that an older layout holds in a metadata field alone moves with the first operation that stores a change.
-  let moved = source.body === locked.document.body ? [] : ["body"];
+  // What an older layout holds in a metadata field moves with the first operation that stores a change.
+  let unmoved = source === locked.document ? undefined : locked.before;
   for (const operation of params.precededBy === undefined ? [params] : [params.precededBy, params]) {
     const before = admitted.document;
     const document = canonicalDocument(structuredClone(source), form);
-    if (moved.length > 0) documentsWithMovingText.add(document);
+    if (unmoved !== undefined) storedItems.set(document, unmoved);
     const { changedFields: edited, warnings } = await operation.mutate(document, itemMutationLocation(locked.located.id, callerClaimScoped));
     settleDeferralsUnlessScopedNoop(document, edited, callerClaimScoped);
     admitted.warnings.push(...(warnings ?? []));
     if (edited.length === 0 && (operation !== params || skipsUnchangedWrite(params.skipNoop, callerClaimScoped))) continue;
-    const changedFields = [...new Set([...moved, ...edited])];
-    moved = [];
+    const changedFields = unmoved === undefined || unmoved.body === source.body ? edited : [...new Set(["body", ...edited])];
+    unmoved = undefined;
     raiseItemFormatVersion(pmRoot, before, document, changedFields);
     document.metadata.updated_at = nowIso();
     const after = canonicalDocument(document, form);
