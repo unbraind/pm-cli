@@ -28,13 +28,14 @@ export interface TrackerReadScope {
  * same cache context. Given members are kept, and only the missing ones are
  * read, so a given folder map never depends on the types the settings declare.
  * Types of active extensions count where the extensions were activated for this
- * tracker. Warnings about the settings are appended, because a tracker whose
+ * tracker, unless the caller runs without extensions. Warnings about the settings are appended, because a tracker whose
  * settings cannot be read falls back to the built-in types.
  */
 export async function resolveTrackerReadScope<Key extends keyof TrackerReadScope>(
   pmRoot: string,
   given: { [Member in Key]: TrackerReadScope[Member] | undefined },
   warnings: string[] = [],
+  isIsolated = false,
 ): Promise<Pick<TrackerReadScope, Key>> {
   const omitted = (Object.keys(given) as Key[]).filter((key) => given[key] === undefined);
   if (omitted.length === 0) return given as Pick<TrackerReadScope, Key>;
@@ -47,7 +48,7 @@ export async function resolveTrackerReadScope<Key extends keyof TrackerReadScope
   const stored: { [Member in keyof TrackerReadScope]: () => TrackerReadScope[Member] } = {
     idPrefix: () => settings.id_prefix,
     preferredFormat: () => settings.item_format,
-    typeToFolder: () => resolveItemTypeRegistry(settings, getExtensionRegistrationsOf(root)).type_to_folder,
+    typeToFolder: () => resolveItemTypeRegistry(settings, isIsolated ? null : getExtensionRegistrationsOf(root)).type_to_folder,
     // The schema files can declare a field otherwise, so a limited read refuses no field and leaves every value as its file has it.
     schema: () => isLimited ? { ...settings.schema, fields: [], unknown_field_policy: "allow" } : settings.schema,
   };

@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- GH-1909: on Windows a stray space before .. selects the wrong tracker folder ([pm-gh1909](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1909.toon))
 - A schema field named front_matter makes the stored item read back as the value of the field ([pm-9vo99j](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-9vo99j.toon))
 - A transaction row loses track of its item when a peer deletes and restores it, or shadows its alias, while the row runs ([pm-dnmyau](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-dnmyau.toon))
 - A transaction row that releases a claim with pause fails after its writes ([pm-hwqp51](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-hwqp51.toon))

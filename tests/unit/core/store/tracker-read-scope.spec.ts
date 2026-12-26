@@ -528,6 +528,26 @@ describe("reads that name only the tracker", () => {
     });
   });
 
+  it("list the same items through clients with and without extensions while settings reads are limited to the settings file", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, task } = await seed(pmPath);
+      await runSchemaAddField("ticket", { type: "string", commands: ["update"] } as never, { path: pmPath });
+      await client.update(task, { ticket: "A-1" } as never);
+      const file = path.join(pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(file, "utf8")) as { schema: object };
+      // The schema file declares the field, which a limited read does not see.
+      await writeFile(file, JSON.stringify({ ...settings, schema: { ...settings.schema, unknown_field_policy: "reject" } }));
+      const [listed, index, isolated, after] = await runWithConfigurationOnlySettings(pmPath, async () => {
+        const all = await new PmClient({ pmRoot: pmPath }).listAllItemMetadataLight();
+        const before = await derivedFiles(pmPath);
+        return [all, before, await client.listAllItemMetadataLight(), await derivedFiles(pmPath)] as const;
+      });
+      expect(isolated).toEqual(listed);
+      expect(isolated).toContainEqual(expect.objectContaining({ id: task, ticket: "A-1" }));
+      expect(after).toEqual(index);
+    });
+  });
+
   it("leave the value of a field as its file has it while settings reads are limited to the settings file", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { task } = await seed(pmPath);

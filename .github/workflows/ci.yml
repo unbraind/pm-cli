@@ -904,11 +904,12 @@ jobs:
 
       # pm-n912nt: retain native invalid-ancestor errors and resolved cursor scope before merge.
       # pm-gh1409: imported source identities must resolve on native filesystem boundaries.
+      # pm-gh1909: Windows folds ` ..` out of a path before it looks anything up.
       - name: Verify transactional settings and preview portability on Windows
         if: matrix.cohort == 'native'
         env:
           PM_RUN_TESTS_SKIP_BUILD: "1"
-        run: node scripts/run-tests.mjs test -- tests/unit/core/store/settings-store.spec.ts tests/unit/sdk/transactions/settings-preview.spec.ts tests/unit/sdk/transactions/preview-snapshot.spec.ts tests/unit/sdk/pagination.spec.ts tests/unit/commands/query/search-command.spec.ts tests/unit/packages/beads-command.spec.ts tests/unit/regressions/actionable-get-receipts.spec.ts
+        run: node scripts/run-tests.mjs test -- tests/unit/core/store/settings-store.spec.ts tests/unit/core/store/explicit-tracker-selection.spec.ts tests/unit/core/store/tracker-read-scope.spec.ts tests/unit/sdk/transactions/settings-preview.spec.ts tests/unit/sdk/transactions/preview-snapshot.spec.ts tests/unit/sdk/pagination.spec.ts tests/unit/commands/query/search-command.spec.ts tests/unit/packages/beads-command.spec.ts tests/unit/regressions/actionable-get-receipts.spec.ts
 
       # pm-p06vwx: a spec that expects the POSIX spelling of a root the harness
       # resolves natively, or splits jq output on a line feed alone, passes

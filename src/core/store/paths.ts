@@ -163,11 +163,14 @@ function hasTrackerData(root: string): boolean {
  * of one finds the folder without it.
  */
 export function resolveNamedFolder(cwd: string, value: string): string {
-  const written = process.platform === "win32" ? value.trimEnd() : value;
+  const isWindows = process.platform === "win32";
+  const written = isWindows ? value.trimEnd() : value;
   const literal = path.resolve(cwd, written);
   // The lookup takes the unresolved spelling: resolving ` ../..` first would fold a missing ` ..` away.
+  // Windows folds it away in every spelling, and has no folder of that name, because its names do not end in a dot.
+  const isStrayDots = isWindows && /^\s+\.\.?(?:[\\/]|$)/u.test(written);
   const isNamed = selectedSpacedRoots.has(literal) || isDirectory(path.isAbsolute(written) ? written : `${cwd}${path.sep}${written}`);
-  return isNamed ? literal : path.resolve(cwd, value.trim());
+  return isNamed && !isStrayDots ? literal : path.resolve(cwd, value.trim());
 }
 
 /** Roots selected in this process whose names end in whitespace, which stay selected while their folder is missing. */

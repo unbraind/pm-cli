@@ -228,10 +228,19 @@ describe("a tracker whose name begins or ends in whitespace (pm-5fb5jz)", () => 
       write(`${plain} `, PM_SETTINGS);
       expect(resolvePmRoot("/", `${plain} `)).toBe(`${plain} `);
       expect(resolvePmRoot("/", plain)).toBe(plain);
-      // Windows finds the folder without the space by either name, so the path must not keep it.
+      for (const name of [" ..", " ."]) mkdirSync(path.join(parent, "a", "b", name));
+      expect(resolvePmRoot(path.join(parent, "a", "b"), " ..")).toBe(path.join(parent, "a", "b", " .."));
+      // Windows finds the folder without the space by either name, so the path must not keep it. It also folds a missing
+      // ` ..` or ` .` away, which the folders of these names stand for here.
       const { platform } = process;
       Object.defineProperty(process, "platform", { value: "win32" });
-      try { expect(resolvePmRoot("/", `${plain} `)).toBe(plain); } finally { Object.defineProperty(process, "platform", { value: platform }); }
+      try {
+        expect(resolvePmRoot("/", `${plain} `)).toBe(plain);
+        expect(resolvePmRoot(path.join(parent, "a", "b"), " ../..")).toBe(parent);
+        expect(resolvePmRoot(path.join(parent, "a", "b"), " ..")).toBe(path.join(parent, "a"));
+        expect(resolvePmRoot(path.join(parent, "a", "b"), " ./..")).toBe(path.join(parent, "a"));
+        expect(resolvePmRoot(parent, " tracker")).toBe(path.join(parent, " tracker"));
+      } finally { Object.defineProperty(process, "platform", { value: platform }); }
     });
   });
 
