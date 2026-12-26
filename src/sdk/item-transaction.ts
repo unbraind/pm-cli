@@ -1814,7 +1814,8 @@ function withLastRelease(config: BulkMutationStepConfig, mutation: BulkItemClose
             const isTaken = holder !== undefined && assignee !== undefined && (assignee !== holder.assignee || principal !== holder.principal);
             if (isTaken) throw new PmCliError(`Item ${id} has another holder by now`, EXIT_CODE.CONFLICT);
           },
-          committed: ({ metadata }) => { holder = { assignee: metadata.assignee, principal: metadata.claim_principal }; },
+          // Only the first write tells: a write nested in a hook of this row can be the claim of another holder.
+          committed: ({ metadata }) => { holder ??= { assignee: metadata.assignee, principal: metadata.claim_principal }; },
         }, async () => (progress === "partial" ? finishRelease(config, mutation, step.id, id) : step.apply(captured)) as Promise<WorkspaceTransactionJsonValue | undefined>);
       } catch (error: unknown) {
         const after = await inspect(captured);
@@ -2655,7 +2656,7 @@ export async function commitItemCompletion(
     pmRoot: options.pmRoot,
     transactionId: options.transactionId,
     author: options.author,
-    mutations: buildItemCompletionMutations(options),
+    mutations: snapshotBulkMutations(buildItemCompletionMutations(options)),
     ...(options.lockTtlSeconds === undefined
       ? {}
       : { lockTtlSeconds: options.lockTtlSeconds }),
@@ -2664,13 +2665,12 @@ export async function commitItemCompletion(
       : { lockWaitMs: options.lockWaitMs }),
     ...(onTransition === undefined ? {} : { onTransition }),
   };
-  if (options.releaseOptions?.pause !== true) return commitItemMutations(batch);
-  // Up to 2026.12.26 a transaction ignored the pause, so a retry can still name one. It is judged as it is submitted.
-  const retry = { ...batch, mutations: snapshotBulkMutations(batch.mutations) };
-  if ((await readItemTransaction(retry.pmRoot, retry.transactionId))?.journal.status !== "committed") {
+  const pauses = (batch.mutations.at(-1) as BulkItemReleaseMutation).options?.pause === true;
+  // Up to 2026.12.26 a transaction ignored the pause, so a retry can still name one.
+  if (pauses && (await readItemTransaction(batch.pmRoot, batch.transactionId))?.journal.status !== "committed") {
     throw new PmCliError("A completion leaves its item closed, so its release cannot pause it. Omit releaseOptions.pause, or release the item with pause instead of completing it.", EXIT_CODE.USAGE, { code: "invalid_argument_value", field: "releaseOptions.pause" });
   }
-  return commitItemMutations(retry);
+  return commitItemMutations(batch);
 }
 
 /** Public contract for test only item transaction internals, shared with white-box specs. */

@@ -1660,7 +1660,8 @@ function normalizeTypeOptions(
   return Object.fromEntries(normalizedEntries);
 }
 
-function normalizeBody(body: string): string {
+/** The text of an item without leading line breaks and trailing space, as every layout stores it. */
+export function normalizeBody(body: string): string {
   let start = 0;
   while (start < body.length && body[start] === "\n") {
     start += 1;
@@ -2019,15 +2020,19 @@ function normalizeParsedItemMetadata(
 }
 
 /**
- * The item as a writer takes it up, before any edit, so that its history records the change. An older layout can hold the text of an item in a metadata field `body`, as the output
- * of `get` stored as front matter does. The current file keeps the text under that name, so a string there that repeats
- * the text, or stands where there is none, becomes the text. Reads leave it where the recorded history has it.
+ * The item as a writer takes it up, before any edit, so that its history records the change. An older layout can hold
+ * the text of an item in a metadata field `body`, as the output of `get` stored as front matter does. The current file
+ * keeps the text under that name, so a string there that repeats the text, or stands where there is none, becomes the
+ * text. Reads leave it where the recorded history has it. A writer that starts from an edited document passes the item
+ * as it was, because an edit can empty the text or the field.
  */
-export function withItemText(document: ItemDocument): ItemDocument {
+export function withItemText(document: ItemDocument, unedited: ItemDocument = document): ItemDocument {
   const { body: field, ...metadata } = document.metadata as ItemMetadata & { body?: unknown };
-  if (typeof field !== "string") return document;
-  const [text, body] = [normalizeBody(field), normalizeBody(document.body)];
-  return body === "" || body === text ? { metadata: metadata as ItemMetadata, body: text } : document;
+  const held = (unedited.metadata as { body?: unknown }).body;
+  if (typeof field !== "string" || typeof held !== "string") return document;
+  const [text, own] = [normalizeBody(held), normalizeBody(unedited.body)];
+  if (own !== "" && text !== "" && own !== text) return document;
+  return { metadata: metadata as ItemMetadata, body: own === "" ? normalizeBody(field) : document.body };
 }
 
 /** Refuse metadata that holds a value under a name the item file uses itself, which would be lost or read back as the item. */

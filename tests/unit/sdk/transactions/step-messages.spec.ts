@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PmClient, WorkspaceTransactionInterruptedError, commitItemMutations, readItemTransaction, type BulkItemMutation } from "../../../../src/sdk/index.js";
 import { withTransactionStepMutation } from "../../../../src/core/checkpoint/mutation-context.js";
 import { mutateItemWithHistoryContext } from "../../../../src/core/store/item-store.js";
+import { runAsExtensionCallback } from "../../../../src/core/extensions/callback-scope.js";
 import { SETTINGS_DEFAULTS } from "../../../../src/core/shared/constants.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { runWorkflowPolicyAction } from "../../../../src/sdk/governance/workflow-policy.js";
@@ -17,12 +18,15 @@ import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 /** What a peer does before a read of an item's history or a release, right after a step's start was journaled, and right before the step writes. */
 const peer = vi.hoisted(() => ({ reading: undefined as (() => Promise<void>) | undefined, releasing: undefined as (() => Promise<void>) | undefined, started: undefined as (() => Promise<void>) | undefined, writing: undefined as (() => Promise<void>) | undefined }));
+/** What an extension hook of the row does before its release, in the process and the guards of the row. */
+const nested = vi.hoisted(() => ({ releasing: undefined as (() => Promise<void>) | undefined }));
 /** Run what a peer does outside the scopes of the transaction, as another process would. */
 const asPeer = AsyncLocalStorage.snapshot();
 vi.mock("../../../../src/sdk/lifecycle/claim.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../../../src/sdk/lifecycle/claim.js")>();
   return { ...original, runRelease: async (...args: Parameters<typeof original.runRelease>) => {
     await asPeer(async () => peer.releasing?.());
+    await runAsExtensionCallback(async () => nested.releasing?.());
     return await original.runRelease(...args);
   } };
 });
@@ -50,7 +54,7 @@ vi.mock("../../../../src/core/history/read.js", async (importOriginal) => {
 });
 
 // A test that fails must not leave its peer to the next one.
-afterEach(() => { peer.reading = peer.releasing = peer.started = peer.writing = undefined; });
+afterEach(() => { nested.releasing = peer.reading = peer.releasing = peer.started = peer.writing = undefined; });
 
 const author = "transaction-test";
 const refusal = { context: { code: "close_reason_required" } };
@@ -379,6 +383,19 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       const { results } = await commitItemMutations({ pmRoot: pmPath, author, transactionId: "between", mutations: [row(id!)] });
       expect(Object.values(results)).toEqual([{ id, op: row(id!).op }]);
       expect((await client.get(id!)).item).toMatchObject({ status, assignee: "next-holder" });
+    });
+  });
+
+  it("keeps the claim a nested write of the row makes after its first write", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Nested");
+      await client.update(id!, { status: "in_progress", author } as never);
+      nested.releasing = async () => {
+        nested.releasing = undefined;
+        await client.claim(id!, { author: "next-holder", force: true } as never);
+      };
+      await commitItemMutations({ pmRoot: pmPath, author, transactionId: "nested", mutations: [{ op: "release", id: id!, options: { pause: true, force: true } }] });
+      expect((await client.get(id!)).item).toMatchObject({ status: "open", assignee: "next-holder" });
     });
   });
 

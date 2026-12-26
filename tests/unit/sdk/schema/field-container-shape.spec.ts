@@ -222,7 +222,9 @@ describe("a field stored under a core key", () => {
     expect(keys([required])).toEqual(["review"]);
     expect(keys([required, { key: "Review", type: "string", metadata_key: "comments" }])).toEqual([]);
     expect(keys([{ key: "review", type: "string", metadata_key: "comments" }, required])).toEqual(["review"]);
+    expect(keys([required, { key: "review", type: "string", metadata_key: "body" }])).toEqual([]);
     // One that was never usable never replaced anything.
+    expect(keys([required, { key: "review", type: "string", metadata_key: "id" }])).toEqual(["review"]);
     expect(keys([required, { key: "review", type: "string", metadata_key: "comments", cli_flag: "" }])).toEqual(["review"]);
   });
 

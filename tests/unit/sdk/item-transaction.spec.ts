@@ -704,6 +704,10 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
       reused.transactionId = "never-judged";
       await pending;
       expect(await readItemTransaction(context.pmPath, "never-judged")).toBeUndefined();
+      let reads = 0;
+      const changing = { get pause() { reads += 1; return reads > 1; } };
+      await expect(commitItemCompletion({ ...completion, transactionId: "changing", releaseOptions: changing })).resolves.toMatchObject({ status: "committed" });
+      expect((await get(target, {}, { pmRoot: context.pmPath })).item).toMatchObject({ status: "closed" });
     });
   });
 

@@ -1032,14 +1032,18 @@ async function performOperations(
   const form = { schema: settings.schema, extensionFieldNames: params.extensionFieldNames };
   const admitted: AdmittedMutation = { document: locked.before, changedFields: [], warnings: [], policyWarnings: [], policyDecisions: [] };
   let source = withItemText(locked.document);
+  // Text that an older layout holds in a metadata field alone moves with this write, which no unchanged edit may skip.
+  let moved = source.body === locked.document.body ? [] : ["body"];
   for (const operation of params.precededBy === undefined ? [params] : [params.precededBy, params]) {
     const before = admitted.document;
     const document = canonicalDocument(structuredClone(source), form);
-    const { changedFields, warnings } = await operation.mutate(document, itemMutationLocation(locked.located.id, callerClaimScoped));
+    const { changedFields: edited, warnings } = await operation.mutate(document, itemMutationLocation(locked.located.id, callerClaimScoped));
+    const changedFields = operation === params ? [...new Set([...moved, ...edited])] : edited;
     settleDeferralsUnlessScopedNoop(document, changedFields, callerClaimScoped);
     admitted.warnings.push(...(warnings ?? []));
     if (changedFields.length === 0 && (operation !== params || skipsUnchangedWrite(params.skipNoop, callerClaimScoped))) continue;
     raiseItemFormatVersion(pmRoot, before, document, changedFields);
+    moved = [];
     document.metadata.updated_at = nowIso();
     const after = canonicalDocument(document, form);
     assertChangedTypeRegistered(before.metadata.type, after.metadata.type, typeToFolder);

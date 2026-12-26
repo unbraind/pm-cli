@@ -898,11 +898,14 @@ function normalizeRuntimeFieldDefinitions(
   const dedupedByKey = new Map<string, RuntimeFieldDefinitionResolved>();
   for (const definition of fieldsSource ?? []) {
     const { resolved, loss } = inspectRuntimeFieldDefinition(definition);
+    const key = normalizeStatusToken(definition?.key ?? "");
+    // A field stored under a name of the item file was registered up to 2026.12.26.
+    const isReserved = loss.dropped === "metadata_key_pm_owned" && ITEM_FILE_KEYS.includes(resolveRuntimeFieldMetadataKey(definition, key));
     if (resolved) {
       dedupedByKey.set(resolved.key, resolved);
-    } else if (loss.dropped === "metadata_key_type_mismatch") {
+    } else if (isReserved || loss.dropped === "metadata_key_type_mismatch") {
       // It still replaces an earlier definition of its key, whose requirements would otherwise come back.
-      dedupedByKey.delete(normalizeStatusToken(definition.key));
+      dedupedByKey.delete(key);
     }
   }
   return [...dedupedByKey.values()].sort((left, right) =>

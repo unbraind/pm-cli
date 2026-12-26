@@ -1,0 +1,27 @@
+id: pm-gh1908
+title: "GH-1908: the SDK does not export process identity and owner liveness, so six packages rebuild them"
+description: "The lock module tells alive, dead and unknown owners apart, but exports none of it. Packages rebuild the check and differ; one depended on the system clock and took over a running job."
+type: Issue
+status: open
+priority: 1
+tags[4]: "area:sdk",extension-api,"gh:1908",process-identity
+created_at: "2026-12-26T06:18:22.934Z"
+updated_at: "2026-12-26T06:18:29.134Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "A package records its own process and a child process, and later tells alive, dead and unknown apart with SDK calls only. Tests cover a reused PID, a restart of the machine, a stepped system clock and a foreign host. The contract documents what macOS and Windows return. The lock module uses the exported functions, so there is one implementation."
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: high
+expected_result: captureProcessIdentity and inspectProcessOwner are exported from the SDK runtime entry and documented
+actual_result: None of the functions of src/core/lock/lock-owner.ts is in sdk/public-surface.json
+affected_version: 2026.12.25
+component: sdk
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-02z97f,related,"2026-12-26T06:18:22.934Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1609,related,"2026-12-26T06:18:22.934Z","harness:claude-code","cli:create:dep",detected
+files[2]{path,scope,note}:
+  sdk/public-surface.json,project,Exported surface that lacks the functions
+  src/core/lock/lock-owner.ts,project,Process identity and owner inspection to export
+body: "Packages that record which process owns a resource need to tell later whether that process still runs, and that a reused PID is not mistaken for it. The lock module of the SDK already does this for its own locks (pm-02z97f, pm-gh1609), but exports nothing of it, so six packages carry their own versions, which differ. One of them depended on the system clock: after a step of one second a live lease holder looked dead, and a second controller took over a running training loop.\n\nProposed surface, exported from the runtime entry of the SDK:\n- `captureProcessIdentity(pid?)` returns what this host can verify later (PID, host identity, start identity) as plain JSON to store in a record.\n- `inspectProcessOwner(identity)` returns `alive`, `dead` or `unknown`. It returns `dead` only with proof. This is what the lock module does for its owners today.\n\nThe contract states: `unknown` for another host, another PID namespace, and missing or malformed fields; no dependence on the wall clock; what macOS and Windows return, so that packages need no code of their own for them."

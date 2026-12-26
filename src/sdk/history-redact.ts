@@ -598,6 +598,7 @@ function resolveHistoryRedactNextItem(params: {
   settings: Awaited<ReturnType<typeof readSettings>>;
   typeToFolder: Record<string, string>;
   finalDocument: ReplayDocument;
+  currentDocument: ItemDocument | null;
 }): HistoryRedactNextItem {
   if (!hasItemMetadata(params.finalDocument)) {
     return { raw: null, path: null, document: null, recorded: null };
@@ -612,7 +613,8 @@ function resolveHistoryRedactNextItem(params: {
       EXIT_CODE.USAGE,
     );
   }
-  const document = withItemText(canonical);
+  // Judged by the item as it was: a redaction that empties the text must not bring it back from the metadata.
+  const document = withItemText(canonical, params.currentDocument ?? canonical);
   return {
     document,
     recorded: canonical,
@@ -945,6 +947,7 @@ function buildHistoryRedactPlan(
     settings,
     typeToFolder: typeRegistry.type_to_folder,
     finalDocument: rewritten.finalDocument,
+    currentDocument: currentItem.document,
   });
 
   const itemChanged =

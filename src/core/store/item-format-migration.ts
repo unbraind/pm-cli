@@ -14,15 +14,16 @@ import {
 } from "../fs/fs-utils.js";
 import {
   assertNoItemFileKey,
+  normalizeBody,
   parseItemDocument,
   serializeItemDocument,
-  withItemText,
 } from "../item/item-format.js";
 import { getItemFormatFromPath, getItemPath } from "./paths.js";
 import { resolveTrackerReadScope } from "./tracker-read-scope.js";
 import type {
   ItemDocument,
   ItemFormat,
+  ItemMetadata,
   ItemType,
   RuntimeSchemaSettings,
 } from "../../types/index.js";
@@ -73,10 +74,10 @@ async function assertLegacyAlternateSafeToRemove(
     requireSupportedFormat: true,
     ...context,
   });
-  const moved = withItemText(document);
-  // The text may stand in a metadata field alone. It would go with the file unless the current one has it.
-  const isOnlyCopy = moved.body !== document.body && moved.body !== current.body;
-  assertNoItemFileKey((isOnlyCopy ? document : moved).metadata);
+  const { body: field, ...metadata } = document.metadata as ItemMetadata & { body?: unknown };
+  // A field that repeats the text of either file goes with the leftover one, like that file's own text.
+  const isRepeated = typeof field === "string" && ["", document.body, current.body].includes(normalizeBody(field));
+  assertNoItemFileKey(isRepeated ? metadata as ItemMetadata : document.metadata);
 }
 
 /**

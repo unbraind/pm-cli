@@ -49,6 +49,29 @@ async function storeLegacy(pmPath: string, id: string, extra: object): Promise<{
   return { legacy, contents };
 }
 
+/** Store the task as the older TOON layout did, which kept its metadata apart from its text, with a history that records it so. */
+async function seedOlder(pmPath: string) {
+  const { client, task, experiment } = await seed(pmPath);
+  const file = path.join(pmPath, "tasks", `${task}.toon`);
+  const { metadata } = parseItemDocument(await readFile(file, "utf8"), { format: "toon" });
+  return {
+    client, task, experiment, file,
+    store: async (field: unknown, body = ""): Promise<void> => {
+      const after = { metadata: { ...metadata, body: field }, body };
+      await writeFile(file, encode({ front_matter: after.metadata, body }));
+      const created = createHistoryEntry({ nowIso: metadata.created_at, author: "reader", op: "create", before: { metadata: {}, body: "" } as never, after });
+      await writeFile(path.join(pmPath, "history", `${task}.jsonl`), `${JSON.stringify(created)}\n`);
+    },
+    verified: async (id = task) => (await runHistory(id, { verify: true }, { path: pmPath })).verification,
+    /** The stored text of an item whose metadata no longer names it. */
+    text: async (id: string): Promise<string> => {
+      const read = parseItemDocument(await readFile(path.join(pmPath, "tasks", `${id}.toon`), "utf8"), { format: "toon" });
+      expect(read.metadata).not.toHaveProperty("body");
+      return read.body;
+    },
+  };
+}
+
 /** Refuse fields the workspace does not declare. */
 async function refuseUnknownFields(pmPath: string): Promise<void> {
   const settings = await readSettings(pmPath);
@@ -173,6 +196,9 @@ describe("reads that name only the tracker", () => {
       // A leftover file goes when it only repeats the text, and stays when it alone holds one.
       await writeFile(legacy, older);
       expect(await migrateItemFilesToFormat(pmPath, "toon")).toMatchObject({ removed: [`tasks/${task}.md`], warnings: [] });
+      // The field can repeat the text of the current file beside another text of its own, which a leftover file loses in any case.
+      await writeFile(legacy, contents.replace(/Text\n$/u, "Earlier\n"));
+      expect(await migrateItemFilesToFormat(pmPath, "toon")).toMatchObject({ removed: [`tasks/${task}.md`], warnings: [] });
       const other = `${older.replace('"body": "Text\\n"', '"body": "Only here"').trimEnd().replace(/\nText$/u, "")}\n`;
       await writeFile(legacy, other);
       expect(await migrateItemFilesToFormat(pmPath, "toon")).toMatchObject({ removed: [], warnings: [expect.stringContaining(`:tasks/${task}.md:`)] });
@@ -182,56 +208,72 @@ describe("reads that name only the tracker", () => {
 
   it("keep the history of an item whose field body holds its text, and move the text with the next write", async () => {
     await withTempPmPath(async ({ pmPath }) => {
-      const { client, task, experiment } = await seed(pmPath);
-      const file = path.join(pmPath, "tasks", `${task}.toon`);
-      const { metadata } = parseItemDocument(await readFile(file, "utf8"), { format: "toon" });
-      const serializeOlder = (body: unknown) => encode({ front_matter: { ...metadata, body }, body: "" });
-      const store = async (body: unknown) => {
-        const older = { metadata: { ...metadata, body }, body: "" } as never;
-        await writeFile(file, serializeOlder(body));
-        await writeFile(path.join(pmPath, "history", `${task}.jsonl`), `${JSON.stringify(createHistoryEntry({ nowIso: metadata.created_at, author: "reader", op: "create", before: { metadata: {}, body: "" } as never, after: older }))}\n`);
-      };
-      const verified = async (id = task) => (await runHistory(id, { verify: true }, { path: pmPath })).verification;
-      const text = async (id: string) => {
-        const read = parseItemDocument(await readFile(path.join(pmPath, "tasks", `${id}.toon`), "utf8"), { format: "toon" });
-        expect(read.metadata).not.toHaveProperty("body");
-        return read.body;
+      const { client, task, store, verified, text } = await seedOlder(pmPath);
+      const moved = async (id = task) => {
+        expect(await text(id)).toBe("Text");
+        expect(await verified(id)).toMatchObject({ ok: true });
       };
       await store("Text");
       expect(await verified()).toMatchObject({ ok: true });
-      const copied = (await client.copy(task)).item.id;
-      expect(await text(copied)).toBe("Text");
-      expect(await verified(copied)).toMatchObject({ ok: true });
       expect(await runHistoryRedact(task, { literal: ["Absent"], dryRun: true }, { path: pmPath })).toMatchObject({ changed: false });
+      await moved((await client.copy(task)).item.id);
       await client.update(task, { title: "Changed" } as never);
-      expect(await text(task)).toBe("Text");
-      expect(await verified()).toMatchObject({ ok: true });
+      await moved();
       await client.restore(task, "1", {});
-      expect(await text(task)).toBe("Text");
-      expect(await verified()).toMatchObject({ ok: true });
+      await moved();
       await store("Text");
-      expect(await runHistoryRedact(task, { literal: ["Built-in"], replacement: "Redacted" }, { path: pmPath })).toMatchObject({ changed: true });
-      expect(await text(task)).toBe("Text");
+      await runHistoryRedact(task, { literal: ["Built-in"], replacement: "Redacted" }, { path: pmPath });
+      await moved();
+      // An edit that asks for the same text stores it, although it changes nothing a read of the moved text shows.
+      await store("Text");
+      expect((await client.update(task, { body: "Text" })).changed_fields).toContain("body");
+      await moved();
+      // An empty field holds nothing.
+      await store("", "Text");
+      await client.update(task, { title: "Changed" } as never);
+      await moved();
+    });
+  });
+
+  it("never bring back from such a field what a redaction took out of the text", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { task, store, verified, text } = await seedOlder(pmPath);
+      // The rule matches the text but not the field, which ends in a line break.
+      await store("Secret\n", "Secret");
+      await runHistoryRedact(task, { regex: ["^Secret()$"], replacement: "$1" }, { path: pmPath });
+      expect(await text(task)).toBe("");
       expect(await verified()).toMatchObject({ ok: true });
-      // Any other value would be lost, so no writer stores the item.
-      await store(7);
+      await store("Secret text");
+      await runHistoryRedact(task, { literal: ["Secret"], replacement: "Redacted" }, { path: pmPath });
+      expect(await text(task)).toBe("Redacted text");
+    });
+  });
+
+  it("merge versions of an item whose field body repeats its text", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { file, store } = await seedOlder(pmPath);
+      await store("Text", "Text");
+      const older = await readFile(file, "utf8");
+      const { merged, conflict_fields: conflicts } = mergeItemDocuments(older, older.replace("Built-in", "Ours"), older.replace("priority: 2", "priority: 1"));
+      expect(conflicts).toEqual([]);
+      expect(parseItemDocument(merged, { format: "toon" })).toMatchObject({ metadata: { title: "Ours", priority: 1 }, body: "Text" });
+    });
+  });
+
+  it.each([[7, ""], ["Other", "Real"]])("refuse to write an item whose field body holds %j beside the text %j", async (field, body) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, task, experiment, file, store } = await seedOlder(pmPath);
+      await store(field, body);
       const stored = await readFile(file, "utf8");
       const refused = { exitCode: 2, context: { code: "invalid_argument_value", field: "body" } };
-      await expect(client.update(task, { title: "Changed" } as never)).rejects.toMatchObject(refused);
-      const finalized = { transactionId: "field", mutations: [{ op: "finalize" as const, id: experiment, set: { body: "Text" } }] };
-      await expect(client.commitItemMutations(finalized)).rejects.toMatchObject({ context: { code: "finalization_invalid_document" } });
+      // An edit that empties the text does not turn the other value into it.
+      for (const edit of [{ title: "Changed" }, { body: body === "" ? "New" : "" }]) await expect(client.update(task, edit as never)).rejects.toMatchObject(refused);
       await expect(client.copy(task)).rejects.toMatchObject(refused);
       await expect(runHistoryRedact(task, { literal: ["Built-in"], replacement: "Redacted" }, { path: pmPath })).rejects.toMatchObject(refused);
-      const older = serializeOlder("Text");
-      expect(mergeItemDocuments(older, older.replace("Built-in", "Ours"), older.replace("priority: 2", "priority: 1"))).toMatchObject({ conflict_fields: [], merged: expect.stringMatching(/^title: Ours$[^]*^priority: 1$[^]*^body: Text$/mu) });
       expect(await readFile(file, "utf8")).toBe(stored);
-      // An edit that empties the text does not turn another value into it.
-      await store("Other");
-      const conflicting = (await readFile(file, "utf8")).replace(/^body: ""$/mu, "body: Real");
-      await writeFile(file, conflicting);
-      await expect(client.update(task, { body: "" } as never)).rejects.toMatchObject(refused);
-      expect(await readFile(file, "utf8")).toBe(conflicting);
-      expect((await readdir(path.join(pmPath, "tasks"))).filter((name) => name.endsWith(".toon"))).toHaveLength(2);
+      const finalized = { transactionId: "field", mutations: [{ op: "finalize" as const, id: experiment, set: { body: "Text" } }] };
+      await expect(client.commitItemMutations(finalized)).rejects.toMatchObject({ context: { code: "finalization_invalid_document" } });
+      expect((await readdir(path.join(pmPath, "tasks"))).filter((name) => name.endsWith(".toon"))).toHaveLength(1);
     });
   });
 
