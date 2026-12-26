@@ -37,6 +37,8 @@ schema is the one of the tracker's settings, custom types included, so
 `listAllItemMetadata(pmRoot)` returns every item the CLI lists and uses the same
 derived index
 ([pm-gh1905](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1905.toon)).
+Inside `runWithConfigurationOnlySettings` only the settings file counts: the
+types, statuses and fields that the schema files declare are unknown there.
 The types an extension registers count only while the extensions of that tracker
 are active. A program that needs them calls the function inside
 `runWithActiveExtensions({ path: pmRoot }, …)`.

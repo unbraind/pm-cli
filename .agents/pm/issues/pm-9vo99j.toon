@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[3]: schema,sdk,storage
 created_at: "2026-12-26T00:26:57.840Z"
-updated_at: "2026-12-26T10:01:05.591Z"
+updated_at: "2026-12-26T10:43:18.036Z"
 closed_at: "2026-12-26T02:26:33.114Z"
 completed_at: "2026-12-26T02:26:33.114Z"
 author: "harness:claude-code"
@@ -24,7 +24,7 @@ affected_version: 2026.12.25
 component: sdk
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-9u18ud,discovered_from,"2026-12-26T00:26:57.840Z","harness:claude-code","cli:create:dep",detected
-notes[17]{created_at,author,text}:
+notes[19]{created_at,author,text}:
   "2026-12-26T02:01:40.288Z","harness:claude-code","A field stored as body lost its value without a word, because the reader takes that key for the text of the item, so both names are refused. The registry drops such a stored definition and pm validate --check-metadata names it, as for the keys only pm writes. A write by an extension or a package that sets front_matter itself is refused by the store before anything is stored."
   "2026-12-26T02:56:05.632Z","harness:claude-code","Review follow-up in PR #1907: a strict schema keeps reading an item of the older layouts that holds a value named body or front_matter, because such a field could be declared before. The migration to TOON leaves the file alone and names the reserved name in its warning; a write that would lose the value is refused."
   "2026-12-26T03:30:34.836Z","harness:claude-code","Second review of PR #1907: the store refuses a write that sets body as well as front_matter, so an update cannot drop the value of an older item file. The migration also keeps a leftover older file beside the current one when it holds such a value. The index of a strict workspace is rebuilt once, because an earlier version left these items out of it."
@@ -42,6 +42,8 @@ notes[17]{created_at,author,text}:
   "2026-12-26T08:46:16.555Z","harness:claude-code","Eleventh review of PR #1907: in a merged history the text move of a second branch is no edit, so it no longer undoes a text the first branch wrote. A redaction keeps a text cleared that the file no longer has, although its history still holds the metadata field."
   "2026-12-26T09:24:27.238Z","harness:claude-code","Twelfth review of PR #1907: a merged history keeps the text move of a second branch when the first one only cleared or dropped the text, as the merged item does. A text that a branch changed and changed back counts as unchanged in the merged item but as the last edit in the merged history; main does the same for every item."
   "2026-12-26T10:01:05.590Z","harness:claude-code","Thirteenth review of PR #1907: an empty metadata field holds no text, so clearing the text of such an item on one branch is an edit in the merged history as well."
+  "2026-12-26T10:33:15.837Z","harness:claude-code","Fourteenth review of PR #1907: the history of an older writer keeps the metadata field beside the text it wrote, so whether a text move is redundant depends on the text alone."
+  "2026-12-26T10:43:18.035Z","harness:claude-code","Known limit of a merge, kept: a branch that first moves the text of an older item and clears it in a later update ends with the empty text its base stored, so the merged item keeps the text of the other branch while the merged history ends with the clear. This is the case of a text changed and changed back, which ends the same way for every item."
 files[6]{path,scope,note}:
   src/core/schema/runtime-schema.ts,project,Refuse the names the item file uses itself
   src/core/store/required-field-guard.ts,project,Refuse the names the item file uses itself

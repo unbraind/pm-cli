@@ -41,7 +41,7 @@ import { getSessionStatePath } from "../core/session/session-state.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { renderPmCommand } from "./command-line.js";
 import { bindOptionalToReceiver } from "../core/shared/primitives.js";
-import type { HistoryEntry, ItemDocument, ItemTypeDefinition, PmSettings } from "../types/index.js";
+import type { HistoryEntry, ItemDocument, ItemMetadata, ItemTypeDefinition, PmSettings } from "../types/index.js";
 import { stableUpsertValue, type ItemMutationUpsertCandidate } from "./structured-mutations.js";
 import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-validation.js";
 import { readHistoryEntries, verifyHistoryEntries } from "./history-read.js";
@@ -1772,17 +1772,28 @@ function buildFinalizeStep(
   };
 }
 
+/** The claim of an item. A claim without a recorded principal belongs to its assignee, as in the ownership check of every write. */
+interface ItemHolder {
+  assignee?: string;
+  principal?: string;
+}
+
+/** Read the claim of an item. */
+function holderOf({ assignee, claim_principal: principal }: ItemMetadata): ItemHolder {
+  return { assignee, principal: principal ?? assignee };
+}
+
 /**
  * Who holds an item after the first write of a row, as its history records it.
  * The document alone can show the claim of a writer that has not recorded it
  * yet, which the row must not take for its own. The recorded item is not judged
  * by the schema of today, which can lack a field it had.
  */
-async function readHolderAfterFirstWrite(config: BulkMutationStepConfig, storageId: string, stepId: string): Promise<{ assignee?: string; principal?: string }> {
+async function readHolderAfterFirstWrite(config: BulkMutationStepConfig, storageId: string, stepId: string): Promise<ItemHolder> {
   const history = await readHistoryEntries(getHistoryPath(config.pmRoot, storageId), storageId);
   const marker = bulkHistoryMarker(config.transactionId, stepId, "apply");
   const { metadata } = replayHistoryToTarget(history, history.map((entry) => namesStep(entry, marker)).lastIndexOf(true)) as unknown as ItemDocument;
-  return { assignee: metadata.assignee, principal: metadata.claim_principal };
+  return holderOf(metadata);
 }
 
 /** Run the release of a row whose first write is stored already, whatever other writers added to the item since. */
@@ -1824,12 +1835,13 @@ function withLastRelease(config: BulkMutationStepConfig, mutation: BulkItemClose
         return await runWithItemMutationPrecondition({
           pmRoot: config.pmRoot,
           id,
-          validate: ({ metadata: { assignee, claim_principal: principal } }) => {
+          validate: ({ metadata }) => {
+            const { assignee, principal } = holderOf(metadata);
             const isTaken = holder !== undefined && assignee !== undefined && (assignee !== holder.assignee || principal !== holder.principal);
             if (isTaken) throw new PmCliError(`Item ${id} has another holder by now`, EXIT_CODE.CONFLICT);
           },
           // Only the first write tells: a write nested in a hook of this row can be the claim of another holder.
-          committed: ({ metadata }) => { holder ??= { assignee: metadata.assignee, principal: metadata.claim_principal }; },
+          committed: ({ metadata }) => { holder ??= holderOf(metadata); },
         }, async () => (progress === "partial" ? finishRelease(config, mutation, step.id, id) : step.apply(captured)) as Promise<WorkspaceTransactionJsonValue | undefined>);
       } catch (error: unknown) {
         const after = await inspect(captured);

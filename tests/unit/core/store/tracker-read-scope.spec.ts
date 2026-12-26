@@ -437,6 +437,26 @@ describe("reads that name only the tracker", () => {
     });
   });
 
+  it("keep in a merged history the text an older writer wrote beside the field, which its history still has", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, task, file, store } = await seedOlder(pmPath);
+      const history = path.join(pmPath, "history", `${task}.jsonl`);
+      await store("Old");
+      const [item, base] = [await readFile(file, "utf8"), await readFile(history, "utf8")];
+      const created = JSON.parse(base) as HistoryEntry;
+      const before = replayHistoryToTarget([created], 0) as never as { metadata: object; body: string };
+      const written = createHistoryEntry({ nowIso: new Date(Date.parse(created.ts) + 1).toISOString(), author: "older", op: "update", before: before as never, after: { ...before, body: "New" } as never });
+      const older = `${base}${JSON.stringify(written)}\n`;
+      await client.update(task, { title: "Revised" });
+      const newer = await readFile(history, "utf8");
+      for (const [left, right] of [[older, newer], [newer, older]]) {
+        const entries = mergeHistoryStreams(base, left!, right!).merged.trim().split("\n").map((line) => JSON.parse(line) as HistoryEntry);
+        expect(replayHistoryToTarget(entries, entries.length - 1)).toMatchObject({ metadata: { title: "Revised" }, body: "New" });
+      }
+      expect(item).toContain("Old");
+    });
+  });
+
   it("return an item with a declared field while settings reads are limited to the settings file", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, task } = await seed(pmPath);
@@ -445,12 +465,31 @@ describe("reads that name only the tracker", () => {
       await runSchemaAddField("external_id", { type: "string", commands: ["update"] } as never, { path: pmPath });
       expect(await readFile(path.join(pmPath, "settings.json"), "utf8")).not.toContain("external_id");
       await client.update(task, { externalId: "A-1" } as never);
+      // A status that the settings file declares is known, also to a migration.
+      const settings = JSON.parse(await readFile(path.join(pmPath, "settings.json"), "utf8")) as { schema: object };
+      const statuses = (await readSettings(pmPath)).schema.statuses;
+      await writeFile(path.join(pmPath, "settings.json"), JSON.stringify({ ...settings, schema: { ...settings.schema, statuses: [...statuses.map((entry) => entry.id === "canceled" ? { ...entry, aliases: [] } : entry), { id: "cancelled", roles: ["terminal"] }, { id: "reviewed", roles: ["active"] }] } }));
+      const older = async (id: string, status: string) => {
+        const file = path.join(pmPath, "tasks", `${id}.toon`);
+        const { metadata } = await readItem(file);
+        await rm(file);
+        await writeFile(file.replace(/toon$/u, "md"), `${JSON.stringify({ ...metadata, status }, null, 2)}\n\nText\n`);
+        return { id, file };
+      };
+      // Both are created before a file is replaced, because a write migrates the files it finds.
+      const ids = [(await client.create({ title: "First", type: "Task" })).item.id, (await client.create({ title: "Second", type: "Task" })).item.id];
+      const [cancelled, reviewed] = [await older(ids[0]!, "cancelled"), await older(ids[1]!, "reviewed")];
+      expect(await runWithConfigurationOnlySettings(pmPath, async () => await migrateItemFilesToFormat(pmPath, "toon"))).toMatchObject({ warnings: [], migrated: [cancelled.id, reviewed.id].sort() });
+      for (const [{ file }, status] of [[cancelled, "cancelled"], [reviewed, "reviewed"]] as const) expect(await readFile(file, "utf8")).toContain(`status: ${status}`);
       const warnings: string[] = [];
       const listed = await runWithConfigurationOnlySettings(pmPath, async () => [await listAllItemMetadata(pmPath, undefined, undefined, warnings), await listAllItemMetadataLight(pmPath, undefined, undefined, warnings)]);
       // The limit can end while the settings are read.
       let asked = 0;
       listed.push(await runWithConfigurationOnlySettings(pmPath, async () => await listAllItemMetadata(pmPath, undefined, undefined, warnings), () => ++asked === 1));
-      for (const items of [...listed, await listAllItemMetadata(pmPath, undefined, undefined, warnings)]) expect(items).toContainEqual(expect.objectContaining({ id: task, external_id: "A-1" }));
+      for (const items of [...listed, await listAllItemMetadata(pmPath, undefined, undefined, warnings)]) {
+        expect(items).toContainEqual(expect.objectContaining({ id: task, external_id: "A-1" }));
+        expect(items).toContainEqual(expect.objectContaining({ id: reviewed.id, status: "reviewed" }));
+      }
       expect(warnings).toEqual([]);
     });
   });

@@ -68,7 +68,7 @@ async function assertLegacyAlternateSafeToRemove(
   sourcePath: string,
   current: ItemDocument,
   alternatePath: string,
-  context: { schema: RuntimeSchemaSettings | undefined; extensionFieldNames: readonly string[] },
+  context: { schema: RuntimeSchemaSettings; extensionFieldNames: readonly string[] },
 ): Promise<void> {
   if (sourcePath === alternatePath) return;
   const document = parseItemDocument(await fs.readFile(alternatePath, "utf8"), {
@@ -90,7 +90,7 @@ async function assertLegacyAlternateSafeToRemove(
 function migratedContents(
   source: { raw: string; format: ItemFormat; document: ItemDocument },
   targetFormat: ItemFormat,
-  context: { schema: RuntimeSchemaSettings | undefined; extensionFieldNames: readonly string[] },
+  context: { schema: RuntimeSchemaSettings; extensionFieldNames: readonly string[] },
 ): string {
   const isKept = source.format === targetFormat && ITEM_FILE_KEYS.some((name) => Object.hasOwn(source.document.metadata, name));
   return isKept ? source.raw : serializeItemDocument(source.document, { format: targetFormat, ...context });

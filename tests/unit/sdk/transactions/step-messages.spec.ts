@@ -432,6 +432,48 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     });
   });
 
+  it.each(twice)("finishes a $name whose claim lost its recorded principal, which the assignee stands for", async ({ row, first, status }) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Principal removed");
+      await client.claim(id!, { author } as never);
+      await client.update(id!, { status: "in_progress", author } as never);
+      expect((await client.get(id!)).item).toMatchObject({ assignee: author, claim_principal: author });
+      const batch = { pmRoot: pmPath, author, transactionId: "principal", mutations: [row(id!)] };
+      const marker = await start(pmPath, batch);
+      await withTransactionStepMutation({ pmRoot: pmPath, itemId: id!, marker }, () => first(client, id!, marker));
+      await commitItemMutations({ pmRoot: pmPath, author, transactionId: "removal", mutations: [{ op: "finalize", id: id!, unset: ["claim_principal"] }] });
+      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
+      const { item } = await client.get(id!);
+      expect(item).toMatchObject({ status });
+      expect(item).not.toHaveProperty("assignee");
+    });
+  });
+
+  // A closure clears the claim itself, so only a pause has one left to release.
+  it.each(twice.slice(0, 1))("keeps the claim of another principal under the same assignee while a $name is finished", async ({ row, first, status }) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Another principal");
+      await client.claim(id!, { author } as never);
+      await client.update(id!, { status: "in_progress", author } as never);
+      const planned = row(id!);
+      const batch = { pmRoot: pmPath, author, transactionId: "another", mutations: [{ ...planned, options: { ...planned.options, force: true } } as BulkItemMutation] };
+      const marker = await start(pmPath, batch);
+      await withTransactionStepMutation({ pmRoot: pmPath, itemId: id!, marker }, () => first(client, id!, marker));
+      peer.releasing = async () => {
+        peer.releasing = undefined;
+        await mutateItemWithHistoryContext({
+          pmRoot: pmPath, settings: await readSettings(pmPath), id: id!, op: "claim", author, force: true,
+          mutate: ({ metadata }) => {
+            metadata.claim_principal = `${author}#2`;
+            return { changedFields: ["claim_principal"] };
+          },
+        });
+      };
+      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
+      expect((await client.get(id!)).item).toMatchObject({ status, assignee: author, claim_principal: `${author}#2` });
+    });
+  });
+
   it("refuses a handoff of a close that releases, whether the batch ran through or stopped after the closure", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, ids } = await seed(pmPath, false, "Ran through", "Stopped");
