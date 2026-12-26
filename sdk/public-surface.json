@@ -3887,8 +3887,8 @@
         "signature ./sdk:setActiveExtensionRegistrations",
         "signature ./sdk:WorkspaceTransactionStep"
       ],
-      "package_version": "2026.12.25",
-      "reason": "pm-dnmyau and pm-hwqp51 widen two types: a workspace-transaction step callback may read the data the step captured as an added last argument, and a release row accepts the pause and handoff options. setActiveExtensionRegistrations takes the tracker the extensions were activated for as an optional second argument. Existing callers and callbacks compile and run unchanged."
+      "package_version": "2026.12.26",
+      "reason": "pm-dnmyau and pm-hwqp51 widen two types: a workspace-transaction step callback may read the data the step captured as an added last argument, and the options type of a release row also names the options it supports, such as pause and handoff, beside the open options it took before. setActiveExtensionRegistrations takes the tracker the extensions were activated for as an optional second argument. Existing callers and callbacks compile and run unchanged."
     }
   ],
   "entrypoints": {
@@ -6035,7 +6035,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "BulkItemReleaseMutation",
-          "signature": "export interface BulkItemReleaseMutation { op: \"release\"; id: string; options?: PmClientFullMutationOptions & ReleaseMutationOptions; }"
+          "signature": "export interface BulkItemReleaseMutation { op: \"release\"; id: string; options?: PmClientFullMutationOptions | (PmClientFullMutationOptions & ReleaseMutationOptions); }"
         },
         {
           "classification": "advanced_export",

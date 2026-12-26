@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[3]: lifecycle,sdk,transactions
 created_at: "2026-12-25T23:56:00.060Z"
-updated_at: "2026-12-26T08:12:33.305Z"
+updated_at: "2026-12-26T08:46:17.393Z"
 closed_at: "2026-12-26T02:26:29.749Z"
 completed_at: "2026-12-26T02:26:29.749Z"
 author: "harness:claude-code"
@@ -24,7 +24,7 @@ affected_version: 2026.12.25
 component: sdk
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-dox5dd,discovered_from,"2026-12-25T23:56:00.060Z","harness:claude-code","cli:create:dep",detected
-notes[11]{created_at,author,text}:
+notes[12]{created_at,author,text}:
   "2026-12-26T02:01:41.348Z","harness:claude-code","A release writes its history entry also when no claim is left, so a row that releases after another write is complete only with that entry. A close row with releaseAssignment had the same gap: stopped between its two writes, it was taken for done and never ran the release."
   "2026-12-26T02:56:06.986Z","harness:claude-code","Review follow-up in PR #1907: a row that releases after its first write is also done once another writer claimed the item, because the release leaves that claim alone and stores no entry. A row that writes twice is refused before its first write when the file of its item records another id. A pause no longer passes its step marker on as a message, which a workspace whose open status is the close status stored as the close reason. A handoff of an item nobody holds is left to the command to refuse."
   "2026-12-26T03:30:33.500Z","harness:claude-code","Second review of PR #1907: undoing the first write before running the row again failed once another writer had added a comment in between, and repeated the closure. A resumed batch now runs only the missing release, and a rollback still undoes both writes. A row is also done when another writer holds the item by then, whichever command made it the holder."
@@ -36,6 +36,7 @@ notes[11]{created_at,author,text}:
   "2026-12-26T06:56:07.292Z","harness:claude-code","Eighth review of PR #1907: a resumed row takes its holder from the history after its first write, not from the document. The store writes a document before its history entry, so the document can show a claim that is not recorded yet, and the row must not release that one."
   "2026-12-26T07:38:42.309Z","harness:claude-code","Ninth review of PR #1907: the holder after the first write of a row comes from the replayed history itself and is not judged by the schema of today, which can lack a field the item had then."
   "2026-12-26T08:12:33.304Z","harness:claude-code","Tenth review of PR #1907: a retried completion that names a pause only returns the committed result. When its journal is cleaned up between the check and the lock, its steps refuse to run, so the closed item is never reopened."
+  "2026-12-26T08:46:17.393Z","harness:claude-code","Eleventh review of PR #1907: a close row that releases with a handoff is refused in the same way when it resumes after the closure as when it runs through. The options type of a release row names its options beside the open options it took before, so existing callers compile. The SDK guide says that only the claim of another holder is kept."
 files[3]{path,scope,note}:
   src/sdk/item-transaction.ts,project,Rows that write twice
   src/sdk/transactions/planned-close-reasons.ts,project,Rows that write twice

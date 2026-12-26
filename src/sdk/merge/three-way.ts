@@ -26,6 +26,7 @@ import { resealHistoryRewrite } from "../../core/history/history.js";
 import { rebaseHistoryScalarPatch } from "./history-scalar-rebase.js";
 import {
   canonicalDocument,
+  normalizeBody,
   parseItemDocument,
   serializeItemDocument,
   withItemText,
@@ -286,6 +287,16 @@ function advanceOrderedHistoryBranch(state: HistoryBranchProjection, target: num
   return advanceHistoryBranch(state, target);
 }
 
+/**
+ * An event of an older item can carry the move of its text out of the metadata (withItemText). When the other branch
+ * moved the text before, that part of the event is no edit, and would undo what the other branch wrote since.
+ */
+function withoutRepeatedTextMove(patch: HistoryPatchOp[], held: unknown, current: ReplayDocument): HistoryPatchOp[] {
+  if (typeof held !== "string" || Object.hasOwn(current.metadata, "body")) return patch;
+  const isMove = patch.some(({ op, path }) => op === "remove" && path === "/metadata/body");
+  return isMove ? patch.filter(({ path, value }) => path !== "/body" || value !== normalizeBody(held)) : patch;
+}
+
 /** Rebase collection effects from branch snapshots rather than replaying stale array positions. */
 function historyUnionPatchProjection(ours: HistoryEntry[], theirs: HistoryEntry[], shared: number): NonNullable<Parameters<typeof reanchorHistoryEntries>[2]>["projectPatch"] {
   if (shared === 0) return undefined;
@@ -300,7 +311,7 @@ function historyUnionPatchProjection(ours: HistoryEntry[], theirs: HistoryEntry[
     const identity = historyEntryIdentity(entry);
     const oursState = advanceOrderedHistoryBranch(oursBranch, oursBranch.positions.get(identity));
     const theirsState = advanceOrderedHistoryBranch(theirsBranch, theirsBranch.positions.get(identity));
-    const scalarPatch = normalizeReplayPatchOps(entry.patch).filter((operation) => {
+    const scalarPatch = withoutRepeatedTextMove(normalizeReplayPatchOps(entry.patch), prefix.metadata.body, current).filter((operation) => {
       const [root, field] = operation.path.slice(1).split("/");
       return root !== "metadata" || !unionFields.has(field);
     });

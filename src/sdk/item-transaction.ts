@@ -361,7 +361,7 @@ export interface BulkItemReleaseMutation {
    * of its own: a batch interrupted between the two runs only the missing
    * release when it resumes, and a rollback undoes both.
    */
-  options?: PmClientFullMutationOptions & ReleaseMutationOptions;
+  options?: PmClientFullMutationOptions | (PmClientFullMutationOptions & ReleaseMutationOptions);
 }
 
 /**
@@ -1787,9 +1787,9 @@ async function readHolderAfterFirstWrite(config: BulkMutationStepConfig, storage
 
 /** Run the release of a row whose first write is stored already, whatever other writers added to the item since. */
 async function finishRelease(config: BulkMutationStepConfig, mutation: BulkItemCloseMutation | BulkItemReleaseMutation, stepId: string, storageId: string): Promise<WorkspaceTransactionJsonValue> {
-  const { message, force } = mutation.options!;
+  const { message, force, handoff } = mutation.options!;
   const released = await writeAsStep(config, stepId, storageId, () => writeAtStorageTarget(config.pmRoot, mutation.id, storageId, () =>
-    release(mutation.id, { author: config.author, message: message as string | undefined, force, pause: false }, { pmRoot: config.pmRoot })));
+    release(mutation.id, { author: config.author, message: message as string | undefined, force, handoff: handoff as string | undefined, pause: false }, { pmRoot: config.pmRoot })));
   return lifecycleOutcome(String(released.item.id), mutation.op, { warnings: released.warnings });
 }
 

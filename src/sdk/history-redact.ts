@@ -617,12 +617,15 @@ function resolveHistoryRedactNextItem(params: {
       EXIT_CODE.USAGE,
     );
   }
-  // Judged by the item before the redaction, which can empty the text and must not bring it back from the metadata.
-  const { metadata, body } = withItemText(canonical, replayToItemDocument(params.recordedDocument));
-  // The history can still have a value under a reserved name that an older migration dropped from the file.
+  // The history can still have a value under a reserved name that the file lost to an older writer or a merge. It is the
+  // text of the item only while the file has one, because a cleared text must stay cleared.
   const held = params.currentDocument ?? canonical;
-  const kept = Object.entries(metadata).filter(([name]) => !ITEM_FILE_KEYS.includes(name) || Object.hasOwn(held.metadata, name));
-  const document = { metadata: Object.fromEntries(kept) as unknown as ItemMetadata, body };
+  const asInFile = (document: ItemDocument): ItemDocument => ({
+    metadata: Object.fromEntries(Object.entries(document.metadata).filter(([name]) => !ITEM_FILE_KEYS.includes(name) || Object.hasOwn(held.metadata, name))) as unknown as ItemMetadata,
+    body: document.body,
+  });
+  // Judged by the item before the redaction, which can empty the text and must not bring it back from the metadata.
+  const document = asInFile(withItemText(held.body === "" ? asInFile(canonical) : canonical, replayToItemDocument(params.recordedDocument)));
   return {
     document,
     recorded: canonical,

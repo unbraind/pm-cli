@@ -9,11 +9,12 @@ import { clearActiveExtensionHooks, setActiveExtensionHooks, setActiveExtensionR
 import { createEmptyExtensionHookRegistry } from "../../../../src/core/extensions/extension-registries.js";
 import { createEmptyExtensionRegistrationRegistry } from "../../../../src/core/extensions/loader.js";
 import { createHistoryEntry } from "../../../../src/core/history/history.js";
+import { replayHistoryToTarget } from "../../../../src/core/history/projection.js";
 import { parseItemDocument, serializeItemDocument } from "../../../../src/core/item/item-format.js";
 import { listAllItemMetadataWithBody } from "../../../../src/core/store/item-store.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { resolveTrackerReadScope } from "../../../../src/core/store/tracker-read-scope.js";
-import { mergeItemDocuments } from "../../../../src/sdk/merge/three-way.js";
+import { mergeHistoryStreams, mergeItemDocuments } from "../../../../src/sdk/merge/three-way.js";
 import { commitImportedItem } from "../../../../src/sdk/package-import-adapters.js";
 import { applyClosureTimestampFix } from "../../../../src/sdk/governance/closure-timestamps.js";
 import { runCloseMany } from "../../../../src/sdk/lifecycle/close-many.js";
@@ -22,6 +23,7 @@ import { runUpdateMany } from "../../../../src/sdk/lifecycle/update-many.js";
 import { runHistory } from "../../../../src/sdk/query/history.js";
 import { runHistoryRedact } from "../../../../src/sdk/history-redact.js";
 import { runSchemaAddType } from "../../../../src/sdk/schema.js";
+import type { HistoryEntry } from "../../../../src/types/index.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 /** Create a task and an item of a type the workspace declares. */
@@ -290,6 +292,13 @@ describe("reads that name only the tracker", () => {
         expect(await text(task)).toBe(kept);
         expect(await verified()).toMatchObject({ ok: true });
       }
+      // A text that was cleared in the file, by an older writer or a merge, stays cleared.
+      await store("Old");
+      const { body: _cleared, ...cleared } = (await readItem(file)).metadata as unknown as Record<string, unknown>;
+      await writeFile(file, encode({ ...cleared, body: "" }));
+      await runHistoryRedact(task, { literal: ["Built-in"], replacement: "Redacted" }, { path: pmPath });
+      expect(await text(task)).toBe("");
+      expect(await verified()).toMatchObject({ ok: true });
       // Such a value does not become the text when the redaction empties that.
       await store("Other", "Secret");
       const { body: _other, ...metadata } = (await readItem(file)).metadata as unknown as Record<string, unknown>;
@@ -392,6 +401,34 @@ describe("reads that name only the tracker", () => {
       // Neither has a value beside another text in the base, which no branch may lose.
       const beside = await versionOf("Other", "Real");
       expect(() => mergeItemDocuments(beside, beside.replace("Built-in", "Ours"), beside)).toThrow("The item file reserves the name body");
+    });
+  });
+
+  it.each([
+    { name: "two mere moves", first: { priority: "1" }, other: [{ title: "Revised" }], body: "Old", title: "Revised" },
+    { name: "a new text beside a mere move", other: [{ title: "Revised" }], body: "New", title: "Revised" },
+    { name: "a move that a later edit of the same branch follows", other: [{ title: "Revised" }, { body: "Next" }, { body: "Old" }], body: "Old", title: "Revised" },
+    { name: "the same text written with the move", other: [{ title: "Revised", body: "Later" }], body: "Later", title: "Revised" },
+  ])("merge the histories of two branches that moved the text: $name", async ({ first = { body: "New" }, other, body, title }) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, task, file, store } = await seedOlder(pmPath);
+      const history = path.join(pmPath, "history", `${task}.jsonl`);
+      const read = async () => ({ item: await readFile(file, "utf8"), history: await readFile(history, "utf8") });
+      await store("Old");
+      const base = await read();
+      await client.update(task, first as never);
+      const ours = await read();
+      await writeFile(file, base.item);
+      await writeFile(history, base.history);
+      for (const edit of other) await client.update(task, edit as never);
+      const theirs = await read();
+      for (const [left, right] of [[ours, theirs], [theirs, ours]] as const) {
+        const entries = mergeHistoryStreams(base.history, left.history, right.history).merged.trim().split("\n").map((line) => JSON.parse(line) as HistoryEntry);
+        expect(entries).toHaveLength(2 + other.length);
+        const last = replayHistoryToTarget(entries, entries.length - 1);
+        expect(last).toMatchObject({ metadata: { title }, body });
+        expect(last.metadata).not.toHaveProperty("body");
+      }
     });
   });
 

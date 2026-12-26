@@ -432,6 +432,22 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     });
   });
 
+  it("refuses a handoff of a close that releases, whether the batch ran through or stopped after the closure", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids } = await seed(pmPath, false, "Ran through", "Stopped");
+      for (const [index, id] of ids.entries()) {
+        await client.claim(id, { author } as never);
+        const batch = { pmRoot: pmPath, author, transactionId: `handoff-${index}`, mutations: [{ op: "close" as const, id, reason: "Done", options: { releaseAssignment: true, handoff: "blocked", message: "Over to you" } }] };
+        if (index === 1) {
+          const marker = await start(pmPath, batch);
+          await withTransactionStepMutation({ pmRoot: pmPath, itemId: id, marker }, () => client.close(id, "Done", { message: marker, author } as never));
+        }
+        await expect(commitItemMutations(batch)).rejects.toThrow();
+        expect((await client.get(id)).item).toMatchObject({ status: "open", assignee: author });
+      }
+    });
+  });
+
   it.each(twice)("resumes a $name whose item had a field that the schema no longer declares", async ({ row, first, status }) => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, ids: [id] } = await seed(pmPath, false, "Field removed");
