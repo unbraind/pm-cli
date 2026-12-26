@@ -553,6 +553,30 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     });
   });
 
+  it("does not call a handoff undone whose history was compacted since (pm-hwqp51)", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Handed over");
+      await client.claim(id!, { author } as never);
+      const batch = { pmRoot: pmPath, author, transactionId: "compacted", mutations: [{ op: "release", id: id!, options: { handoff: "blocked", message: "Review" } }] satisfies BulkItemMutation[] };
+      await expect(commitItemMutations({ ...batch, onTransition: ({ transition }) => { if (transition === "step_recorded") throw new WorkspaceTransactionInterruptedError("Crash"); } })).rejects.toThrow("Crash");
+      await client.historyCompact(id!);
+      await expect(client.itemTransactions.abandon(batch.transactionId, { reason: "Cancel" })).rejects.toMatchObject({ context: { code: "transaction_partial_mutation" } });
+      expect((await client.get(id!)).item).toMatchObject({ status: "blocked" });
+    });
+  });
+
+  it("abandons a handoff that never ran, and keeps what a peer changed since (pm-hwqp51)", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Never handed over");
+      await client.claim(id!, { author } as never);
+      const batch = { pmRoot: pmPath, author, transactionId: "never-ran", mutations: [{ op: "release", id: id!, options: { handoff: "blocked", message: "Review" } }] satisfies BulkItemMutation[] };
+      await start(pmPath, batch);
+      await client.update(id!, { title: "Renamed", force: true } as never);
+      await expect(client.itemTransactions.abandon(batch.transactionId, { reason: "Cancel" })).resolves.toBeDefined();
+      expect((await client.get(id!)).item).toMatchObject({ title: "Renamed", status: "open", assignee: author });
+    });
+  });
+
   it("refuses a handoff of a close that releases, whether the batch ran through or stopped after the closure", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, ids } = await seed(pmPath, false, "Ran through", "Stopped");

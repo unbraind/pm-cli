@@ -461,6 +461,7 @@ describe("reads that name only the tracker", () => {
     { name: "keep a text that a branch restored from the field, above which its file had another one", text: "New", first: [["title", "Second"]], other: [["restore", "Old"]], body: "Old" },
     { name: "keep a text that an older version wrote after it had cleared the one of the base", text: "Original", first: [["body", "Edited"], ["body", "Original"]], other: [["body", ""], ["body", "Old"]], body: "Old" },
     { name: "keep the edit of the other branch beside the text of the field, which an older version wrote", text: "", first: [["body", "New"]], other: [["body", "Old"]], body: "New" },
+    { name: "take a text for the one of the base whatever line end the field has", text: "", first: [["field", "Old\n"], ["restore", "Old"]], other: [["body", "New"]], body: "New" },
     { name: "keep a text that a branch changed in the field before it moved there", text: "", first: [["field", "Revised"], ["restore", "Revised"]], other: [["body", "New"]], body: "Revised" },
   ])("judge a text by the base in a merged history: $name", async ({ text, first, other, body }) => {
     const at = (second: number) => `2026-01-01T00:00:0${second}.000Z`;

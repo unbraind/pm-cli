@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[3]: schema,sdk,storage
 created_at: "2026-12-26T00:26:57.840Z"
-updated_at: "2026-12-26T15:51:47.999Z"
+updated_at: "2026-12-26T16:17:42.574Z"
 closed_at: "2026-12-26T02:26:33.114Z"
 completed_at: "2026-12-26T02:26:33.114Z"
 author: "harness:claude-code"
@@ -24,7 +24,7 @@ affected_version: 2026.12.25
 component: sdk
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-9u18ud,discovered_from,"2026-12-26T00:26:57.840Z","harness:claude-code","cli:create:dep",detected
-notes[24]{created_at,author,text}:
+notes[25]{created_at,author,text}:
   "2026-12-26T02:01:40.288Z","harness:claude-code","A field stored as body lost its value without a word, because the reader takes that key for the text of the item, so both names are refused. The registry drops such a stored definition and pm validate --check-metadata names it, as for the keys only pm writes. A write by an extension or a package that sets front_matter itself is refused by the store before anything is stored."
   "2026-12-26T02:56:05.632Z","harness:claude-code","Review follow-up in PR #1907: a strict schema keeps reading an item of the older layouts that holds a value named body or front_matter, because such a field could be declared before. The migration to TOON leaves the file alone and names the reserved name in its warning; a write that would lose the value is refused."
   "2026-12-26T03:30:34.836Z","harness:claude-code","Second review of PR #1907: the store refuses a write that sets body as well as front_matter, so an update cannot drop the value of an older item file. The migration also keeps a leftover older file beside the current one when it holds such a value. The index of a strict workspace is rebuilt once, because an earlier version left these items out of it."
@@ -49,6 +49,7 @@ notes[24]{created_at,author,text}:
   "2026-12-26T12:44:44.555Z","harness:claude-code","Eighteenth review of PR #1907: a merged history takes a text equal to the one the base held in the field as unchanged, whether a move or an older writer put it there. The merged item does the same, so the two agree."
   "2026-12-26T13:36:09.136Z","harness:claude-code","Nineteenth review of PR #1907: a merged history leaves out the text of the field only where neither the base nor the event's own branch had a text. A base with a text of its own makes every such event an edit."
   "2026-12-26T15:51:47.998Z","harness:claude-code","Twenty-third review of PR #1907: a merged history keeps the text that a branch changed in the metadata field before it moved there. Only the unchanged text of the base counts as a mere move."
+  "2026-12-26T16:17:42.574Z","harness:claude-code","Twenty-fourth review of PR #1907: a merged history compares the text in the metadata field without its line end, as a read takes it up."
 files[6]{path,scope,note}:
   src/core/schema/runtime-schema.ts,project,Refuse the names the item file uses itself
   src/core/store/required-field-guard.ts,project,Refuse the names the item file uses itself

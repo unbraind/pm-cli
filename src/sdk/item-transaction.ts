@@ -1935,6 +1935,9 @@ function buildReleaseStep(
   const pause = mutation.options?.pause === true;
   const step: WorkspaceTransactionStep = {
     id: stepId,
+    // A handoff leaves the item without a claim. When its history was rewritten since, only the check of a rollback
+    // tells that from a row that never ran.
+    compensatePending: mutation.options?.handoff !== undefined,
     async inspect(_recorded, captured): Promise<WorkspaceTransactionStepInspection> {
       const { snapshot, progress } = await inspectRowTarget(config, mutation, stepId, captured, pause);
       if (snapshot === undefined) return { state: "pending" };

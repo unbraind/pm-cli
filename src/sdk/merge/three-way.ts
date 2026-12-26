@@ -287,6 +287,11 @@ function advanceOrderedHistoryBranch(state: HistoryBranchProjection, target: num
   return advanceHistoryBranch(state, target);
 }
 
+/** The text that an older item holds in its metadata field `body` alone, as a read takes it up, or an empty one. */
+function textInField({ metadata, body }: ReplayDocument): string {
+  return body === "" && typeof metadata.body === "string" ? normalizeBody(metadata.body) : "";
+}
+
 /**
  * An event of an older item can carry the move of its text out of the metadata (withItemText), or an older writer can have
  * written that text beside the field. Either way the item has the text of the base, as the merged item takes it
@@ -296,9 +301,8 @@ function advanceOrderedHistoryBranch(state: HistoryBranchProjection, target: num
  */
 function withoutRepeatedTextMove(patch: HistoryPatchOp[], base: ReplayDocument, own: ReplayDocument, current: ReplayDocument): HistoryPatchOp[] {
   // Without a text the other branch only cleared or dropped it, and the merged item keeps the one moved here.
-  const held = own.metadata.body;
-  const text = base.body === "" && own.body === "" && typeof held === "string" && held === base.metadata.body ? normalizeBody(held) : "";
-  if (text === "" || current.body === "") return patch;
+  const text = textInField(own);
+  if (text === "" || text !== textInField(base) || current.body === "") return patch;
   return patch.filter(({ path, value }) => path !== "/body" || value !== text);
 }
 
