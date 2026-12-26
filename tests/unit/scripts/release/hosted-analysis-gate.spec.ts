@@ -650,7 +650,7 @@ describe("scripts/release/hosted-analysis-gate", () => {
       analyzers: { codefactor: expect.objectContaining({ new_issues: 0, outstanding_annotations: 0 }) },
     });
     expect(process.exitCode).toBe(0);
-    expect(spawnSync).toHaveBeenCalledTimes(1);
+    expect(spawnSync.mock.calls.map(([, args]) => args)).toEqual([["api", `repos/unbraind/pm-cli/commits/${SHA}/check-runs?per_page=100`]]);
   });
 
   it.each([

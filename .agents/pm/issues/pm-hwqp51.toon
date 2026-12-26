@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[3]: lifecycle,sdk,transactions
 created_at: "2026-12-25T23:56:00.060Z"
-updated_at: "2026-12-26T17:41:44.002Z"
+updated_at: "2026-12-26T18:01:16.749Z"
 closed_at: "2026-12-26T02:26:29.749Z"
 completed_at: "2026-12-26T02:26:29.749Z"
 author: "harness:claude-code"
@@ -96,8 +96,8 @@ notes[24]:
     text: "Twenty-fourth review of PR #1907: abandoning a batch whose handoff row was recorded refuses again when the history of the item was compacted since, as release 2026.12.26 does. Without the check it called the row undone and left the item blocked."
   - created_at: "2026-12-26T17:07:35.606Z"
     author: "harness:claude-code"
-    text: "The SDK guide names the one case in which a resumed row leaves the claim of the holder it would release: a close ended the latest claim of the batch author, and another principal holds the item. That claim is kept, with the warning release_claim_ended_by_close. Without a holder the release changes nothing and reports no warning."
-    edited_at: "2026-12-26T17:41:44.002Z"
+    text: "The SDK guide names the one case in which a row with pause leaves a claim it would release: a close ended the latest claim of the batch author, and another principal holds the item. A resumed row keeps that claim, with the warning release_claim_ended_by_close, and a new row is refused before its first write."
+    edited_at: "2026-12-26T18:01:16.749Z"
 files[3]{path,scope,note}:
   src/sdk/item-transaction.ts,project,Rows that write twice
   src/sdk/transactions/planned-close-reasons.ts,project,Rows that write twice

@@ -403,7 +403,7 @@ describe("GitHub workflow contract", () => {
     const step = (workflow.jobs.gates.steps as Array<{ name?: string; if?: string; run?: string; env?: Record<string, string>; "continue-on-error"?: unknown }>).find(({ run }) => run?.includes("--pull-request-head"));
     expect(step).toMatchObject({
       if: "${{ !cancelled() && matrix.gate == 'static' && github.event_name == 'pull_request' }}",
-      env: { PULL_REQUEST_HEAD: "${{ github.event.pull_request.head.sha }}" },
+      env: { GH_TOKEN: "${{ github.token }}", PULL_REQUEST_HEAD: "${{ github.event.pull_request.head.sha }}" },
       run: 'node scripts/release/hosted-analysis-gate.mjs --repo "${GITHUB_REPOSITORY}" --sha "${PULL_REQUEST_HEAD}" --pull-request-head --json',
     });
     expect(step).not.toHaveProperty("continue-on-error");

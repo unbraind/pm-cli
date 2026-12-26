@@ -994,8 +994,9 @@ function awaitCodeFactor(repository, sha) {
 /**
  * Judge only what CodeFactor reports for the head of a pull request (pm-vketwv).
  * Its check run succeeds with minor findings, which a release refuses, so the
- * same rule has to hold before the merge. The commit is no release candidate
- * yet: its provenance and the protection of `main` are proved after the merge.
+ * same rule has to hold before the merge. The protection of `main` is left out:
+ * the token of a pull request job reads it only through the summary of the
+ * current `main` head, which is another commit.
  */
 function reportPullRequestHead(outputJson, repository, sha) {
   const { ok, analyzer, reason } = awaitCodeFactor(repository, sha);

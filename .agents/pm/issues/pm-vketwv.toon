@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[3]: "area:release",ci,codefactor
 created_at: "2026-12-26T17:05:53.875Z"
-updated_at: "2026-12-26T17:41:44.615Z"
+updated_at: "2026-12-26T18:01:17.584Z"
 closed_at: "2026-12-26T17:07:36.838Z"
 completed_at: "2026-12-26T17:07:36.838Z"
 author: "harness:claude-code"
@@ -25,9 +25,10 @@ component: release
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-hwqp51,related,"2026-12-26T17:05:53.875Z","harness:claude-code","cli:create:dep",detected
   pm-u1baah,discovered_from,"2026-12-26T17:05:53.875Z","harness:claude-code","cli:create:dep",detected
-notes[2]{created_at,author,text}:
+notes[3]{created_at,author,text}:
   "2026-12-26T17:07:33.286Z","harness:claude-code","Tried on published commits: the new mode refuses the head of PR #1907 with its one finding and accepts the head of PR #1906. The local ceiling stays at 16, because 78 older functions have that value and CodeFactor does not report them."
   "2026-12-26T17:41:44.615Z","harness:claude-code","Review of PR #1910: running last does not prove that CodeFactor has finished. The mode now reads again while there is no result, for up to five minutes, and a finished result decides at once. The release path does not wait."
+  "2026-12-26T18:01:17.584Z","harness:claude-code","Second review of PR #1910: CodeFactor counts some functions one higher than ESLint. It reported 16 for readSettingsWithMetadata where ESLint counts 15, so the contributing guide now names 14 in ESLint's count as the safe value. The tests also check which commit is read and that the step has a token."
 learnings[1]{created_at,author,text}:
   "2026-12-26T17:07:34.001Z","harness:claude-code",A green CodeFactor check can carry findings. Only the annotation count decides whether a release accepts the commit.
 files[4]:

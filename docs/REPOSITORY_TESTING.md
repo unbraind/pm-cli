@@ -166,12 +166,6 @@ proof runs after the final commit is pushed and CodeFactor has finished:
 pnpm quality:hosted-analysis
 ```
 
-On a pull request, the static gate runs it with `--pull-request-head`. That mode
-judges only what CodeFactor reports for the head, because the provenance and the
-branch policy of a release candidate exist after the merge. It waits up to five
-minutes for a result
-([pm-vketwv](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-vketwv.toon)).
-
 This command reads commit-scoped GitHub results for `git rev-parse HEAD`. It
 passes only when CodeFactor completes successfully with zero outstanding
 annotations and a title that reports no issues or only fixed ones. The exact
@@ -180,6 +174,12 @@ analyzed only as the reviewed PR head, the gate accepts that evidence only after
 have the same immutable Git tree. Squash commits also require one unambiguous
 GitHub PR association to a closed PR merged into `main`. Missing, pending,
 failed, skipped, stale, ambiguous, and different-tree results all fail.
+
+On a pull request, the static gate runs it with `--pull-request-head`. That mode
+judges only what CodeFactor reports for the head and waits up to five minutes for
+a result. It leaves out the branch policy, which the token of that job can read
+only through the summary of the current `main` head
+([pm-vketwv](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-vketwv.toon)).
 `pnpm release:gates` includes the same non-skippable verification, so run it
 only after the pushed reviewed head's hosted analyzers are terminal.
 
