@@ -382,6 +382,22 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     });
   });
 
+  it("sees the closure of a row whose item was taken when a later row compares keys", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Taken");
+      await client.update(id!, { status: "in_progress", author } as never);
+      peer.releasing = async () => {
+        peer.releasing = undefined;
+        await client.claim(id!, { author: "next-holder", force: true } as never);
+      };
+      const created = (title: string, status: string) => ({ op: "create", id: `pm-${title}`, options: { title, type: "Task", status, ...(status === "closed" ? { closeReason: "Done" } : {}) }, unique: { key: "status", value: status } }) as unknown as BulkItemMutation;
+      const batch = { pmRoot: pmPath, author, transactionId: "keys", mutations: [created("first", "blocked"), { ...twice[1]!.row(id!), options: { releaseAssignment: true, force: true } } as BulkItemMutation, created("second", "closed")] };
+      const outcome = await commitItemMutations(batch).then(({ results }) => Object.values(results).map((row) => (row as { id: string }).id), (error: Error) => error.message);
+      expect(outcome).not.toContain("pm-second");
+      await expect(client.get("pm-second")).rejects.toMatchObject({ exitCode: 3 });
+    });
+  });
+
   it.each(twice)("finishes a $name whose claim another writer releases before the row does", async ({ row, first, status }) => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, ids: [id] } = await seed(pmPath, false, "Released first");

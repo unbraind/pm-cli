@@ -39,6 +39,7 @@ import { applyHistoryPatch } from "../core/history/projection.js";
 import {
   canonicalDocument,
   serializeItemDocument,
+  withItemText,
 } from "../core/item/item-format.js";
 import { resolveItemTypeRegistry } from "../core/item/type-registry.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
@@ -114,6 +115,8 @@ interface HistoryRedactNextItem {
   raw: string | null;
   path: string | null;
   document: ItemDocument | null;
+  /** The item as the redacted stream leaves it, before its text moves out of the metadata of an older layout. */
+  recorded: ItemDocument | null;
 }
 
 /** Documents the history redact result payload exchanged by command, SDK, and package integrations. */
@@ -597,7 +600,7 @@ function resolveHistoryRedactNextItem(params: {
   finalDocument: ReplayDocument;
 }): HistoryRedactNextItem {
   if (!hasItemMetadata(params.finalDocument)) {
-    return { raw: null, path: null, document: null };
+    return { raw: null, path: null, document: null, recorded: null };
   }
   const canonical = canonicalDocument(
     replayToItemDocument(params.finalDocument),
@@ -609,8 +612,10 @@ function resolveHistoryRedactNextItem(params: {
       EXIT_CODE.USAGE,
     );
   }
+  const document = withItemText(canonical);
   return {
-    document: canonical,
+    document,
+    recorded: canonical,
     path: getItemPath(
       params.pmRoot,
       canonical.metadata.type,
@@ -618,7 +623,7 @@ function resolveHistoryRedactNextItem(params: {
       "toon",
       params.typeToFolder,
     ),
-    raw: serializeItemDocument(canonical, {
+    raw: serializeItemDocument(document, {
       format: "toon",
       schema: params.settings.schema,
     }),
@@ -646,7 +651,7 @@ function buildHistoryRedactEntries(params: {
   rewritten: RedactionRewriteResult;
   dryRun: boolean;
   changed: boolean;
-  nextItemDocument: ItemDocument | null;
+  nextItem: Pick<HistoryRedactNextItem, "document" | "recorded">;
   author: string;
   message: string;
 }): { rewrittenEntries: HistoryEntry[]; auditEntryAdded: boolean } {
@@ -655,16 +660,14 @@ function buildHistoryRedactEntries(params: {
     return { rewrittenEntries, auditEntryAdded: false };
   }
   /* c8 ignore next -- fallback replay-to-item conversion runs only when rewritten final metadata is absent. */
-  const finalDocument =
-    params.nextItemDocument ??
-    replayToItemDocument(params.rewritten.finalDocument);
+  const recorded = params.nextItem.recorded ?? replayToItemDocument(params.rewritten.finalDocument);
   rewrittenEntries.push(
     createHistoryEntry({
       nowIso: nowIso(),
       author: params.author,
       op: "history_redact",
-      before: finalDocument,
-      after: finalDocument,
+      before: recorded,
+      after: params.nextItem.document ?? recorded,
       message: params.message,
     }),
   );
@@ -956,7 +959,7 @@ function buildHistoryRedactPlan(
     rewritten,
     dryRun,
     changed,
-    nextItemDocument: nextItem.document,
+    nextItem,
     author,
     message: redactionMessage,
   });

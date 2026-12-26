@@ -2056,15 +2056,17 @@ cleared another principal's claim, `completion` and `follow_up` for a close row,
 and `warnings`. A member is absent when there is nothing to report. A release
 row with `pause` returns the item to the open status first, and a close row with
 `releaseAssignment` releases the claim after it closed the item. Where both
-changes are needed, the row is two writes: a batch that stopped between them runs the missing release when it
-resumes, unless another writer holds the item by then, and a rollback undoes
-both. The row is refused before its first write when the file of its item
+changes are needed, the row is two writes: a batch that stopped between them
+runs the missing release when it resumes, and a rollback undoes both. A claim
+made after the first write is kept, so the row is then done without the release.
+The row is refused before its first write when the file of its item
 records another id, because the release would reach the item with that id. A
 close row whose item was closed before the row started is taken for done and
 releases nothing. A resumed batch keeps the receipts its journal recorded and
 never runs a recorded row again; a row written or half written just before the
 interruption, with no recorded result, reports only `id` and `op`, and the
-warnings of a release it still ran
+warnings of a release it still ran. A row whose item was claimed between its two
+writes reports only `id` and `op` as well
 ([pm-dox5dd](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-dox5dd.toon)).
 Each row's history event names its step in `context.item_transaction_step`,
 which recovery reads to tell an applied row. Its message is the `message` of the

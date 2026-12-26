@@ -21,6 +21,7 @@ import {
 import { getItemFormatFromPath, getItemPath } from "./paths.js";
 import { resolveTrackerReadScope } from "./tracker-read-scope.js";
 import type {
+  ItemDocument,
   ItemFormat,
   ItemType,
   RuntimeSchemaSettings,
@@ -62,6 +63,7 @@ function errorSummary(error: unknown): string {
 /** Validate a legacy alternate before deleting it when a preferred current file supplied the migrated content. */
 async function assertLegacyAlternateSafeToRemove(
   sourcePath: string,
+  current: ItemDocument,
   alternatePath: string,
   context: { schema: RuntimeSchemaSettings; extensionFieldNames: readonly string[] },
 ): Promise<void> {
@@ -71,7 +73,10 @@ async function assertLegacyAlternateSafeToRemove(
     requireSupportedFormat: true,
     ...context,
   });
-  assertNoItemFileKey(withItemText(document).metadata);
+  const moved = withItemText(document);
+  // The text may stand in a metadata field alone. It would go with the file unless the current one has it.
+  const isOnlyCopy = moved.body !== document.body && moved.body !== current.body;
+  assertNoItemFileKey((isOnlyCopy ? document : moved).metadata);
 }
 
 /**
@@ -155,10 +160,8 @@ export async function migrateItemFilesToFormat(
               `item_format_migration_parse_warning:${itemId}:${warning}`,
             ),
         });
-        // A migration writes no history, so an item it would change waits for its next write, also where only its text moves.
-        assertNoItemFileKey(document.metadata);
         examinedPath = alternatePath;
-        await assertLegacyAlternateSafeToRemove(sourcePath, alternatePath, context);
+        await assertLegacyAlternateSafeToRemove(sourcePath, document, alternatePath, context);
         examinedPath = sourcePath;
         const targetPath = getItemPath(
           pmRoot,
@@ -167,6 +170,7 @@ export async function migrateItemFilesToFormat(
           targetFormat,
           scope.typeToFolder,
         );
+        // A migration writes no history, so it changes no item: one whose text would move first waits here for its next write.
         const serializedTarget = serializeItemDocument(document, {
           format: targetFormat,
           ...context,

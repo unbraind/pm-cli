@@ -28,6 +28,7 @@ import {
   canonicalDocument,
   parseItemDocument,
   serializeItemDocument,
+  withItemText,
   type ItemDocumentFormatOptions,
 } from "../../core/item/item-format.js";
 import { splitAcceptanceCriteria } from "../../core/item/parse.js";
@@ -1219,10 +1220,10 @@ function parseItemMergeSide(
   options: ItemDocumentFormatOptions,
 ): ItemDocument {
   try {
-    const document = canonicalDocument(
+    const document = withItemText(canonicalDocument(
       parseItemDocument(raw, { ...options, requireSupportedFormat: true }),
       options,
-    );
+    ));
     const reservedField = Object.entries(
       document.metadata as unknown as Record<string, unknown>,
     ).find(([, value]) => isItemScalarMissingValue(value))?.[0];

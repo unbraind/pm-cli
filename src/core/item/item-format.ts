@@ -2019,14 +2019,14 @@ function normalizeParsedItemMetadata(
 }
 
 /**
- * The item as a write stores it. An older layout can hold the text of an item in a metadata field `body`, as the output
+ * The item as a writer takes it up, before any edit, so that its history records the change. An older layout can hold the text of an item in a metadata field `body`, as the output
  * of `get` stored as front matter does. The current file keeps the text under that name, so a string there that repeats
  * the text, or stands where there is none, becomes the text. Reads leave it where the recorded history has it.
  */
 export function withItemText(document: ItemDocument): ItemDocument {
   const { body: field, ...metadata } = document.metadata as ItemMetadata & { body?: unknown };
   if (typeof field !== "string") return document;
-  const [text, body] = [normalizeBody(field), normalizeBody(document.body ?? "")];
+  const [text, body] = [normalizeBody(field), normalizeBody(document.body)];
   return body === "" || body === text ? { metadata: metadata as ItemMetadata, body: text } : document;
 }
 
@@ -2244,11 +2244,10 @@ function serializeToonItemDocument(
     "schema" | "extensionFieldNames" | "onWarning"
   > = {},
 ): string {
-  const stored = withItemText(document);
-  assertNoItemFileKey(stored.metadata);
-  const normalizedMetadata = normalizeItemMetadata(stored.metadata, options);
+  assertNoItemFileKey(document.metadata);
+  const normalizedMetadata = normalizeItemMetadata(document.metadata, options);
   const orderedMetadata = orderItemMetadata(normalizedMetadata);
-  const normalizedBody = normalizeBody(stored.body ?? "");
+  const normalizedBody = normalizeBody(document.body ?? "");
   const payload: Record<string, unknown> = {
     ...orderedMetadata,
     body: normalizedBody,

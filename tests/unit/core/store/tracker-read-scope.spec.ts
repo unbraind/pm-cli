@@ -170,15 +170,19 @@ describe("reads that name only the tracker", () => {
       expect(read).toMatchObject({ metadata: { title: "Changed" }, body: "Text" });
       expect(read.metadata).not.toHaveProperty("body");
       await expect(readFile(legacy)).rejects.toMatchObject({ code: "ENOENT" });
-      // A leftover file that only repeats the text goes.
+      // A leftover file goes when it only repeats the text, and stays when it alone holds one.
       await writeFile(legacy, older);
       expect(await migrateItemFilesToFormat(pmPath, "toon")).toMatchObject({ removed: [`tasks/${task}.md`], warnings: [] });
+      const other = `${older.replace('"body": "Text\\n"', '"body": "Only here"').trimEnd().replace(/\nText$/u, "")}\n`;
+      await writeFile(legacy, other);
+      expect(await migrateItemFilesToFormat(pmPath, "toon")).toMatchObject({ removed: [], warnings: [expect.stringContaining(`:tasks/${task}.md:`)] });
+      expect(await readFile(legacy, "utf8")).toBe(other);
     });
   });
 
   it("keep the history of an item whose field body holds its text, and move the text with the next write", async () => {
     await withTempPmPath(async ({ pmPath }) => {
-      const { client, task } = await seed(pmPath);
+      const { client, task, experiment } = await seed(pmPath);
       const file = path.join(pmPath, "tasks", `${task}.toon`);
       const { metadata } = parseItemDocument(await readFile(file, "utf8"), { format: "toon" });
       const serializeOlder = (body: unknown) => encode({ front_matter: { ...metadata, body }, body: "" });
@@ -205,16 +209,28 @@ describe("reads that name only the tracker", () => {
       await client.restore(task, "1", {});
       expect(await text(task)).toBe("Text");
       expect(await verified()).toMatchObject({ ok: true });
+      await store("Text");
+      expect(await runHistoryRedact(task, { literal: ["Built-in"], replacement: "Redacted" }, { path: pmPath })).toMatchObject({ changed: true });
+      expect(await text(task)).toBe("Text");
+      expect(await verified()).toMatchObject({ ok: true });
       // Any other value would be lost, so no writer stores the item.
       await store(7);
       const stored = await readFile(file, "utf8");
       const refused = { exitCode: 2, context: { code: "invalid_argument_value", field: "body" } };
       await expect(client.update(task, { title: "Changed" } as never)).rejects.toMatchObject(refused);
+      const finalized = { transactionId: "field", mutations: [{ op: "finalize" as const, id: experiment, set: { body: "Text" } }] };
+      await expect(client.commitItemMutations(finalized)).rejects.toMatchObject({ context: { code: "finalization_invalid_document" } });
       await expect(client.copy(task)).rejects.toMatchObject(refused);
       await expect(runHistoryRedact(task, { literal: ["Built-in"], replacement: "Redacted" }, { path: pmPath })).rejects.toMatchObject(refused);
       const older = serializeOlder("Text");
       expect(mergeItemDocuments(older, older.replace("Built-in", "Ours"), older.replace("priority: 2", "priority: 1"))).toMatchObject({ conflict_fields: [], merged: expect.stringMatching(/^title: Ours$[^]*^priority: 1$[^]*^body: Text$/mu) });
       expect(await readFile(file, "utf8")).toBe(stored);
+      // An edit that empties the text does not turn another value into it.
+      await store("Other");
+      const conflicting = (await readFile(file, "utf8")).replace(/^body: ""$/mu, "body: Real");
+      await writeFile(file, conflicting);
+      await expect(client.update(task, { body: "" } as never)).rejects.toMatchObject(refused);
+      expect(await readFile(file, "utf8")).toBe(conflicting);
       expect((await readdir(path.join(pmPath, "tasks"))).filter((name) => name.endsWith(".toon"))).toHaveLength(2);
     });
   });

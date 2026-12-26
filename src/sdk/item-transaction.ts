@@ -1788,7 +1788,10 @@ async function finishRelease(config: BulkMutationStepConfig, mutation: BulkItemC
  */
 function withLastRelease(config: BulkMutationStepConfig, mutation: BulkItemCloseMutation | BulkItemReleaseMutation, step: WorkspaceTransactionStep): WorkspaceTransactionStep {
   const inspect = (captured: WorkspaceTransactionJsonValue | undefined) => inspectRowTarget(config, mutation, step.id, captured, true);
-  const done = (snapshot: LocatedItemSnapshot | undefined): WorkspaceTransactionJsonValue => ({ id: snapshot!.id, op: mutation.op });
+  const done = (snapshot: LocatedItemSnapshot | undefined): WorkspaceTransactionJsonValue => {
+    config.uniqueIndex.invalidate();
+    return { id: snapshot!.id, op: mutation.op };
+  };
   return {
     ...step,
     compensatePending: true,
@@ -2645,14 +2648,10 @@ export function buildItemCompletionMutations(
 export async function commitItemCompletion(
   options: CommitItemCompletionOptions,
 ): Promise<CommitItemMutationsResult> {
-  // Up to 2026.12.26 a transaction ignored the pause, so a retry can still name one.
-  if (options.releaseOptions?.pause === true && (await readItemTransaction(options.pmRoot, options.transactionId))?.journal.status !== "committed") {
-    throw new PmCliError("A completion leaves its item closed, so its release cannot pause it. Omit releaseOptions.pause, or release the item with pause instead of completing it.", EXIT_CODE.USAGE, { code: "invalid_argument_value", field: "releaseOptions.pause" });
-  }
   // Bound to the caller's object: the batch receives a new options object, so it could not bind the observer itself.
   const observer = options.onTransition;
   const onTransition = bindOptionalToReceiver(observer, options);
-  return commitItemMutations({
+  const batch: CommitItemMutationsOptions = {
     pmRoot: options.pmRoot,
     transactionId: options.transactionId,
     author: options.author,
@@ -2664,7 +2663,14 @@ export async function commitItemCompletion(
       ? {}
       : { lockWaitMs: options.lockWaitMs }),
     ...(onTransition === undefined ? {} : { onTransition }),
-  });
+  };
+  if (options.releaseOptions?.pause !== true) return commitItemMutations(batch);
+  // Up to 2026.12.26 a transaction ignored the pause, so a retry can still name one. It is judged as it is submitted.
+  const retry = { ...batch, mutations: snapshotBulkMutations(batch.mutations) };
+  if ((await readItemTransaction(retry.pmRoot, retry.transactionId))?.journal.status !== "committed") {
+    throw new PmCliError("A completion leaves its item closed, so its release cannot pause it. Omit releaseOptions.pause, or release the item with pause instead of completing it.", EXIT_CODE.USAGE, { code: "invalid_argument_value", field: "releaseOptions.pause" });
+  }
+  return commitItemMutations(retry);
 }
 
 /** Public contract for test only item transaction internals, shared with white-box specs. */

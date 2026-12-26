@@ -698,6 +698,12 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
       const mutations = buildItemCompletionMutations({ ...completion, releaseOptions: { pause: true } });
       const { results } = await commitItemMutations({ ...completion, transactionId: "earlier", mutations });
       await expect(commitItemCompletion({ ...completion, transactionId: "earlier", releaseOptions: { pause: true } })).resolves.toMatchObject({ status: "committed", results });
+      // The transaction that was judged is the one that is submitted.
+      const reused = { ...completion, transactionId: "earlier", releaseOptions: { pause: true } };
+      const pending = commitItemCompletion(reused);
+      reused.transactionId = "never-judged";
+      await pending;
+      expect(await readItemTransaction(context.pmPath, "never-judged")).toBeUndefined();
     });
   });
 
