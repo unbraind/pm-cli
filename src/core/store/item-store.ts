@@ -39,6 +39,7 @@ import {
   canonicalDocument,
   parseItemDocument,
   serializeItemDocument,
+  withItemText,
 } from "../item/item-format.js";
 import { resolveItemTypeRegistry, toDefaultFolder } from "../item/type-registry.js";
 import { effectiveItemFormatVersion, requiredItemFormatVersion } from "../item/item-format-version.js";
@@ -1030,7 +1031,7 @@ async function performOperations(
   const { typeToFolder, callerClaimScoped } = locked;
   const form = { schema: settings.schema, extensionFieldNames: params.extensionFieldNames };
   const admitted: AdmittedMutation = { document: locked.before, changedFields: [], warnings: [], policyWarnings: [], policyDecisions: [] };
-  let source = locked.document;
+  let source = withItemText(locked.document);
   for (const operation of params.precededBy === undefined ? [params] : [params.precededBy, params]) {
     const before = admitted.document;
     const document = canonicalDocument(structuredClone(source), form);

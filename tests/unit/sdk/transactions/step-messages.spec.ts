@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PmClient, WorkspaceTransactionInterruptedError, commitItemMutations, readItemTransaction, type BulkItemMutation } from "../../../../src/sdk/index.js";
 import { withTransactionStepMutation } from "../../../../src/core/checkpoint/mutation-context.js";
 import { mutateItemWithHistoryContext } from "../../../../src/core/store/item-store.js";
+import { SETTINGS_DEFAULTS } from "../../../../src/core/shared/constants.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { runWorkflowPolicyAction } from "../../../../src/sdk/governance/workflow-policy.js";
 import { readItemRevision } from "../../../../src/sdk/lifecycle/item-revision.js";
@@ -299,13 +300,15 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     return `bulk-item-transaction ${batch.transactionId} ${stepId} apply`;
   };
 
-  it.each(twice.flatMap((kind) => (["started", "writing"] as const).map((moment) => ({ ...kind, moment }))))("leaves the claim of a holder who takes the item while a $name is finished: $moment", async ({ row, first, status, moment }) => {
+  it.each(twice.flatMap((kind) => ([["started", true], ["writing", true], ["writing", false]] as const).map(([moment, force]) => ({ ...kind, moment, force }))))("leaves the claim of a holder who takes the item while a $name is finished: $moment, forced: $force", async ({ row, first, status, moment, force }) => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, ids: [id] } = await seed(pmPath, false, "Taken late");
+      // Under strict ownership a release without force is refused before the row can judge the new holder.
+      await writeSettings(pmPath, { ...await readSettings(pmPath), governance: { ...SETTINGS_DEFAULTS.governance, preset: "custom", ownership_enforcement: "strict" } });
       await client.claim(id!, { author } as never);
       await client.update(id!, { status: "in_progress", author } as never);
-      const forced = row(id!);
-      const batch = { pmRoot: pmPath, author, transactionId: "late", mutations: [{ ...forced, options: { ...forced.options, force: true } } as BulkItemMutation] };
+      const taken = row(id!);
+      const batch = { pmRoot: pmPath, author, transactionId: "late", mutations: [{ ...taken, options: { ...taken.options, force } } as BulkItemMutation] };
       const marker = await start(pmPath, batch);
       await withTransactionStepMutation({ pmRoot: pmPath, itemId: id!, marker }, () => first(client, id!, marker));
       // After the start was journaled again, or after the row was judged and before its release takes the lock.
@@ -314,7 +317,7 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
         await client.claim(id!, { author: "next-holder", force: true } as never);
       };
       const { results } = await commitItemMutations(batch);
-      expect(Object.values(results)).toEqual([{ id, op: forced.op }]);
+      expect(Object.values(results)).toEqual([{ id, op: taken.op }]);
       expect((await client.get(id!)).item).toMatchObject({ status, assignee: "next-holder" });
       expect((await historyOf(pmPath, id!)).map(({ op }) => op)).toEqual(["create", "claim", "update", status === "closed" ? "close" : "update", "claim"]);
     });

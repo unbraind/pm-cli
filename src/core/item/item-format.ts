@@ -2019,13 +2019,22 @@ function normalizeParsedItemMetadata(
 }
 
 /**
- * The older layouts keep the text of an item apart from its metadata, which can name it again: the item as `get` prints
- * it, stored as front matter, does. A field `body` that repeats the text, or holds it where there is no other, is the text.
+ * The item as a write stores it. An older layout can hold the text of an item in a metadata field `body`, as the output
+ * of `get` stored as front matter does. The current file keeps the text under that name, so a string there that repeats
+ * the text, or stands where there is none, becomes the text. Reads leave it where the recorded history has it.
  */
-function readOlderLayout(metadata: ItemMetadata, body: string): ItemDocument {
-  const { body: field, ...rest } = metadata as ItemMetadata & { body?: unknown };
-  const text = typeof field === "string" ? normalizeBody(field) : undefined;
-  return text !== undefined && (body === "" || body === text) ? { metadata: rest as ItemMetadata, body: text } : { metadata, body };
+export function withItemText(document: ItemDocument): ItemDocument {
+  const { body: field, ...metadata } = document.metadata as ItemMetadata & { body?: unknown };
+  if (typeof field !== "string") return document;
+  const [text, body] = [normalizeBody(field), normalizeBody(document.body)];
+  return body === "" || body === text ? { metadata: metadata as ItemMetadata, body: text } : document;
+}
+
+/** Refuse metadata that holds a value under a name the item file uses itself, which would be lost or read back as the item. */
+export function assertNoItemFileKey(metadata: ItemMetadata): void {
+  const reserved = ITEM_FILE_KEYS.find((name) => Object.hasOwn(metadata, name));
+  if (reserved === undefined) return;
+  throw new PmCliError(`The item file reserves the name ${reserved}, so ${metadata.id} cannot be written with the value it holds under that name. No changes were made.`, EXIT_CODE.USAGE, { code: "invalid_argument_value", field: reserved });
 }
 
 function parseJsonMarkdownItemDocument(
@@ -2064,7 +2073,10 @@ function parseJsonMarkdownItemDocument(
   assertSupportedItemFormat(parsed, options.requireSupportedFormat);
   assertValidItemMetadata(parsed, runtimeContext);
 
-  return readOlderLayout(normalizeParsedItemMetadata(parsed, options), normalizeBody(body));
+  return {
+    metadata: normalizeParsedItemMetadata(parsed, options),
+    body: normalizeBody(body),
+  };
 }
 
 function parseToonItemDocument(
@@ -2113,7 +2125,10 @@ function parseToonItemDocument(
       record.body === undefined || typeof record.body === "string",
       "TOON item document body must be a string",
     );
-    return readOlderLayout(normalizeParsedItemMetadata(record.front_matter, options), normalizeBody(typeof record.body === "string" ? record.body : ""));
+    return {
+      metadata: normalizeParsedItemMetadata(record.front_matter, options),
+      body: normalizeBody(typeof record.body === "string" ? record.body : ""),
+    };
   }
 
   const { body, ...itemMetadataRecord } = record;
@@ -2229,6 +2244,7 @@ function serializeToonItemDocument(
     "schema" | "extensionFieldNames" | "onWarning"
   > = {},
 ): string {
+  assertNoItemFileKey(document.metadata);
   const normalizedMetadata = normalizeItemMetadata(document.metadata, options);
   const orderedMetadata = orderItemMetadata(normalizedMetadata);
   const normalizedBody = normalizeBody(document.body ?? "");

@@ -5,6 +5,7 @@
  */
 import { collectRegisteredItemFieldNames } from "../../core/extensions/item-fields.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
+import { withItemText } from "../../core/item/item-format.js";
 import { normalizeItemFormatVersion, requiredItemFormatVersion } from "../../core/item/item-format-version.js";
 import { assertProjectRuntimeFormatGuard } from "../environment/project-runtime-compatibility.js";
 import { enforceWorkflowMutation } from "../../core/policy/workflow-policy-store.js";
@@ -351,7 +352,7 @@ export async function runRestore(
     replayToTarget(history, resolvedTarget.historyIndex),
     resolvedTarget,
   );
-  const restoredDocument = replayToCanonicalItemDocument(replayDocument, restoreFormat(settings));
+  const restoredDocument = withItemText(replayToCanonicalItemDocument(replayDocument, restoreFormat(settings)));
 
   if (restoredDocument.metadata.id !== resolvedId) {
     throw new PmCliError(

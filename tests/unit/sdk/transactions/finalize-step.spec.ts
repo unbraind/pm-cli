@@ -234,7 +234,7 @@ describe("transaction-owned finalization step (GH-1656)", () => {
     ["array entries normalization would drop", { tags: [1, "kept"] }, 'set "tags" is not stored as declared (array of 2 normalizes to array of 1)'],
     ["a deferral the same write resolves", { assignee: "alice", deferred_fields: [{ field: "assignee", reason: "Unknown at source" }] }, 'set "deferred_fields" is not stored as declared'],
     ["a value normalized away", { assignee: "  " }, 'set "assignee" is not stored as declared (string normalizes to an absent field)'],
-    ["an envelope key the reader would follow", { front_matter: { id: "pm-other", title: "Other", description: "", type: "Task", status: "closed", priority: 2, tags: [], created_at: "2020-01-01T00:00:00.000Z", updated_at: "2020-01-01T00:00:00.000Z" } }, "reads back as a different document"],
+    ["an envelope key the reader would follow", { front_matter: { id: "pm-other", title: "Other", description: "", type: "Task", status: "closed", priority: 2, tags: [], created_at: "2020-01-01T00:00:00.000Z", updated_at: "2020-01-01T00:00:00.000Z" } }, "The item file reserves the name front_matter"],
   ])("refuses %s before anything is written", async (_label, set, message) => {
     await withTempPmPath(async ({ pmPath }) => {
       const { item } = await seed(pmPath, { tags: "kept" });

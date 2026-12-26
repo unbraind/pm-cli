@@ -8,6 +8,7 @@ import {
   commitItemCompletion,
   commitItemMutations,
   previewItemMutations,
+  readItemTransaction,
   close,
   get,
   reopen,
@@ -684,6 +685,16 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
       { op: "close", id: "pm-minimal", reason: "Done" },
       { op: "release", id: "pm-minimal", options: { force: true } },
     ]);
+  });
+
+  it("refuses a completion whose release would reopen the item, before anything is written", async () => {
+    await withTempPmPath(async (context) => {
+      const target = createSeedItem(context, "paused-completion");
+      const completion = { pmRoot: context.pmPath, transactionId: "paused-completion", author: "bulk-agent", id: target, reason: "Done" };
+      await expect((async () => commitItemCompletion({ ...completion, releaseOptions: { pause: true } }))()).rejects.toMatchObject({ exitCode: 2, context: { field: "releaseOptions.pause" } });
+      expect(await readItemTransaction(context.pmPath, completion.transactionId)).toBeUndefined();
+      await expect(commitItemCompletion({ ...completion, releaseOptions: { pause: false } })).resolves.toMatchObject({ status: "committed" });
+    });
   });
 
   it("commits a minimal unclaimed completion with default transaction controls", async () => {

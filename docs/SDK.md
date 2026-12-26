@@ -2055,8 +2055,8 @@ command reports for that change: `released_claim` when an update or close row
 cleared another principal's claim, `completion` and `follow_up` for a close row,
 and `warnings`. A member is absent when there is nothing to report. A release
 row with `pause` returns the item to the open status first, and a close row with
-`releaseAssignment` releases the claim after it closed the item. Such a row is
-two writes: a batch that stopped between them runs the missing release when it
+`releaseAssignment` releases the claim after it closed the item. Where both
+changes are needed, the row is two writes: a batch that stopped between them runs the missing release when it
 resumes, unless another writer holds the item by then, and a rollback undoes
 both. The row is refused before its first write when the file of its item
 records another id, because the release would reach the item with that id. A

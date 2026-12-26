@@ -12,6 +12,8 @@ import { parseItemDocument, serializeItemDocument } from "../../../../src/core/i
 import { listAllItemMetadataWithBody } from "../../../../src/core/store/item-store.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { resolveTrackerReadScope } from "../../../../src/core/store/tracker-read-scope.js";
+import { runHistory } from "../../../../src/sdk/query/history.js";
+import { runHistoryRedact } from "../../../../src/sdk/history-redact.js";
 import { runSchemaAddType } from "../../../../src/sdk/schema.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
@@ -135,7 +137,7 @@ describe("reads that name only the tracker", () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, task } = await seed(pmPath);
       const { legacy, contents } = await storeLegacy(pmPath, task, { [name]: { id: task, title: "Nested" } });
-      const skipped = { migrated: [], warnings: [expect.stringMatching(new RegExp(`^item_format_migration_skipped:tasks/${task}\\.md:.*under_the_reserved_name_${name}$`, "u"))] };
+      const skipped = { migrated: [], warnings: [expect.stringMatching(new RegExp(`^item_format_migration_skipped:tasks/${task}\\.md:PmCliError_The_item_file_reserves_the_name_${name}_`, "u"))] };
       for (const policy of ["allow", "reject"]) {
         if (policy === "reject") await refuseUnknownFields(pmPath);
         expect(await migrateItemFilesToFormat(pmPath, "toon"), policy).toMatchObject(skipped);
@@ -155,10 +157,9 @@ describe("reads that name only the tracker", () => {
 
   it.each(["Text", ""])("migrate a file whose field body holds its text, as the output of get does, above the text %j", async (text) => {
     await withTempPmPath(async ({ pmPath }) => {
-      const { client, task } = await seed(pmPath);
+      const { task } = await seed(pmPath);
       const { legacy, contents } = await storeLegacy(pmPath, task, { body: "Text\n" });
       await writeFile(legacy, contents.replace(/Text\n$/u, `${text}\n`));
-      expect((await client.get(task)).item).toMatchObject({ body: "Text" });
       expect(await migrateItemFilesToFormat(pmPath, "toon")).toMatchObject({ migrated: [task], warnings: [] });
       const read = parseItemDocument(await readFile(path.join(pmPath, "tasks", `${task}.toon`), "utf8"), { format: "toon" });
       expect(read.body).toBe("Text");
@@ -166,13 +167,41 @@ describe("reads that name only the tracker", () => {
     });
   });
 
-  it("read the text of a TOON file of the older layout from the same places", () => {
-    const metadata = { id: "pm-old", title: "Old", description: "", type: "Task", status: "open", priority: 2, tags: [], created_at: "2026-01-01T00:00:00.000Z", updated_at: "2026-01-01T00:00:00.000Z" };
-    const read = (field: unknown, body: string) => parseItemDocument(encode({ front_matter: { ...metadata, body: field }, body }), { format: "toon" });
-    expect(read("Text", "")).toMatchObject({ body: "Text" });
-    expect(read("Text", "Text").metadata).not.toHaveProperty("body");
-    expect(read("Other", "Text")).toMatchObject({ metadata: { body: "Other" }, body: "Text" });
-    expect(read(7, "")).toMatchObject({ metadata: { body: 7 }, body: "" });
+  it("keep the history of an item whose field body holds its text, and move the text with the next write", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, task } = await seed(pmPath);
+      const file = path.join(pmPath, "tasks", `${task}.toon`);
+      const { metadata } = parseItemDocument(await readFile(file, "utf8"), { format: "toon" });
+      const store = async (body: unknown) => {
+        const older = { metadata: { ...metadata, body }, body: "" } as never;
+        await writeFile(file, encode({ front_matter: { ...metadata, body }, body: "" }));
+        await writeFile(path.join(pmPath, "history", `${task}.jsonl`), `${JSON.stringify(createHistoryEntry({ nowIso: metadata.created_at, author: "reader", op: "create", before: { metadata: {}, body: "" } as never, after: older }))}\n`);
+      };
+      const verified = async () => (await runHistory(task, { verify: true }, { path: pmPath })).verification;
+      const text = async (id: string) => {
+        const read = parseItemDocument(await readFile(path.join(pmPath, "tasks", `${id}.toon`), "utf8"), { format: "toon" });
+        expect(read.metadata).not.toHaveProperty("body");
+        return read.body;
+      };
+      await store("Text");
+      expect(await verified()).toMatchObject({ ok: true });
+      expect(await text((await client.copy(task)).item.id)).toBe("Text");
+      await client.update(task, { title: "Changed" } as never);
+      expect(await text(task)).toBe("Text");
+      expect(await verified()).toMatchObject({ ok: true });
+      await client.restore(task, "1", {});
+      expect(await text(task)).toBe("Text");
+      expect(await verified()).toMatchObject({ ok: true });
+      // Any other value would be lost, so no writer stores the item.
+      await store(7);
+      const stored = await readFile(file, "utf8");
+      const refused = { exitCode: 2, context: { code: "invalid_argument_value", field: "body" } };
+      await expect(client.update(task, { title: "Changed" } as never)).rejects.toMatchObject(refused);
+      await expect(client.copy(task)).rejects.toMatchObject(refused);
+      await expect(runHistoryRedact(task, { literal: ["Built-in"], replacement: "Redacted" }, { path: pmPath })).rejects.toMatchObject(refused);
+      expect(await readFile(file, "utf8")).toBe(stored);
+      expect((await readdir(path.join(pmPath, "tasks"))).filter((name) => name.endsWith(".toon"))).toHaveLength(2);
+    });
   });
 
   it("read an item with such a field at an earlier version and in a dry run, under a strict schema", async () => {
@@ -200,7 +229,7 @@ describe("reads that name only the tracker", () => {
       await writeFile(current, stored);
       for (const policy of ["allow", "reject"]) {
         if (policy === "reject") await refuseUnknownFields(pmPath);
-        expect(await migrateItemFilesToFormat(pmPath, "toon"), policy).toMatchObject({ removed: [], warnings: [expect.stringContaining(`${task}.md_holds_a_value_under_the_reserved_name_body`)] });
+        expect(await migrateItemFilesToFormat(pmPath, "toon"), policy).toMatchObject({ removed: [], warnings: [expect.stringContaining("The_item_file_reserves_the_name_body_")] });
         expect(await readFile(legacy, "utf8")).toBe(contents);
         expect(await readFile(current, "utf8")).toBe(stored);
       }

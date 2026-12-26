@@ -13,16 +13,14 @@ import {
   writeFileAtomic,
 } from "../fs/fs-utils.js";
 import {
+  assertNoItemFileKey,
   parseItemDocument,
   serializeItemDocument,
+  withItemText,
 } from "../item/item-format.js";
-import { reservedItemFileKey } from "../schema/runtime-schema.js";
-import { EXIT_CODE } from "../shared/constants.js";
-import { PmCliError } from "../shared/errors.js";
 import { getItemFormatFromPath, getItemPath } from "./paths.js";
 import { resolveTrackerReadScope } from "./tracker-read-scope.js";
 import type {
-  ItemDocument,
   ItemFormat,
   ItemType,
   RuntimeSchemaSettings,
@@ -73,13 +71,7 @@ async function assertLegacyAlternateSafeToRemove(
     requireSupportedFormat: true,
     ...context,
   });
-  assertNoReservedKey(alternatePath, document);
-}
-
-/** Refuse an item of the older layout, which keeps its fields apart from names the current file has no place for. */
-function assertNoReservedKey(itemPath: string, document: ItemDocument): void {
-  const reserved = reservedItemFileKey(document.metadata);
-  if (reserved !== undefined) throw new PmCliError(`${path.basename(itemPath)} holds a value under the reserved name ${reserved}`, EXIT_CODE.USAGE);
+  assertNoItemFileKey(withItemText(document).metadata);
 }
 
 /**
@@ -153,7 +145,7 @@ export async function migrateItemFilesToFormat(
         sourcePath === variants[targetFormat] ? targetFormat : alternateFormat;
       try {
         const sourceRaw = await fs.readFile(sourcePath, "utf8");
-        const parsedDocument = parseItemDocument(sourceRaw, {
+        const document = withItemText(parseItemDocument(sourceRaw, {
           format: sourceFormat,
           requireSupportedFormat: true,
           ...context,
@@ -161,8 +153,7 @@ export async function migrateItemFilesToFormat(
             warnings.push(
               `item_format_migration_parse_warning:${itemId}:${warning}`,
             ),
-        });
-        assertNoReservedKey(sourcePath, parsedDocument);
+        }));
         await assertLegacyAlternateSafeToRemove(sourcePath, alternatePath, context);
         const targetPath = getItemPath(
           pmRoot,
@@ -171,7 +162,7 @@ export async function migrateItemFilesToFormat(
           targetFormat,
           scope.typeToFolder,
         );
-        const serializedTarget = serializeItemDocument(parsedDocument, {
+        const serializedTarget = serializeItemDocument(document, {
           format: targetFormat,
           ...context,
         });

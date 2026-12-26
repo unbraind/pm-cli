@@ -6,7 +6,7 @@
  * such as a priority of 5 a schema field stored there (pm-d3eruu).
  */
 import { MissingSchemaFieldsError, parseItemDocument } from "../item/item-format.js";
-import { reservedItemFileKey, resolveRuntimeFieldRegistry, type RuntimeFieldDefinitionResolved } from "../schema/runtime-schema.js";
+import { resolveRuntimeFieldRegistry, type RuntimeFieldDefinitionResolved } from "../schema/runtime-schema.js";
 import { EXIT_CODE, ITEM_METADATA_KEY_ORDER } from "../shared/constants.js";
 import { PmCliError } from "../shared/errors.js";
 import type { ItemDocument, PmSettings } from "../../types/index.js";
@@ -33,10 +33,6 @@ export function assertStoredContentsReadable(id: string, itemPath: string, conte
   const format = getItemFormatFromPath(itemPath);
   if (format === null) return undefined;
   try {
-    const reserved = document === undefined ? undefined : reservedItemFileKey(document.metadata);
-    if (reserved !== undefined) {
-      throw new PmCliError(`The item file reserves the name ${reserved}, so the value stored under it would be lost or read back as the item.`, EXIT_CODE.USAGE, { code: "invalid_argument_value", field: reserved });
-    }
     return parseItemDocument(contents, { format, schema: settings.schema, extensionFieldNames });
   } catch (error: unknown) {
     const refusal = error as PmCliError;

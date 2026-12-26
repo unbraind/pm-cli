@@ -234,8 +234,7 @@ describe("an update that closes its item (pm-9u18ud)", () => {
         mutate: ({ metadata }) => { Object.assign(metadata, { front_matter: value }); return { changedFields: ["front_matter"] }; },
       }));
       // A copy of the item reads back as an item, and any other value as none.
-      for (const value of [{ ...item, title: "Nested" }, "text"]) await expect(write(value)).rejects.toMatchObject({ exitCode: EXIT_CODE.USAGE, message: expect.stringContaining("no read accepts") });
-      await expect(write({ ...item, title: "Nested" })).rejects.toMatchObject({ context: { field: "front_matter" }, message: expect.stringContaining("reserves the name front_matter") });
+      for (const value of [{ ...item, title: "Nested" }, "text"]) await expect(write(value)).rejects.toMatchObject({ exitCode: EXIT_CODE.USAGE, context: { field: "front_matter" }, message: expect.stringContaining("reserves the name front_matter") });
       expect(await bytes(context, id)).toEqual(before);
     });
   });

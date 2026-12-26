@@ -163,9 +163,8 @@ export async function applyItemFinalization(params: ApplyItemFinalizationParams)
         // The store prunes resolved deferrals after this callback, so the candidate is judged in that final form.
         pruneResolvedDeferredFields(document.metadata);
         const canonical = canonicalDocument(document, format);
-        const reread = canonicalDocument(parseItemDocument(serializeItemDocument(canonical, format), format), format);
-        // A field the format reserves (an envelope or body key) would make the reader return another document.
-        if (stableStringify(reread) !== stableStringify(canonical)) throw new TypeError("the stored item reads back as a different document; a set field collides with a name the item format reserves");
+        // The writer refuses a name the item file reserves, and the reader a value no read accepts.
+        parseItemDocument(serializeItemDocument(canonical, format), format);
         after = canonical.metadata as unknown as Record<string, unknown>;
         // Canonicalization may tidy a value, but it must not drop it or store another shape in its place.
         const lost = Object.entries(params.set ?? {}).find(([field, value]) => storedShape(after[field]) !== storedShape(value));

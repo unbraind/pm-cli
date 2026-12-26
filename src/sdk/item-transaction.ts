@@ -1774,14 +1774,15 @@ function buildFinalizeStep(
 /**
  * Run the release of a row whose first write is stored already, whatever other
  * writers added to the item since. Only the claim the item had when the row was
- * judged is released: a holder who took the item meanwhile keeps it, and the
- * row is done.
+ * judged is released: a holder who took the item meanwhile keeps it, whether
+ * the release or the ownership rule before it met them, and the row is done.
  */
 async function finishRelease(config: BulkMutationStepConfig, mutation: BulkItemCloseMutation | BulkItemReleaseMutation, stepId: string, row: LocatedItemSnapshot): Promise<WorkspaceTransactionJsonValue> {
   const { message, force } = mutation.options!;
+  const isRowHolder = (assignee: string | undefined, claimPrincipal: string | undefined): boolean => assignee === row.assignee && claimPrincipal === row.claimPrincipal;
   let isTaken = false;
   const validate = ({ metadata }: ItemDocument): void => {
-    isTaken = metadata.assignee !== row.assignee || metadata.claim_principal !== row.claimPrincipal;
+    isTaken = !isRowHolder(metadata.assignee, metadata.claim_principal);
     if (isTaken) throw new PmCliError(`Item ${row.storageId} has another holder by now`, EXIT_CODE.CONFLICT);
   };
   try {
@@ -1790,7 +1791,8 @@ async function finishRelease(config: BulkMutationStepConfig, mutation: BulkItemC
         release(mutation.id, { author: config.author, message: message as string | undefined, force, pause: false }, { pmRoot: config.pmRoot }))));
     return lifecycleOutcome(String(released.item.id), mutation.op, { warnings: released.warnings });
   } catch (error: unknown) {
-    if (isTaken) return { id: row.id, op: mutation.op };
+    const now = isTaken ? undefined : await readItemSnapshot(config.pmRoot, row.storageId);
+    if (isTaken || (now?.assignee !== undefined && !isRowHolder(now.assignee, now.claimPrincipal))) return { id: row.id, op: mutation.op };
     throw error;
   }
 }
@@ -2590,7 +2592,7 @@ export interface CommitItemCompletionOptions {
   evidence?: PmClientFullMutationOptions;
   /** Structured closure fields and validation policy. */
   closeOptions?: PmClientFullMutationOptions;
-  /** Claim-release controls. */
+  /** Claim-release controls. A `pause` is refused, because it would reopen the item this completes. */
   releaseOptions?: PmClientFullMutationOptions;
   /** Workspace transaction lock lifetime in seconds. */
   lockTtlSeconds?: number;
@@ -2607,6 +2609,9 @@ export function buildItemCompletionMutations(
     "id" | "reason" | "evidence" | "closeOptions" | "releaseOptions"
   >,
 ): BulkItemMutation[] {
+  if (options.releaseOptions?.pause === true) {
+    throw new PmCliError("A completion leaves its item closed, so its release cannot pause it. Omit releaseOptions.pause, or release the item with pause instead of completing it.", EXIT_CODE.USAGE, { code: "invalid_argument_value", field: "releaseOptions.pause" });
+  }
   const mutations: BulkItemMutation[] = [];
   if (
     options.evidence !== undefined &&
