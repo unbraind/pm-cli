@@ -2,11 +2,13 @@ id: pm-gh1905
 title: "GH-1905: listAllItemMetadata with only a tracker path silently omits items of custom types"
 description: "listAllItemMetadata(pmRoot) and listAllItemMetadataLight(pmRoot) read only the built-in type folders when format, folders and schema are omitted. Items of a type added with pm schema add-type are missing and the warnings array stays empty, while PmClient.listAllComplete returns them."
 type: Issue
-status: open
+status: closed
 priority: 1
 tags[4]: "area:sdk",custom-types,"gh:1905",performance
 created_at: "2026-12-25T18:18:22.925Z"
-updated_at: "2026-12-25T18:18:22.925Z"
+updated_at: "2026-12-26T14:15:44.943Z"
+closed_at: "2026-12-26T02:26:28.259Z"
+completed_at: "2026-12-26T02:26:28.259Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: Both functions called with only a path return the items of every type the tracker declares; Alternating CLI and short-form reads do not republish the derived index on every switch; The declaration comment says what the omitted arguments default to; A caller that passes its own folders keeps them
@@ -15,10 +17,60 @@ risk: medium
 confidence: high
 severity: high
 repro_steps: "Run the script of the issue: an empty tracker, pm schema add-type Experiment, one Task and one Experiment, then the short form of both functions"
-expected_result: "Experiment, Task three times"
-actual_result: "Task for both functions, without a warning; Experiment, Task for PmClient.listAllComplete"
+resolution: "An omitted format, folder map, schema or id prefix is taken from the settings of the tracker in one place, which the three listings, the item lookup and the format migration use"
+expected_result: "Both functions called with only a path return the items of every type the tracker declares, and alternating reads leave the index as it is"
+actual_result: "They do, a caller that passes its own folders keeps them, and the declaration comments say what the omitted arguments default to"
 affected_version: 2026.12.25
 component: sdk
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-yrj7qr,discovered_from,"2026-12-25T18:18:22.925Z","harness:claude-code","cli:create:dep",detected
+notes[13]{created_at,author,text}:
+  "2026-12-26T02:01:38.808Z","harness:claude-code","The same gap was in locateItem, which searched the built-in folders and completed an id with pm- whatever prefix the workspace has, and in migrateItemFilesToFormat, which left the files of custom types in the old format. All five resolve an omitted argument in one place. The import packages pass folders but no schema, which gave them a derived index of their own; the default for each single argument ends that as well."
+  "2026-12-26T02:01:39.618Z","harness:claude-code","A settings file that cannot be read still falls back to the built-in types, so the read passes the warning of the settings on in its warnings array, once."
+  "2026-12-26T02:56:04.874Z","harness:claude-code","Review follow-up in PR #1907: a call resolves only the members it was not given, so a given folder map no longer depends on the types the settings declare. The types of active extensions count only in the tracker they were activated for (setActiveExtensionRegistrations records it). A read hook that lists the tracker whose settings are being read no longer runs inside itself. The migration to TOON passes the fields of active extensions to its parser."
+  "2026-12-26T04:07:00.337Z","harness:claude-code","Third review of PR #1907: the tracker of the active extensions is resolved when they are published, so a later change of the working directory does not move it, and the guard against a read hook that reads its own settings compares files instead of spellings."
+  "2026-12-26T09:24:27.873Z","harness:claude-code","Twelfth review of PR #1907: while settings reads are limited to the settings file, an omitted schema stays omitted. The settings file has the policy but not the fields that the schema files declare, so applying it would drop items that use such a field."
+  "2026-12-26T10:01:06.262Z","harness:claude-code","Thirteenth review of PR #1907: whether settings reads are limited is asked before the read, because the host can end the limit while the settings are read."
+  "2026-12-26T10:33:15.075Z","harness:claude-code","Fourteenth review of PR #1907: a read limited to the settings file keeps the statuses, types and fields that this file declares and only refuses no field. Without them a migration there would store another status, and a listing would skip items with a declared status. The truth-contracts guide names what is unknown in such a read."
+  "2026-12-26T11:08:45.809Z","harness:claude-code","Fifteenth review of PR #1907: a migration without a given schema rewrites no file while settings reads are limited to the settings file, and says so in a warning. No rule for single values can show there that a converted item still holds what its older file did. The settings of a relative tracker path are read by the resolved path, because a cached read belongs to the working directory it was made in."
+  "2026-12-26T11:40:36.038Z","harness:claude-code","Sixteenth review of PR #1907: a read limited to the settings file judges no field and leaves every value as its file has it, because a schema file can declare the field otherwise. A migration resolves its root once at the start."
+  "2026-12-26T12:14:01.532Z","harness:claude-code","Seventeenth review of PR #1907: the truth-contracts guide says that alternating limited and ordinary listings writes the derived index each time, because the index holds one way of reading."
+  "2026-12-26T12:44:45.137Z","harness:claude-code","Eighteenth review of PR #1907: PmClient.listAllItemMetadataLight reads through the shared defaults, so it returns the items of extension types as well and uses the same derived index as every other listing."
+  "2026-12-26T13:36:09.671Z","harness:claude-code","Nineteenth review of PR #1907: a client created with noExtensions keeps reading light metadata without the types of extensions that are active in the process."
+  "2026-12-26T14:15:44.943Z","harness:claude-code","Twentieth review of PR #1907: a migration reads the converted contents back under the schema before it replaces the older file. An item that no read would accept in the current format stays readable where it is, with a warning."
+files[8]:
+  - path: src/core/extensions/index.ts
+    scope: project
+  - path: src/core/item/item-format.ts
+    scope: project
+  - path: src/core/store/item-format-migration.ts
+    scope: project
+    note: Defaults of an omitted argument come from the settings of the tracker
+  - path: src/core/store/item-metadata-cache.ts
+    scope: project
+    note: A read without a format shares the index of the toon format
+  - path: src/core/store/item-store.ts
+    scope: project
+    note: Defaults of an omitted argument come from the settings of the tracker
+  - path: src/core/store/settings.ts
+    scope: project
+  - path: src/core/store/tracker-read-scope.ts
+    scope: project
+    note: Defaults of an omitted argument come from the settings of the tracker
+  - path: tests/unit/core/store/tracker-read-scope.spec.ts
+    scope: project
+    note: Defaults of an omitted argument come from the settings of the tracker
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/core/store/tracker-read-scope.spec.ts,project,"harness:claude-code","2026-12-26T02:01:31.188Z",local_mutation,fix/sdk-list-defaults-and-transaction-rows
+docs[1]{path,scope}:
+  docs/SDK_CONTEXT_TRUTH_CONTRACTS.md,project
+close_reason: Reads that name only the tracker return the items of every declared type and share the derived index
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1905
+  gate_id: tracker-read-scope
+  negative_control: "With the built-in folders as the default, three tests of tests/unit/core/store/tracker-read-scope.spec.ts fail; with the schema left out, the derived index is published again and one does"
+  local_checks[1]: tests/unit/core/store/tracker-read-scope.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: "Reported from the package fleet: the web package ordered a complete read with the short form and failed on one item of a custom type, and the beads package collects known ids with it. The short form also reads under another cache context than the CLI and PmClient, so alternating both republishes the derived index: pm list --limit 5 on 3,538 items takes 3.5 to 3.8 s instead of about 1 s (2026.12.25). The reporter prefers that omitted format, folders and schema are loaded from the settings of the tracker."

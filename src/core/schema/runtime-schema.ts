@@ -34,6 +34,7 @@ import type {
   RuntimeWorkflowDefinition,
   TypeWorkflowDefinition,
 } from "../../types/index.js";
+import { toNonEmptyStringOrUndefined } from "../shared/primitives.js";
 import { BUILTIN_FIELD_KEYS } from "./fields-file.js";
 import { BUILTIN_STATUS_SPELLINGS, normalizeStatusToken, resolveStatusTokenId } from "./status-token.js";
 import { recordWorkflowNamesInProgressStatus } from "./status-registry-provenance.js";
@@ -565,12 +566,18 @@ export type RuntimeFieldDefinitionDropReason =
   | "value_schema_invalid";
 
 /**
+ * Names the item file uses itself: it keeps the item's text as `body`, so a field of that name would be lost, and a
+ * read takes `front_matter` for the item as an older layout wrapped it (pm-9vo99j).
+ */
+export const ITEM_FILE_KEYS: readonly string[] = ["body", "front_matter"];
+
+/**
  * Item metadata only pm writes: the item's identity, its own clocks, its format marker, the claim principal, the
  * recorded test runs and the deferral ledger. Every write and normalize pass coerces a field's metadata key to the
  * field's type, so a definition storing one of these would replace or reshape what pm computed (a string list over
  * `deferred_fields` turns each deferral into text; a string over `pm_format_version` loses the numeric marker). The
  * registry drops a definition stored as one of these, explicitly or by the field key it falls back to, and
- * `pm validate --check-metadata` names it (pm-oz8dx7).
+ * `pm validate --check-metadata` names it (pm-oz8dx7). The names of the item file are dropped the same way.
  */
 export const PM_OWNED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "id",
@@ -581,6 +588,7 @@ export const PM_OWNED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "claim_principal",
   "test_runs",
   "deferred_fields",
+  ...ITEM_FILE_KEYS,
 ]);
 
 /** Core keys that keep a value of another type than their own, so a project may store a list under `acceptance_criteria`. */
@@ -758,6 +766,11 @@ function resolveRuntimeFieldMetadataKey(definition: RuntimeFieldDefinition, key:
   return normalized.length > 0 ? normalized : key;
 }
 
+/** Whether a stored definition keeps its values under a name the item file uses itself, however the name is spelled. */
+export function isStoredUnderItemFileKey(definition: RuntimeFieldDefinition): boolean {
+  return isPlainRecord(definition) && ITEM_FILE_KEYS.includes(resolveRuntimeFieldMetadataKey(definition, normalizeStatusToken(definition.key)));
+}
+
 /** One line per member of a kept definition that the registry ignores or replaces. */
 function describeIgnoredFieldMembers(definition: RuntimeFieldDefinition, resolved: RuntimeFieldDefinitionResolved): string[] {
   const typeKept = typeof definition.type === "string" && definition.type.trim().toLowerCase() === resolved.type;
@@ -796,7 +809,9 @@ export function inspectRuntimeFieldDefinition(definition: unknown): {
     return drop("metadata_key_empty");
   }
   // The key the field's values are stored under, explicit or the field key it falls back to.
-  if (PM_OWNED_METADATA_KEYS.has(resolveRuntimeFieldMetadataKey(definition, key))) {
+  const metadataKey = resolveRuntimeFieldMetadataKey(definition, key);
+  const isItemFileKey = ITEM_FILE_KEYS.includes(metadataKey);
+  if (PM_OWNED_METADATA_KEYS.has(metadataKey) && !isItemFileKey) {
     return drop("metadata_key_pm_owned");
   }
   const cliFlag = normalizeCliToken(
@@ -812,24 +827,22 @@ export function inspectRuntimeFieldDefinition(definition: unknown): {
   if (definition.value_schema !== undefined && valueSchema === undefined) {
     return drop("value_schema_invalid");
   }
-  // Judged last, so that this reason means a definition that would otherwise be registered.
+  // Judged last, so that these reasons mean a definition that would otherwise be registered.
+  if (isItemFileKey) {
+    return drop("metadata_key_pm_owned");
+  }
   if (resolveFieldTypeMismatch(definition) !== undefined) {
     return drop("metadata_key_type_mismatch");
   }
   const type = resolveRuntimeFieldType(definition);
-  const description =
-    typeof definition.description === "string"
-      ? definition.description.trim()
-      : undefined;
   const resolved: RuntimeFieldDefinitionResolved = {
     key,
-    metadata_key: resolveRuntimeFieldMetadataKey(definition, key),
+    metadata_key: metadataKey,
     cli_flag: cliFlag,
     cli_aliases: normalizeStringList(definition.cli_aliases)
       .map((value) => normalizeCliToken(value))
       .filter((value) => value.length > 0 && value !== cliFlag),
-    description:
-      description && description.length > 0 ? description : undefined,
+    description: toNonEmptyStringOrUndefined(definition.description),
     type,
     commands: resolveRuntimeFieldCommands(definition),
     repeatable: [
@@ -891,11 +904,14 @@ function normalizeRuntimeFieldDefinitions(
   const dedupedByKey = new Map<string, RuntimeFieldDefinitionResolved>();
   for (const definition of fieldsSource ?? []) {
     const { resolved, loss } = inspectRuntimeFieldDefinition(definition);
+    const key = normalizeStatusToken(definition?.key ?? "");
+    // A field stored under a name of the item file was registered up to 2026.12.26.
+    const isReserved = loss.dropped === "metadata_key_pm_owned" && isStoredUnderItemFileKey(definition);
     if (resolved) {
       dedupedByKey.set(resolved.key, resolved);
-    } else if (loss.dropped === "metadata_key_type_mismatch") {
+    } else if (isReserved || loss.dropped === "metadata_key_type_mismatch") {
       // It still replaces an earlier definition of its key, whose requirements would otherwise come back.
-      dedupedByKey.delete(normalizeStatusToken(definition.key));
+      dedupedByKey.delete(key);
     }
   }
   return [...dedupedByKey.values()].sort((left, right) =>

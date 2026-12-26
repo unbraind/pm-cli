@@ -8,6 +8,7 @@ import {
   commitItemCompletion,
   commitItemMutations,
   previewItemMutations,
+  readItemTransaction,
   close,
   get,
   reopen,
@@ -684,6 +685,30 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
       { op: "close", id: "pm-minimal", reason: "Done" },
       { op: "release", id: "pm-minimal", options: { force: true } },
     ]);
+  });
+
+  it("refuses a completion whose release would reopen the item, before anything is written", async () => {
+    await withTempPmPath(async (context) => {
+      const target = createSeedItem(context, "paused-completion");
+      const completion = { pmRoot: context.pmPath, transactionId: "paused-completion", author: "bulk-agent", id: target, reason: "Done" };
+      await expect(commitItemCompletion({ ...completion, releaseOptions: { pause: true } })).rejects.toMatchObject({ exitCode: 2, context: { field: "releaseOptions.pause" } });
+      expect(await readItemTransaction(context.pmPath, completion.transactionId)).toBeUndefined();
+      await expect(commitItemCompletion({ ...completion, releaseOptions: { pause: false } })).resolves.toMatchObject({ status: "committed" });
+      // Up to 2026.12.26 a transaction ignored the pause, and a retry returns what it committed.
+      const mutations = buildItemCompletionMutations({ ...completion, releaseOptions: { pause: true } });
+      const { results } = await commitItemMutations({ ...completion, transactionId: "earlier", mutations });
+      await expect(commitItemCompletion({ ...completion, transactionId: "earlier", releaseOptions: { pause: true } })).resolves.toMatchObject({ status: "committed", results });
+      // The transaction that was judged is the one that is submitted.
+      const reused = { ...completion, transactionId: "earlier", releaseOptions: { pause: true } };
+      const pending = commitItemCompletion(reused);
+      reused.transactionId = "never-judged";
+      await pending;
+      expect(await readItemTransaction(context.pmPath, "never-judged")).toBeUndefined();
+      let reads = 0;
+      const changing = { get pause() { reads += 1; return reads > 1; } };
+      await expect(commitItemCompletion({ ...completion, transactionId: "changing", releaseOptions: changing })).resolves.toMatchObject({ status: "committed" });
+      expect((await get(target, {}, { pmRoot: context.pmPath })).item).toMatchObject({ status: "closed" });
+    });
   });
 
   it("commits a minimal unclaimed completion with default transaction controls", async () => {

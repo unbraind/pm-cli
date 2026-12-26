@@ -3880,6 +3880,15 @@
       ],
       "package_version": "2026.12.25",
       "reason": "Two unions have a new value, which a switch over every value has to handle: WorkspaceTransactionGcEntry.reason has locked (pm-j8fwia), and TerminalReasonRecoveryContext.operation has update (pm-nvzuj9). pm-9u18ud, pm-dox5dd, pm-nvzuj9: everything else is an optional addition. A mutation can name an operation it performs first (precededBy, with the new ItemMutationOutcome and PrecedingItemMutation), a guard SDK can be given a staged item, WorkspaceTransactionStep.inspect receives the journaled result and can report a partial step, an exact lookup scope can pin a second spelling, and BulkItemMutationOutcome carries the receipts of update and close rows; existing callbacks, steps and callers keep compiling"
+    },
+    {
+      "changes": [
+        "signature ./sdk:BulkItemReleaseMutation",
+        "signature ./sdk:setActiveExtensionRegistrations",
+        "signature ./sdk:WorkspaceTransactionStep"
+      ],
+      "package_version": "2026.12.26",
+      "reason": "pm-dnmyau and pm-hwqp51 widen two types: a workspace-transaction step callback may read the data the step captured as an added last argument, and the options type of a release row also names the options it supports, such as pause and handoff, beside the open options it took before. setActiveExtensionRegistrations takes the tracker the extensions were activated for as an optional second argument. A callback without a parameter of its own runs unchanged. The first parameter of apply and prepareCompensation and the second one of inspect receive the captured data, so a callback that declares one must accept a WorkspaceTransactionJsonValue there. Code that hands such a callback on receives what its new caller passes there: Promise.resolve().then(step.apply) no longer compiles, because the captured data is never void."
     }
   ],
   "entrypoints": {
@@ -6026,7 +6035,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "BulkItemReleaseMutation",
-          "signature": "export interface BulkItemReleaseMutation { op: \"release\"; id: string; options?: PmClientFullMutationOptions; }"
+          "signature": "export interface BulkItemReleaseMutation { op: \"release\"; id: string; options?: PmClientFullMutationOptions | (PmClientFullMutationOptions & ReleaseMutationOptions); }"
         },
         {
           "classification": "advanced_export",
@@ -22982,7 +22991,7 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "setActiveExtensionRegistrations",
-          "signature": "(registrations: ExtensionRegistrationRegistry | null) => void | calls: (registrations: ExtensionRegistrationRegistry | null) => void"
+          "signature": "(registrations: ExtensionRegistrationRegistry | null, pmRoot?: string) => void | calls: (registrations: ExtensionRegistrationRegistry | null, pmRoot?: string) => void"
         },
         {
           "classification": "advanced_export",
@@ -25370,7 +25379,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "WorkspaceTransactionStep",
-          "signature": "export interface WorkspaceTransactionStep { id: string; inspect(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection>; prepareCompensation?(): Promise<WorkspaceTransactionJsonValue | undefined>; compensatePending?: boolean; apply(): Promise<WorkspaceTransactionJsonValue | undefined>; compensate(data?: WorkspaceTransactionJsonValue): Promise<void>; }"
+          "signature": "export interface WorkspaceTransactionStep { id: string; inspect(recorded?: WorkspaceTransactionJsonValue, captured?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection>; prepareCompensation?(captured?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionJsonValue | undefined>; compensatePending?: boolean; apply(captured?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionJsonValue | undefined>; compensate(data?: WorkspaceTransactionJsonValue): Promise<void>; }"
         },
         {
           "classification": "advanced_export",

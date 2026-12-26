@@ -3,6 +3,7 @@
  *
  * Implements the SDK-owned copy lifecycle operation shared by every surface.
  */
+import { withItemText } from "../../core/item/item-format.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import {
   removeFileIfExists,
@@ -168,10 +169,10 @@ export async function runCopy(
     getActiveExtensionRegistrations(),
   );
   const copiedDocument = canonicalDocument(
-    {
+    withItemText({
       metadata: copiedMetadata,
       body: sourceLoaded.document.body,
-    },
+    }),
     {
       schema: settings.schema,
       extensionFieldNames,

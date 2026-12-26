@@ -45,6 +45,64 @@ function createTestStep(
 }
 
 describe("workspace SDK transactions", () => {
+  it("gives every call of a started step what that step captured (pm-dnmyau)", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const calls: Array<[string, unknown]> = [];
+      let state: WorkspaceTransactionStepState = "pending";
+      let captures = 0;
+      const step: WorkspaceTransactionStep = {
+        id: "captured",
+        inspect: async (_recorded, captured) => { calls.push(["inspect", captured]); return { state }; },
+        prepareCompensation: async (captured) => { calls.push(["prepare", captured]); return { capture: ++captures }; },
+        apply: async (captured) => { calls.push(["apply", captured]); state = "applied"; return undefined; },
+        compensate: async (captured) => { calls.push(["compensate", captured]); state = "pending"; },
+      };
+      const run = (stop?: string, error: Error = new WorkspaceTransactionInterruptedError("Crash")) => commitWorkspaceTransaction({
+        pmRoot, transactionId: "captured", author: "agent", steps: [step], onTransition: ({ transition }) => { if (transition === stop) throw error; },
+      });
+      await expect(run("step_applied")).rejects.toThrow("Crash");
+      expect(calls.splice(0)).toEqual([["inspect", undefined], ["inspect", undefined], ["prepare", undefined], ["apply", { capture: 1 }]]);
+      // Another writer undid the step, so the next attempt starts it again, and then fails.
+      state = "pending";
+      await expect(run("committing", new Error("Abort"))).rejects.toThrow("Abort");
+      expect(calls.splice(0)).toEqual([
+        ["inspect", { capture: 1 }], ["inspect", { capture: 1 }], ["prepare", { capture: 1 }], ["apply", { capture: 2 }], ["inspect", { capture: 2 }], ["compensate", { capture: 2 }],
+      ]);
+      // A step that was rolled back owns nothing any more.
+      await expect(run()).resolves.toMatchObject({ status: "committed" });
+      expect(calls[0]).toEqual(["inspect", undefined]);
+    } finally {
+      await rm(pmRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("restores what a step captured, although every call changes the copy it receives", async () => {
+    const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
+    try {
+      const seen: Array<[string, unknown]> = [];
+      const receive = (call: string, captured: unknown): void => {
+        seen.push([call, structuredClone(captured)]);
+        if (captured !== undefined) (captured as { before: string }).before = `changed by ${call}`;
+      };
+      const step: WorkspaceTransactionStep = {
+        id: "changes",
+        inspect: async (_recorded, captured) => { receive("inspect", captured); return { state: "pending" }; },
+        prepareCompensation: async (captured) => { receive("prepare", captured); return { before: "stored" }; },
+        apply: async (captured) => { receive("apply", captured); throw seen.length < 5 ? new WorkspaceTransactionInterruptedError("Crash") : new Error("Refused"); },
+        compensate: async (captured) => { receive("compensate", captured); },
+        compensatePending: true,
+      };
+      const run = () => commitWorkspaceTransaction({ pmRoot, transactionId: "changes", author: "agent", steps: [step] });
+      await expect(run()).rejects.toThrow("Crash");
+      await expect(run()).rejects.toThrow("Refused");
+      expect(seen.map(([call]) => call)).toEqual(["inspect", "inspect", "prepare", "apply", "inspect", "inspect", "prepare", "apply", "inspect", "compensate"]);
+      expect(seen.slice(3).map(([, captured]) => captured)).toEqual(Array.from({ length: 7 }, () => ({ before: "stored" })));
+    } finally {
+      await rm(pmRoot, { recursive: true, force: true });
+    }
+  });
+
   it("awaits an async recorded recovery-data check and hands it a detached copy", async () => {
     const pmRoot = await mkdtemp(path.join(tmpdir(), "pm-sdk-transaction-"));
     const journal = path.join(pmRoot, "transactions", "sdk", "recorded-check.json");

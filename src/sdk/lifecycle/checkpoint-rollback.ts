@@ -7,7 +7,8 @@
 import { readHistoryEntries } from "../../core/history/read.js";
 import { replayHistoryToTarget } from "../../core/history/projection.js";
 import { replayToCanonicalItemDocument } from "../../core/history/replay.js";
-import { mutateItemWithHistoryContext } from "../../core/store/item-store.js";
+import { withItemText } from "../../core/item/item-format.js";
+import { mutateItemWithHistoryContext, storedItemOf } from "../../core/store/item-store.js";
 import { getHistoryPath } from "../../core/store/paths.js";
 import { readSettings } from "../../core/store/settings.js";
 import { stableValueEquals } from "../../core/shared/serialization.js";
@@ -47,9 +48,9 @@ function checkpointInverseFields(history: HistoryEntry[], checkpointId: string, 
   const fields = new Map<string, InverseField>();
   for (const [index, entry] of history.entries()) {
     if (entry.context?.bulk_checkpoint !== checkpointId) continue;
-    const before = replayToCanonicalItemDocument(replayHistoryToTarget(history, index - 1), { schema });
-    const after = replayToCanonicalItemDocument(replayHistoryToTarget(history, index), { schema });
-    appendInverseFields(fields, before, after);
+    // Text that the write moved out of an older layout is no change of it, and the locked document has it moved as well.
+    const [before, after] = [index - 1, index].map((at) => withItemText(replayToCanonicalItemDocument(replayHistoryToTarget(history, at), { schema })));
+    appendInverseFields(fields, before!, after!);
   }
   return [...fields.values()].filter((field) => !stableValueEquals(field.before, field.after));
 }
@@ -106,7 +107,7 @@ async function rollbackCheckpointItem(
     force: options.force, skipNoop: true, historyContext: { bulk_rollback: checkpoint.id },
     async mutate(document) {
       const history = await readHistoryEntries(getHistoryPath(pmRoot, id), id);
-      const verification = verifyHistoryEntries(history, document);
+      const verification = verifyHistoryEntries(history, storedItemOf(document));
       if (!verification.ok) throw new PmCliError(`Cannot safely roll back ${id}: item/history verification failed. Inspect pm history --verify before recovery.`, EXIT_CODE.CONFLICT);
       if (history.some((entry) => entry.context?.bulk_rollback === checkpoint.id)) return { changedFields: [] };
       return { changedFields: applyCheckpointInverse(document, checkpointInverseFields(history, checkpoint.id, settings.schema)) };

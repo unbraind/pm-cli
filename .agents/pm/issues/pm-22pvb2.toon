@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[4]: dependencies,lifecycle,sdk,transactions
 created_at: "2026-12-25T19:27:11.511Z"
-updated_at: "2026-12-25T21:23:54.713Z"
+updated_at: "2026-12-26T02:56:07.680Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: Undoing a batch returns every dependent its closing rows unblocked to its state before; A row of the same batch that changed such a dependent is undone as well; A change another writer made to the dependent meanwhile is kept
@@ -21,6 +21,8 @@ affected_version: 2026.12.25
 component: sdk
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-9u18ud,discovered_from,"2026-12-25T19:27:11.511Z","harness:claude-code","cli:create:dep",detected
-notes[1]{created_at,author,text}:
+notes[3]{created_at,author,text}:
   "2026-12-25T21:23:54.712Z","harness:claude-code","The gap also applies to a row that closes a canceled item, which a batch can do since GH-1904: a dependent that the closure unblocked stays unblocked when a later row fails."
+  "2026-12-26T02:01:42.781Z","harness:claude-code","Two more cases to cover: a batch that stops after the closure of its row but before the dependents were unblocked never unblocks them when it resumes, and a dependent that was deleted and created again under the same id must not be changed by an undo."
+  "2026-12-26T02:56:07.680Z","harness:claude-code","Checked again during the review of PR #1907: with a dependent blocked by the item of a closing row and a later row that fails, both 2026.12.25 and the change return the item to open and leave the dependent unblocked. The remaining work is unchanged."
 body: "Found by a review of pull request 1906; the same on main for a closing update of an open item. When a later row fails, the closed item is restored, but its dependents stay open. When an earlier row of the batch changed such a dependent, its own undo then meets an entry nobody claims and stops with transaction_partial_mutation. Possible direction: attribute the unblocking writes to the step and record their targets in its receipt, or unblock only after the batch commits."

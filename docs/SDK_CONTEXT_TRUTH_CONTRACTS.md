@@ -32,6 +32,27 @@ An existing root that cannot be enumerated throws `PmCliError` with exit code
 permission: a root whose mode lacks either permission is unreadable, even when a
 privileged process could bypass those mode bits.
 
+Every argument after the root is optional. An omitted item format, folder map or
+schema is the one of the tracker's settings, custom types included, so
+`listAllItemMetadata(pmRoot)` returns every item the CLI lists and uses the same
+derived index
+([pm-gh1905](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1905.toon)).
+Inside `runWithConfigurationOnlySettings` only the settings file counts: the
+types, statuses and fields that the schema files declare are unknown there. A
+migration without a given schema rewrites no file there and says so in a warning.
+The derived index holds one way of reading a tracker. Such a listing can read the
+tracker otherwise than an ordinary one, so a program that alternates the two can
+have the index written again each time.
+The types an extension registers count only while the extensions of that tracker
+are active. A program that needs them calls the function inside
+`runWithActiveExtensions({ path: pmRoot }, …)`.
+A folder map you pass is kept as it is, and only the folders it names are read,
+whatever types the items there have.
+`locateItem(pmRoot, id)` and `migrateItemFilesToFormat(pmRoot, format)` resolve
+what they are not given the same way. When the settings cannot be read, the types
+they declare are missing from the result. The listing functions add a warning to
+the `warnings` array you pass, and the migration returns it among its `warnings`.
+
 Consumers should branch on the stable diagnostic code:
 
 ```ts

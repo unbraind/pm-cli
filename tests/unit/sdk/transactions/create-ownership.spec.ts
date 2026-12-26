@@ -36,6 +36,16 @@ const failAt = (transition: string, error: Error = new Error("Downstream fault")
   if (event.transition === transition) throw error;
 };
 
+/** Make a journal one of a version that did not record which item a row reached, so that a resume looks the row's id up. */
+async function forgetRecordedTargets(pmPath: string, transactionId: string): Promise<void> {
+  const journal = await readJournalFile<{ compensationData: Record<string, Record<string, unknown>> }>(journalPath(pmPath, transactionId));
+  for (const receipt of Object.values(journal.compensationData)) {
+    expect(receipt.target_id).toBeTypeOf("string");
+    delete receipt.target_id;
+  }
+  await writeJournalFile(journalPath(pmPath, transactionId), journal);
+}
+
 const importedDocument = (id: string, title: string) => ({
   metadata: { id, title, description: "", type: "Task", status: "open", priority: 2, tags: [], created_at: "2026-11-16T00:00:00.000Z", updated_at: "2026-11-16T00:00:00.000Z" },
   body: "",
@@ -267,6 +277,7 @@ describe("transaction create ownership (GH-1827)", () => {
       await client.commitItemMutations({ transactionId: "seed-alpha", mutations: [{ op: "create", id: "alpha", options: { title: "Original", type: "Task" } }] });
       const batch = { transactionId: "reappearing-target", mutations: [{ op: "update", id: "alpha", options: { title: "Batch" } }] satisfies BulkItemMutation[] };
       await expect(client.commitItemMutations({ ...batch, onTransition: failAt("step_applied", new WorkspaceTransactionInterruptedError("Crash")) })).rejects.toThrow("Crash");
+      await forgetRecordedTargets(pmPath, "reappearing-target");
       await peer.delete("alpha", { force: true });
       const runtime = await import("../../../../src/sdk/runtime.js");
       const read = runtime.get;
@@ -297,6 +308,7 @@ describe("transaction create ownership (GH-1827)", () => {
       await client.commitItemMutations({ transactionId: "seed-alpha", mutations: [{ op: "create", id: "alpha", options: { title: "Original", type: "Task" } }] });
       const batch = { transactionId: "vanishing-exact", mutations: [{ op: "update", id: "alpha", options: { title: "Batch" } }] satisfies BulkItemMutation[] };
       await expect(client.commitItemMutations({ ...batch, onTransition: failAt("step_applied", new WorkspaceTransactionInterruptedError("Crash")) })).rejects.toThrow("Crash");
+      await forgetRecordedTargets(pmPath, "vanishing-exact");
       // The peer edits pm-alpha, and a separate item lands stored exactly as alpha, which the row id now reaches first.
       await peer.update("pm-alpha", { title: "Peer" });
       const stored = await readFile(path.join(pmPath, "tasks", "pm-alpha.toon"), "utf8");
@@ -328,6 +340,7 @@ describe("transaction create ownership (GH-1827)", () => {
       await client.commitItemMutations({ transactionId: "seed-alpha", mutations: [{ op: "create", id: "alpha", options: { title: "Original", type: "Task" } }] });
       const batch = { transactionId: "vanishing-open", mutations: [{ op: "update", id: "alpha", options: { title: "Batch" } }] satisfies BulkItemMutation[] };
       await expect(client.commitItemMutations({ ...batch, onTransition: failAt("step_applied", new WorkspaceTransactionInterruptedError("Crash")) })).rejects.toThrow("Crash");
+      await forgetRecordedTargets(pmPath, "vanishing-open");
       await peer.update("pm-alpha", { title: "Peer" });
       const alphaPath = path.join(pmPath, "tasks", "alpha.toon");
       const stored = await readFile(path.join(pmPath, "tasks", "pm-alpha.toon"), "utf8");

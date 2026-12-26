@@ -1593,7 +1593,7 @@ async function finishActiveSentryCommandSpan(ok: boolean, error?: string, metada
 /** Publish request-local read declarations before validating host output controls. */
 async function loadRuntimeReadDeclarations(actionCommand: Command): Promise<Awaited<ReturnType<typeof maybeLoadRuntimeExtensions>>> {
   const snapshot = await maybeLoadRuntimeExtensions(actionCommand);
-  setActiveExtensionRegistrations(snapshot?.registrations ?? null);
+  setActiveExtensionRegistrations(snapshot?.registrations ?? null, snapshot?.pmRoot);
   // The winning command handlers too, so the first (typed) admission judges a path by the handler dispatch runs,
   // as every later pass does: an importer's or exporter's command gets its own recovery (Codex review round 23).
   setActiveExtensionCommands(snapshot?.commands ?? null);
@@ -1655,7 +1655,7 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     setActiveExtensionPreflight(runtimeExtensions.preflight);
     setActiveExtensionServices(runtimeExtensions.services);
     setActiveExtensionRenderers(runtimeExtensions.renderers);
-    setActiveExtensionRegistrations(runtimeExtensions.registrations);
+    setActiveExtensionRegistrations(runtimeExtensions.registrations, runtimeExtensions.pmRoot);
 
     const extensionFlagDefinitions = collectExtensionFlagDefinitionsForInvocation(runtimeExtensions.registrations, commandPath, commandArgs);
     commandOptions = extractCommandScopedOptions(actionCommand, commandArgs, extensionFlagDefinitions, resolveCommandRefusalListing(actionCommand, commandPath, extensionFlagDefinitions));

@@ -39,6 +39,7 @@ import { applyHistoryPatch } from "../core/history/projection.js";
 import {
   canonicalDocument,
   serializeItemDocument,
+  withItemText,
 } from "../core/item/item-format.js";
 import { resolveItemTypeRegistry } from "../core/item/type-registry.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
@@ -52,12 +53,14 @@ import {
   readVerifiedItemMetadataGeneration,
 } from "../core/store/item-metadata-cache.js";
 import { getItemPath } from "../core/store/paths.js";
+import { ITEM_FILE_KEYS } from "../core/schema/runtime-schema.js";
 import { readSettings } from "../core/store/settings.js";
 import type {
   HistoryEntry,
   HistoryPatchOp,
   HistoryReanchorEvidence,
   ItemDocument,
+  ItemMetadata,
 } from "../types/index.js";
 
 /** Documents the history redact command options payload exchanged by command, SDK, and package integrations. */
@@ -114,6 +117,8 @@ interface HistoryRedactNextItem {
   raw: string | null;
   path: string | null;
   document: ItemDocument | null;
+  /** The item as the redacted stream leaves it, before its text moves out of the metadata of an older layout. */
+  recorded: ItemDocument | null;
 }
 
 /** Documents the history redact result payload exchanged by command, SDK, and package integrations. */
@@ -595,9 +600,12 @@ function resolveHistoryRedactNextItem(params: {
   settings: Awaited<ReturnType<typeof readSettings>>;
   typeToFolder: Record<string, string>;
   finalDocument: ReplayDocument;
+  /** The item its history records, before the redaction. */
+  recordedDocument: ReplayDocument;
+  currentDocument: ItemDocument | null;
 }): HistoryRedactNextItem {
   if (!hasItemMetadata(params.finalDocument)) {
-    return { raw: null, path: null, document: null };
+    return { raw: null, path: null, document: null, recorded: null };
   }
   const canonical = canonicalDocument(
     replayToItemDocument(params.finalDocument),
@@ -609,8 +617,18 @@ function resolveHistoryRedactNextItem(params: {
       EXIT_CODE.USAGE,
     );
   }
+  // The history can still have a value under a reserved name that the file lost to an older writer or a merge. It is the
+  // text of the item only while the file has one, because a cleared text must stay cleared.
+  const held = params.currentDocument ?? canonical;
+  const asInFile = (document: ItemDocument): ItemDocument => ({
+    metadata: Object.fromEntries(Object.entries(document.metadata).filter(([name]) => !ITEM_FILE_KEYS.includes(name) || Object.hasOwn(held.metadata, name))) as unknown as ItemMetadata,
+    body: document.body,
+  });
+  // Judged by the item before the redaction, which can empty the text and must not bring it back from the metadata.
+  const document = asInFile(withItemText(held.body === "" ? asInFile(canonical) : canonical, replayToItemDocument(params.recordedDocument)));
   return {
-    document: canonical,
+    document,
+    recorded: canonical,
     path: getItemPath(
       params.pmRoot,
       canonical.metadata.type,
@@ -618,7 +636,7 @@ function resolveHistoryRedactNextItem(params: {
       "toon",
       params.typeToFolder,
     ),
-    raw: serializeItemDocument(canonical, {
+    raw: serializeItemDocument(document, {
       format: "toon",
       schema: params.settings.schema,
     }),
@@ -646,7 +664,7 @@ function buildHistoryRedactEntries(params: {
   rewritten: RedactionRewriteResult;
   dryRun: boolean;
   changed: boolean;
-  nextItemDocument: ItemDocument | null;
+  nextItem: Pick<HistoryRedactNextItem, "document" | "recorded">;
   author: string;
   message: string;
 }): { rewrittenEntries: HistoryEntry[]; auditEntryAdded: boolean } {
@@ -655,16 +673,14 @@ function buildHistoryRedactEntries(params: {
     return { rewrittenEntries, auditEntryAdded: false };
   }
   /* c8 ignore next -- fallback replay-to-item conversion runs only when rewritten final metadata is absent. */
-  const finalDocument =
-    params.nextItemDocument ??
-    replayToItemDocument(params.rewritten.finalDocument);
+  const recorded = params.nextItem.recorded ?? replayToItemDocument(params.rewritten.finalDocument);
   rewrittenEntries.push(
     createHistoryEntry({
       nowIso: nowIso(),
       author: params.author,
       op: "history_redact",
-      before: finalDocument,
-      after: finalDocument,
+      before: recorded,
+      after: params.nextItem.document ?? recorded,
       message: params.message,
     }),
   );
@@ -942,6 +958,8 @@ function buildHistoryRedactPlan(
     settings,
     typeToFolder: typeRegistry.type_to_folder,
     finalDocument: rewritten.finalDocument,
+    recordedDocument: integritySnapshot.finalDocument,
+    currentDocument: currentItem.document,
   });
 
   const itemChanged =
@@ -956,7 +974,7 @@ function buildHistoryRedactPlan(
     rewritten,
     dryRun,
     changed,
-    nextItemDocument: nextItem.document,
+    nextItem,
     author,
     message: redactionMessage,
   });

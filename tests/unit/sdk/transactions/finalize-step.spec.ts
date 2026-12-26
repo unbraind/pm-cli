@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -228,13 +228,24 @@ describe("transaction-owned finalization step (GH-1656)", () => {
     });
   });
 
+  it("refuses a value that changes again when it is stored", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      // A list field over the tags splits each entry, and the item keeps each tag once.
+      await writeFile(path.join(pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "category", metadata_key: "tags", type: "string_array", commands: ["update"] }] }));
+      const { client, item } = await seed(pmPath, { tags: "kept" });
+      const failure = await commitItemMutations({ pmRoot: pmPath, author, transactionId: "finalize-twice", mutations: [{ op: "finalize", id: item.id, set: { tags: ["foo,foo", "foo,foo"] } }] }).catch((error: unknown) => error);
+      expect(failure).toMatchObject({ context: { code: "finalization_invalid_document" }, message: expect.stringContaining("reads back as a different document") });
+      expect((await client.get(item.id)).item).toMatchObject({ tags: ["kept"] });
+    });
+  });
+
   it.each([
     ["a value the reader refuses", { status: 5 }, "status must be a non-empty string"],
     ["a value stored in another shape", { tags: "a" }, 'set "tags" is not stored as declared (string normalizes to array of 0)'],
     ["array entries normalization would drop", { tags: [1, "kept"] }, 'set "tags" is not stored as declared (array of 2 normalizes to array of 1)'],
     ["a deferral the same write resolves", { assignee: "alice", deferred_fields: [{ field: "assignee", reason: "Unknown at source" }] }, 'set "deferred_fields" is not stored as declared'],
     ["a value normalized away", { assignee: "  " }, 'set "assignee" is not stored as declared (string normalizes to an absent field)'],
-    ["an envelope key the reader would follow", { front_matter: { id: "pm-other", title: "Other", description: "", type: "Task", status: "closed", priority: 2, tags: [], created_at: "2020-01-01T00:00:00.000Z", updated_at: "2020-01-01T00:00:00.000Z" } }, "reads back as a different document"],
+    ["an envelope key the reader would follow", { front_matter: { id: "pm-other", title: "Other", description: "", type: "Task", status: "closed", priority: 2, tags: [], created_at: "2020-01-01T00:00:00.000Z", updated_at: "2020-01-01T00:00:00.000Z" } }, "The item file reserves the name front_matter"],
   ])("refuses %s before anything is written", async (_label, set, message) => {
     await withTempPmPath(async ({ pmPath }) => {
       const { item } = await seed(pmPath, { tags: "kept" });

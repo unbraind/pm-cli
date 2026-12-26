@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEmptyExtensionHookRegistry, resetActiveExtensionRuntimeState, setActiveExtensionHooks, setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
 import * as locks from "../../../../src/core/lock/lock.js";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
+import { mutateItem } from "../../../../src/core/store/item-store.js";
+import { readSettings } from "../../../../src/core/store/settings.js";
 import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 import { runWorkflowPolicyAction } from "../../../../src/sdk/governance/workflow-policy.js";
 import { runClaim } from "../../../../src/sdk/lifecycle/claim.js";
@@ -221,24 +223,19 @@ describe("an update that closes its item (pm-9u18ud)", () => {
     });
   });
 
-  it("judges and closes what a read makes of the edits", async () => {
+  it("refuses to store what a read would take for another item, whoever sets it (pm-9vo99j)", async () => {
     await withTempPmPath(async (context) => {
-      // The item file has a body of its own, and takes this object for the wrapper of an older layout.
-      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "evidence", metadata_key: "body", type: "string", commands: ["update"] }, { key: "front_matter", type: "object", commands: ["update"] }] }));
       const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
       const id = await create(client);
-      const seen: unknown[] = [];
-      const hooks = createEmptyExtensionHookRegistry();
-      hooks.beforeMutation = [{ layer: "project", name: "evidence", run: async ({ operation, before, sdk }) => {
-        if (operation === "close") seen.push((before.metadata as Record<string, unknown>).body, ((await sdk.get(id)).item as Record<string, unknown>).body);
-      } }];
-      setActiveExtensionHooks(hooks);
+      const before = await bytes(context, id);
       const { item } = await client.get(id, { full: true });
-      const closed = await runUpdate(id, { status: "closed", closeReason: "Shipped", evidence: "custom", frontMatter: JSON.stringify({ ...item, title: "Nested" }) } as never, { path: context.pmPath });
-      // The copy brings the empty body of the item along; what the edit stored under that key is gone.
-      expect(seen).toEqual(["", ""]);
-      expect(closed.item).toMatchObject({ status: "closed", title: "Nested" });
-      expect((await client.get(id)).item).toMatchObject({ status: "closed", title: "Nested", close_reason: "Shipped" });
+      const write = (value: unknown) => readSettings(context.pmPath).then((settings) => mutateItem({
+        pmRoot: context.pmPath, settings, id, op: "update", author: "holder", extensionFieldNames: ["front_matter"],
+        mutate: ({ metadata }) => { Object.assign(metadata, { front_matter: value }); return { changedFields: ["front_matter"] }; },
+      }));
+      // A copy of the item reads back as an item, and any other value as none.
+      for (const value of [{ ...item, title: "Nested" }, "text"]) await expect(write(value)).rejects.toMatchObject({ exitCode: EXIT_CODE.USAGE, context: { field: "front_matter" }, message: expect.stringContaining("reserves the name front_matter") });
+      expect(await bytes(context, id)).toEqual(before);
     });
   });
 

@@ -75,7 +75,7 @@ import {
   readSettings,
   resolveAuthor,
 } from "../runtime-primitives.js";
-import { mutateItemWithHistoryContextResolver } from "../../core/store/item-store.js";
+import { storedItemOf, mutateItemWithHistoryContextResolver } from "../../core/store/item-store.js";
 import { isCloseStatus } from "../../core/item/status.js";
 import { finishClose, planClose, writeClose, type ClosingEdits, type WrittenClose } from "./close.js";
 import { enforceTypeWorkflowTransition } from "./workflow-transition.js";
@@ -3095,7 +3095,8 @@ function mutateUpdateDocument(
 ): { changedFields: string[]; warnings: string[] } {
   assertPersistedAnnotationSnapshot(document, context.options.documentAnnotationSnapshot);
   const beforeMetadata = structuredClone(toItemRecord(document.metadata));
-  const beforeBody = document.body;
+  // Asking for the text that moves out of an older layout is a change as well.
+  const beforeBodies = [document.body, storedItemOf(document).body];
   const changedFields: string[] = [];
   const warnings: string[] = [];
   const previousStatusNormalized = applySimpleItemMutations(
@@ -3177,7 +3178,7 @@ function mutateUpdateDocument(
   const afterMetadata = toItemRecord(document.metadata);
   const actualChangedFields = [...new Set(changedFields)].filter((field) =>
     field === "body"
-      ? document.body !== beforeBody
+      ? beforeBodies.some((text) => text !== document.body)
       : !stableValueEquals(beforeMetadata[field], afterMetadata[field]),
   );
   const removedDependencies = describeRemovedDependencies(

@@ -1338,8 +1338,9 @@ describe("create canonical defaults", () => {
   });
 
   it("drops a schema field definition that would store metadata only pm writes, and names it in validate (pm-oz8dx7)", async () => {
-    expect([...PM_OWNED_METADATA_KEYS].sort()).toEqual(["claim_principal", "closed_at", "created_at", "deferred_fields", "id", "pm_format_version", "test_runs", "updated_at"]);
-    for (const metadataKey of ["pm_format_version", "claim_principal", "test_runs"]) {
+    expect([...PM_OWNED_METADATA_KEYS].sort()).toEqual(["body", "claim_principal", "closed_at", "created_at", "deferred_fields", "front_matter", "id", "pm_format_version", "test_runs", "updated_at"]);
+    // The item file uses the last two itself, so an item would lose the one and be replaced by the other (pm-9vo99j).
+    for (const metadataKey of ["pm_format_version", "claim_principal", "test_runs", "body", "front_matter"]) {
       expect(inspectRuntimeFieldDefinition({ key: "custom", metadata_key: metadataKey }).loss.dropped).toBe("metadata_key_pm_owned");
     }
     // A writer about to store such a definition refuses it with the typed code, before the registry would drop it.
@@ -1377,6 +1378,7 @@ describe("create canonical defaults", () => {
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "custom_stamp", metadata_key: "created_at", type: "string" }] }));
       await expect(runSchemaAddField("custom_stamp", { type: "string" } as never, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_pm_owned" } });
       await expect(runSchemaAddField("test_runs", { type: "string" } as never, { path: context.pmPath })).rejects.toThrow(/collides with built-in item metadata "test_runs"/u);
+      await expect(runSchemaAddField("front_matter", { type: "object" } as never, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_metadata_key_pm_owned", required: expect.stringContaining("front_matter") } });
 
       // A rename onto a pm-owned key refuses before a plan is stored, so no item value moves into pm's metadata.
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "stamp", type: "string" }] }));

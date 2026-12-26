@@ -1644,6 +1644,11 @@ this transaction from matching domain state that existed before the attempt.
 Steps that must restore prior values implement `prepareCompensation()`; its
 JSON-safe result is stored atomically with that ownership marker before
 `apply()` begins and is passed back to `compensate(data)` after a restart.
+`apply(captured)`, a repeated `prepareCompensation(captured)` and, as its second
+argument, `inspect(recorded, captured)` receive it too. A step that looks its
+target up by a name should record the target there and read it back, so that all
+of its calls act on one record when another writer deletes or replaces it. Every
+call receives a copy: changing it does not change what a rollback restores.
 `lockTtlSeconds` (default `30`) and `lockWaitMs` (default `3000`) let callers
 size the writer lease above their longest expected attempt and choose their
 contention budget; both must be positive integers.
@@ -2045,12 +2050,24 @@ and explicitly reopen it before retrying; the SDK preserves later lifecycle
 decisions instead of silently reopening the item or reporting it committed.
 A later explicit user close or status update takes precedence over the earlier
 compensation close and is preserved when the transaction resumes.
-The outcome of an update or close row also carries what the single command
-reports for that change: `released_claim` when the row cleared another
-principal's claim, `completion` and `follow_up` for a close row, and `warnings`.
-A member is absent when there is nothing to report. A resumed batch keeps the
-receipts its journal recorded and never runs a recorded row again; a row written
-just before the interruption, with no recorded result, reports only `id` and `op`
+The outcome of an update, close or release row also carries what the single
+command reports for that change: `released_claim` when an update or close row
+cleared another principal's claim, `completion` and `follow_up` for a close row,
+and `warnings`. A member is absent when there is nothing to report. A release
+row with `pause` returns the item to the open status first, and a close row with
+`releaseAssignment` releases the claim after it closed the item. Where both
+changes are needed, the row is two writes: a batch that stopped between them
+runs the missing release when it resumes, and a rollback undoes both. The row
+releases the claim of whoever held the item after its first write, also when
+that holder claimed it again since. The claim of anyone else is kept, and the
+row is then done without the release. The row is refused before its first write when the file of its item
+records another id, because the release would reach the item with that id. A
+close row whose item was closed before the row started is taken for done and
+releases nothing. A resumed batch keeps the receipts its journal recorded and
+never runs a recorded row again; a row written or half written just before the
+interruption, with no recorded result, reports only `id` and `op`, and the
+warnings of a release it still ran. A row whose item someone else claimed between its
+two writes reports only `id` and `op` as well
 ([pm-dox5dd](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-dox5dd.toon)).
 Each row's history event names its step in `context.item_transaction_step`,
 which recovery reads to tell an applied row. Its message is the `message` of the
@@ -2061,11 +2078,12 @@ name the step in the message alone. The marker is never
 stored as a close reason. While `governance.require_close_reason` is on, an
 update row that closes an open item needs `closeReason`, `message` or a schema
 field that stores the reason, or it is refused with `close_reason_required`. In
-a new batch that happens before the first write for the first row that can
-change the state of a stored item, which a release does not. A later row of the
-same item, a row whose id can also reach an item that an earlier row creates, a
-create row with a closed status, and a row of a resumed batch are refused by
-their own write, which undoes the batch. Finish a batch with the release that
+a new batch that happens before the first write for the first update or close
+row that can close a stored item. A release row with `pause` in a workspace whose
+open status is its close status, a later row of the same item, a row whose id can
+also reach an item that an earlier row creates, a create row with a closed
+status, and a row of a resumed batch are refused by their own write, which undoes
+the batch. Finish a batch with the release that
 began it or a later one: releases up to 2026.12.25 look for the step in the
 message alone, so they would run a row that has a message of its own a second
 time. Those releases also let a hook's own write to the item of a running row
@@ -2074,7 +2092,11 @@ extension writes items from its hooks.
 Updates are compensated by restoring the captured pre-mutation version; closes treat an already closed target as
 applied and are likewise compensated by version restore; releases restore the
 prior claim when a later step fails. A version-restore receipt records the
-storage id the row changed, and rollback restores exactly that item (a target
+storage id the row changed, which the row's write and every later inspection use
+as well. Releases up to 2026.12.26 looked the id up again for the write; a row
+they wrote on another item is adopted there, and a rollback refuses it with
+`transaction_partial_mutation`, because nothing recorded that item's state before.
+Rollback restores exactly the recorded item (a target
 already absent when rollback reads it, such as one a peer deleted, is not
 restored, and the step counts as compensated): the
 restore resolves that storage id alone, never another item the store's lookup

@@ -2,11 +2,13 @@ id: pm-hwqp51
 title: A transaction row that releases a claim with pause fails after its writes
 description: "A release row of commitItemMutations accepts pause: true, which the release then runs as two commands. The row reads the item from a result that has none, so the batch fails with a TypeError and is rolled back."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[3]: lifecycle,sdk,transactions
 created_at: "2026-12-25T23:56:00.060Z"
-updated_at: "2026-12-25T23:56:00.060Z"
+updated_at: "2026-12-26T13:23:50.026Z"
+closed_at: "2026-12-26T02:26:29.749Z"
+completed_at: "2026-12-26T02:26:29.749Z"
 author: "harness:claude-code"
 estimated_minutes: 45
 acceptance_criteria: A release row with pause commits and reports the release with the warnings of both commands; A batch interrupted between the two writes of the row resumes or rolls back without a leftover status; The options type of a release row names the options that the row supports
@@ -15,10 +17,49 @@ risk: low
 confidence: high
 severity: medium
 repro_steps: "Claim an item that is in progress, then commit the batch [{ op: release, id, options: { pause: true } }]"
+resolution: "The row reads both results of a pause and reports the warnings of each; a row that also releases the claim is done with the entry of the release, and a batch that stopped before it runs only the release when it resumes"
 expected_result: "The batch commits, the item is open again without a claim, and the row reports the release"
-actual_result: Cannot read properties of undefined (reading 'id'); the item is still in progress
+actual_result: "It does, and a batch interrupted between the two writes resumes or rolls back without a leftover status; a close row with releaseAssignment follows the same rule"
 affected_version: 2026.12.25
 component: sdk
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-dox5dd,discovered_from,"2026-12-25T23:56:00.060Z","harness:claude-code","cli:create:dep",detected
+notes[20]{created_at,author,text}:
+  "2026-12-26T02:01:41.348Z","harness:claude-code","A release writes its history entry also when no claim is left, so a row that releases after another write is complete only with that entry. A close row with releaseAssignment had the same gap: stopped between its two writes, it was taken for done and never ran the release."
+  "2026-12-26T02:56:06.986Z","harness:claude-code","Review follow-up in PR #1907: a row that releases after its first write is also done once another writer claimed the item, because the release leaves that claim alone and stores no entry. A row that writes twice is refused before its first write when the file of its item records another id. A pause no longer passes its step marker on as a message, which a workspace whose open status is the close status stored as the close reason. A handoff of an item nobody holds is left to the command to refuse."
+  "2026-12-26T03:30:33.500Z","harness:claude-code","Second review of PR #1907: undoing the first write before running the row again failed once another writer had added a comment in between, and repeated the closure. A resumed batch now runs only the missing release, and a rollback still undoes both writes. A row is also done when another writer holds the item by then, whichever command made it the holder."
+  "2026-12-26T04:06:58.558Z","harness:claude-code","Third review of PR #1907: the missing release is judged again under the lock of the item, so a holder who takes the item at any moment of the recovery keeps it, and the restore point of the start is never replaced. A rollback that meets such a holder refuses instead of reporting the row as undone. After a pause that closes its item, a later row that repeats the closure needs no reason."
+  "2026-12-26T04:53:30.718Z","harness:claude-code","Fourth review of PR #1907: under strict ownership the store refuses the missing release before the row can judge the new holder, so the row reads the holder again after a refusal and is done when another one has the item. A completion refuses releaseOptions.pause before it writes, because the pause would reopen the item it completes; before this change a transaction ignored the pause."
+  "2026-12-26T05:30:57.027Z","harness:claude-code","Fifth review of PR #1907: a new and a resumed row now release the claim the same way. The row releases the claim its first write left. A holder who takes the item after that write keeps it, also when the item had no claim before, and the row is done. A claim that the same principal takes again counts as the claim of the row. A completion that was committed with a pause by an earlier version still returns its result on a retry."
+  "2026-12-26T05:59:42.894Z","harness:claude-code","Sixth review of PR #1907: a row that ends because another holder took its item clears the key index of the batch, so a later create with a unique key sees the closure. A completion with a pause is judged by the options it was called with, also when the caller changes them meanwhile."
+  "2026-12-26T06:25:01.442Z","harness:claude-code","Seventh review of PR #1907: only the first write of a row tells whose claim the row may release, so a claim that an extension hook makes inside the row is kept as well."
+  "2026-12-26T06:56:07.292Z","harness:claude-code","Eighth review of PR #1907: a resumed row takes its holder from the history after its first write, not from the document. The store writes a document before its history entry, so the document can show a claim that is not recorded yet, and the row must not release that one."
+  "2026-12-26T07:38:42.309Z","harness:claude-code","Ninth review of PR #1907: the holder after the first write of a row comes from the replayed history itself and is not judged by the schema of today, which can lack a field the item had then."
+  "2026-12-26T08:12:33.304Z","harness:claude-code","Tenth review of PR #1907: a retried completion that names a pause only returns the committed result. When its journal is cleaned up between the check and the lock, its steps refuse to run, so the closed item is never reopened."
+  "2026-12-26T08:46:17.393Z","harness:claude-code","Eleventh review of PR #1907: a close row that releases with a handoff is refused in the same way when it resumes after the closure as when it runs through. The options type of a release row names its options beside the open options it took before, so existing callers compile. The SDK guide says that only the claim of another holder is kept."
+  "2026-12-26T09:24:28.464Z","harness:claude-code","Twelfth review of PR #1907: the SDK guide names the one claim that a row does not keep: the same author releases the item and claims it again while the row runs."
+  "2026-12-26T10:33:16.490Z","harness:claude-code","Fourteenth review of PR #1907: a claim without a recorded principal belongs to its assignee when a row compares holders, as in the ownership check of every write."
+  "2026-12-26T11:08:46.439Z","harness:claude-code","Fifteenth review of PR #1907: a row whose release finds another holder under the item lock is done, however the history describes the change of the holder. Before, a removed principal left the batch compensating."
+  "2026-12-26T11:40:34.037Z","harness:claude-code","Sixteenth review of PR #1907: only a write that carries the attribution of the row's own step names the holder the row leaves. A write nested in a hook before it does not, which had made a row report a closure that never happened. After any error of the release, the row is done when its first write is stored and someone else holds the item, also where strict ownership refused the release."
+  "2026-12-26T12:13:59.952Z","harness:claude-code","Seventeenth review of PR #1907: the holder a row leaves is taken only from a write with the marker of its own step. A bulk operation nested in a hook carries an attribution as well."
+  "2026-12-26T12:44:43.972Z","harness:claude-code","Eighteenth review of PR #1907: the check for another holder judges only writes with the marker of the row's own step. A write that a hook started and that comes after the row is not refused."
+  "2026-12-26T12:56:23.937Z","harness:claude-code","Follow-up of the eighteenth review of PR #1907: whether the file of the item records another id is judged under the item lock, right before the first write. A row that is resumed for its release acts on the stored item, so the check does not apply there."
+  "2026-12-26T13:23:50.026Z","harness:claude-code","Nineteenth review of PR #1907: one rule decides which claim a row that writes twice releases, the claim of whoever held the item after its first write. The holder is compared under the item lock. The earlier search of the history for a claim is gone, because it judged the shape of an entry and not the holder. A row that has nothing to write before its release is refused as well when the file of its item records another id."
+files[3]{path,scope,note}:
+  src/sdk/item-transaction.ts,project,Rows that write twice
+  src/sdk/transactions/planned-close-reasons.ts,project,Rows that write twice
+  tests/unit/sdk/transactions/step-messages.spec.ts,project,Rows that write twice
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/transactions/step-messages.spec.ts,project,"harness:claude-code","2026-12-26T02:01:35.586Z",local_mutation,fix/sdk-list-defaults-and-transaction-rows
+docs[1]{path,scope}:
+  docs/SDK.md,project
+close_reason: "A release row with pause commits, and a row that writes twice is complete only with its release"
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-hwqp51
+  gate_id: step-messages
+  negative_control: "With any later entry taken for the completion of the row, or the first write repeated instead of the release, tests of tests/unit/sdk/transactions/step-messages.spec.ts fail; with a pending row left alone by the rollback, one does"
+  local_checks[1]: tests/unit/sdk/transactions/step-messages.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

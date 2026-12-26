@@ -40,7 +40,7 @@ function suppliedReason(options: UpdateCommandOptions, fields: Readonly<Record<s
 /**
  * Raise the refusal the update itself would raise under a policy that requires close reasons.
  *
- * Only the first row of a batch that can change an item's state is judged here,
+ * Only the first row of a batch that can close an item is judged here,
  * from the state the item is stored in. Any other row is refused by its own
  * write, which undoes the rows before it. So is a row whose id can reach an item that an
  * earlier row creates, unless the id is the stored one, which comes first.
@@ -60,14 +60,16 @@ export async function assertPlannedCloseReasons(
     if (describesCurrentTerminalState(await item.readState(), options, { statusRegistry, settings })) return;
     requireTerminalReasonWithRecovery({ explicit: suppliedReason(options, fields), message: options.message }, true, { operation: "update", status: statusRegistry.close_status });
   };
-  // Files of the items that earlier rows can change the state of, which a release does not. Several spellings can reach one file.
+  // Files of the items that earlier rows can close. A release does only with a pause where the open status is the close
+  // status, so the row after any other still needs its reason. Several spellings can reach one file.
+  const pauseCloses = isCloseStatus(statusRegistry.open_status, statusRegistry);
   const reached = new Set<string>();
   const created = new Set<string>();
   for (const [index, mutation] of mutations.entries()) {
     const item = await stored.locate(mutation.id);
     const prefixedId = normalizeItemId(mutation.id, settings.id_prefix);
     if (mutation.op === "create") created.add(prefixedId);
-    if (item === undefined || mutation.op === "create" || mutation.op === "release") continue;
+    if (item === undefined || mutation.op === "create" || (mutation.op === "release" && !(pauseCloses && mutation.options?.pause === true))) continue;
     const isFirst = !reached.has(item.file) && (item.storageId === mutation.id.trim().replace(/^#/u, "") || !created.has(prefixedId));
     if (mutation.op === "update" && isFirst) await forRow(mutation, index, () => judge(mutation, item));
     reached.add(item.file);

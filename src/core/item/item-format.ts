@@ -41,6 +41,7 @@ import {
 } from "../../types/index.js";
 import { coerceRuntimeFieldValue } from "../schema/runtime-field-values.js";
 import {
+  ITEM_FILE_KEYS,
   resolveRuntimeFieldRegistry,
   resolveRuntimeStatusRegistry,
   type RuntimeFieldRegistry,
@@ -220,7 +221,9 @@ function assertSupportedItemFormat(metadata: unknown, required: boolean | undefi
 function buildKnownItemMetadataKeys(
   runtimeContext: RuntimeSchemaValidationContext,
 ): Set<string> {
-  const knownKeys = new Set(STATIC_ITEM_METADATA_FIELD_SET);
+  // The older layouts keep fields apart from the names the current file uses itself. A schema no longer declares a field
+  // under one, but an item that holds one stays readable; the store refuses to write it.
+  const knownKeys = new Set([...STATIC_ITEM_METADATA_FIELD_SET, ...ITEM_FILE_KEYS]);
   for (const definition of runtimeContext.fieldRegistry?.definitions ?? []) {
     knownKeys.add(definition.metadata_key);
   }
@@ -1657,7 +1660,8 @@ function normalizeTypeOptions(
   return Object.fromEntries(normalizedEntries);
 }
 
-function normalizeBody(body: string): string {
+/** The text of an item without leading line breaks and trailing space, as every layout stores it. */
+export function normalizeBody(body: string): string {
   let start = 0;
   while (start < body.length && body[start] === "\n") {
     start += 1;
@@ -2015,6 +2019,29 @@ function normalizeParsedItemMetadata(
   });
 }
 
+/**
+ * The item as a writer takes it up, before any edit, so that its history records the change. An older layout can hold
+ * the text of an item in a metadata field `body`, as the output of `get` stored as front matter does. The current file
+ * keeps the text under that name, so a string there that repeats the text, or stands where there is none, becomes the
+ * text. Reads leave it where the recorded history has it. A writer that starts from an edited document passes the item
+ * as it was, because an edit can empty the text or the field.
+ */
+export function withItemText(document: ItemDocument, unedited: ItemDocument = document): ItemDocument {
+  const { body: field, ...metadata } = document.metadata as ItemMetadata & { body?: unknown };
+  const held = (unedited.metadata as { body?: unknown }).body;
+  if (typeof field !== "string" || typeof held !== "string") return document;
+  const [text, own] = [normalizeBody(held), normalizeBody(unedited.body)];
+  if (own !== "" && text !== "" && own !== text) return document;
+  return { metadata: metadata as ItemMetadata, body: own === "" ? normalizeBody(field) : document.body };
+}
+
+/** Refuse metadata that holds a value under a name the item file uses itself, which would be lost or read back as the item. */
+export function assertNoItemFileKey(metadata: ItemMetadata): void {
+  const reserved = ITEM_FILE_KEYS.find((name) => Object.hasOwn(metadata, name));
+  if (reserved === undefined) return;
+  throw new PmCliError(`The item file reserves the name ${reserved}, so it has no place for the value ${metadata.id} holds under that name. No changes were made.`, EXIT_CODE.USAGE, { code: "invalid_argument_value", field: reserved });
+}
+
 function parseJsonMarkdownItemDocument(
   content: string,
   runtimeContext?: RuntimeSchemaValidationContext,
@@ -2222,6 +2249,7 @@ function serializeToonItemDocument(
     "schema" | "extensionFieldNames" | "onWarning"
   > = {},
 ): string {
+  assertNoItemFileKey(document.metadata);
   const normalizedMetadata = normalizeItemMetadata(document.metadata, options);
   const orderedMetadata = orderItemMetadata(normalizedMetadata);
   const normalizedBody = normalizeBody(document.body ?? "");

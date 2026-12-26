@@ -1,0 +1,51 @@
+id: pm-dnmyau
+title: "A transaction row loses track of its item when a peer deletes and restores it, or shadows its alias, while the row runs"
+description: "A row looks its item up several times: to capture the compensation data, before its write, and when it is inspected again. Only the first of them is recorded. Where a later lookup finds nothing or another item, the write is not named after the step, or the rollback skips it."
+type: Issue
+status: closed
+priority: 3
+tags[3]: concurrency,sdk,transactions
+created_at: "2026-12-26T01:31:38.518Z"
+updated_at: "2026-12-26T04:06:59.145Z"
+closed_at: "2026-12-26T02:26:31.656Z"
+completed_at: "2026-12-26T02:26:31.656Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: Every step reads the identity of its item from the target that its compensation data records; A rollback never reports a row as compensated whose recorded target still holds the row's write
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "1. Import an item alpha without the prefix, start a closing update row that adds a comment, delete the item after the step started and restore it before the write, interrupt at step_applied and resume. 2. Close alpha through a row that names ALPHA, let a peer create pm-alpha closed and cancel it, then abort at committing."
+resolution: "The coordinator hands a step what it captured when it started, and update, close, release and finalize rows inspect, write and undo the item under the storage id recorded there"
+expected_result: "A comment is stored once, and a rollback restores the item or refuses and says why"
+actual_result: "Both sequences of the report do so, and an item another writer creates under the reached id is never changed"
+affected_version: 2026.12.25
+component: sdk
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-9u18ud,discovered_from,"2026-12-26T01:31:38.518Z","harness:claude-code","cli:create:dep",detected
+notes[4]{created_at,author,text}:
+  "2026-12-26T02:01:42.006Z","harness:claude-code","A step now gets back what it captured when it started: in every inspection, before it starts again, and in its write. Rows read the item under the storage id recorded there. A journal from a version that did not record one still looks the id of the row up."
+  "2026-12-26T02:56:06.321Z","harness:claude-code","Review follow-up in PR #1907: every call of a step receives a copy of the captured data, so a callback that changes it cannot change what the rollback restores. A resumed row whose write an earlier version stored on the item its id reaches by then is taken for done there and not repeated. A preview reads the item a started row recorded."
+  "2026-12-26T03:30:34.154Z","harness:claude-code","Second review of PR #1907: where only the item the id reaches now holds a write of a started row, every read of the row stays on that item, also in a preview and for a closure that lacked its release."
+  "2026-12-26T04:06:59.145Z","harness:claude-code","Third review of PR #1907: a rollback refuses a row that an earlier version wrote on another item than its receipt names, because nothing recorded that item before the write. It reported the row as undone before."
+files[5]{path,scope,note}:
+  src/sdk/item-transaction.ts,project,Rows act on the item their receipt records
+  src/sdk/workspace-transaction.ts,project,Rows act on the item their receipt records
+  tests/unit/sdk/transactions/create-ownership.spec.ts,project,Rows act on the item their receipt records
+  tests/unit/sdk/transactions/step-messages.spec.ts,project,Rows act on the item their receipt records
+  tests/unit/sdk/workspace-transaction.spec.ts,project,Rows act on the item their receipt records
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/transactions/step-messages.spec.ts,project,"harness:claude-code","2026-12-26T02:01:38.072Z",local_mutation,fix/sdk-list-defaults-and-transaction-rows
+docs[1]{path,scope}:
+  docs/SDK.md,project
+close_reason: A transaction row stays on the item that its compensation data records
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-dnmyau
+  gate_id: step-messages
+  negative_control: "With the row read by its id again, the tests that let a peer create an item which the id reaches first fail; with the captured data left out of any call of a step, one test of tests/unit/sdk/workspace-transaction.spec.ts does"
+  local_checks[1]: tests/unit/sdk/transactions/step-messages.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: ""

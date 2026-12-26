@@ -26,8 +26,10 @@ import { resealHistoryRewrite } from "../../core/history/history.js";
 import { rebaseHistoryScalarPatch } from "./history-scalar-rebase.js";
 import {
   canonicalDocument,
+  normalizeBody,
   parseItemDocument,
   serializeItemDocument,
+  withItemText,
   type ItemDocumentFormatOptions,
 } from "../../core/item/item-format.js";
 import { splitAcceptanceCriteria } from "../../core/item/parse.js";
@@ -285,6 +287,20 @@ function advanceOrderedHistoryBranch(state: HistoryBranchProjection, target: num
   return advanceHistoryBranch(state, target);
 }
 
+/**
+ * An event of an older item can carry the move of its text out of the metadata (withItemText), or an older writer can have
+ * written that text beside the field. Either way the item has the text of the base, as the merged item takes it
+ * (takeUpMergeBase). When the other branch gave the item a text before, that part of the event is no edit, and would undo
+ * what the other branch wrote. Where the base, or the event's own branch before it (`own`), has a text, the event edits that.
+ */
+function withoutRepeatedTextMove(patch: HistoryPatchOp[], base: ReplayDocument, own: ReplayDocument, current: ReplayDocument): HistoryPatchOp[] {
+  // Without a text the other branch only cleared or dropped it, and the merged item keeps the one moved here.
+  const held = own.metadata.body;
+  const text = base.body === "" && own.body === "" && typeof held === "string" ? normalizeBody(held) : "";
+  if (text === "" || current.body === "") return patch;
+  return patch.filter(({ path, value }) => path !== "/body" || value !== text);
+}
+
 /** Rebase collection effects from branch snapshots rather than replaying stale array positions. */
 function historyUnionPatchProjection(ours: HistoryEntry[], theirs: HistoryEntry[], shared: number): NonNullable<Parameters<typeof reanchorHistoryEntries>[2]>["projectPatch"] {
   if (shared === 0) return undefined;
@@ -297,13 +313,14 @@ function historyUnionPatchProjection(ours: HistoryEntry[], theirs: HistoryEntry[
   return (entry, current) => {
     if (position++ < shared) return entry.patch;
     const identity = historyEntryIdentity(entry);
+    const oursPosition = oursBranch.positions.get(identity);
+    const own = (oursPosition === undefined ? theirsBranch : oursBranch).document;
     const oursState = advanceOrderedHistoryBranch(oursBranch, oursBranch.positions.get(identity));
     const theirsState = advanceOrderedHistoryBranch(theirsBranch, theirsBranch.positions.get(identity));
-    const scalarPatch = normalizeReplayPatchOps(entry.patch).filter((operation) => {
+    const scalarPatch = withoutRepeatedTextMove(normalizeReplayPatchOps(entry.patch), prefix, own, current).filter((operation) => {
       const [root, field] = operation.path.slice(1).split("/");
       return root !== "metadata" || !unionFields.has(field);
     });
-    const oursPosition = oursBranch.positions.get(identity);
     const next = rebaseHistoryScalarPatch(current, scalarPatch, {
       branch: oursPosition === undefined ? "theirs" : "ours",
       line: (oursPosition ?? theirsBranch.positions.get(identity)!) + 1,
@@ -1241,6 +1258,26 @@ function parseItemMergeSide(
   }
 }
 
+/**
+ * Take up a branch whose text an older layout holds in its metadata. A field the branch left as the base has it is not
+ * its edit, so the text it has beside that field is the one it means, also when it emptied a text of the base.
+ */
+function takeUpMergeSide(side: ItemDocument, base: ItemDocument): ItemDocument {
+  const { body: field, ...metadata } = side.metadata as ItemMetadata & { body?: unknown };
+  const isStale = [side.body, base.body].some((text) => text !== "") && field === (base.metadata as { body?: unknown }).body && withItemText(base) !== base;
+  return isStale ? { metadata: metadata as ItemMetadata, body: side.body } : withItemText(side);
+}
+
+/**
+ * Take up the base of a merge. Up to 2026.12.26 a write dropped a text that only the metadata held, so an empty branch
+ * does not say that it was cleared. When neither branch has the field any more, a text that one of them has is kept.
+ */
+function takeUpMergeBase(base: ItemDocument, branches: readonly ItemDocument[]): ItemDocument {
+  const taken = withItemText(base);
+  const isUnsure = branches.some(({ body }) => body === "") && !branches.some(({ metadata }) => Object.hasOwn(metadata, "body"));
+  return isUnsure ? { ...taken, body: base.body } : taken;
+}
+
 interface ItemMetadataMergeAccumulator {
   /** Merged metadata values keyed by canonical field name. */
   merged: Record<string, unknown>;
@@ -1467,16 +1504,17 @@ export function mergeItemDocuments(
 ): ItemDocumentMergeResult {
   const preferred: MergePreferredSide = options.preferred ?? "ours";
   const conflictResolution = options.conflictResolution ?? "preferred_side";
-  const ours = parseItemMergeSide(oursRaw, "ours", options);
-  const theirs = parseItemMergeSide(theirsRaw, "theirs", options);
+  const oursAsStored = parseItemMergeSide(oursRaw, "ours", options);
+  const theirsAsStored = parseItemMergeSide(theirsRaw, "theirs", options);
   if (baseRaw.trim().length === 0) {
     throw new PmCliError(
       "Duplicate item identity: add/add item documents have no common ancestor. Preserve both branches and assign distinct item ids before merging.",
       EXIT_CODE.CONFLICT,
-      { code: "item_identity_conflict", item_id: ours.metadata.id },
+      { code: "item_identity_conflict", item_id: oursAsStored.metadata.id },
     );
   }
-  const base = parseItemMergeSide(baseRaw, "base", options);
+  const baseAsStored = parseItemMergeSide(baseRaw, "base", options);
+  const [base, ours, theirs] = [takeUpMergeBase(baseAsStored, [oursAsStored, theirsAsStored]), takeUpMergeSide(oursAsStored, baseAsStored), takeUpMergeSide(theirsAsStored, baseAsStored)];
   if (base.metadata.id !== ours.metadata.id || base.metadata.id !== theirs.metadata.id) {
     throw new PmCliError(
       "Duplicate or mismatched item identity: all merge sides must address the common ancestor's item id.",
