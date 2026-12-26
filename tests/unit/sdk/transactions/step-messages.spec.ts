@@ -700,6 +700,62 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     });
   });
 
+  it("refuses a pause that has nothing to write before its release when the file of its item records another id", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id, other] } = await seed(pmPath, false, "Ended", "Bystander");
+      const workflows = path.join(pmPath, "schema", "workflows.json");
+      const stored = JSON.parse(await readFile(workflows, "utf8")) as { workflow: object };
+      await writeFile(workflows, JSON.stringify({ ...stored, workflow: { ...stored.workflow, open_status: "closed" } }));
+      await client.close(id!, "Done", { author } as never);
+      for (const claimed of [id!, other!]) await client.claim(claimed, { author, force: true } as never);
+      const file = path.join(pmPath, "tasks", `${id}.toon`);
+      await writeFile(file, (await readFile(file, "utf8")).replace(`id: ${id}`, `id: ${other}`));
+      await expect(commitItemMutations({ pmRoot: pmPath, author, transactionId: "ended", mutations: [twice[0]!.row(id!)] })).rejects.toThrow(`stored as ${id} records the id ${other}`);
+      expect((await client.get(other!)).item).toMatchObject({ assignee: author });
+    });
+  });
+
+  it("releases the claim whose principal another writer only named after the first write of a pause", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Principal named");
+      const [{ row, first, status }] = twice as [typeof twice[number]];
+      await client.update(id!, { assignee: author, status: "in_progress", author } as never);
+      expect((await client.get(id!)).item).not.toHaveProperty("claim_principal");
+      const batch = { pmRoot: pmPath, author, transactionId: "named", mutations: [row(id!)] };
+      const marker = await start(pmPath, batch);
+      await withTransactionStepMutation({ pmRoot: pmPath, itemId: id!, marker }, () => first(client, id!, marker));
+      await mutateItemWithHistoryContext({
+        pmRoot: pmPath, settings: await readSettings(pmPath), id: id!, op: "update", author,
+        mutate: ({ metadata }) => {
+          metadata.claim_principal = author;
+          return { changedFields: ["claim_principal"] };
+        },
+      });
+      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
+      const { item } = await client.get(id!);
+      expect(item).toMatchObject({ status });
+      expect(item).not.toHaveProperty("assignee");
+    });
+  });
+
+  it("releases the claim of the holder a pause left, also when that holder claimed the item again since", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Claimed again");
+      const [{ row, first, status }] = twice as [typeof twice[number]];
+      await client.claim(id!, { author } as never);
+      await client.update(id!, { status: "in_progress", author } as never);
+      const batch = { pmRoot: pmPath, author, transactionId: "again", mutations: [row(id!)] };
+      const marker = await start(pmPath, batch);
+      await withTransactionStepMutation({ pmRoot: pmPath, itemId: id!, marker }, () => first(client, id!, marker));
+      await client.release(id!, { author } as never);
+      await client.claim(id!, { author } as never);
+      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
+      const { item } = await client.get(id!);
+      expect(item).toMatchObject({ status });
+      expect(item).not.toHaveProperty("assignee");
+    });
+  });
+
   it("finishes a pause on its item when the file of the item records another id by then", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, ids: [id, other] } = await seed(pmPath, false, "Renamed", "Bystander");

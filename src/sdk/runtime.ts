@@ -882,6 +882,11 @@ function asRejectionError(error: unknown): Error {
   return new Error(text, { cause: error });
 }
 
+/** Whether the caller of a client asked for no extensions. An active-extension-host client disables them only internally. */
+function runsWithoutExtensions(defaults: PmClientDefaults): boolean {
+  return defaults.noExtensions === true && defaults[ACTIVE_EXTENSION_HOST_CONTEXT] !== true;
+}
+
 /**
  * Programmatic pm client for custom tools, CI jobs, bots, and embedded runtimes.
  *
@@ -1047,9 +1052,8 @@ export class PmClient {
       return revisions.bindExpectedItemRevisions(expectations, { pmRoot });
     });
     // pm-gh1677: recovery reads name this client's tracker, wherever the caller's process runs, and keep
-    // its extension isolation. An active-extension-host client disables extensions only internally.
-    const isolated = this.defaults.noExtensions === true && this.defaults[ACTIVE_EXTENSION_HOST_CONTEXT] !== true;
-    return revisions.runWithBoundItemRevisionScope(scope, operation, { scopeArgs: ["--pm-path", tracker, ...(isolated ? ["--no-extensions"] : [])] });
+    // its extension isolation.
+    return revisions.runWithBoundItemRevisionScope(scope, operation, { scopeArgs: ["--pm-path", tracker, ...(runsWithoutExtensions(this.defaults) ? ["--no-extensions"] : [])] });
   }
 
   /** Return the same context snapshot produced by `pm context`. */
@@ -1061,7 +1065,7 @@ export class PmClient {
 
   /** Read every item through the scalar-only metadata cache without materializing heavy collections or bodies. */
   listAllItemMetadataLight(): Promise<ItemMetadata[]> {
-    return listClientItemMetadataLight(this.defaults.path, this.defaults.cwd);
+    return listClientItemMetadataLight(this.defaults.path, this.defaults.cwd, runsWithoutExtensions(this.defaults));
   }
 
   /** List items with the MCP/agent compact defaults. */

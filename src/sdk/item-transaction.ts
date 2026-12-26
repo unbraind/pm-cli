@@ -655,8 +655,8 @@ async function isUpdateMarkerApplied(
  * edits, with the step in the context and no message; the write that completes
  * a step has one. A row that `releases` the claim after its first write is
  * complete with the entry of the release, which is written also where no claim
- * is left, or once another writer holds the item, whose claim is not the row's
- * to release.
+ * is left. Whether someone else holds the item by then is judged under its lock
+ * (withLastRelease).
  */
 async function stepProgress(
   pmRoot: string,
@@ -676,14 +676,9 @@ async function stepProgress(
   const attempt = entries.slice(undoneAt + 1).filter((entry) => namesStep(entry, applyMarker));
   if (attempt.length === 0) return "none";
   const isComplete = releases
-    ? attempt.some(({ op }) => op === "release") || entries.slice(entries.lastIndexOf(attempt.at(-1)!) + 1).some(givesHolder)
+    ? attempt.some(({ op }) => op === "release")
     : attempt.some(({ message }) => message !== undefined);
   return isComplete ? "applied" : "partial";
-}
-
-/** Whether a history entry makes someone the holder of its item, by a claim or by any other write that assigns it. */
-function givesHolder({ patch }: HistoryEntry): boolean {
-  return patch.some(({ op, path: field }) => op !== "remove" && (field === "/metadata/assignee" || field === "/metadata/claim_principal"));
 }
 
 /**
@@ -1801,6 +1796,40 @@ async function readHolderAfterFirstWrite(config: BulkMutationStepConfig, storage
   return holderOf(metadata);
 }
 
+/**
+ * Judge under the item lock who holds the item of a row that writes twice.
+ * `left` is the holder its first write left, when that is stored already. A
+ * write of a hook, which can also come after the row, is neither judged nor
+ * taken for the row's.
+ */
+function guardRowHolder(config: BulkMutationStepConfig, stepId: string, id: string, left: ItemHolder | undefined): {
+  condition: Parameters<typeof runWithItemMutationPrecondition>[0];
+  isTakenOver: () => Promise<boolean>;
+} {
+  let holder = left;
+  const isOwnWrite = (): boolean => attributedHistoryContext(config.pmRoot, id)?.item_transaction_step === bulkHistoryMarker(config.transactionId, stepId, "apply");
+  return {
+    condition: {
+      pmRoot: config.pmRoot,
+      id,
+      validate: ({ metadata }) => {
+        if (!isOwnWrite()) return;
+        // Judged under the lock, because the second command of the row acts on the id that the first one stores.
+        if (holder === undefined) assertRowNamesItsItem(id, metadata.id);
+        if (hasOtherHolder(metadata, holder)) throw new PmCliError(`Item ${id} has another holder by now`, EXIT_CODE.CONFLICT);
+      },
+      committed: ({ metadata }) => {
+        if (isOwnWrite()) holder ??= holderOf(metadata);
+      },
+    },
+    // Read again after an error, because the ownership check of the release can refuse another holder as well.
+    isTakenOver: async () => {
+      const current = await readExactItemSnapshot(config.pmRoot, id);
+      return current !== undefined && hasOtherHolder(current.document.metadata, holder);
+    },
+  };
+}
+
 /** Run the release of a row whose first write is stored already, whatever other writers added to the item since. */
 async function finishRelease(config: BulkMutationStepConfig, mutation: BulkItemCloseMutation | BulkItemReleaseMutation, stepId: string, storageId: string): Promise<WorkspaceTransactionJsonValue> {
   const { message, force, handoff } = mutation.options!;
@@ -1834,28 +1863,14 @@ function withLastRelease(config: BulkMutationStepConfig, mutation: BulkItemClose
       // Another writer can have taken the item since the coordinator inspected the row.
       if (progress === "applied") return done(snapshot);
       const id = progress === "partial" ? snapshot!.storageId : startedTargetId(config, step.id, captured);
-      // A write of a hook, which can also come after the row, is neither judged nor taken for the row's.
-      const isOwnWrite = (): boolean => attributedHistoryContext(config.pmRoot, id)?.item_transaction_step === bulkHistoryMarker(config.transactionId, step.id, "apply");
-      let holder = progress === "partial" ? await readHolderAfterFirstWrite(config, id, step.id) : undefined;
+      // Where the item has the status of the first write already, that write can be left out, and the lock never judges the id.
+      if (progress === "none" && snapshot !== undefined) assertRowNamesItsItem(id, snapshot.id);
+      const guard = guardRowHolder(config, step.id, id, progress === "partial" ? await readHolderAfterFirstWrite(config, id, step.id) : undefined);
       try {
-        return await runWithItemMutationPrecondition({
-          pmRoot: config.pmRoot,
-          id,
-          validate: ({ metadata }) => {
-            if (!isOwnWrite()) return;
-            // Judged under the lock, because the second command of the row acts on the id that the first one stores.
-            if (holder === undefined) assertRowNamesItsItem(id, metadata.id);
-            if (hasOtherHolder(metadata, holder)) throw new PmCliError(`Item ${id} has another holder by now`, EXIT_CODE.CONFLICT);
-          },
-          committed: ({ metadata }) => {
-            if (isOwnWrite()) holder ??= holderOf(metadata);
-          },
-        }, async () => (progress === "partial" ? finishRelease(config, mutation, step.id, id) : step.apply(captured)) as Promise<WorkspaceTransactionJsonValue | undefined>);
+        return await runWithItemMutationPrecondition(guard.condition, async () => (progress === "partial" ? finishRelease(config, mutation, step.id, id) : step.apply(captured)) as Promise<WorkspaceTransactionJsonValue | undefined>);
       } catch (error: unknown) {
         const after = await inspect(captured);
-        // The refusal can come from the ownership check of the release as well, and the history need not show a claim.
-        const current = after.progress === "partial" ? await readExactItemSnapshot(config.pmRoot, id) : undefined;
-        if (after.progress === "applied" || (current !== undefined && hasOtherHolder(current.document.metadata, holder))) return done(after.snapshot);
+        if (after.progress === "applied" || (after.progress === "partial" && await guard.isTakenOver())) return done(after.snapshot);
         throw error;
       }
     },

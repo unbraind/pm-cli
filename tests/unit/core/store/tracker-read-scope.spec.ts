@@ -458,19 +458,30 @@ describe("reads that name only the tracker", () => {
   });
 
   it.each([
-    { name: "keep a text that a branch restored from the field, above which its file had another one", text: "New", first: {}, keepsField: false, body: "Old" },
-    { name: "keep the edit of the other branch beside the text of the field, which an older version wrote", text: "", first: { body: "New" }, keepsField: true, body: "New" },
-  ])("judge a text by the base in a merged history: $name", async ({ text, first, keepsField, body }) => {
+    { name: "keep a text that a branch restored from the field, above which its file had another one", text: "New", first: [["title", "Second"]], other: [["restore", "Old"]], body: "Old" },
+    { name: "keep a text that an older version wrote after it had cleared the one of the base", text: "Original", first: [["body", "Edited"], ["body", "Original"]], other: [["body", ""], ["body", "Old"]], body: "Old" },
+    { name: "keep the edit of the other branch beside the text of the field, which an older version wrote", text: "", first: [["body", "New"]], other: [["body", "Old"]], body: "New" },
+  ])("judge a text by the base in a merged history: $name", async ({ text, first, other, body }) => {
     const at = (second: number) => `2026-01-01T00:00:0${second}.000Z`;
-    const older = { metadata: { id: "pm-a", title: "First", type: "Task", status: "open", priority: 2, tags: [], created_at: at(0), updated_at: at(0), body: "Old" }, body: text };
-    const { body: _field, ...own } = older.metadata;
-    const entry = (second: number, before: object, after: object) => `${JSON.stringify(createHistoryEntry({ nowIso: at(second), author: "reader", op: second === 0 ? "create" : "update", before: before as never, after: after as never }))}\n`;
+    type State = { metadata: Record<string, unknown>; body: string };
+    const entry = (second: number, before: State, after: State) => `${JSON.stringify(createHistoryEntry({ nowIso: at(second), author: "reader", op: second === 0 ? "create" : "update", before: before as never, after: after as never }))}\n`;
+    const older: State = { metadata: { id: "pm-a", title: "First", type: "Task", status: "open", priority: 2, tags: [], created_at: at(0), updated_at: at(0), body: "Old" }, body: text };
     const base = entry(0, { metadata: {}, body: "" }, older);
-    const titled = `${base}${entry(1, older, { ...older, ...first, metadata: { ...older.metadata, title: "Second", updated_at: at(1) } })}`;
-    const restored = `${base}${entry(2, older, { metadata: { ...(keepsField ? older.metadata : own), updated_at: at(2) }, body: "Old" })}`;
-    for (const [left, right] of [[titled, restored], [restored, titled]] as const) {
+    // The events of the branches alternate, the first one ahead. An older version leaves the field, a restore takes it out.
+    const branch = (edits: string[][], ahead: number) => {
+      let state = older;
+      return base + edits.map(([kind, value], index) => {
+        const { body: field, ...metadata } = state.metadata;
+        const second = 1 + ahead + index * 2;
+        const next: State = { metadata: { ...metadata, ...(kind === "restore" ? {} : { body: field }), ...(kind === "title" ? { title: value } : {}), updated_at: at(second) }, body: kind === "title" ? state.body : value! };
+        const line = entry(second, state, next);
+        state = next;
+        return line;
+      }).join("");
+    };
+    for (const [left, right] of [[branch(first, 0), branch(other, 1)], [branch(other, 1), branch(first, 0)]] as const) {
       const entries = mergeHistoryStreams(base, left, right).merged.trim().split("\n").map((line) => JSON.parse(line) as HistoryEntry);
-      expect(replayHistoryToTarget(entries, entries.length - 1)).toMatchObject({ metadata: { title: "Second" }, body });
+      expect(replayHistoryToTarget(entries, entries.length - 1)).toMatchObject({ body });
     }
   });
 
@@ -720,7 +731,7 @@ describe("reads that name only the tracker", () => {
     });
   });
 
-  it("read light metadata through a client as every other reader does, with the types of active extensions", async () => {
+  it("read light metadata through a client as every other reader does, with the types of active extensions unless it runs without", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, task } = await seed(pmPath);
       const registrations = createEmptyExtensionRegistrationRegistry();
@@ -734,8 +745,10 @@ describe("reads that name only the tracker", () => {
         const listed = await listAllItemMetadataLight(pmPath);
         expect(listed.map(({ id }) => id)).toContain("pm-ticket");
         const index = await derivedFiles(pmPath);
-        expect(await client.listAllItemMetadataLight()).toEqual(listed);
+        expect(await new PmClient({ pmRoot: pmPath }).listAllItemMetadataLight()).toEqual(listed);
         expect(await derivedFiles(pmPath)).toEqual(index);
+        // The client of the seed runs without extensions.
+        expect(await client.listAllItemMetadataLight()).toEqual(listed.filter(({ id }) => id !== "pm-ticket"));
       } finally { setActiveExtensionRegistrations(null); }
     });
   });

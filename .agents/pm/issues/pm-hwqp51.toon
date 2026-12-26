@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[3]: lifecycle,sdk,transactions
 created_at: "2026-12-25T23:56:00.060Z"
-updated_at: "2026-12-26T12:56:23.938Z"
+updated_at: "2026-12-26T13:23:50.026Z"
 closed_at: "2026-12-26T02:26:29.749Z"
 completed_at: "2026-12-26T02:26:29.749Z"
 author: "harness:claude-code"
@@ -24,7 +24,7 @@ affected_version: 2026.12.25
 component: sdk
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-dox5dd,discovered_from,"2026-12-25T23:56:00.060Z","harness:claude-code","cli:create:dep",detected
-notes[19]{created_at,author,text}:
+notes[20]{created_at,author,text}:
   "2026-12-26T02:01:41.348Z","harness:claude-code","A release writes its history entry also when no claim is left, so a row that releases after another write is complete only with that entry. A close row with releaseAssignment had the same gap: stopped between its two writes, it was taken for done and never ran the release."
   "2026-12-26T02:56:06.986Z","harness:claude-code","Review follow-up in PR #1907: a row that releases after its first write is also done once another writer claimed the item, because the release leaves that claim alone and stores no entry. A row that writes twice is refused before its first write when the file of its item records another id. A pause no longer passes its step marker on as a message, which a workspace whose open status is the close status stored as the close reason. A handoff of an item nobody holds is left to the command to refuse."
   "2026-12-26T03:30:33.500Z","harness:claude-code","Second review of PR #1907: undoing the first write before running the row again failed once another writer had added a comment in between, and repeated the closure. A resumed batch now runs only the missing release, and a rollback still undoes both writes. A row is also done when another writer holds the item by then, whichever command made it the holder."
@@ -44,6 +44,7 @@ notes[19]{created_at,author,text}:
   "2026-12-26T12:13:59.952Z","harness:claude-code","Seventeenth review of PR #1907: the holder a row leaves is taken only from a write with the marker of its own step. A bulk operation nested in a hook carries an attribution as well."
   "2026-12-26T12:44:43.972Z","harness:claude-code","Eighteenth review of PR #1907: the check for another holder judges only writes with the marker of the row's own step. A write that a hook started and that comes after the row is not refused."
   "2026-12-26T12:56:23.937Z","harness:claude-code","Follow-up of the eighteenth review of PR #1907: whether the file of the item records another id is judged under the item lock, right before the first write. A row that is resumed for its release acts on the stored item, so the check does not apply there."
+  "2026-12-26T13:23:50.026Z","harness:claude-code","Nineteenth review of PR #1907: one rule decides which claim a row that writes twice releases, the claim of whoever held the item after its first write. The holder is compared under the item lock. The earlier search of the history for a claim is gone, because it judged the shape of an entry and not the holder. A row that has nothing to write before its release is refused as well when the file of its item records another id."
 files[3]{path,scope,note}:
   src/sdk/item-transaction.ts,project,Rows that write twice
   src/sdk/transactions/planned-close-reasons.ts,project,Rows that write twice

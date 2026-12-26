@@ -291,12 +291,12 @@ function advanceOrderedHistoryBranch(state: HistoryBranchProjection, target: num
  * An event of an older item can carry the move of its text out of the metadata (withItemText), or an older writer can have
  * written that text beside the field. Either way the item has the text of the base, as the merged item takes it
  * (takeUpMergeBase). When the other branch gave the item a text before, that part of the event is no edit, and would undo
- * what the other branch wrote. An event whose own branch had a text before it (`own`) edits that one.
+ * what the other branch wrote. Where the base, or the event's own branch before it (`own`), has a text, the event edits that.
  */
-function withoutRepeatedTextMove(patch: HistoryPatchOp[], own: ReplayDocument, current: ReplayDocument): HistoryPatchOp[] {
+function withoutRepeatedTextMove(patch: HistoryPatchOp[], base: ReplayDocument, own: ReplayDocument, current: ReplayDocument): HistoryPatchOp[] {
   // Without a text the other branch only cleared or dropped it, and the merged item keeps the one moved here.
   const held = own.metadata.body;
-  const text = own.body === "" && typeof held === "string" ? normalizeBody(held) : "";
+  const text = base.body === "" && own.body === "" && typeof held === "string" ? normalizeBody(held) : "";
   if (text === "" || current.body === "") return patch;
   return patch.filter(({ path, value }) => path !== "/body" || value !== text);
 }
@@ -317,7 +317,7 @@ function historyUnionPatchProjection(ours: HistoryEntry[], theirs: HistoryEntry[
     const own = (oursPosition === undefined ? theirsBranch : oursBranch).document;
     const oursState = advanceOrderedHistoryBranch(oursBranch, oursBranch.positions.get(identity));
     const theirsState = advanceOrderedHistoryBranch(theirsBranch, theirsBranch.positions.get(identity));
-    const scalarPatch = withoutRepeatedTextMove(normalizeReplayPatchOps(entry.patch), own, current).filter((operation) => {
+    const scalarPatch = withoutRepeatedTextMove(normalizeReplayPatchOps(entry.patch), prefix, own, current).filter((operation) => {
       const [root, field] = operation.path.slice(1).split("/");
       return root !== "metadata" || !unionFields.has(field);
     });
