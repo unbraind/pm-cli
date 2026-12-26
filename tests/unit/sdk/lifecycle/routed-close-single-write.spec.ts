@@ -441,6 +441,11 @@ describe("creating an item that already ended", () => {
       const declared = await client.create({ title: "Work", type: "Task", createMode: "progressive", closingSummary: "Expected" } as never) as unknown as { item: Record<string, unknown>; warnings: string[] };
       expect(declared.item).toMatchObject({ status: "open", close_reason: "Expected" });
       expect(declared.warnings.join()).not.toContain("close_reason_not_stored");
+      // The same holds for a field that stores it as a list.
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "close_reason", type: "string_array", commands: ["create"] }] }));
+      const listed = await make("open");
+      expect(listed.item).toMatchObject({ status: "open", close_reason: ["First"] });
+      expect(listed.warnings).toEqual([]);
     });
   });
 });

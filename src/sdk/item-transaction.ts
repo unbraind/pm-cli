@@ -1266,9 +1266,7 @@ function assertCreateNotClosedByCompensation(config: BulkMutationStepConfig, sna
   // The attribution of the rollback decides. Earlier releases recorded none, so there the reason that the closure stored does.
   const attributed = latestClose?.context?.transaction_compensation as { transaction_id?: string } | undefined;
   const compensated = attributed?.transaction_id === config.transactionId || latestClose?.patch.some((change) =>
-    change.op === "add" || change.op === "replace"
-      ? change.path === "/metadata/close_reason" && change.value === reason
-      : false);
+    change.path === "/metadata/close_reason" && (change as { value?: unknown }).value === reason);
   if (compensated) throw new PmCliError(
     `Created item ${snapshot.id} remains closed by transaction compensation; explicitly reopen or reconcile it before retrying.`,
     EXIT_CODE.CONFLICT,

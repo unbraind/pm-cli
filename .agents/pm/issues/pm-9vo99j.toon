@@ -1,0 +1,24 @@
+id: pm-9vo99j
+title: A schema field named front_matter makes the stored item read back as the value of the field
+description: "The TOON reader takes a front_matter object at the top of an item file for the wrapper of an older layout. A schema field may use the same key, so an update that stores a copy of an item's metadata there reports its own title, and the next read returns the title from the copy."
+type: Issue
+status: open
+priority: 3
+tags[3]: schema,sdk,storage
+created_at: "2026-12-26T00:26:57.840Z"
+updated_at: "2026-12-26T00:26:57.840Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "A schema cannot declare a field that is stored under a key which the item file layout reserves, and the refusal names the key; A write whose stored file reads back as another item is refused before it is written"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: medium
+repro_steps: "Declare an update field {key: front_matter, type: object}; update an item with title Outer and that field set to the item's metadata with title Nested; read the item"
+expected_result: "The field is refused when it is declared, or the item reads back with title Outer"
+actual_result: The update reports Outer and the next read returns Nested
+affected_version: 2026.12.25
+component: sdk
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-9u18ud,discovered_from,"2026-12-26T00:26:57.840Z","harness:claude-code","cli:create:dep",detected
+body: ""
