@@ -2059,9 +2059,11 @@ row with `pause` returns the item to the open status first, and a close row with
 changes are needed, the row is two writes: a batch that stopped between them
 runs the missing release when it resumes, and a rollback undoes both. The row
 releases the claim of whoever held the item after its first write, also when
-that holder claimed it again since. The claim of anyone else is kept, and the
-row is then done without the release. The row is refused before its first write when the file of its item
-records another id, because the release would reach the item with that id. A
+that holder claimed it again since. The one exception is an author who claimed
+and closed the item in the meantime: the release then ends no claim and warns
+with `release_claim_ended_by_close`. The claim of anyone else is kept, and the
+row is then done without the release. The row is refused before its first write
+when the file of its item records another id, because the release would reach the item with that id. A
 close row whose item was closed before the row started is taken for done and
 releases nothing. A resumed batch keeps the receipts its journal recorded and
 never runs a recorded row again; a row written or half written just before the

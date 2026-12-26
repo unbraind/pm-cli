@@ -398,6 +398,17 @@ describe("GitHub workflow contract", () => {
     expect(workflow.jobs.gates["timeout-minutes"]).toBeGreaterThanOrEqual(28);
   });
 
+  it("requires a pull request without CodeFactor findings in the required static gate, also after another gate failed (pm-vketwv)", async () => {
+    const workflow = parse(await readFile(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8"));
+    const step = (workflow.jobs.gates.steps as Array<{ name?: string; if?: string; run?: string; env?: Record<string, string>; "continue-on-error"?: unknown }>).find(({ run }) => run?.includes("--pull-request-head"));
+    expect(step).toMatchObject({
+      if: "${{ !cancelled() && matrix.gate == 'static' && github.event_name == 'pull_request' }}",
+      env: { PULL_REQUEST_HEAD: "${{ github.event.pull_request.head.sha }}" },
+      run: 'node scripts/release/hosted-analysis-gate.mjs --repo "${GITHUB_REPOSITORY}" --sha "${PULL_REQUEST_HEAD}" --pull-request-head --json',
+    });
+    expect(step).not.toHaveProperty("continue-on-error");
+  });
+
   it("retains bounded advisory receipts after failed and successful static gates", async () => {
     const workflow = parse(await readFile(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8"));
     const steps = workflow.jobs.gates.steps as Array<{

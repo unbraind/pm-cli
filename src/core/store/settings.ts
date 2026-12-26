@@ -2058,6 +2058,18 @@ async function readConfigurationOnlySettings(pmRoot: string): Promise<SettingsRe
   };
 }
 
+/**
+ * Run the read hooks for one settings file, unless one of them is what reads it: a read hook that reads the same
+ * settings again, itself or through a listing, would otherwise never end. That includes work it leaves running: a read
+ * that work makes later runs no hook either.
+ */
+async function runSettingsReadHooks(settingsPath: string): Promise<void> {
+  const file = await realpath(settingsPath).catch(() => path.resolve(settingsPath));
+  const hooked = settingsReadHookFiles.getStore() ?? [];
+  if (hooked.includes(file)) return;
+  await settingsReadHookFiles.run([...hooked, file], () => runActiveOnReadHooks({ path: settingsPath, scope: "project" }));
+}
+
 /** Implements read settings with metadata for the public runtime surface of this module. */
 export async function readSettingsWithMetadata(
   pmRoot: string,
@@ -2065,15 +2077,7 @@ export async function readSettingsWithMetadata(
   if (isConfigurationOnlySettingsRead(pmRoot)) return readConfigurationOnlySettings(pmRoot);
   const settingsPath = getSettingsPath(pmRoot);
   let trackedPathsForFailure: string[] = [settingsPath];
-  if (hasActiveOnReadHooks()) {
-    // A read hook that reads the same settings again, itself or through a listing, would otherwise never end. That
-    // includes work it leaves running: a read that work makes later runs no hook either.
-    const file = await realpath(settingsPath).catch(() => path.resolve(settingsPath));
-    const hooked = settingsReadHookFiles.getStore() ?? [];
-    if (!hooked.includes(file)) {
-      await settingsReadHookFiles.run([...hooked, file], () => runActiveOnReadHooks({ path: settingsPath, scope: "project" }));
-    }
-  }
+  if (hasActiveOnReadHooks()) await runSettingsReadHooks(settingsPath);
 
   const cachedResult = getSettingsReadCacheEntry<SettingsReadResult>(pmRoot);
   if (cachedResult) {

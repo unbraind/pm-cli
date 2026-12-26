@@ -972,12 +972,24 @@ function readBranchProtection(repository) {
   };
 }
 
+/**
+ * Judge only what CodeFactor reports for the head of a pull request (pm-vketwv).
+ * Its check run succeeds with minor findings, which a release refuses, so the
+ * same rule has to hold before the merge. The commit is no release candidate
+ * yet: its provenance and the protection of `main` are proved after the merge.
+ */
+function reportPullRequestHead(outputJson, repository, sha, codeFactor) {
+  const { ok, analyzer, reason } = codeFactor;
+  const scope = { repository, sha, analysis_source: "pull_request_head" };
+  report(outputJson, ok ? { ok, ...scope, analyzers: { codefactor: analyzer } } : { ok, reason, ...scope }, ok ? 0 : 1);
+}
+
 /** Execute the exact-head hosted analyzer gate. */
 function main() {
   const { flags } = parseFlags(process.argv.slice(2));
   if (flags.get("help") || flags.get("h")) {
     console.log(
-      "Usage: node scripts/release/hosted-analysis-gate.mjs [--json] [--repo owner/name] [--sha <40-character-sha>]",
+      "Usage: node scripts/release/hosted-analysis-gate.mjs [--json] [--repo owner/name] [--sha <40-character-sha>] [--pull-request-head]",
     );
     return;
   }
@@ -1001,6 +1013,10 @@ function main() {
       { ...analyzerEvidence, repository: repository.value, sha: sha.value },
       1,
     );
+    return;
+  }
+  if (flagBool(flags, "pull-request-head", false)) {
+    reportPullRequestHead(outputJson, repository.value, sha.value, analyzerEvidence.codeFactor);
     return;
   }
   const protectionPayload = readBranchProtection(repository.value);

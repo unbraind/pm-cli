@@ -634,6 +634,31 @@ describe("scripts/release/hosted-analysis-gate", () => {
     expect(spawnSync).toHaveBeenCalledTimes(2);
   });
 
+  it("judges the head of a pull request by the findings alone, before any provenance or branch policy exists (pm-vketwv)", async () => {
+    const spawnSync = mockCommands();
+    const payload = await runJson(["--repo", "unbraind/pm-cli", "--sha", SHA, "--pull-request-head"], "hostedAnalysisPullRequest");
+    expect(payload).toEqual({
+      ok: true,
+      repository: "unbraind/pm-cli",
+      sha: SHA,
+      analysis_source: "pull_request_head",
+      analyzers: { codefactor: expect.objectContaining({ new_issues: 0, outstanding_annotations: 0 }) },
+    });
+    expect(process.exitCode).toBe(0);
+    expect(spawnSync).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a finding below a successful check", [{ name: "CodeFactor", status: "completed", conclusion: "success", output: { title: "1 minor issue found.", annotations_count: 1 } }], "0 outstanding annotations (1)"],
+    ["a check that still runs", [{ name: "CodeFactor", status: "in_progress", conclusion: null }], "not complete (in_progress)"],
+    ["no result", [], "missing for the exact commit"],
+  ])("refuses the head of a pull request with %s (pm-vketwv)", async (_name, checkRuns, reason) => {
+    mockCommands({ checks: { check_runs: checkRuns } as never });
+    const payload = await runJson(["--repo", "unbraind/pm-cli", "--sha", SHA, "--pull-request-head"], "hostedAnalysisPullRequestRefused");
+    expect(payload).toEqual({ ok: false, repository: "unbraind/pm-cli", sha: SHA, analysis_source: "pull_request_head", reason: expect.stringContaining(reason) });
+    expect(process.exitCode).toBe(1);
+  });
+
   it.each([
     `## ${RELEASE_VERSION}`,
     `## ${RELEASE_VERSION} - 2026-08-23`,

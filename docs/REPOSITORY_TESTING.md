@@ -166,6 +166,11 @@ proof runs after the final commit is pushed and CodeFactor has finished:
 pnpm quality:hosted-analysis
 ```
 
+On a pull request, the static gate runs it with `--pull-request-head`. That mode
+judges only what CodeFactor reports for the head, because the provenance and the
+branch policy of a release candidate exist after the merge
+([pm-vketwv](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-vketwv.toon)).
+
 This command reads commit-scoped GitHub results for `git rev-parse HEAD`. It
 passes only when CodeFactor completes successfully with zero outstanding
 annotations and a title that reports no issues or only fixed ones. The exact
