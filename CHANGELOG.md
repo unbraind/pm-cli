@@ -18,6 +18,10 @@
 
 ### Fixed
 
+- A schema field named front_matter makes the stored item read back as the value of the field ([pm-9vo99j](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-9vo99j.toon))
+- A transaction row loses track of its item when a peer deletes and restores it, or shadows its alias, while the row runs ([pm-dnmyau](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-dnmyau.toon))
+- A transaction row that releases a claim with pause fails after its writes ([pm-hwqp51](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-hwqp51.toon))
+- GH-1905: listAllItemMetadata with only a tracker path silently omits items of custom types ([pm-gh1905](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1905.toon))
 - A harness filter finds an event recorded with a null harness only through the index ([pm-okb97m](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-okb97m.toon))
 - A writer without the index lock is not recognized by another SDK entry point ([pm-77b4fc](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-77b4fc.toon))
 - Two source files contain a raw NUL byte, so git and GitHub show no diff for them ([pm-6m2ud3](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6m2ud3.toon))

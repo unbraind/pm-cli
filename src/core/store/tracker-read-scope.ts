@@ -1,0 +1,47 @@
+/**
+ * @module core/store/tracker-read-scope
+ *
+ * Resolves what a reader has to know about a tracker to reach every item it
+ * holds, for callers that name only the tracker (GH-1905).
+ */
+import { getActiveExtensionRegistrations } from "../extensions/index.js";
+import { resolveItemTypeRegistry } from "../item/type-registry.js";
+import type { ItemFormat, RuntimeSchemaSettings } from "../../types/index.js";
+import { readSettingsWithMetadata } from "./settings.js";
+
+/** The settings of a tracker that decide which item files a read finds and how it parses them. */
+export interface TrackerReadScope {
+  /** Prefix of generated item ids, which an id given without it is completed with. */
+  idPrefix: string;
+  /** Item format the tracker writes. */
+  preferredFormat: ItemFormat;
+  /** Folder of every item type: built-in, declared by the schema or registered by an active extension. */
+  typeToFolder: Record<string, string>;
+  /** Fields, statuses and types the workspace declares. */
+  schema: RuntimeSchemaSettings;
+}
+
+/**
+ * Complete the members a caller left undefined from the settings of the
+ * tracker, so that a short call reads what every other surface reads, under the
+ * same cache context. Given members are kept, and settings are read only when
+ * one is missing. Warnings about those settings are appended, because a tracker
+ * whose settings cannot be read falls back to the built-in types.
+ */
+export async function resolveTrackerReadScope<Key extends keyof TrackerReadScope>(
+  pmRoot: string,
+  given: { [Member in Key]: TrackerReadScope[Member] | undefined },
+  warnings: string[] = [],
+): Promise<Pick<TrackerReadScope, Key>> {
+  const omitted = (Object.keys(given) as Key[]).filter((key) => given[key] === undefined);
+  if (omitted.length === 0) return given as Pick<TrackerReadScope, Key>;
+  const { settings, warnings: found } = await readSettingsWithMetadata(pmRoot);
+  warnings.push(...found.filter((warning) => !warnings.includes(warning)));
+  const stored: TrackerReadScope = {
+    idPrefix: settings.id_prefix,
+    preferredFormat: settings.item_format,
+    typeToFolder: resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).type_to_folder,
+    schema: settings.schema,
+  };
+  return { ...given, ...Object.fromEntries(omitted.map((key) => [key, stored[key]])) } as Pick<TrackerReadScope, Key>;
+}

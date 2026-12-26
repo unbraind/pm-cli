@@ -40,7 +40,7 @@ function suppliedReason(options: UpdateCommandOptions, fields: Readonly<Record<s
 /**
  * Raise the refusal the update itself would raise under a policy that requires close reasons.
  *
- * Only the first row of a batch that can change an item's state is judged here,
+ * Only the first row of a batch that can close an item is judged here,
  * from the state the item is stored in. Any other row is refused by its own
  * write, which undoes the rows before it. So is a row whose id can reach an item that an
  * earlier row creates, unless the id is the stored one, which comes first.
@@ -60,7 +60,8 @@ export async function assertPlannedCloseReasons(
     if (describesCurrentTerminalState(await item.readState(), options, { statusRegistry, settings })) return;
     requireTerminalReasonWithRecovery({ explicit: suppliedReason(options, fields), message: options.message }, true, { operation: "update", status: statusRegistry.close_status });
   };
-  // Files of the items that earlier rows can change the state of, which a release does not. Several spellings can reach one file.
+  // Files of the items that earlier rows can close. A release never does, also when it pauses its item or hands it over,
+  // so the row after it still needs its reason. Several spellings can reach one file.
   const reached = new Set<string>();
   const created = new Set<string>();
   for (const [index, mutation] of mutations.entries()) {

@@ -3880,6 +3880,14 @@
       ],
       "package_version": "2026.12.25",
       "reason": "Two unions have a new value, which a switch over every value has to handle: WorkspaceTransactionGcEntry.reason has locked (pm-j8fwia), and TerminalReasonRecoveryContext.operation has update (pm-nvzuj9). pm-9u18ud, pm-dox5dd, pm-nvzuj9: everything else is an optional addition. A mutation can name an operation it performs first (precededBy, with the new ItemMutationOutcome and PrecedingItemMutation), a guard SDK can be given a staged item, WorkspaceTransactionStep.inspect receives the journaled result and can report a partial step, an exact lookup scope can pin a second spelling, and BulkItemMutationOutcome carries the receipts of update and close rows; existing callbacks, steps and callers keep compiling"
+    },
+    {
+      "changes": [
+        "signature ./sdk:BulkItemReleaseMutation",
+        "signature ./sdk:WorkspaceTransactionStep"
+      ],
+      "package_version": "2026.12.25",
+      "reason": "Additive: inspect, prepareCompensation and apply of WorkspaceTransactionStep receive the data the step captured as a trailing argument; the options of BulkItemReleaseMutation name pause and handoff"
     }
   ],
   "entrypoints": {
@@ -6026,7 +6034,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "BulkItemReleaseMutation",
-          "signature": "export interface BulkItemReleaseMutation { op: \"release\"; id: string; options?: PmClientFullMutationOptions; }"
+          "signature": "export interface BulkItemReleaseMutation { op: \"release\"; id: string; options?: PmClientFullMutationOptions & ReleaseMutationOptions; }"
         },
         {
           "classification": "advanced_export",
@@ -25370,7 +25378,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "WorkspaceTransactionStep",
-          "signature": "export interface WorkspaceTransactionStep { id: string; inspect(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection>; prepareCompensation?(): Promise<WorkspaceTransactionJsonValue | undefined>; compensatePending?: boolean; apply(): Promise<WorkspaceTransactionJsonValue | undefined>; compensate(data?: WorkspaceTransactionJsonValue): Promise<void>; }"
+          "signature": "export interface WorkspaceTransactionStep { id: string; inspect(recorded?: WorkspaceTransactionJsonValue, captured?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection>; prepareCompensation?(captured?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionJsonValue | undefined>; compensatePending?: boolean; apply(captured?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionJsonValue | undefined>; compensate(data?: WorkspaceTransactionJsonValue): Promise<void>; }"
         },
         {
           "classification": "advanced_export",

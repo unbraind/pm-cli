@@ -571,6 +571,9 @@ export type RuntimeFieldDefinitionDropReason =
  * `deferred_fields` turns each deferral into text; a string over `pm_format_version` loses the numeric marker). The
  * registry drops a definition stored as one of these, explicitly or by the field key it falls back to, and
  * `pm validate --check-metadata` names it (pm-oz8dx7).
+ *
+ * The item file itself uses the last two: it keeps the item's text as `body`, so a field of that name would be lost,
+ * and a read takes `front_matter` for the item as an older layout wrapped it (pm-9vo99j).
  */
 export const PM_OWNED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "id",
@@ -581,6 +584,8 @@ export const PM_OWNED_METADATA_KEYS: ReadonlySet<string> = new Set([
   "claim_principal",
   "test_runs",
   "deferred_fields",
+  "body",
+  "front_matter",
 ]);
 
 /** Core keys that keep a value of another type than their own, so a project may store a list under `acceptance_criteria`. */

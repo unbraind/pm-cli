@@ -181,7 +181,8 @@ function computeContextFingerprint(
   extensionFieldNames: readonly string[],
 ): string {
   const hash = createHash("sha256");
-  hash.update(`format:${preferredFormat ?? "default"}`);
+  // A read without a format prefers toon, so it shares the index of one that names it.
+  hash.update(`format:${preferredFormat ?? "toon"}`);
   const sortedTypes = Object.entries(typeToFolder)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([type, folder]) => `${type}=${folder}`)

@@ -32,6 +32,16 @@ An existing root that cannot be enumerated throws `PmCliError` with exit code
 permission: a root whose mode lacks either permission is unreadable, even when a
 privileged process could bypass those mode bits.
 
+Every argument after the root is optional. An omitted item format, folder map or
+schema is the one of the tracker's settings, custom types and the types of active
+extensions included, so `listAllItemMetadata(pmRoot)` returns every item the CLI
+lists and uses the same derived index
+([pm-gh1905](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1905.toon)).
+A folder map you pass is kept as it is, and only the types it names are read.
+`locateItem(pmRoot, id)` and `migrateItemFilesToFormat(pmRoot, format)` resolve
+what they are not given the same way. Pass a `warnings` array to learn when the
+settings could not be read: the built-in types are all that is listed then.
+
 Consumers should branch on the stable diagnostic code:
 
 ```ts

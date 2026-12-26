@@ -15,8 +15,8 @@ import {
   parseItemDocument,
   serializeItemDocument,
 } from "../item/item-format.js";
-import { TYPE_TO_FOLDER } from "../shared/constants.js";
 import { getItemFormatFromPath, getItemPath } from "./paths.js";
+import { resolveTrackerReadScope } from "./tracker-read-scope.js";
 import type {
   ItemFormat,
   ItemType,
@@ -70,12 +70,15 @@ async function assertLegacyAlternateSafeToRemove(
   });
 }
 
-/** Implements migrate item files to format for the public runtime surface of this module. */
+/**
+ * Rewrite every item file that is stored in another format and report what changed. An omitted folder map or schema is
+ * the one of the tracker's settings, so items of custom types are migrated as well.
+ */
 export async function migrateItemFilesToFormat(
   pmRoot: string,
   targetFormat: ItemFormat,
   op = "item_format:migrate",
-  typeToFolder: Record<string, string> = TYPE_TO_FOLDER,
+  typeToFolder?: Record<string, string>,
   schema?: RuntimeSchemaSettings,
 ): Promise<ItemFormatMigrationResult> {
   if (targetFormat !== "toon") {
@@ -86,9 +89,10 @@ export async function migrateItemFilesToFormat(
   const migratedIds = new Set<string>();
   const removedPaths = new Set<string>();
   const warnings: string[] = [];
+  const scope = await resolveTrackerReadScope(pmRoot, { typeToFolder, schema }, warnings);
   let scanned = 0;
   const alternateFormat = alternateItemFormat(targetFormat);
-  const typeEntries = Object.entries(typeToFolder) as Array<[ItemType, string]>;
+  const typeEntries = Object.entries(scope.typeToFolder) as Array<[ItemType, string]>;
 
   for (const [itemType, folder] of typeEntries) {
     const directoryPath = path.join(pmRoot, folder);
@@ -139,23 +143,23 @@ export async function migrateItemFilesToFormat(
         const parsedDocument = parseItemDocument(sourceRaw, {
           format: sourceFormat,
           requireSupportedFormat: true,
-          schema,
+          schema: scope.schema,
           onWarning: (warning) =>
             warnings.push(
               `item_format_migration_parse_warning:${itemId}:${warning}`,
             ),
         });
-        await assertLegacyAlternateSafeToRemove(sourcePath, alternatePath, schema);
+        await assertLegacyAlternateSafeToRemove(sourcePath, alternatePath, scope.schema);
         const targetPath = getItemPath(
           pmRoot,
           itemType,
           itemId,
           targetFormat,
-          typeToFolder,
+          scope.typeToFolder,
         );
         const serializedTarget = serializeItemDocument(parsedDocument, {
           format: targetFormat,
-          schema,
+          schema: scope.schema,
         });
         const existingTargetRaw = await readFileIfExists(targetPath);
         if (existingTargetRaw !== serializedTarget) {

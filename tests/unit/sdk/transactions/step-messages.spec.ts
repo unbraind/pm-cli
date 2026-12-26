@@ -1,12 +1,15 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PmClient, WorkspaceTransactionInterruptedError, commitItemMutations, readItemTransaction, type BulkItemMutation } from "../../../../src/sdk/index.js";
+import { withTransactionStepMutation } from "../../../../src/core/checkpoint/mutation-context.js";
 import { mutateItemWithHistoryContext } from "../../../../src/core/store/item-store.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
+import { runWorkflowPolicyAction } from "../../../../src/sdk/governance/workflow-policy.js";
 import { readItemRevision } from "../../../../src/sdk/lifecycle/item-revision.js";
 import { assertPlannedCloseReasons } from "../../../../src/sdk/transactions/planned-close-reasons.js";
 import type { HistoryEntry } from "../../../../src/types/index.js";
+import { readJournalFile } from "../../../helpers/transactionJournal.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 /** What a peer does right after a step's start was journaled, and right before the step writes. */
@@ -26,12 +29,28 @@ vi.mock("../../../../src/core/checkpoint/mutation-context.js", async (importOrig
   } };
 });
 
+// A test that fails must not leave its peer to the next one.
+afterEach(() => { peer.started = peer.writing = undefined; });
+
 const author = "transaction-test";
 const refusal = { context: { code: "close_reason_required" } };
 
 /** Read the recorded history of one item. */
 async function historyOf(pmPath: string, id: string): Promise<HistoryEntry[]> {
   return (await readFile(path.join(pmPath, "history", `${id}.jsonl`), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as HistoryEntry);
+}
+
+/**
+ * Create a task and change the prefix of the workspace afterwards. Its id in
+ * capitals still reaches it, but reaches an item with the new prefix first.
+ */
+async function seedRenamedPrefix(pmPath: string): Promise<{ client: PmClient; id: string; operand: string; occupant: string }> {
+  const client = new PmClient({ pmRoot: pmPath, noExtensions: true });
+  await client.create({ id: "pm-alpha", title: "Imported", type: "Task" } as never);
+  const settings = await readSettings(pmPath);
+  settings.governance.require_close_reason = false;
+  await writeSettings(pmPath, { ...settings, id_prefix: "lab-" });
+  return { client, id: "pm-alpha", operand: "PM-ALPHA", occupant: "lab-pm-alpha" };
 }
 
 /** Create open tasks in a workspace with the given close-reason policy. */
@@ -98,6 +117,7 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
         ["blank words", [{ op: "update", id: second!, options: { status: "closed", closeReason: " ", message: " " } }]],
         ["after a create of another item", [{ op: "create", id: "pm-new", options: { title: "New", type: "Task" } }, { op: "update", id: second!.replace(/^pm-/u, ""), options: { status: "closed" } }]],
         ["after a released claim", [{ op: "release", id: second! }, { op: "update", id: second!, options: { status: "closed" } }]],
+        ["after a pause", [{ op: "release", id: second!, options: { pause: true } }, { op: "update", id: second!, options: { status: "closed" } }]],
         ["reason null beside a message", [{ op: "update", id: second!, options: { status: "closed", message: "Shipped", closeReason: null } as never }]],
         ["reason unset beside a message", [{ op: "update", id: second!, options: { status: "closed", message: "Shipped", unset: ["close-reason"] } }]],
       ];
@@ -156,6 +176,85 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     });
   });
 
+  it("pauses an item in a row, and reports the warnings of both of its writes (pm-hwqp51)", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [held, free, open, other] } = await seed(pmPath, false, "Held", "Free", "Open", "Other");
+      await client.claim(held!, { author } as never);
+      for (const id of [held!, free!]) await client.update(id, { status: "in_progress", author } as never);
+      const pause = { pause: true, expectHash: `${other}=${(await readItemRevision(other!, { pmRoot: pmPath })).item_hash}` } as never;
+      const { results } = await commitItemMutations({ pmRoot: pmPath, author, transactionId: "pause", mutations: [{ op: "release", id: held!, options: pause }, { op: "release", id: free!, options: { pause: true } }, { op: "release", id: open!, options: { pause: true } }] });
+      expect(Object.values(results)).toEqual([
+        { id: held, op: "release", warnings: expect.arrayContaining([expect.stringMatching(/^expect_hash_unchecked/u)]) }, { id: free, op: "release" }, { id: open, op: "release" },
+      ]);
+      for (const id of [held!, free!, open!]) {
+        const { item } = await client.get(id);
+        expect(item.status).toBe("open");
+        expect(item).not.toHaveProperty("assignee");
+      }
+      // Nothing was left to do for the item that was open and unclaimed.
+      expect((await historyOf(pmPath, open!)).map(({ op }) => op)).toEqual(["create"]);
+    });
+  });
+
+  it("tells the warnings of the two writes of a pause apart, and undoes the first when the second is refused", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [noted, refused] } = await seed(pmPath, false, "Noted", "Refused");
+      for (const id of [noted!, refused!]) {
+        await client.claim(id, { author } as never);
+        await client.update(id, { status: "in_progress", author } as never);
+      }
+      const policy = (id: string, operation: string, effect: string) => runWorkflowPolicyAction("policy-put", id, { definition: { id, description: `Reviewed ${operation}s.`, effect, subject: { operations: [operation] }, rule: { kind: "authors", authors: ["reviewer"] } } } as never, { path: pmPath });
+      const pause = (id: string) => ({ pmRoot: pmPath, author, transactionId: id, mutations: [{ op: "release", id, options: { pause: true } }] satisfies BulkItemMutation[] });
+      await policy("status-note", "update", "warn");
+      await policy("release-note", "release", "warn");
+      const [{ warnings }] = Object.values((await commitItemMutations(pause(noted!))).results) as [{ warnings: string[] }];
+      for (const name of ["status-note", "release-note"]) expect(warnings.filter((warning) => warning.includes(name))).toHaveLength(1);
+      await policy("release-stop", "release", "refuse");
+      await runWorkflowPolicyAction("policy-mode", "refuse", {}, { path: pmPath });
+      const finish = { pmRoot: pmPath, author, transactionId: "finish", mutations: [{ op: "close", id: refused!, reason: "Done", options: { releaseAssignment: true } }] satisfies BulkItemMutation[] };
+      for (const batch of [pause(refused!), finish]) {
+        await expect(commitItemMutations(batch)).rejects.toThrow(/release-stop/u);
+        expect((await client.get(refused!)).item).toMatchObject({ status: "in_progress", assignee: author });
+        expect((await readItemTransaction(pmPath, batch.transactionId))?.journal.status).toBe("compensated");
+      }
+    });
+  });
+
+  /** Rows that write twice: what the first write stores, and what the finished row leaves. */
+  const twice = [
+    { name: "pause", row: (id: string): BulkItemMutation => ({ op: "release", id, options: { pause: true } }), first: (client: PmClient, id: string, message: string) => client.update(id, { status: "open", message, author } as never), status: "open" },
+    { name: "close that releases", row: (id: string): BulkItemMutation => ({ op: "close", id, reason: "Done", options: { releaseAssignment: true } }), first: (client: PmClient, id: string, message: string) => client.close(id, "Done", { message, author } as never), status: "closed" },
+  ];
+  it.each(twice.flatMap((kind) => [true, false].flatMap((claimed) => ["resume", "roll back"].map((outcome) => ({ ...kind, claimed, outcome })))))("undoes the first write of a $name before it can $outcome, claimed: $claimed", async ({ row, first, status, claimed, outcome }) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Stopped");
+      if (claimed) await client.claim(id!, { author } as never);
+      await client.update(id!, { status: "in_progress", author } as never);
+      const batch = { pmRoot: pmPath, author, transactionId: "half", mutations: [row(id!)] };
+      peer.started = async () => { throw new WorkspaceTransactionInterruptedError("Crash"); };
+      await expect(commitItemMutations(batch)).rejects.toThrow("Crash");
+      peer.started = undefined;
+      // The first write of the row, as a process that stopped right after it leaves it.
+      const [stepId] = (await readJournalFile(path.join(pmPath, "transactions", "sdk", "half.json"))).startedStepIds as string[];
+      const marker = `bulk-item-transaction half ${stepId} apply`;
+      await withTransactionStepMutation({ pmRoot: pmPath, itemId: id!, marker }, () => first(client, id!, marker));
+      expect((await client.get(id!)).item).toMatchObject({ status });
+      const seen: Array<[string, unknown]> = [];
+      const onTransition = async ({ transition }: { transition: string }) => {
+        seen.push([transition, (await client.get(id!)).item.status]);
+        if (outcome === "roll back" && transition === "committing") throw new Error("Abort");
+      };
+      if (outcome === "resume") await expect(commitItemMutations({ ...batch, onTransition })).resolves.toMatchObject({ status: "committed", recovered: true });
+      else await expect(commitItemMutations({ ...batch, onTransition })).rejects.toThrow("Abort");
+      expect(seen.slice(0, 2)).toEqual([["step_compensating", status], ["step_applied", status]]);
+      const { item } = await client.get(id!);
+      expect(item.status).toBe(outcome === "resume" ? status : "in_progress");
+      expect(item.assignee).toBe(claimed && outcome === "roll back" ? author : undefined);
+      expect((await historyOf(pmPath, id!)).filter(({ op }) => op === "release")).toHaveLength(1);
+      if (outcome === "resume") await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
+    });
+  });
+
   it("names the step of a row whose item was gone for a moment", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, ids: [id] } = await seed(pmPath, false, "Moved");
@@ -169,6 +268,84 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed", recovered: true });
       expect((await client.get(id!, { full: true })).item).toMatchObject({ comments: [expect.objectContaining({ text: "Once" })] });
       expect((await historyOf(pmPath, id!)).map(({ op }) => op)).toEqual(["create", "update"]);
+    });
+  });
+
+  it("resumes a closing row whose item a peer deleted and restored after the row started (pm-dnmyau)", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, id } = await seedRenamedPrefix(pmPath);
+      const file = path.join(pmPath, "tasks", `${id}.toon`);
+      const stored = await readFile(file);
+      peer.started = async () => { await rm(file); };
+      peer.writing = async () => { await writeFile(file, stored); };
+      const batch = { pmRoot: pmPath, author, transactionId: "restored", mutations: [{ op: "update", id, options: { status: "closed", comment: ["Once"] } }] satisfies BulkItemMutation[] };
+      await expect(commitItemMutations({ ...batch, onTransition: ({ transition }) => { if (transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash"); } })).rejects.toThrow("Crash");
+      peer.started = peer.writing = undefined;
+      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed", recovered: true });
+      expect((await client.get(id, { full: true })).item).toMatchObject({ id, status: "closed", comments: [expect.objectContaining({ text: "Once" })] });
+    });
+  });
+
+  /** Rows that change a claimed item, with the state each leaves. */
+  const reached: Array<[string, (id: string) => BulkItemMutation, object]> = [
+    ["close", (id) => ({ op: "close", id, reason: "Done" }), { status: "closed" }],
+    ["update", (id) => ({ op: "update", id, options: { title: "Renamed" } }), { title: "Renamed" }],
+    ["release", (id) => ({ op: "release", id }), { status: "open" }],
+    ["finalize", (id) => ({ op: "finalize", id, set: { title: "Renamed" } }), { title: "Renamed" }],
+  ];
+  it.each(reached)("keeps the %s row on its item when a peer creates one that its id reaches first (pm-dnmyau)", async (op, row, after) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, id, operand, occupant } = await seedRenamedPrefix(pmPath);
+      await client.claim(id, { author } as never);
+      const { item: before } = await client.get(id);
+      const occupy = async () => {
+        await client.create({ id: occupant, title: "Occupant", type: "Task" } as never);
+        await client.update(occupant, { status: "canceled" } as never);
+        expect((await client.get(operand)).item.id).toBe(occupant);
+      };
+      const batch = { pmRoot: pmPath, author, transactionId: "occupied", mutations: [row(operand)] };
+      peer.started = async () => { peer.started = undefined; await occupy(); };
+      let applied: Record<string, unknown> = {};
+      await expect(commitItemMutations({ ...batch, onTransition: async ({ transition }) => {
+        if (transition !== "committing") return;
+        applied = (await client.get(id)).item;
+        throw new Error("Abort");
+      } })).rejects.toThrow("Abort");
+      expect(applied).toMatchObject({ id, ...after });
+      if (op === "release") expect(applied).not.toHaveProperty("assignee");
+      const { item } = await client.get(id);
+      expect(item).toMatchObject({ title: before.title, status: before.status, assignee: author });
+      expect((await client.get(occupant)).item).toMatchObject({ title: "Occupant", status: "canceled" });
+      expect((await historyOf(pmPath, occupant)).map(({ op }) => op)).toEqual(["create", "update"]);
+    });
+  });
+
+  it.each(reached)("recovers the %s row that stopped after its write, whatever its id reaches by then (pm-dnmyau)", async (_op, row) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, id, operand, occupant } = await seedRenamedPrefix(pmPath);
+      await client.claim(id, { author } as never);
+      const batch = { pmRoot: pmPath, author, transactionId: "stopped", mutations: [row(operand)] };
+      await expect(commitItemMutations({ ...batch, onTransition: ({ transition }) => { if (transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash"); } })).rejects.toThrow("Crash");
+      await client.create({ id: occupant, title: "Occupant", type: "Task" } as never);
+      const written = await historyOf(pmPath, id);
+      const { results } = await commitItemMutations(batch);
+      expect(Object.values(results)).toEqual([expect.objectContaining({ id })]);
+      expect(await historyOf(pmPath, id)).toEqual(written);
+      expect((await historyOf(pmPath, occupant)).map(({ op }) => op)).toEqual(["create"]);
+    });
+  });
+
+  it("starts a row again on the item it recorded, and refuses it when that item is gone", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, id, operand, occupant } = await seedRenamedPrefix(pmPath);
+      const batch = { pmRoot: pmPath, author, transactionId: "again", mutations: [{ op: "update", id: operand, options: { title: "Renamed" } }] satisfies BulkItemMutation[] };
+      peer.started = async () => { throw new WorkspaceTransactionInterruptedError("Crash"); };
+      await expect(commitItemMutations(batch)).rejects.toThrow("Crash");
+      peer.started = undefined;
+      await client.create({ id: occupant, title: "Occupant", type: "Task" } as never);
+      await client.delete(id, { force: true } as never);
+      await expect(commitItemMutations(batch)).rejects.toMatchObject({ exitCode: 3 });
+      expect((await client.get(occupant)).item).toMatchObject({ title: "Occupant" });
     });
   });
 

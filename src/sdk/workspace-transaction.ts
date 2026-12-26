@@ -54,15 +54,16 @@ export interface WorkspaceTransactionStep {
    * Inspect durable domain state without mutating it. `recorded` is the result
    * the interrupted attempt journaled for this step, for facts that durable
    * state no longer shows. It is absent when that attempt recorded none, and
-   * for every step after the first that is not applied yet.
+   * for every step after the first that is not applied yet. `captured` is what
+   * `prepareCompensation()` returned when the step started, and absent before.
    */
-  inspect(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection>;
-  /** Capture journal-safe pre-mutation data required by compensation. */
-  prepareCompensation?(): Promise<WorkspaceTransactionJsonValue | undefined>;
+  inspect(recorded?: WorkspaceTransactionJsonValue, captured?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection>;
+  /** Capture journal-safe pre-mutation data required by compensation. A step that starts again gets what it captured the first time. */
+  prepareCompensation?(captured?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionJsonValue | undefined>;
   /** Opt in when compensation can reconcile partial apply effects still inspected as pending. */
   compensatePending?: boolean;
-  /** Apply the forward mutation and return a journal-safe result, or store nothing. */
-  apply(): Promise<WorkspaceTransactionJsonValue | undefined>;
+  /** Apply the forward mutation, given what this start captured, and return a journal-safe result, or store nothing. */
+  apply(captured?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionJsonValue | undefined>;
   /** Idempotently reconcile this step's effects; opt-in adapters also handle pending partial apply failures. */
   compensate(data?: WorkspaceTransactionJsonValue): Promise<void>;
 }
@@ -500,7 +501,7 @@ async function applyPreparedTransaction(
     const started = new Set(journal.startedStepIds);
     for (const step of options.steps) {
       if (completed.has(step.id)) continue;
-      const inspection = await step.inspect();
+      const inspection = await step.inspect(undefined, journal.compensationData[step.id]);
       let result = cloneOptionalJournalValue(
         inspection.result,
         `Step ${step.id} result`,
@@ -511,7 +512,7 @@ async function applyPreparedTransaction(
           await compensateStep(options, journal, step);
         }
         const compensationData = cloneOptionalJournalValue(
-          await step.prepareCompensation?.(),
+          await step.prepareCompensation?.(journal.compensationData[step.id]),
           `Step ${step.id} compensation data`,
         );
         // Until its start is stored the step owns nothing, so a failed record never leads to its compensation.
@@ -526,7 +527,7 @@ async function applyPreparedTransaction(
         journal.startedStepIds = options.steps
           .map((candidate) => candidate.id)
           .filter((stepId) => started.has(stepId));
-        const appliedResult = await step.apply();
+        const appliedResult = await step.apply(journal.compensationData[step.id]);
         result = cloneOptionalJournalValue(
           appliedResult,
           `Step ${step.id} result`,
@@ -620,7 +621,7 @@ async function discoverAppliedSteps(
   const results = createResultMap();
   let leading = true;
   for (const step of steps) {
-    const inspection = await step.inspect(leading ? cloneOptionalJournalValue(journal.results[step.id], `Step ${step.id} result`) : undefined);
+    const inspection = await step.inspect(leading ? cloneOptionalJournalValue(journal.results[step.id], `Step ${step.id} result`) : undefined, journal.compensationData[step.id]);
     leading &&= inspection.state === "applied";
     if (leading) {
       completed.add(step.id);
@@ -651,7 +652,7 @@ async function compensateAppliedSteps(
     if (!started.has(step.id) && !completed.has(step.id)) continue;
     let shouldCompensate: boolean;
     try {
-      const state = (await step.inspect()).state;
+      const state = (await step.inspect(undefined, journal.compensationData[step.id])).state;
       shouldCompensate = started.has(step.id) && (state === "applied" || (state === "pending" && step.compensatePending === true));
     } catch {
       shouldCompensate = started.has(step.id);

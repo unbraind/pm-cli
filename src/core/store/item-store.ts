@@ -30,7 +30,6 @@ import { collectRegisteredItemFieldNames } from "../extensions/item-fields.js";
 import {
   EMPTY_CANONICAL_DOCUMENT,
   EXIT_CODE,
-  TYPE_TO_FOLDER,
 } from "../shared/constants.js";
 import { PmCliError } from "../shared/errors.js";
 import { levenshteinDistanceWithinLimit } from "../shared/levenshtein.js";
@@ -60,6 +59,7 @@ import {
 import { getHistoryPath, getItemPath, ITEM_FILE_EXTENSIONS, resolveWorkspaceRoot } from "./paths.js";
 import { resolveGovernanceKnobs } from "./settings.js";
 import { assertReadableTrackerRoot } from "./tracker-preflight.js";
+import { resolveTrackerReadScope } from "./tracker-read-scope.js";
 import { resolveClaimPrincipal } from "../shared/author.js";
 import { pruneResolvedDeferredFields } from "../item/deferred-fields.js";
 import { nowIso } from "../shared/time.js";
@@ -143,16 +143,19 @@ function resolveItemFormatSearchOrder(
  * Resolve exact then normalized identifiers across registered type folders.
  * Refuse multiple physical documents for the selected identifier; format
  * preference orders probes but cannot choose between conflicting identities.
+ * An omitted prefix or folder map is the one of the tracker's settings, so a
+ * call with only the path and the id also finds items of custom types.
  */
 export async function locateItem(
   pmRoot: string,
   rawId: string,
-  idPrefix = "pm-",
+  idPrefix?: string,
   preferredFormat?: ItemFormat,
-  typeToFolder: Record<string, string> = TYPE_TO_FOLDER,
+  typeToFolder?: Record<string, string>,
 ): Promise<LocatedItem | null> {
+  const scope = await resolveTrackerReadScope(pmRoot, { idPrefix, typeToFolder });
   const pinned = pinnedStorageId(pmRoot, rawId);
-  if (pinned !== undefined) return locateExactItem(pmRoot, pinned, preferredFormat, typeToFolder);
+  if (pinned !== undefined) return locateExactItem(pmRoot, pinned, preferredFormat, scope.typeToFolder);
   const trimmedRawId = rawId.trim();
   const exactRawId = trimmedRawId.startsWith("#")
     ? trimmedRawId.slice(1)
@@ -160,15 +163,15 @@ export async function locateItem(
   if (exactRawId.length === 0) {
     return null;
   }
-  const normalizedId = normalizeItemId(rawId, idPrefix);
+  const normalizedId = normalizeItemId(rawId, scope.idPrefix);
   const rawNormalizedId = normalizeRawItemId(rawId);
   const candidateIds = [
     ...new Set([exactRawId, normalizedId, rawNormalizedId]),
   ].filter((candidateId) => candidateId.length > 0);
-  const entries = Object.entries(typeToFolder) as Array<[ItemType, string]>;
+  const entries = Object.entries(scope.typeToFolder) as Array<[ItemType, string]>;
   const searchOrder = resolveItemFormatSearchOrder(preferredFormat);
   for (const candidateId of candidateIds) {
-    const match = await locateStorageId(pmRoot, candidateId, entries, searchOrder, typeToFolder);
+    const match = await locateStorageId(pmRoot, candidateId, entries, searchOrder, scope.typeToFolder);
     if (match) return match;
   }
   return null;
@@ -184,8 +187,8 @@ export { isExactItemLookup, runWithExactItemLookup };
 export async function locateExactItem(
   pmRoot: string,
   id: string,
-  preferredFormat?: ItemFormat,
-  typeToFolder: Record<string, string> = TYPE_TO_FOLDER,
+  preferredFormat: ItemFormat | undefined,
+  typeToFolder: Record<string, string>,
 ): Promise<LocatedItem | null> {
   const entries = Object.entries(typeToFolder) as Array<[ItemType, string]>;
   return locateStorageId(pmRoot, id, entries, resolveItemFormatSearchOrder(preferredFormat), typeToFolder);
@@ -314,21 +317,27 @@ export async function readLocatedItemSnapshot(
   return { raw, document, error: null };
 }
 
-/** Implements list all item metadata for the public runtime surface of this module. */
+/**
+ * List the metadata of every item of a tracker. An omitted format, folder map
+ * or schema is the one of the tracker's settings, so a call with only the path
+ * returns the items of custom types as well. A given folder map is kept: only
+ * the types it names are read.
+ */
 export async function listAllItemMetadata(
   pmRoot: string,
   preferredFormat?: ItemFormat,
-  typeToFolder: Record<string, string> = TYPE_TO_FOLDER,
+  typeToFolder?: Record<string, string>,
   warnings?: string[],
   schema?: RuntimeSchemaSettings,
 ): Promise<ItemMetadata[]> {
   await assertReadableTrackerRoot(pmRoot);
+  const scope = await resolveTrackerReadScope(pmRoot, { preferredFormat, typeToFolder, schema }, warnings);
   const documents = await listAllDocumentsCached(
     pmRoot,
-    preferredFormat,
-    typeToFolder,
+    scope.preferredFormat,
+    scope.typeToFolder,
     warnings,
-    schema,
+    scope.schema,
   );
   recordItemMetadataEnumeration(documents.length);
   return documents.map((document) => document.metadata);
@@ -339,21 +348,23 @@ export async function listAllItemMetadata(
  * collection fields (comments/notes/learnings/files/tests/test_runs/docs). Skips the
  * large collections cache so the hot list path stays cheap. Only use for callers that
  * read just the light scalar/small fields — see {@link listAllDocumentsCachedLight}.
+ * Omitted arguments default as they do there.
  */
 export async function listAllItemMetadataLight(
   pmRoot: string,
   preferredFormat?: ItemFormat,
-  typeToFolder: Record<string, string> = TYPE_TO_FOLDER,
+  typeToFolder?: Record<string, string>,
   warnings?: string[],
   schema?: RuntimeSchemaSettings,
 ): Promise<ItemMetadata[]> {
   await assertReadableTrackerRoot(pmRoot);
+  const scope = await resolveTrackerReadScope(pmRoot, { preferredFormat, typeToFolder, schema }, warnings);
   const documents = await listAllDocumentsCachedLight(
     pmRoot,
-    preferredFormat,
-    typeToFolder,
+    scope.preferredFormat,
+    scope.typeToFolder,
     warnings,
-    schema,
+    scope.schema,
   );
   recordItemMetadataEnumeration(documents.length);
   return documents.map((document) => document.metadata);
@@ -377,22 +388,26 @@ export async function listAllItemStorageLight(
   return candidates.map((candidate) => ({ metadata: candidate.metadata, storageId: path.basename(candidate.item_path, path.extname(candidate.item_path)) }));
 }
 
-/** List item metadata with bodies, optionally bypassing the derived-index fast path when an integrity workflow must re-read authoritative files. */
+/**
+ * List item metadata with bodies, optionally bypassing the derived-index fast path when an integrity workflow must
+ * re-read authoritative files. Omitted arguments default as in {@link listAllItemMetadata}.
+ */
 export async function listAllItemMetadataWithBody(
   pmRoot: string,
   preferredFormat?: ItemFormat,
-  typeToFolder: Record<string, string> = TYPE_TO_FOLDER,
+  typeToFolder?: Record<string, string>,
   warnings?: string[],
   schema?: RuntimeSchemaSettings,
   options: { forceSourceScan?: boolean } = {},
 ): Promise<Array<ItemMetadata & { body: string }>> {
   await assertReadableTrackerRoot(pmRoot);
+  const scope = await resolveTrackerReadScope(pmRoot, { preferredFormat, typeToFolder, schema }, warnings);
   const candidates = await listAllDocumentCandidatesCached(
     pmRoot,
-    preferredFormat,
-    typeToFolder,
+    scope.preferredFormat,
+    scope.typeToFolder,
     warnings,
-    schema,
+    scope.schema,
     {
       includeBody: true,
       forceSourceScan: options.forceSourceScan,

@@ -61,7 +61,8 @@ describe("a field stored under a core key", () => {
 
   it("covers every core key, and keeps a repeatable string over tags, which stores a list", () => {
     expect(Object.keys(CORE_KEY_FIELD_TYPES).sort()).toEqual(CORE_KEYS.map(([key]) => key).sort());
-    expect([...CORE_KEYS.map(([key]) => key), ...FLEXIBLE_KEYS, ...PM_OWNED_METADATA_KEYS].sort()).toEqual([...ITEM_METADATA_KEY_ORDER].sort());
+    // The item file uses the last two beside the metadata of the item.
+    expect([...CORE_KEYS.map(([key]) => key), ...FLEXIBLE_KEYS, ...PM_OWNED_METADATA_KEYS].sort()).toEqual([...ITEM_METADATA_KEY_ORDER, "body", "front_matter"].sort());
     expect(inspectRuntimeFieldDefinition({ key: "colors", metadata_key: "tags", type: "string", repeatable: true }).resolved).toMatchObject({ metadata_key: "tags", repeatable: true });
     expect(inspectRuntimeFieldDefinition({ key: "colors", metadata_key: "tags", type: "number", repeatable: true }).loss.dropped).toBe("metadata_key_type_mismatch");
     expect(inspectRuntimeFieldDefinition({ key: "colors", metadata_key: "comments", type: "string", repeatable: true }).loss.dropped).toBe("metadata_key_type_mismatch");
