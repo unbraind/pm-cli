@@ -691,9 +691,13 @@ describe("SDK bulk item-mutation transactions (GH-613)", () => {
     await withTempPmPath(async (context) => {
       const target = createSeedItem(context, "paused-completion");
       const completion = { pmRoot: context.pmPath, transactionId: "paused-completion", author: "bulk-agent", id: target, reason: "Done" };
-      await expect((async () => commitItemCompletion({ ...completion, releaseOptions: { pause: true } }))()).rejects.toMatchObject({ exitCode: 2, context: { field: "releaseOptions.pause" } });
+      await expect(commitItemCompletion({ ...completion, releaseOptions: { pause: true } })).rejects.toMatchObject({ exitCode: 2, context: { field: "releaseOptions.pause" } });
       expect(await readItemTransaction(context.pmPath, completion.transactionId)).toBeUndefined();
       await expect(commitItemCompletion({ ...completion, releaseOptions: { pause: false } })).resolves.toMatchObject({ status: "committed" });
+      // Up to 2026.12.26 a transaction ignored the pause, and a retry returns what it committed.
+      const mutations = buildItemCompletionMutations({ ...completion, releaseOptions: { pause: true } });
+      const { results } = await commitItemMutations({ ...completion, transactionId: "earlier", mutations });
+      await expect(commitItemCompletion({ ...completion, transactionId: "earlier", releaseOptions: { pause: true } })).resolves.toMatchObject({ status: "committed", results });
     });
   });
 

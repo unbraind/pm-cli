@@ -12,6 +12,7 @@ import { parseItemDocument, serializeItemDocument } from "../../../../src/core/i
 import { listAllItemMetadataWithBody } from "../../../../src/core/store/item-store.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { resolveTrackerReadScope } from "../../../../src/core/store/tracker-read-scope.js";
+import { mergeItemDocuments } from "../../../../src/sdk/merge/three-way.js";
 import { runHistory } from "../../../../src/sdk/query/history.js";
 import { runHistoryRedact } from "../../../../src/sdk/history-redact.js";
 import { runSchemaAddType } from "../../../../src/sdk/schema.js";
@@ -155,15 +156,23 @@ describe("reads that name only the tracker", () => {
     });
   });
 
-  it.each(["Text", ""])("migrate a file whose field body holds its text, as the output of get does, above the text %j", async (text) => {
+  it.each(["Text", ""])("leave the text a file holds in a field body to its next write, above the text %j", async (text) => {
     await withTempPmPath(async ({ pmPath }) => {
-      const { task } = await seed(pmPath);
+      const { client, task } = await seed(pmPath);
       const { legacy, contents } = await storeLegacy(pmPath, task, { body: "Text\n" });
-      await writeFile(legacy, contents.replace(/Text\n$/u, `${text}\n`));
-      expect(await migrateItemFilesToFormat(pmPath, "toon")).toMatchObject({ migrated: [task], warnings: [] });
+      const older = contents.replace(/Text\n$/u, `${text}\n`);
+      await writeFile(legacy, older);
+      // A migration writes no history, so it changes no item.
+      expect(await migrateItemFilesToFormat(pmPath, "toon")).toMatchObject({ migrated: [], removed: [] });
+      expect(await readFile(legacy, "utf8")).toBe(older);
+      await client.update(task, { title: "Changed" } as never);
       const read = parseItemDocument(await readFile(path.join(pmPath, "tasks", `${task}.toon`), "utf8"), { format: "toon" });
-      expect(read.body).toBe("Text");
+      expect(read).toMatchObject({ metadata: { title: "Changed" }, body: "Text" });
       expect(read.metadata).not.toHaveProperty("body");
+      await expect(readFile(legacy)).rejects.toMatchObject({ code: "ENOENT" });
+      // A leftover file that only repeats the text goes.
+      await writeFile(legacy, older);
+      expect(await migrateItemFilesToFormat(pmPath, "toon")).toMatchObject({ removed: [`tasks/${task}.md`], warnings: [] });
     });
   });
 
@@ -172,12 +181,13 @@ describe("reads that name only the tracker", () => {
       const { client, task } = await seed(pmPath);
       const file = path.join(pmPath, "tasks", `${task}.toon`);
       const { metadata } = parseItemDocument(await readFile(file, "utf8"), { format: "toon" });
+      const serializeOlder = (body: unknown) => encode({ front_matter: { ...metadata, body }, body: "" });
       const store = async (body: unknown) => {
         const older = { metadata: { ...metadata, body }, body: "" } as never;
-        await writeFile(file, encode({ front_matter: { ...metadata, body }, body: "" }));
+        await writeFile(file, serializeOlder(body));
         await writeFile(path.join(pmPath, "history", `${task}.jsonl`), `${JSON.stringify(createHistoryEntry({ nowIso: metadata.created_at, author: "reader", op: "create", before: { metadata: {}, body: "" } as never, after: older }))}\n`);
       };
-      const verified = async () => (await runHistory(task, { verify: true }, { path: pmPath })).verification;
+      const verified = async (id = task) => (await runHistory(id, { verify: true }, { path: pmPath })).verification;
       const text = async (id: string) => {
         const read = parseItemDocument(await readFile(path.join(pmPath, "tasks", `${id}.toon`), "utf8"), { format: "toon" });
         expect(read.metadata).not.toHaveProperty("body");
@@ -185,7 +195,10 @@ describe("reads that name only the tracker", () => {
       };
       await store("Text");
       expect(await verified()).toMatchObject({ ok: true });
-      expect(await text((await client.copy(task)).item.id)).toBe("Text");
+      const copied = (await client.copy(task)).item.id;
+      expect(await text(copied)).toBe("Text");
+      expect(await verified(copied)).toMatchObject({ ok: true });
+      expect(await runHistoryRedact(task, { literal: ["Absent"], dryRun: true }, { path: pmPath })).toMatchObject({ changed: false });
       await client.update(task, { title: "Changed" } as never);
       expect(await text(task)).toBe("Text");
       expect(await verified()).toMatchObject({ ok: true });
@@ -199,6 +212,8 @@ describe("reads that name only the tracker", () => {
       await expect(client.update(task, { title: "Changed" } as never)).rejects.toMatchObject(refused);
       await expect(client.copy(task)).rejects.toMatchObject(refused);
       await expect(runHistoryRedact(task, { literal: ["Built-in"], replacement: "Redacted" }, { path: pmPath })).rejects.toMatchObject(refused);
+      const older = serializeOlder("Text");
+      expect(mergeItemDocuments(older, older.replace("Built-in", "Ours"), older.replace("priority: 2", "priority: 1"))).toMatchObject({ conflict_fields: [], merged: expect.stringMatching(/^title: Ours$[^]*^priority: 1$[^]*^body: Text$/mu) });
       expect(await readFile(file, "utf8")).toBe(stored);
       expect((await readdir(path.join(pmPath, "tasks"))).filter((name) => name.endsWith(".toon"))).toHaveLength(2);
     });
@@ -229,14 +244,14 @@ describe("reads that name only the tracker", () => {
       await writeFile(current, stored);
       for (const policy of ["allow", "reject"]) {
         if (policy === "reject") await refuseUnknownFields(pmPath);
-        expect(await migrateItemFilesToFormat(pmPath, "toon"), policy).toMatchObject({ removed: [], warnings: [expect.stringContaining("The_item_file_reserves_the_name_body_")] });
+        expect(await migrateItemFilesToFormat(pmPath, "toon"), policy).toMatchObject({ removed: [], warnings: [expect.stringContaining(`:tasks/${task}.md:PmCliError_The_item_file_reserves_the_name_body_`)] });
         expect(await readFile(legacy, "utf8")).toBe(contents);
         expect(await readFile(current, "utf8")).toBe(stored);
       }
     });
   });
 
-  it("do not trust an index that left such an item out, as versions up to 2026.12.25 build it", async () => {
+  it("do not trust an index that left such an item out, as versions up to 2026.12.26 build it", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { task } = await seed(pmPath);
       await storeLegacy(pmPath, task, { body: "Kept" });

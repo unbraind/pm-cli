@@ -143,9 +143,10 @@ export async function migrateItemFilesToFormat(
       const sourcePath = variants[targetFormat] ?? alternatePath;
       const sourceFormat =
         sourcePath === variants[targetFormat] ? targetFormat : alternateFormat;
+      let examinedPath = sourcePath;
       try {
         const sourceRaw = await fs.readFile(sourcePath, "utf8");
-        const document = withItemText(parseItemDocument(sourceRaw, {
+        const document = parseItemDocument(sourceRaw, {
           format: sourceFormat,
           requireSupportedFormat: true,
           ...context,
@@ -153,8 +154,12 @@ export async function migrateItemFilesToFormat(
             warnings.push(
               `item_format_migration_parse_warning:${itemId}:${warning}`,
             ),
-        }));
+        });
+        // A migration writes no history, so an item it would change waits for its next write, also where only its text moves.
+        assertNoItemFileKey(document.metadata);
+        examinedPath = alternatePath;
         await assertLegacyAlternateSafeToRemove(sourcePath, alternatePath, context);
+        examinedPath = sourcePath;
         const targetPath = getItemPath(
           pmRoot,
           itemType,
@@ -195,7 +200,7 @@ export async function migrateItemFilesToFormat(
         migratedIds.add(itemId);
       } catch (error) {
         warnings.push(
-          `item_format_migration_skipped:${normalizeRelativePath(pmRoot, sourcePath)}:${errorSummary(error)}`,
+          `item_format_migration_skipped:${normalizeRelativePath(pmRoot, examinedPath)}:${errorSummary(error)}`,
         );
       }
     }

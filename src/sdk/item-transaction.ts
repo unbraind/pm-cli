@@ -689,7 +689,7 @@ function givesHolder({ patch }: HistoryEntry): boolean {
  * Read the item a row acts on. A row that started recorded it, so every later
  * read, its write and its rollback stay on that item, also after another
  * writer deleted it or created one the row's id reaches first (pm-dnmyau).
- * Versions up to 2026.12.25 looked the id up again for the write. Where only
+ * Versions up to 2026.12.26 looked the id up again for the write. Where only
  * the item the id reaches now holds a write of the row, the row acts on that one.
  */
 async function readRowTarget(
@@ -1771,39 +1771,24 @@ function buildFinalizeStep(
   };
 }
 
-/**
- * Run the release of a row whose first write is stored already, whatever other
- * writers added to the item since. Only the claim the item had when the row was
- * judged is released: a holder who took the item meanwhile keeps it, whether
- * the release or the ownership rule before it met them, and the row is done.
- */
-async function finishRelease(config: BulkMutationStepConfig, mutation: BulkItemCloseMutation | BulkItemReleaseMutation, stepId: string, row: LocatedItemSnapshot): Promise<WorkspaceTransactionJsonValue> {
+/** Run the release of a row whose first write is stored already, whatever other writers added to the item since. */
+async function finishRelease(config: BulkMutationStepConfig, mutation: BulkItemCloseMutation | BulkItemReleaseMutation, stepId: string, storageId: string): Promise<WorkspaceTransactionJsonValue> {
   const { message, force } = mutation.options!;
-  const isRowHolder = (assignee: string | undefined, claimPrincipal: string | undefined): boolean => assignee === row.assignee && claimPrincipal === row.claimPrincipal;
-  let isTaken = false;
-  const validate = ({ metadata }: ItemDocument): void => {
-    isTaken = !isRowHolder(metadata.assignee, metadata.claim_principal);
-    if (isTaken) throw new PmCliError(`Item ${row.storageId} has another holder by now`, EXIT_CODE.CONFLICT);
-  };
-  try {
-    const released = await writeAsStep(config, stepId, row.storageId, () => writeAtStorageTarget(config.pmRoot, mutation.id, row.storageId, () =>
-      runWithItemMutationPrecondition({ pmRoot: config.pmRoot, id: row.storageId, validate }, () =>
-        release(mutation.id, { author: config.author, message: message as string | undefined, force, pause: false }, { pmRoot: config.pmRoot }))));
-    return lifecycleOutcome(String(released.item.id), mutation.op, { warnings: released.warnings });
-  } catch (error: unknown) {
-    const now = isTaken ? undefined : await readItemSnapshot(config.pmRoot, row.storageId);
-    if (isTaken || (now?.assignee !== undefined && !isRowHolder(now.assignee, now.claimPrincipal))) return { id: row.id, op: mutation.op };
-    throw error;
-  }
+  const released = await writeAsStep(config, stepId, storageId, () => writeAtStorageTarget(config.pmRoot, mutation.id, storageId, () =>
+    release(mutation.id, { author: config.author, message: message as string | undefined, force, pause: false }, { pmRoot: config.pmRoot })));
+  return lifecycleOutcome(String(released.item.id), mutation.op, { warnings: released.warnings });
 }
 
 /**
  * Complete the step of a row that writes twice, its release last. Stopped in
  * between, it keeps the restore target its start captured, so a rollback
- * undoes both writes, and applying it again runs only the release.
+ * undoes both writes, and applying it again runs only the release. The row
+ * releases the claim its first write left. A holder who takes the item after
+ * that write keeps it, and the row is done.
  */
 function withLastRelease(config: BulkMutationStepConfig, mutation: BulkItemCloseMutation | BulkItemReleaseMutation, step: WorkspaceTransactionStep): WorkspaceTransactionStep {
   const inspect = (captured: WorkspaceTransactionJsonValue | undefined) => inspectRowTarget(config, mutation, step.id, captured, true);
+  const done = (snapshot: LocatedItemSnapshot | undefined): WorkspaceTransactionJsonValue => ({ id: snapshot!.id, op: mutation.op });
   return {
     ...step,
     compensatePending: true,
@@ -1814,10 +1799,25 @@ function withLastRelease(config: BulkMutationStepConfig, mutation: BulkItemClose
     async apply(captured): Promise<WorkspaceTransactionJsonValue | undefined> {
       const { snapshot, progress } = await inspect(captured);
       // Another writer can have taken the item since the coordinator inspected the row.
-      if (progress === "applied") return { id: snapshot!.id, op: mutation.op };
-      if (progress === "partial") return finishRelease(config, mutation, step.id, snapshot!);
-      await assertRowNamesItsItem(config, startedTargetId(config, step.id, captured));
-      return (await step.apply(captured)) as WorkspaceTransactionJsonValue | undefined;
+      if (progress === "applied") return done(snapshot);
+      const id = progress === "partial" ? snapshot!.storageId : startedTargetId(config, step.id, captured);
+      if (progress === "none") await assertRowNamesItsItem(config, id);
+      let holder = progress === "partial" ? { assignee: snapshot!.assignee, principal: snapshot!.claimPrincipal } : undefined;
+      try {
+        return await runWithItemMutationPrecondition({
+          pmRoot: config.pmRoot,
+          id,
+          validate: ({ metadata: { assignee, claim_principal: principal } }) => {
+            const isTaken = holder !== undefined && assignee !== undefined && (assignee !== holder.assignee || principal !== holder.principal);
+            if (isTaken) throw new PmCliError(`Item ${id} has another holder by now`, EXIT_CODE.CONFLICT);
+          },
+          committed: ({ metadata }) => { holder = { assignee: metadata.assignee, principal: metadata.claim_principal }; },
+        }, async () => (progress === "partial" ? finishRelease(config, mutation, step.id, id) : step.apply(captured)) as Promise<WorkspaceTransactionJsonValue | undefined>);
+      } catch (error: unknown) {
+        const after = await inspect(captured);
+        if (after.progress === "applied") return done(after.snapshot);
+        throw error;
+      }
     },
   };
 }
@@ -2592,7 +2592,7 @@ export interface CommitItemCompletionOptions {
   evidence?: PmClientFullMutationOptions;
   /** Structured closure fields and validation policy. */
   closeOptions?: PmClientFullMutationOptions;
-  /** Claim-release controls. A `pause` is refused, because it would reopen the item this completes. */
+  /** Claim-release controls. A `pause` would reopen the item this completes, so only a completion that is committed already accepts one. */
   releaseOptions?: PmClientFullMutationOptions;
   /** Workspace transaction lock lifetime in seconds. */
   lockTtlSeconds?: number;
@@ -2609,9 +2609,6 @@ export function buildItemCompletionMutations(
     "id" | "reason" | "evidence" | "closeOptions" | "releaseOptions"
   >,
 ): BulkItemMutation[] {
-  if (options.releaseOptions?.pause === true) {
-    throw new PmCliError("A completion leaves its item closed, so its release cannot pause it. Omit releaseOptions.pause, or release the item with pause instead of completing it.", EXIT_CODE.USAGE, { code: "invalid_argument_value", field: "releaseOptions.pause" });
-  }
   const mutations: BulkItemMutation[] = [];
   if (
     options.evidence !== undefined &&
@@ -2645,9 +2642,13 @@ export function buildItemCompletionMutations(
  * callers never observe the protocol's otherwise possible half-finished
  * states through a committed result.
  */
-export function commitItemCompletion(
+export async function commitItemCompletion(
   options: CommitItemCompletionOptions,
 ): Promise<CommitItemMutationsResult> {
+  // Up to 2026.12.26 a transaction ignored the pause, so a retry can still name one.
+  if (options.releaseOptions?.pause === true && (await readItemTransaction(options.pmRoot, options.transactionId))?.journal.status !== "committed") {
+    throw new PmCliError("A completion leaves its item closed, so its release cannot pause it. Omit releaseOptions.pause, or release the item with pause instead of completing it.", EXIT_CODE.USAGE, { code: "invalid_argument_value", field: "releaseOptions.pause" });
+  }
   // Bound to the caller's object: the batch receives a new options object, so it could not bind the observer itself.
   const observer = options.onTransition;
   const onTransition = bindOptionalToReceiver(observer, options);

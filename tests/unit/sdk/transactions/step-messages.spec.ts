@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -14,19 +15,28 @@ import { readJournalFile } from "../../../helpers/transactionJournal.js";
 import { previewItemMutations } from "../../../../src/sdk/item-transaction.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
-/** What a peer does before a read of an item's history, right after a step's start was journaled, and right before the step writes. */
-const peer = vi.hoisted(() => ({ reading: undefined as (() => Promise<void>) | undefined, started: undefined as (() => Promise<void>) | undefined, writing: undefined as (() => Promise<void>) | undefined }));
+/** What a peer does before a read of an item's history or a release, right after a step's start was journaled, and right before the step writes. */
+const peer = vi.hoisted(() => ({ reading: undefined as (() => Promise<void>) | undefined, releasing: undefined as (() => Promise<void>) | undefined, started: undefined as (() => Promise<void>) | undefined, writing: undefined as (() => Promise<void>) | undefined }));
+/** Run what a peer does outside the scopes of the transaction, as another process would. */
+const asPeer = AsyncLocalStorage.snapshot();
+vi.mock("../../../../src/sdk/lifecycle/claim.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../../../src/sdk/lifecycle/claim.js")>();
+  return { ...original, runRelease: async (...args: Parameters<typeof original.runRelease>) => {
+    await asPeer(async () => peer.releasing?.());
+    return await original.runRelease(...args);
+  } };
+});
 vi.mock("../../../../src/sdk/transactions/journal-store.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../../../src/sdk/transactions/journal-store.js")>();
   return { ...original, recordJournalStep: async (...args: Parameters<typeof original.recordJournalStep>) => {
     await original.recordJournalStep(...args);
-    if (args[1].state === "started") await peer.started?.();
+    if (args[1].state === "started") await asPeer(async () => peer.started?.());
   } };
 });
 vi.mock("../../../../src/core/checkpoint/mutation-context.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../../../src/core/checkpoint/mutation-context.js")>();
   return { ...original, withTransactionStepMutation: async (...args: Parameters<typeof original.withTransactionStepMutation>) => {
-    await peer.writing?.();
+    await asPeer(async () => peer.writing?.());
     return await original.withTransactionStepMutation(...args);
   } };
 });
@@ -34,13 +44,13 @@ vi.mock("../../../../src/core/checkpoint/mutation-context.js", async (importOrig
 vi.mock("../../../../src/core/history/read.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../../../src/core/history/read.js")>();
   return { ...original, readHistoryEntries: async (...args: Parameters<typeof original.readHistoryEntries>) => {
-    await peer.reading?.();
+    await asPeer(async () => peer.reading?.());
     return await original.readHistoryEntries(...args);
   } };
 });
 
 // A test that fails must not leave its peer to the next one.
-afterEach(() => { peer.reading = peer.started = peer.writing = undefined; });
+afterEach(() => { peer.reading = peer.releasing = peer.started = peer.writing = undefined; });
 
 const author = "transaction-test";
 const refusal = { context: { code: "close_reason_required" } };
@@ -357,6 +367,40 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     });
   });
 
+  it.each(twice.flatMap((kind) => [true, false].map((claimed) => ({ ...kind, claimed }))))("leaves the claim of a holder who takes the item between the two writes of a $name, claimed before: $claimed", async ({ row, status, claimed }) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Taken between");
+      if (claimed) await client.claim(id!, { author } as never);
+      await client.update(id!, { status: "in_progress", author } as never);
+      peer.releasing = async () => {
+        peer.releasing = undefined;
+        await client.claim(id!, { author: "next-holder", force: true } as never);
+      };
+      const { results } = await commitItemMutations({ pmRoot: pmPath, author, transactionId: "between", mutations: [row(id!)] });
+      expect(Object.values(results)).toEqual([{ id, op: row(id!).op }]);
+      expect((await client.get(id!)).item).toMatchObject({ status, assignee: "next-holder" });
+    });
+  });
+
+  it.each(twice)("finishes a $name whose claim another writer releases before the row does", async ({ row, first, status }) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Released first");
+      await client.claim(id!, { author } as never);
+      await client.update(id!, { status: "in_progress", author } as never);
+      const batch = { pmRoot: pmPath, author, transactionId: "released", mutations: [row(id!)] };
+      const marker = await start(pmPath, batch);
+      await withTransactionStepMutation({ pmRoot: pmPath, itemId: id!, marker }, () => first(client, id!, marker));
+      peer.releasing = async () => {
+        peer.releasing = undefined;
+        await client.release(id!, { author: "peer", force: true } as never);
+      };
+      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
+      const { item } = await client.get(id!);
+      expect(item).toMatchObject({ status });
+      expect(item).not.toHaveProperty("assignee");
+    });
+  });
+
   it("reports a refused release of a half written row and undoes the row", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, ids: [id] } = await seed(pmPath, false, "Refused");
@@ -526,7 +570,7 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       await client.claim(id, { author } as never);
       const marker = await start(pmPath, batch);
       await client.create({ id: occupant, title: "Occupant", type: "Task" } as never);
-      // Versions up to 2026.12.25 looked the id up again for the write, and named the step in its message.
+      // Versions up to 2026.12.26 looked the id up again for the write, and named the step in its message.
       await withTransactionStepMutation({ pmRoot: pmPath, itemId: occupant, marker }, () => client.update(occupant, { title: "Written", message: marker, author } as never));
       const written = [await historyOf(pmPath, id), await historyOf(pmPath, occupant)];
       const { results } = await commitItemMutations(batch);

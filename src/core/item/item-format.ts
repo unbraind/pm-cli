@@ -2026,7 +2026,7 @@ function normalizeParsedItemMetadata(
 export function withItemText(document: ItemDocument): ItemDocument {
   const { body: field, ...metadata } = document.metadata as ItemMetadata & { body?: unknown };
   if (typeof field !== "string") return document;
-  const [text, body] = [normalizeBody(field), normalizeBody(document.body)];
+  const [text, body] = [normalizeBody(field), normalizeBody(document.body ?? "")];
   return body === "" || body === text ? { metadata: metadata as ItemMetadata, body: text } : document;
 }
 
@@ -2034,7 +2034,7 @@ export function withItemText(document: ItemDocument): ItemDocument {
 export function assertNoItemFileKey(metadata: ItemMetadata): void {
   const reserved = ITEM_FILE_KEYS.find((name) => Object.hasOwn(metadata, name));
   if (reserved === undefined) return;
-  throw new PmCliError(`The item file reserves the name ${reserved}, so ${metadata.id} cannot be written with the value it holds under that name. No changes were made.`, EXIT_CODE.USAGE, { code: "invalid_argument_value", field: reserved });
+  throw new PmCliError(`The item file reserves the name ${reserved}, so it has no place for the value ${metadata.id} holds under that name. No changes were made.`, EXIT_CODE.USAGE, { code: "invalid_argument_value", field: reserved });
 }
 
 function parseJsonMarkdownItemDocument(
@@ -2244,10 +2244,11 @@ function serializeToonItemDocument(
     "schema" | "extensionFieldNames" | "onWarning"
   > = {},
 ): string {
-  assertNoItemFileKey(document.metadata);
-  const normalizedMetadata = normalizeItemMetadata(document.metadata, options);
+  const stored = withItemText(document);
+  assertNoItemFileKey(stored.metadata);
+  const normalizedMetadata = normalizeItemMetadata(stored.metadata, options);
   const orderedMetadata = orderItemMetadata(normalizedMetadata);
-  const normalizedBody = normalizeBody(document.body ?? "");
+  const normalizedBody = normalizeBody(stored.body ?? "");
   const payload: Record<string, unknown> = {
     ...orderedMetadata,
     body: normalizedBody,

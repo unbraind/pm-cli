@@ -2090,7 +2090,7 @@ Updates are compensated by restoring the captured pre-mutation version; closes t
 applied and are likewise compensated by version restore; releases restore the
 prior claim when a later step fails. A version-restore receipt records the
 storage id the row changed, which the row's write and every later inspection use
-as well. Releases up to 2026.12.25 looked the id up again for the write; a row
+as well. Releases up to 2026.12.26 looked the id up again for the write; a row
 they wrote on another item is adopted there, and a rollback refuses it with
 `transaction_partial_mutation`, because nothing recorded that item's state before.
 Rollback restores exactly the recorded item (a target
