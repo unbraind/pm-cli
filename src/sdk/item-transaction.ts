@@ -356,9 +356,9 @@ export interface BulkItemReleaseMutation {
   id: string;
   /**
    * Release options forwarded to the public `release` runtime primitive. With
-   * `pause` the row also returns the item to the open status. That is a second
-   * write, and a batch interrupted between the two undoes the first before the
-   * row runs again.
+   * `pause` the row first returns the item to the open status. That is a write
+   * of its own: a batch interrupted between the two runs only the missing
+   * release when it resumes, and a rollback undoes both.
    */
   options?: PmClientFullMutationOptions & ReleaseMutationOptions;
 }
@@ -694,17 +694,17 @@ function givesHolder({ patch }: HistoryEntry): boolean {
  */
 async function readRowTarget(
   config: { pmRoot: string; transactionId: string },
-  mutation: BulkItemMutation,
+  rowId: string,
   stepId: string,
   captured: WorkspaceTransactionJsonValue | undefined,
 ): Promise<LocatedItemSnapshot | undefined> {
   const recordedId = readRestoreReceipt(captured, config.transactionId, stepId)?.recordedId;
-  if (recordedId === undefined) return readItemSnapshot(config.pmRoot, mutation.id);
+  if (recordedId === undefined) return readItemSnapshot(config.pmRoot, rowId);
   const holdsWrite = async (snapshot: LocatedItemSnapshot | undefined): Promise<boolean> =>
     snapshot !== undefined && (await stepProgress(config.pmRoot, snapshot.storageId, config.transactionId, stepId)) !== "none";
   const snapshot = await readExactItemSnapshot(config.pmRoot, recordedId);
   if (!(await holdsWrite(snapshot))) {
-    const reached = await readItemSnapshot(config.pmRoot, mutation.id);
+    const reached = await readItemSnapshot(config.pmRoot, rowId);
     if (await holdsWrite(reached)) return reached;
   }
   return snapshot && { ...snapshot, id: snapshot.document.metadata.id };
@@ -718,7 +718,7 @@ async function inspectRowTarget(
   captured: WorkspaceTransactionJsonValue | undefined,
   releases = false,
 ): Promise<{ snapshot: LocatedItemSnapshot | undefined; progress: Awaited<ReturnType<typeof stepProgress>> }> {
-  const snapshot = await readRowTarget(config, mutation, stepId, captured);
+  const snapshot = await readRowTarget(config, mutation.id, stepId, captured);
   if (snapshot === undefined) return { snapshot, progress: "none" };
   config.onTarget?.(snapshot.storageId);
   const progress = await stepProgress(config.pmRoot, snapshot.storageId, config.transactionId, stepId, releases);
@@ -745,7 +745,7 @@ async function prepareRestoreCompensation(
   captured: WorkspaceTransactionJsonValue | undefined,
 ): Promise<WorkspaceTransactionJsonValue> {
   const { pmRoot } = config;
-  const snapshot = await readRowTarget(config, mutation, stepId, captured);
+  const snapshot = await readRowTarget(config, mutation.id, stepId, captured);
   if (snapshot?.updatedAt === undefined) {
     throw new PmCliError(
       `Bulk ${mutation.op} target ${mutation.id} does not exist or has no restorable version`,
@@ -898,6 +898,9 @@ async function compensateByRestore(
   if (read === undefined) return;
   // A receipt that recorded the storage id restores exactly that item; an older receipt resolves the row id as it did.
   const { receipt, recordedId, target } = read;
+  const written = recordedId === undefined ? undefined : await readRowTarget(config, itemId, stepId, data);
+  // An earlier version wrote the row on another item, whose state before the write nothing recorded.
+  if (written !== undefined && written.storageId !== recordedId) throw partialMutationError(config, written.storageId, stepId);
   const current = recordedId === undefined ? await readItemSnapshot(config.pmRoot, itemId) : await readExactItemSnapshot(config.pmRoot, recordedId);
   if (current === undefined) return;
   const { history, assertOwnedUnderLock } = await readOwnershipHistory(config.pmRoot, current.id);
@@ -1769,21 +1772,27 @@ function buildFinalizeStep(
 }
 
 /**
- * The stored item of a started row that still lacks its release: the batch
- * stopped after the first of the row's two writes. That write stands, so only
- * the release is run, whatever another writer added to the item since.
+ * Run the release of a row whose first write is stored already, whatever other
+ * writers added to the item since. Only the claim the item had when the row was
+ * judged is released: a holder who took the item meanwhile keeps it, and the
+ * row is done.
  */
-async function readUnfinishedRelease(config: BulkMutationStepConfig, mutation: BulkItemCloseMutation | BulkItemReleaseMutation, stepId: string, captured: WorkspaceTransactionJsonValue | undefined): Promise<string | undefined> {
-  const { snapshot, progress } = await inspectRowTarget(config, mutation, stepId, captured, true);
-  return progress === "partial" ? snapshot!.storageId : undefined;
-}
-
-/** Run the release of a row whose first write is stored already, and report it as the outcome of the row. */
-async function finishRelease(config: BulkMutationStepConfig, mutation: BulkItemCloseMutation | BulkItemReleaseMutation, stepId: string, storageId: string): Promise<WorkspaceTransactionJsonValue> {
+async function finishRelease(config: BulkMutationStepConfig, mutation: BulkItemCloseMutation | BulkItemReleaseMutation, stepId: string, row: LocatedItemSnapshot): Promise<WorkspaceTransactionJsonValue> {
   const { message, force } = mutation.options!;
-  const released = await writeAsStep(config, stepId, storageId, () => writeAtStorageTarget(config.pmRoot, mutation.id, storageId, () =>
-    release(mutation.id, { author: config.author, message: message as string | undefined, force, pause: false }, { pmRoot: config.pmRoot })));
-  return lifecycleOutcome(String(released.item.id), mutation.op, { warnings: released.warnings });
+  let isTaken = false;
+  const validate = ({ metadata }: ItemDocument): void => {
+    isTaken = metadata.assignee !== row.assignee || metadata.claim_principal !== row.claimPrincipal;
+    if (isTaken) throw new PmCliError(`Item ${row.storageId} has another holder by now`, EXIT_CODE.CONFLICT);
+  };
+  try {
+    const released = await writeAsStep(config, stepId, row.storageId, () => writeAtStorageTarget(config.pmRoot, mutation.id, row.storageId, () =>
+      runWithItemMutationPrecondition({ pmRoot: config.pmRoot, id: row.storageId, validate }, () =>
+        release(mutation.id, { author: config.author, message: message as string | undefined, force, pause: false }, { pmRoot: config.pmRoot }))));
+    return lifecycleOutcome(String(released.item.id), mutation.op, { warnings: released.warnings });
+  } catch (error: unknown) {
+    if (isTaken) return { id: row.id, op: mutation.op };
+    throw error;
+  }
 }
 
 /**
@@ -1792,16 +1801,19 @@ async function finishRelease(config: BulkMutationStepConfig, mutation: BulkItemC
  * undoes both writes, and applying it again runs only the release.
  */
 function withLastRelease(config: BulkMutationStepConfig, mutation: BulkItemCloseMutation | BulkItemReleaseMutation, step: WorkspaceTransactionStep): WorkspaceTransactionStep {
+  const inspect = (captured: WorkspaceTransactionJsonValue | undefined) => inspectRowTarget(config, mutation, step.id, captured, true);
   return {
     ...step,
     compensatePending: true,
     async prepareCompensation(captured): Promise<WorkspaceTransactionJsonValue | undefined> {
-      const keep = captured !== undefined && (await readUnfinishedRelease(config, mutation, step.id, captured)) !== undefined;
-      return keep ? captured : step.prepareCompensation!(captured);
+      const isWritten = captured !== undefined && (await inspect(captured)).progress !== "none";
+      return isWritten ? captured : step.prepareCompensation!(captured);
     },
     async apply(captured): Promise<WorkspaceTransactionJsonValue | undefined> {
-      const unfinished = await readUnfinishedRelease(config, mutation, step.id, captured);
-      if (unfinished !== undefined) return finishRelease(config, mutation, step.id, unfinished);
+      const { snapshot, progress } = await inspect(captured);
+      // Another writer can have taken the item since the coordinator inspected the row.
+      if (progress === "applied") return { id: snapshot!.id, op: mutation.op };
+      if (progress === "partial") return finishRelease(config, mutation, step.id, snapshot!);
       await assertRowNamesItsItem(config, startedTargetId(config, step.id, captured));
       return (await step.apply(captured)) as WorkspaceTransactionJsonValue | undefined;
     },
@@ -2367,7 +2379,7 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
             // A finished row is not inspected again: it names the item it started on, or the item it was found done on.
             if (mutation.op !== "create" && recorded !== undefined) {
               const wasStarted = readRestoreReceipt(captured, identity.transactionId, step.id)?.recordedId !== undefined;
-              storageIds.set(index, wasStarted ? (await readRowTarget({ ...identity, pmRoot: stagedRoot }, mutation, step.id, captured))?.storageId : await locateStorageId(stagedRoot, (recorded as { id: string }).id));
+              storageIds.set(index, wasStarted ? (await readRowTarget({ ...identity, pmRoot: stagedRoot }, mutation.id, step.id, captured))?.storageId : await locateStorageId(stagedRoot, (recorded as { id: string }).id));
             }
             return inspection;
           }),

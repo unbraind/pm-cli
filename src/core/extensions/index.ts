@@ -345,22 +345,27 @@ export function setActiveExtensionRegistrations(
   registrations: ExtensionRegistrationRegistry | null,
   pmRoot?: string,
 ): void {
+  const root = pmRoot === undefined ? undefined : trackerIdentity(pmRoot);
   const state = runtimeState();
   if (state) {
     state.registrations = registrations;
-    state.registrationsRoot = pmRoot;
+    state.registrationsRoot = root;
     return;
   }
   activeExtensionRegistrations = registrations;
-  activeExtensionRegistrationsRoot = pmRoot;
+  activeExtensionRegistrationsRoot = root;
+}
+
+/** One name for every spelling of a tracker root, which a later change of the working directory does not move. */
+function trackerIdentity(pmRoot: string): string {
+  return physicalDirectory(pmRoot) ?? path.resolve(pmRoot);
 }
 
 /** What the active extensions registered, unless they were activated for another tracker than `pmRoot`. */
 export function getExtensionRegistrationsOf(pmRoot: string): ExtensionRegistrationRegistry | null {
   const state = runtimeState();
   const root = state ? state.registrationsRoot : activeExtensionRegistrationsRoot;
-  const identity = (directory: string): string => physicalDirectory(directory) ?? path.resolve(directory);
-  return root === undefined || identity(root) === identity(pmRoot) ? getActiveExtensionRegistrations() : null;
+  return root === undefined || root === trackerIdentity(pmRoot) ? getActiveExtensionRegistrations() : null;
 }
 
 /** Implements get active extension registrations for the public runtime surface of this module. */

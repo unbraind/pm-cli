@@ -2062,8 +2062,9 @@ both. The row is refused before its first write when the file of its item
 records another id, because the release would reach the item with that id. A
 close row whose item was closed before the row started is taken for done and
 releases nothing. A resumed batch keeps the receipts its journal recorded and
-never runs a recorded row again; a row written just before the interruption,
-with no recorded result, reports only `id` and `op`
+never runs a recorded row again; a row written or half written just before the
+interruption, with no recorded result, reports only `id` and `op`, and the
+warnings of a release it still ran
 ([pm-dox5dd](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-dox5dd.toon)).
 Each row's history event names its step in `context.item_transaction_step`,
 which recovery reads to tell an applied row. Its message is the `message` of the
@@ -2089,7 +2090,10 @@ Updates are compensated by restoring the captured pre-mutation version; closes t
 applied and are likewise compensated by version restore; releases restore the
 prior claim when a later step fails. A version-restore receipt records the
 storage id the row changed, which the row's write and every later inspection use
-as well, and rollback restores exactly that item (a target
+as well. Releases up to 2026.12.25 looked the id up again for the write; a row
+they wrote on another item is adopted there, and a rollback refuses it with
+`transaction_partial_mutation`, because nothing recorded that item's state before.
+Rollback restores exactly the recorded item (a target
 already absent when rollback reads it, such as one a peer deleted, is not
 restored, and the step counts as compensated): the
 restore resolves that storage id alone, never another item the store's lookup

@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[3]: schema,sdk,storage
 created_at: "2026-12-26T00:26:57.840Z"
-updated_at: "2026-12-26T03:30:34.836Z"
+updated_at: "2026-12-26T04:17:58.535Z"
 closed_at: "2026-12-26T02:26:33.114Z"
 completed_at: "2026-12-26T02:26:33.114Z"
 author: "harness:claude-code"
@@ -24,10 +24,12 @@ affected_version: 2026.12.25
 component: sdk
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-9u18ud,discovered_from,"2026-12-26T00:26:57.840Z","harness:claude-code","cli:create:dep",detected
-notes[3]{created_at,author,text}:
+notes[5]{created_at,author,text}:
   "2026-12-26T02:01:40.288Z","harness:claude-code","A field stored as body lost its value without a word, because the reader takes that key for the text of the item, so both names are refused. The registry drops such a stored definition and pm validate --check-metadata names it, as for the keys only pm writes. A write by an extension or a package that sets front_matter itself is refused by the store before anything is stored."
   "2026-12-26T02:56:05.632Z","harness:claude-code","Review follow-up in PR #1907: a strict schema keeps reading an item of the older layouts that holds a value named body or front_matter, because such a field could be declared before. The migration to TOON leaves the file alone and names the reserved name in its warning; a write that would lose the value is refused."
   "2026-12-26T03:30:34.836Z","harness:claude-code","Second review of PR #1907: the store refuses a write that sets body as well as front_matter, so an update cannot drop the value of an older item file. The migration also keeps a leftover older file beside the current one when it holds such a value. The index of a strict workspace is rebuilt once, because an earlier version left these items out of it."
+  "2026-12-26T04:06:59.715Z","harness:claude-code","Third review of PR #1907: a body that only repeats the text of the item, as the output of get does, still migrates. A strict schema also keeps earlier versions and dry runs of such an item readable."
+  "2026-12-26T04:17:58.535Z","harness:claude-code","The compatibility gate showed one more shape: an older file that holds its text only in a front matter field named body, as a stored output of get does. Such a field is read as the text of the item, so the migration keeps it. Up to 2026.12.25 the migration dropped it without a warning."
 files[6]{path,scope,note}:
   src/core/schema/runtime-schema.ts,project,Refuse the names the item file uses itself
   src/core/store/required-field-guard.ts,project,Refuse the names the item file uses itself

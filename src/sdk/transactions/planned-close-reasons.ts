@@ -60,15 +60,16 @@ export async function assertPlannedCloseReasons(
     if (describesCurrentTerminalState(await item.readState(), options, { statusRegistry, settings })) return;
     requireTerminalReasonWithRecovery({ explicit: suppliedReason(options, fields), message: options.message }, true, { operation: "update", status: statusRegistry.close_status });
   };
-  // Files of the items that earlier rows can close. A release never does, also when it pauses its item or hands it over,
-  // so the row after it still needs its reason. Several spellings can reach one file.
+  // Files of the items that earlier rows can close. A release does only with a pause where the open status is the close
+  // status, so the row after any other still needs its reason. Several spellings can reach one file.
+  const pauseCloses = isCloseStatus(statusRegistry.open_status, statusRegistry);
   const reached = new Set<string>();
   const created = new Set<string>();
   for (const [index, mutation] of mutations.entries()) {
     const item = await stored.locate(mutation.id);
     const prefixedId = normalizeItemId(mutation.id, settings.id_prefix);
     if (mutation.op === "create") created.add(prefixedId);
-    if (item === undefined || mutation.op === "create" || mutation.op === "release") continue;
+    if (item === undefined || mutation.op === "create" || (mutation.op === "release" && !(pauseCloses && mutation.options?.pause === true))) continue;
     const isFirst = !reached.has(item.file) && (item.storageId === mutation.id.trim().replace(/^#/u, "") || !created.has(prefixedId));
     if (mutation.op === "update" && isFirst) await forRow(mutation, index, () => judge(mutation, item));
     reached.add(item.file);

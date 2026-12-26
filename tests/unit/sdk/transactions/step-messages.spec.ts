@@ -13,8 +13,8 @@ import { readJournalFile } from "../../../helpers/transactionJournal.js";
 import { previewItemMutations } from "../../../../src/sdk/item-transaction.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
-/** What a peer does right after a step's start was journaled, and right before the step writes. */
-const peer = vi.hoisted(() => ({ started: undefined as (() => Promise<void>) | undefined, writing: undefined as (() => Promise<void>) | undefined }));
+/** What a peer does before a read of an item's history, right after a step's start was journaled, and right before the step writes. */
+const peer = vi.hoisted(() => ({ reading: undefined as (() => Promise<void>) | undefined, started: undefined as (() => Promise<void>) | undefined, writing: undefined as (() => Promise<void>) | undefined }));
 vi.mock("../../../../src/sdk/transactions/journal-store.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../../../src/sdk/transactions/journal-store.js")>();
   return { ...original, recordJournalStep: async (...args: Parameters<typeof original.recordJournalStep>) => {
@@ -30,8 +30,16 @@ vi.mock("../../../../src/core/checkpoint/mutation-context.js", async (importOrig
   } };
 });
 
+vi.mock("../../../../src/core/history/read.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../../../src/core/history/read.js")>();
+  return { ...original, readHistoryEntries: async (...args: Parameters<typeof original.readHistoryEntries>) => {
+    await peer.reading?.();
+    return await original.readHistoryEntries(...args);
+  } };
+});
+
 // A test that fails must not leave its peer to the next one.
-afterEach(() => { peer.started = peer.writing = undefined; });
+afterEach(() => { peer.reading = peer.started = peer.writing = undefined; });
 
 const author = "transaction-test";
 const refusal = { context: { code: "close_reason_required" } };
@@ -291,6 +299,76 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     return `bulk-item-transaction ${batch.transactionId} ${stepId} apply`;
   };
 
+  it.each(twice.flatMap((kind) => (["started", "writing"] as const).map((moment) => ({ ...kind, moment }))))("leaves the claim of a holder who takes the item while a $name is finished: $moment", async ({ row, first, status, moment }) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Taken late");
+      await client.claim(id!, { author } as never);
+      await client.update(id!, { status: "in_progress", author } as never);
+      const forced = row(id!);
+      const batch = { pmRoot: pmPath, author, transactionId: "late", mutations: [{ ...forced, options: { ...forced.options, force: true } } as BulkItemMutation] };
+      const marker = await start(pmPath, batch);
+      await withTransactionStepMutation({ pmRoot: pmPath, itemId: id!, marker }, () => first(client, id!, marker));
+      // After the start was journaled again, or after the row was judged and before its release takes the lock.
+      peer[moment] = async () => {
+        peer[moment] = undefined;
+        await client.claim(id!, { author: "next-holder", force: true } as never);
+      };
+      const { results } = await commitItemMutations(batch);
+      expect(Object.values(results)).toEqual([{ id, op: forced.op }]);
+      expect((await client.get(id!)).item).toMatchObject({ status, assignee: "next-holder" });
+      expect((await historyOf(pmPath, id!)).map(({ op }) => op)).toEqual(["create", "claim", "update", status === "closed" ? "close" : "update", "claim"]);
+    });
+  });
+
+  it.each(twice)("never calls a $name undone when another holder takes the item at any moment of its recovery", async ({ row, first, status }) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client } = await seed(pmPath, false);
+      let hasTaken = true;
+      for (let moment = 1; hasTaken; moment += 1) {
+        const { id } = (await client.create({ title: `Taken at read ${moment}`, type: "Task" })).item;
+        await client.claim(id, { author } as never);
+        await client.update(id, { status: "in_progress", author } as never);
+        const batch = { pmRoot: pmPath, author, transactionId: `moment-${moment}`, mutations: [row(id)] };
+        const marker = await start(pmPath, batch);
+        await withTransactionStepMutation({ pmRoot: pmPath, itemId: id, marker }, () => first(client, id, marker));
+        hasTaken = false;
+        let reads = 0;
+        peer.reading = async () => {
+          reads += 1;
+          if (reads < moment) return;
+          peer.reading = undefined;
+          await client.claim(id, { author: "next-holder", force: true } as never);
+          hasTaken = true;
+        };
+        await expect(commitItemMutations({ ...batch, onTransition: ({ transition }) => {
+          if (transition !== "committing") return;
+          peer.reading = undefined;
+          throw new Error("Abort");
+        } })).rejects.toThrow();
+        const { item } = await client.get(id);
+        const { journal } = (await readItemTransaction(pmPath, batch.transactionId))!;
+        if (hasTaken) expect([item.status, item.assignee, journal.status], `read ${moment}`).toEqual([status, "next-holder", "compensating"]);
+        else expect([item.status, item.assignee, journal.status]).toEqual(["in_progress", author, "compensated"]);
+        if (!hasTaken) expect(moment).toBeGreaterThan(5);
+      }
+    });
+  });
+
+  it("reports a refused release of a half written row and undoes the row", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Refused");
+      await client.claim(id!, { author } as never);
+      await client.update(id!, { status: "in_progress", author } as never);
+      const batch = { pmRoot: pmPath, author, transactionId: "refused", mutations: [twice[0]!.row(id!)] };
+      const marker = await start(pmPath, batch);
+      await withTransactionStepMutation({ pmRoot: pmPath, itemId: id!, marker }, () => twice[0]!.first(client, id!, marker));
+      await runWorkflowPolicyAction("policy-put", "release-stop", { definition: { id: "release-stop", description: "Reviewed releases.", effect: "refuse", subject: { operations: ["release"] }, rule: { kind: "authors", authors: ["reviewer"] } } } as never, { path: pmPath });
+      await runWorkflowPolicyAction("policy-mode", "refuse", {}, { path: pmPath });
+      await expect(commitItemMutations(batch)).rejects.toThrow(/release-stop/u);
+      expect((await client.get(id!)).item).toMatchObject({ status: "in_progress", assignee: author });
+    });
+  });
+
   it("keeps the status another writer gave a paused item before the missing release ran", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, ids: [id] } = await seed(pmPath, false, "Moved on");
@@ -351,7 +429,9 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       const pause = (transactionId: string, options: object) => commitItemMutations({ pmRoot: pmPath, author, transactionId, mutations: [{ op: "release", id: id!, options: { pause: true, ...options } }] });
       await expect(pause("no-reason", {})).rejects.toMatchObject(refusal);
       expect((await client.get(id!)).item).toMatchObject({ status: "in_progress" });
-      await pause("reason", { message: "Parked" });
+      const parked = { op: "release", id: id!, options: { pause: true, message: "Parked" } } as const;
+      // A row that repeats the closure of the pause gives no reason, as outside a batch.
+      await commitItemMutations({ pmRoot: pmPath, author, transactionId: "reason", mutations: [parked, { op: "update", id: id!, options: { status: "closed" } }] });
       expect((await client.get(id!)).item).toMatchObject({ status: "closed", close_reason: "Parked" });
     });
   });
@@ -449,6 +529,20 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       const { results } = await commitItemMutations(batch);
       expect(Object.values(results)).toEqual([expect.objectContaining({ id: occupant })]);
       expect([await historyOf(pmPath, id), await historyOf(pmPath, occupant)]).toEqual(written);
+    });
+  });
+
+  it("refuses to call a row undone that an earlier version wrote on the item its id reaches by then", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, operand, occupant } = await seedRenamedPrefix(pmPath);
+      const batch = { pmRoot: pmPath, author, transactionId: "earlier-undone", mutations: [{ op: "update", id: operand, options: { title: "Renamed" } }] satisfies BulkItemMutation[] };
+      const marker = await start(pmPath, batch);
+      await client.create({ id: occupant, title: "Occupant", type: "Task" } as never);
+      await withTransactionStepMutation({ pmRoot: pmPath, itemId: occupant, marker }, () => client.update(occupant, { title: "Written", message: marker, author } as never));
+      // Nothing recorded the state of that item before the write.
+      await expect(commitItemMutations({ ...batch, onTransition: ({ transition }) => { if (transition === "committing") throw new Error("Abort"); } })).rejects.toThrow(`cannot safely compensate incomplete step`);
+      expect((await readItemTransaction(pmPath, batch.transactionId))?.journal.status).toBe("compensating");
+      expect((await client.get(occupant)).item).toMatchObject({ title: "Written" });
     });
   });
 

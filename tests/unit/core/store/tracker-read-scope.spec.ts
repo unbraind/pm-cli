@@ -2,10 +2,12 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { encode } from "@toon-format/toon";
 import { afterEach, describe, expect, it } from "vitest";
-import { PmClient, listAllDocumentCandidatesCached, listAllItemMetadata, listAllItemMetadataLight, locateItem, migrateItemFilesToFormat } from "../../../../src/sdk/index.js";
+import { PmClient, getItemAt, listAllDocumentCandidatesCached, listAllItemMetadata, listAllItemMetadataLight, locateItem, migrateItemFilesToFormat } from "../../../../src/sdk/index.js";
 import { clearActiveExtensionHooks, setActiveExtensionHooks, setActiveExtensionRegistrations } from "../../../../src/core/extensions/index.js";
 import { createEmptyExtensionRegistrationRegistry } from "../../../../src/core/extensions/loader.js";
+import { createHistoryEntry } from "../../../../src/core/history/history.js";
 import { parseItemDocument, serializeItemDocument } from "../../../../src/core/item/item-format.js";
 import { listAllItemMetadataWithBody } from "../../../../src/core/store/item-store.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
@@ -151,6 +153,44 @@ describe("reads that name only the tracker", () => {
     });
   });
 
+  it.each(["Text", ""])("migrate a file whose field body holds its text, as the output of get does, above the text %j", async (text) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, task } = await seed(pmPath);
+      const { legacy, contents } = await storeLegacy(pmPath, task, { body: "Text\n" });
+      await writeFile(legacy, contents.replace(/Text\n$/u, `${text}\n`));
+      expect((await client.get(task)).item).toMatchObject({ body: "Text" });
+      expect(await migrateItemFilesToFormat(pmPath, "toon")).toMatchObject({ migrated: [task], warnings: [] });
+      const read = parseItemDocument(await readFile(path.join(pmPath, "tasks", `${task}.toon`), "utf8"), { format: "toon" });
+      expect(read.body).toBe("Text");
+      expect(read.metadata).not.toHaveProperty("body");
+    });
+  });
+
+  it("read the text of a TOON file of the older layout from the same places", () => {
+    const metadata = { id: "pm-old", title: "Old", description: "", type: "Task", status: "open", priority: 2, tags: [], created_at: "2026-01-01T00:00:00.000Z", updated_at: "2026-01-01T00:00:00.000Z" };
+    const read = (field: unknown, body: string) => parseItemDocument(encode({ front_matter: { ...metadata, body: field }, body }), { format: "toon" });
+    expect(read("Text", "")).toMatchObject({ body: "Text" });
+    expect(read("Text", "Text").metadata).not.toHaveProperty("body");
+    expect(read("Other", "Text")).toMatchObject({ metadata: { body: "Other" }, body: "Text" });
+    expect(read(7, "")).toMatchObject({ metadata: { body: 7 }, body: "" });
+  });
+
+  it("read an item with such a field at an earlier version and in a dry run, under a strict schema", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, task } = await seed(pmPath);
+      const { legacy } = await storeLegacy(pmPath, task, { front_matter: { kept: true } });
+      const history = path.join(pmPath, "history", `${task}.jsonl`);
+      const stored = parseItemDocument(await readFile(legacy, "utf8"), { format: "json_markdown" });
+      const created = createHistoryEntry({ nowIso: stored.metadata.created_at, author: "reader", op: "create", before: { metadata: {}, body: "" } as never, after: stored });
+      await writeFile(history, `${JSON.stringify(created)}\n`);
+      await refuseUnknownFields(pmPath);
+      const kept = { title: "Built-in", front_matter: { kept: true } };
+      expect((await client.get(task)).item).toMatchObject(kept);
+      expect(await getItemAt(task, "1", { pmRoot: pmPath })).toMatchObject({ document: { metadata: kept } });
+      await expect(client.delete(task, { dryRun: true, force: true } as never)).resolves.toMatchObject({ dry_run: true });
+    });
+  });
+
   it("keep a leftover file of the older layout beside the current one when it holds what that one cannot", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { task } = await seed(pmPath);
@@ -216,6 +256,16 @@ describe("reads that name only the tracker", () => {
       expect(await folders()).not.toHaveProperty("Ticket");
       setActiveExtensionRegistrations(registrations, `${pmPath}${path.sep}.`);
       expect(await folders()).toMatchObject({ Ticket: "tickets", Experiment: "lab" });
+      // A relative root names the tracker it reached when the registrations were published, wherever the process goes.
+      const started = process.cwd();
+      try {
+        process.chdir(path.dirname(pmPath));
+        setActiveExtensionRegistrations(registrations, path.basename(pmPath));
+        process.chdir(started);
+        expect(await folders()).toMatchObject({ Ticket: "tickets" });
+      } finally {
+        process.chdir(started);
+      }
       // Who publishes registrations without a tracker vouches for them.
       setActiveExtensionRegistrations(registrations);
       expect(await folders()).toMatchObject({ Ticket: "tickets" });
@@ -238,18 +288,21 @@ describe("reads that name only the tracker", () => {
       await seed(pmPath);
       const settingsPath = path.join(pmPath, "settings.json");
       const listed: number[] = [];
-      let calls = 0;
+      let depth = 0;
+      let nested = 0;
       setActiveExtensionHooks({ beforeCommand: [], afterCommand: [], onWrite: [], onIndex: [], onRead: [{ layer: "project", name: "lister", run: async (context: { path: string }) => {
-        if (context.path !== settingsPath) return;
-        if (++calls > 5) throw new Error("The hook runs inside itself");
-        listed.push((await listAllItemMetadata(pmPath)).length);
+        if (path.resolve(context.path) !== settingsPath) return;
+        if (depth > 0) nested += 1;
+        if (depth > 3) return;
+        depth += 1;
+        // The hook names the tracker in its own way.
+        listed.push((await listAllItemMetadata(path.relative(process.cwd(), pmPath))).length);
+        depth -= 1;
       } }] } as never);
       expect(await listAllItemMetadata(pmPath)).toHaveLength(2);
-      // Once for the read of the listing, and never for the reads the hook makes.
+      expect(nested).toBe(0);
       expect(listed.length).toBeGreaterThan(0);
       expect(new Set(listed)).toEqual(new Set([2]));
-      expect(calls).toBe(listed.length);
-      expect(calls).toBeLessThan(5);
     });
   });
 });

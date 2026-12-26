@@ -13,6 +13,7 @@ import {
   type ParsedSettings,
 } from "./settings-validator.js";
 import {
+  hasActiveOnReadHooks,
   runActiveOnReadHooks,
   runActiveOnWriteHooks,
 } from "../extensions/index.js";
@@ -68,7 +69,7 @@ import { GOVERNANCE_START_BLOCKER_ENFORCEMENT_VALUES } from "../../types/index.j
 type ConfigurationOnlySettingsLayer = readonly [roots: ReadonlySet<string>, isEnabled: () => boolean];
 
 /** The settings files whose read hooks the calling context runs in. */
-const settingsReadHookPaths = new AsyncLocalStorage<readonly string[]>();
+const settingsReadHookFiles = new AsyncLocalStorage<readonly string[]>();
 
 const configurationOnlySettingsRoots = new AsyncLocalStorage<readonly ConfigurationOnlySettingsLayer[]>();
 
@@ -2064,10 +2065,13 @@ export async function readSettingsWithMetadata(
   if (isConfigurationOnlySettingsRead(pmRoot)) return readConfigurationOnlySettings(pmRoot);
   const settingsPath = getSettingsPath(pmRoot);
   let trackedPathsForFailure: string[] = [settingsPath];
-  // A read hook that reads the same settings again, itself or through a listing, would otherwise never end.
-  const hooked = settingsReadHookPaths.getStore() ?? [];
-  if (!hooked.includes(settingsPath)) {
-    await settingsReadHookPaths.run([...hooked, settingsPath], () => runActiveOnReadHooks({ path: settingsPath, scope: "project" }));
+  if (hasActiveOnReadHooks()) {
+    // A read hook that reads the same settings again, itself or through a listing, would otherwise never end.
+    const file = await realpath(settingsPath).catch(() => path.resolve(settingsPath));
+    const hooked = settingsReadHookFiles.getStore() ?? [];
+    if (!hooked.includes(file)) {
+      await settingsReadHookFiles.run([...hooked, file], () => runActiveOnReadHooks({ path: settingsPath, scope: "project" }));
+    }
   }
 
   const cachedResult = getSettingsReadCacheEntry<SettingsReadResult>(pmRoot);

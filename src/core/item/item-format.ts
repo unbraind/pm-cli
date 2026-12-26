@@ -221,7 +221,9 @@ function assertSupportedItemFormat(metadata: unknown, required: boolean | undefi
 function buildKnownItemMetadataKeys(
   runtimeContext: RuntimeSchemaValidationContext,
 ): Set<string> {
-  const knownKeys = new Set(STATIC_ITEM_METADATA_FIELD_SET);
+  // The older layouts keep fields apart from the names the current file uses itself. A schema no longer declares a field
+  // under one, but an item that holds one stays readable; the store refuses to write it.
+  const knownKeys = new Set([...STATIC_ITEM_METADATA_FIELD_SET, ...ITEM_FILE_KEYS]);
   for (const definition of runtimeContext.fieldRegistry?.definitions ?? []) {
     knownKeys.add(definition.metadata_key);
   }
@@ -775,14 +777,6 @@ function coerceRuntimeItemMetadataFields(
       );
     }
   }
-}
-
-/**
- * The older layouts keep the metadata of an item apart from its text, so they can hold a field under a name the
- * current file uses itself. A schema no longer declares one, but such an item stays readable.
- */
-function acceptingItemFileKeys(options: ItemDocumentFormatOptions): ItemDocumentFormatOptions {
-  return { ...options, extensionFieldNames: [...(options.extensionFieldNames ?? []), ...ITEM_FILE_KEYS] };
 }
 
 function assertRuntimeUnknownItemMetadataFields(
@@ -2024,6 +2018,16 @@ function normalizeParsedItemMetadata(
   });
 }
 
+/**
+ * The older layouts keep the text of an item apart from its metadata, which can name it again: the item as `get` prints
+ * it, stored as front matter, does. A field `body` that repeats the text, or holds it where there is no other, is the text.
+ */
+function readOlderLayout(metadata: ItemMetadata, body: string): ItemDocument {
+  const { body: field, ...rest } = metadata as ItemMetadata & { body?: unknown };
+  const text = typeof field === "string" ? normalizeBody(field) : undefined;
+  return text !== undefined && (body === "" || body === text) ? { metadata: rest as ItemMetadata, body: text } : { metadata, body };
+}
+
 function parseJsonMarkdownItemDocument(
   content: string,
   runtimeContext?: RuntimeSchemaValidationContext,
@@ -2060,10 +2064,7 @@ function parseJsonMarkdownItemDocument(
   assertSupportedItemFormat(parsed, options.requireSupportedFormat);
   assertValidItemMetadata(parsed, runtimeContext);
 
-  return {
-    metadata: normalizeParsedItemMetadata(parsed, options),
-    body: normalizeBody(body),
-  };
+  return readOlderLayout(normalizeParsedItemMetadata(parsed, options), normalizeBody(body));
 }
 
 function parseToonItemDocument(
@@ -2107,16 +2108,12 @@ function parseToonItemDocument(
   }
 
   if (Object.prototype.hasOwnProperty.call(record, "front_matter")) {
-    const older = acceptingItemFileKeys(options);
-    assertValidItemMetadata(record.front_matter, resolveRuntimeSchemaValidationContext(older));
+    assertValidItemMetadata(record.front_matter, runtimeContext);
     assertItemMetadataCondition(
       record.body === undefined || typeof record.body === "string",
       "TOON item document body must be a string",
     );
-    return {
-      metadata: normalizeParsedItemMetadata(record.front_matter, older),
-      body: normalizeBody(typeof record.body === "string" ? record.body : ""),
-    };
+    return readOlderLayout(normalizeParsedItemMetadata(record.front_matter, options), normalizeBody(typeof record.body === "string" ? record.body : ""));
   }
 
   const { body, ...itemMetadataRecord } = record;
@@ -2311,9 +2308,11 @@ export function parseItemDocument(
       },
     );
   }
-  if ((options.format ?? "toon") === "toon") return parseToonItemDocument(content, resolveRuntimeSchemaValidationContext(options), options);
-  const older = acceptingItemFileKeys(options);
-  return parseJsonMarkdownItemDocument(content, resolveRuntimeSchemaValidationContext(older), older);
+  const format = options.format ?? "toon";
+  const runtimeContext = resolveRuntimeSchemaValidationContext(options);
+  return format === "toon"
+    ? parseToonItemDocument(content, runtimeContext, options)
+    : parseJsonMarkdownItemDocument(content, runtimeContext, options);
 }
 
 /** Implements serialize item document for the public runtime surface of this module. */

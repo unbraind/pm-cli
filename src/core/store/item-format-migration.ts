@@ -22,6 +22,7 @@ import { PmCliError } from "../shared/errors.js";
 import { getItemFormatFromPath, getItemPath } from "./paths.js";
 import { resolveTrackerReadScope } from "./tracker-read-scope.js";
 import type {
+  ItemDocument,
   ItemFormat,
   ItemType,
   RuntimeSchemaSettings,
@@ -67,17 +68,17 @@ async function assertLegacyAlternateSafeToRemove(
   context: { schema: RuntimeSchemaSettings; extensionFieldNames: readonly string[] },
 ): Promise<void> {
   if (sourcePath === alternatePath) return;
-  const { metadata } = parseItemDocument(await fs.readFile(alternatePath, "utf8"), {
+  const document = parseItemDocument(await fs.readFile(alternatePath, "utf8"), {
     format: "json_markdown",
     requireSupportedFormat: true,
     ...context,
   });
-  assertNoReservedKey(alternatePath, metadata);
+  assertNoReservedKey(alternatePath, document);
 }
 
 /** Refuse an item of the older layout, which keeps its fields apart from names the current file has no place for. */
-function assertNoReservedKey(itemPath: string, metadata: object): void {
-  const reserved = reservedItemFileKey(metadata);
+function assertNoReservedKey(itemPath: string, document: ItemDocument): void {
+  const reserved = reservedItemFileKey(document.metadata);
   if (reserved !== undefined) throw new PmCliError(`${path.basename(itemPath)} holds a value under the reserved name ${reserved}`, EXIT_CODE.USAGE);
 }
 
@@ -161,7 +162,7 @@ export async function migrateItemFilesToFormat(
               `item_format_migration_parse_warning:${itemId}:${warning}`,
             ),
         });
-        assertNoReservedKey(sourcePath, parsedDocument.metadata);
+        assertNoReservedKey(sourcePath, parsedDocument);
         await assertLegacyAlternateSafeToRemove(sourcePath, alternatePath, context);
         const targetPath = getItemPath(
           pmRoot,
