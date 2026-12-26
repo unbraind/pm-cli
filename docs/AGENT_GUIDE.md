@@ -268,7 +268,9 @@ node scripts/release/hosted-analysis-gate.mjs --repo unbraind/pm-cli --sha <full
 
 Both receipts must pass for the exact current head before merge. A successful
 CodeFactor check can still contain a notice: the stricter analyzer gate requires
-zero outstanding annotations and verifies branch protection.
+zero outstanding annotations and verifies branch protection. The required check
+`Gates (static)` applies the same rule to the findings of the pull request head
+through `--pull-request-head` ([pm-vketwv](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-vketwv.toon)).
 Do not substitute a green check conclusion for that proof. This escape and its
 correction are recorded in [pm-08mt4k](../.agents/pm/issues/pm-08mt4k.toon).
 

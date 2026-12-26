@@ -93,7 +93,11 @@ either metric: `complexity` (cyclomatic) max 16 and
 `sonarjs/cognitive-complexity` max 16. The cognitive ceiling is the
 load-bearing half of the CodeFactor "Complex Method" calibration: CodeFactor's
 detector is nesting-weighted, and GH-518 proved a cyclomatic-14 method can
-still be flagged (cognitive 22) while a flat cyclomatic-16 function passes.
+still be flagged (cognitive 22). It also reports a changed function that reaches
+cyclomatic 16 by its own count, which can be one higher than ESLint's: it reported
+16 for a function that ESLint counts as 15. Keep the functions you change at 14 or
+below in ESLint's count. The static gate of a pull request refuses every finding
+that CodeFactor reports for its head.
 The full set of pre-existing violations is grandfathered in
 `eslint-suppressions.json` (ESLint native bulk suppressions), so:
 

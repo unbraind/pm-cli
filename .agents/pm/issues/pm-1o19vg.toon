@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[4]: "area:sdk",history,integrity,transactions
 created_at: "2026-12-26T16:17:41.020Z"
-updated_at: "2026-12-26T16:17:41.020Z"
+updated_at: "2026-12-26T17:07:34.761Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: "A retry never writes a row again that an earlier attempt finished, also when the history of its item was compacted, repaired or redacted in between; the refusal names the transaction and the command that settles it; a test covers every row kind for each of the three rewrites; an item without an unfinished transaction is compacted as before"
@@ -21,6 +21,8 @@ affected_version: 2026.12.26
 component: sdk
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-hwqp51,discovered_from,"2026-12-26T16:17:41.020Z","harness:claude-code","cli:create:dep",detected
+notes[1]{created_at,author,text}:
+  "2026-12-26T17:07:34.761Z","harness:claude-code","Reported in the review of PR #1907: a handoff row that started and never wrote is refused as well when its history was compacted before the batch is abandoned, and the journal stays in compensating. When compaction refuses or skips an item that an unfinished batch names, this case is gone too."
 files[1]{path,scope,note}:
   src/sdk/item-transaction.ts,project,stepProgress reads the markers and readRestoreReceipt the fingerprint
 body: "Found while reviewing the transaction rows of pm-hwqp51. Release 2026.12.26 behaves the same way for update and finalize rows. The receipt of a row holds a fingerprint and the length of the history before the write, so recovery can tell a rewritten history from a row that never ran. Two remedies are possible: compaction refuses, or skips, an item that an unfinished transaction names, or recovery refuses a started row whose captured history prefix is gone. The first keeps the batch resumable. Rewrites by history-repair and history-redact need the same rule."

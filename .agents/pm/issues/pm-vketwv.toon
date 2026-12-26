@@ -1,0 +1,58 @@
+id: pm-vketwv
+title: "A pull request can add a CodeFactor finding that only the release gate on main refuses, after the merge"
+description: "The CodeFactor check of a pull request succeeds with minor findings. The release gate accepts none, and it runs on main only. PR #1907 therefore merged with every check green and left a commit that no release can be cut from."
+type: Issue
+status: closed
+priority: 1
+tags[3]: "area:release",ci,codefactor
+created_at: "2026-12-26T17:05:53.875Z"
+updated_at: "2026-12-26T18:32:26.009Z"
+closed_at: "2026-12-26T17:07:36.838Z"
+completed_at: "2026-12-26T17:07:36.838Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "A required check of a pull request fails while CodeFactor reports an outstanding finding for its head, or no result; it applies the rule of the release gate and needs neither provenance nor branch protection; readSettingsWithMetadata is below the limit of CodeFactor; the guides name the check and the limit"
+parent: pm-u9d0
+risk: low
+confidence: high
+severity: high
+repro_steps: "Open a pull request that raises a function to a cyclomatic complexity of 16, and compare its CodeFactor check with node scripts/release/hosted-analysis-gate.mjs for the merged commit"
+resolution: "The release gate has a mode for the head of a pull request, which applies its rule to the findings alone. The required static gate runs it as its last step, also after another gate failed. The read hooks of a settings read are a function of their own, so readSettingsWithMetadata is below the limit again."
+expected_result: A required check of the pull request fails
+actual_result: "It does for the head of PR #1907, and the head of PR #1906 passes"
+affected_version: 2026.12.26
+component: release
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-hwqp51,related,"2026-12-26T17:05:53.875Z","harness:claude-code","cli:create:dep",detected
+  pm-u1baah,discovered_from,"2026-12-26T17:05:53.875Z","harness:claude-code","cli:create:dep",detected
+notes[4]{created_at,author,text}:
+  "2026-12-26T17:07:33.286Z","harness:claude-code","Tried on published commits: the new mode refuses the head of PR #1907 with its one finding and accepts the head of PR #1906. The local ceiling stays at 16, because 78 older functions have that value and CodeFactor does not report them."
+  "2026-12-26T17:41:44.615Z","harness:claude-code","Review of PR #1910: running last does not prove that CodeFactor has finished. The mode now reads again while there is no result, for up to five minutes, and a finished result decides at once. The release path does not wait."
+  "2026-12-26T18:01:17.584Z","harness:claude-code","Second review of PR #1910: CodeFactor counts some functions one higher than ESLint. It reported 16 for readSettingsWithMetadata where ESLint counts 15, so the contributing guide now names 14 in ESLint's count as the safe value. The tests also check which commit is read and that the step has a token."
+  "2026-12-26T18:32:26.008Z","harness:claude-code","Third review of PR #1910: a stalled GitHub request had no limit and could use up the job without a verdict. One read now ends after 20 seconds, and none starts that could end after the five minutes. Tried with a command that ignores the normal stop signal."
+learnings[1]{created_at,author,text}:
+  "2026-12-26T17:07:34.001Z","harness:claude-code",A green CodeFactor check can carry findings. Only the annotation count decides whether a release accepts the commit.
+files[4]:
+  - path: scripts/release/hosted-analysis-gate.mjs
+    scope: project
+    note: Judges the head of a pull request
+  - path: .github/workflows/ci.yml
+    scope: project
+    note: Runs it in the static gate
+  - path: src/core/store/settings.ts
+    scope: project
+    note: Hooks of a settings read in a function of their own
+  - path: tests/unit/scripts/release/hosted-analysis-gate.spec.ts
+    scope: project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/scripts/release/hosted-analysis-gate.spec.ts,project,240,"harness:claude-code","2026-12-26T17:05:53.875Z",local_mutation,fix/analyzer-finding-before-merge
+close_reason: A pull request with a CodeFactor finding fails the required static gate before the merge
+escape_class: scanner_finding
+gate_evidence:
+  disposition: gate_added
+  owner: pm-vketwv
+  gate_id: hosted-analysis-gate
+  negative_control: "With the refusal turned into exit code 0, three tests of tests/unit/scripts/release/hosted-analysis-gate.spec.ts fail; with the step limited to successful runs, the workflow contract test fails"
+  local_checks[2]: tests/unit/scripts/release/hosted-analysis-gate.spec.ts passed,tests/integration/ci-workflow-contract.spec.ts passed
+  hosted_checks[1]: Gates (static)
+body: "PR #1907 raised the cyclomatic complexity of readSettingsWithMetadata from 15 to 16. CodeFactor reported it as one minor issue on every head of the pull request, below a green check. The local limit allows 16, because 78 functions have that value, and CodeFactor reports a function only when it changes. The agent guide asks for the exact gate before a merge, but nothing enforced it."

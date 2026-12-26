@@ -32,6 +32,10 @@ const REQUIRED_RELEASE_MANIFESTS = [
   ...FIXED_DISTRIBUTION_MANIFESTS.filter((filePath) => !filePath.endsWith("/package.json")),
 ];
 const WORKSPACE_MANIFEST_PATTERN = /^packages\/[^/]+\/package\.json$/u;
+/** How long a pull request head may wait for a CodeFactor result, with the pause before each read and its limit. */
+const CODEFACTOR_WAIT_MS = 300_000;
+const CODEFACTOR_RETRY_DELAY_MS = 15_000;
+const CODEFACTOR_READ_LIMIT_MS = 20_000;
 /** Hosted analyzers a release needs, which the protection of `main` must require too. */
 const REQUIRED_ANALYZERS = ["CodeFactor"];
 const RELEASE_PRECONDITION = {
@@ -49,9 +53,10 @@ const RELEASE_PRECONDITION = {
   required_analyzers: REQUIRED_ANALYZERS,
 };
 
-/** Run a command without a shell and retain bounded text output for validation. */
-function runCaptured(command, args) {
+/** Run a command without a shell and retain bounded text output for validation; `limits` can end a stalled one. */
+function runCaptured(command, args, limits = {}) {
   const result = spawnSync(command, args, {
+    ...limits,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     env: command === GIT ? GIT_ENV : process.env,
@@ -163,6 +168,7 @@ function inspectCodeFactor(checksPayload) {
   if (codeFactorStatus !== "completed") {
     return {
       ok: false,
+      pending: true,
       reason: `CodeFactor is not complete (${codeFactorStatus || "unknown"})`,
     };
   }
@@ -204,11 +210,12 @@ function inspectCodeFactor(checksPayload) {
 }
 
 /** Read and parse the hosted analyzer payload for one immutable commit. */
-function readAnalyzerEvidence(repository, sha) {
-  const checksResult = runCaptured(GH, [
-    "api",
-    `repos/${repository}/commits/${sha}/check-runs?per_page=100`,
-  ]);
+function readAnalyzerEvidence(repository, sha, limits) {
+  const checksResult = runCaptured(
+    GH,
+    ["api", `repos/${repository}/commits/${sha}/check-runs?per_page=100`],
+    limits,
+  );
   if (checksResult.status !== 0) {
     return { ok: false, reason: "unable to read check runs with gh api" };
   }
@@ -972,12 +979,42 @@ function readBranchProtection(repository) {
   };
 }
 
+/**
+ * Read CodeFactor's result for one commit, and read it again while there is
+ * none yet: no check run, an unfinished one, or a failed or stalled read. A
+ * finished result decides at once, whatever it says. No read starts that could
+ * end after the five minutes; the last one decides, so an analyzer that never
+ * reports refuses the pull request while the job still has time to say so.
+ */
+function awaitCodeFactor(repository, sha) {
+  const lastStart = Date.now() + CODEFACTOR_WAIT_MS - CODEFACTOR_READ_LIMIT_MS - CODEFACTOR_RETRY_DELAY_MS;
+  for (;;) {
+    const evidence = readAnalyzerEvidence(repository, sha, { timeout: CODEFACTOR_READ_LIMIT_MS, killSignal: "SIGKILL" });
+    const result = evidence.ok ? evidence.codeFactor : { ...evidence, pending: true };
+    if (!(result.missing || result.pending) || Date.now() > lastStart) return result;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, CODEFACTOR_RETRY_DELAY_MS);
+  }
+}
+
+/**
+ * Judge only what CodeFactor reports for the head of a pull request (pm-vketwv).
+ * Its check run succeeds with minor findings, which a release refuses, so the
+ * same rule has to hold before the merge. The protection of `main` is left out:
+ * the token of a pull request job reads it only through the summary of the
+ * current `main` head, which is another commit.
+ */
+function reportPullRequestHead(outputJson, repository, sha) {
+  const { ok, analyzer, reason } = awaitCodeFactor(repository, sha);
+  const scope = { repository, sha, analysis_source: "pull_request_head" };
+  report(outputJson, ok ? { ok, ...scope, analyzers: { codefactor: analyzer } } : { ok, reason, ...scope }, ok ? 0 : 1);
+}
+
 /** Execute the exact-head hosted analyzer gate. */
 function main() {
   const { flags } = parseFlags(process.argv.slice(2));
   if (flags.get("help") || flags.get("h")) {
     console.log(
-      "Usage: node scripts/release/hosted-analysis-gate.mjs [--json] [--repo owner/name] [--sha <40-character-sha>]",
+      "Usage: node scripts/release/hosted-analysis-gate.mjs [--json] [--repo owner/name] [--sha <40-character-sha>] [--pull-request-head]",
     );
     return;
   }
@@ -991,6 +1028,11 @@ function main() {
   const sha = resolveSha(flagString(flags, "sha", null));
   if (!sha.ok) {
     report(outputJson, { ...sha, repository: repository.value }, 1);
+    return;
+  }
+
+  if (flagBool(flags, "pull-request-head", false)) {
+    reportPullRequestHead(outputJson, repository.value, sha.value);
     return;
   }
 

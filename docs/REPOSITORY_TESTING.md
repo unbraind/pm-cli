@@ -177,6 +177,12 @@ failed, skipped, stale, ambiguous, and different-tree results all fail.
 `pnpm release:gates` includes the same non-skippable verification, so run it
 only after the pushed reviewed head's hosted analyzers are terminal.
 
+On a pull request, the static gate runs it with `--pull-request-head`. That mode
+judges only what CodeFactor reports for the head and waits up to five minutes for
+a result. It leaves out the branch policy, which the token of that job can read
+only through the summary of the current `main` head
+([pm-vketwv](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-vketwv.toon)).
+
 ## Published Workspace Compatibility
 
 Tracked by [pm-pae3wo](../.agents/pm/tasks/pm-pae3wo.toon) and [pm-gh1458](../.agents/pm/issues/pm-gh1458.toon).
