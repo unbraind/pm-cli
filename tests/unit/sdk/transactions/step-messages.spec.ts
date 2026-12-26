@@ -507,6 +507,26 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     });
   });
 
+  it("does not judge a write that a hook of the row started and that comes after the row", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Written later");
+      await client.claim(id!, { author } as never);
+      await client.update(id!, { status: "in_progress", author } as never);
+      let open = (): void => undefined;
+      const gate = new Promise<void>((resolve) => { open = resolve; });
+      let late: Promise<unknown> | undefined;
+      nested.releasing = async () => {
+        nested.releasing = undefined;
+        late = gate.then(async () => await client.update(id!, { title: "After", author: "bob" } as never));
+      };
+      await expect(commitItemMutations({ pmRoot: pmPath, author, transactionId: "later", mutations: [twice[0]!.row(id!)] })).resolves.toMatchObject({ status: "committed" });
+      await client.claim(id!, { author: "bob" } as never);
+      open();
+      await expect(late).resolves.toBeDefined();
+      expect((await client.get(id!)).item).toMatchObject({ title: "After", assignee: "bob" });
+    });
+  });
+
   it.each(["on its own", "in a bulk operation"])("closes an item that a hook of the row changed %s and another author claimed before the row wrote", async (manner) => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, ids: [id] } = await seed(pmPath, false, "Claimed first");
@@ -662,16 +682,37 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     });
   });
 
-  it.each(twice)("refuses a $name before its first write when the file of its item records another id", async ({ row }) => {
+  it.each(twice.flatMap((kind) => ["before the batch", "right before the row writes"].map((moment) => ({ ...kind, moment }))))("refuses a $name before its first write when the file of its item records another id: $moment", async ({ row, moment }) => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, ids: [id, other] } = await seed(pmPath, false, "Misnamed", "Bystander");
       for (const claimed of [id!, other!]) await client.claim(claimed, { author } as never);
       const file = path.join(pmPath, "tasks", `${id}.toon`);
-      await writeFile(file, (await readFile(file, "utf8")).replace(`id: ${id}`, `id: ${other}`));
+      const misname = async (): Promise<void> => {
+        peer.writing = undefined;
+        await writeFile(file, (await readFile(file, "utf8")).replace(`id: ${id}`, `id: ${other}`));
+      };
+      if (moment === "before the batch") await misname();
+      else peer.writing = misname;
       const before = [await historyOf(pmPath, id!), await historyOf(pmPath, other!)];
       await expect(commitItemMutations({ pmRoot: pmPath, author, transactionId: "misnamed", mutations: [row(id!)] })).rejects.toThrow(`stored as ${id} records the id ${other}`);
       expect([await historyOf(pmPath, id!), await historyOf(pmPath, other!)]).toEqual(before);
       expect((await client.get(other!)).item).toMatchObject({ assignee: author });
+    });
+  });
+
+  it("finishes a pause on its item when the file of the item records another id by then", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id, other] } = await seed(pmPath, false, "Renamed", "Bystander");
+      for (const claimed of [id!, other!]) await client.claim(claimed, { author } as never);
+      await client.update(id!, { status: "in_progress", author } as never);
+      const batch = { pmRoot: pmPath, author, transactionId: "renamed", mutations: [twice[0]!.row(id!)] };
+      const marker = await start(pmPath, batch);
+      await withTransactionStepMutation({ pmRoot: pmPath, itemId: id!, marker }, () => twice[0]!.first(client, id!, marker));
+      const file = path.join(pmPath, "tasks", `${id}.toon`);
+      await writeFile(file, (await readFile(file, "utf8")).replace(`id: ${id}`, `id: ${other}`));
+      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
+      expect(await readFile(file, "utf8")).not.toContain("assignee:");
+      expect(await readFile(path.join(pmPath, "tasks", `${other}.toon`), "utf8")).toContain(`assignee: ${author}`);
     });
   });
 

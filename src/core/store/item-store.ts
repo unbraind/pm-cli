@@ -1114,7 +1114,7 @@ async function mutateLockedItem(
 
   try {
     // Expectations bind to the locked (filename) identity, even if embedded metadata disagrees.
-    assertItemMutationPreconditions(params.pmRoot, document, located.id);
+    attributed(() => assertItemMutationPreconditions(params.pmRoot, document, located.id));
     const beforeDocument = canonicalDocument(document, {
       schema: params.settings.schema,
       extensionFieldNames: params.extensionFieldNames,

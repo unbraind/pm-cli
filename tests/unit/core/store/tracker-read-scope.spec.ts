@@ -458,9 +458,9 @@ describe("reads that name only the tracker", () => {
   });
 
   it.each([
-    { name: "restored from the field, above which its file had another one", text: "New", first: {}, keepsField: false },
-    { name: "wrote with an older version, which leaves the field", text: "", first: { body: "New" }, keepsField: true },
-  ])("keep in a merged history the text a branch $name", async ({ text, first, keepsField }) => {
+    { name: "keep a text that a branch restored from the field, above which its file had another one", text: "New", first: {}, keepsField: false, body: "Old" },
+    { name: "keep the edit of the other branch beside the text of the field, which an older version wrote", text: "", first: { body: "New" }, keepsField: true, body: "New" },
+  ])("judge a text by the base in a merged history: $name", async ({ text, first, keepsField, body }) => {
     const at = (second: number) => `2026-01-01T00:00:0${second}.000Z`;
     const older = { metadata: { id: "pm-a", title: "First", type: "Task", status: "open", priority: 2, tags: [], created_at: at(0), updated_at: at(0), body: "Old" }, body: text };
     const { body: _field, ...own } = older.metadata;
@@ -470,7 +470,7 @@ describe("reads that name only the tracker", () => {
     const restored = `${base}${entry(2, older, { metadata: { ...(keepsField ? older.metadata : own), updated_at: at(2) }, body: "Old" })}`;
     for (const [left, right] of [[titled, restored], [restored, titled]] as const) {
       const entries = mergeHistoryStreams(base, left, right).merged.trim().split("\n").map((line) => JSON.parse(line) as HistoryEntry);
-      expect(replayHistoryToTarget(entries, entries.length - 1)).toMatchObject({ metadata: { title: "Second" }, body: "Old" });
+      expect(replayHistoryToTarget(entries, entries.length - 1)).toMatchObject({ metadata: { title: "Second" }, body });
     }
   });
 
@@ -717,6 +717,26 @@ describe("reads that name only the tracker", () => {
       // Who publishes registrations without a tracker vouches for them.
       setActiveExtensionRegistrations(registrations);
       expect(await folders()).toMatchObject({ Ticket: "tickets" });
+    });
+  });
+
+  it("read light metadata through a client as every other reader does, with the types of active extensions", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, task } = await seed(pmPath);
+      const registrations = createEmptyExtensionRegistrationRegistry();
+      registrations.item_types.push({ layer: "project", name: "tickets", types: [{ name: "Ticket", folder: "tickets" }] });
+      const file = path.join(pmPath, "tasks", `${task}.toon`);
+      const { metadata, body } = await readItem(file);
+      setActiveExtensionRegistrations(registrations, pmPath);
+      try {
+        await mkdir(path.join(pmPath, "tickets"));
+        await writeFile(path.join(pmPath, "tickets", "pm-ticket.toon"), serializeItemDocument({ metadata: { ...metadata, id: "pm-ticket", type: "Ticket" }, body }, { format: "toon" }));
+        const listed = await listAllItemMetadataLight(pmPath);
+        expect(listed.map(({ id }) => id)).toContain("pm-ticket");
+        const index = await derivedFiles(pmPath);
+        expect(await client.listAllItemMetadataLight()).toEqual(listed);
+        expect(await derivedFiles(pmPath)).toEqual(index);
+      } finally { setActiveExtensionRegistrations(null); }
     });
   });
 

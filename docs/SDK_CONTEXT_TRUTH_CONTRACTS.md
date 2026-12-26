@@ -40,8 +40,9 @@ derived index
 Inside `runWithConfigurationOnlySettings` only the settings file counts: the
 types, statuses and fields that the schema files declare are unknown there. A
 migration without a given schema rewrites no file there and says so in a warning.
-The derived index holds one way of reading a tracker, so a program that alternates
-such listings with ordinary ones has it written again each time.
+The derived index holds one way of reading a tracker. Where the schema files or a
+policy make the two differ, a program that alternates such listings with ordinary
+ones has it written again each time.
 The types an extension registers count only while the extensions of that tracker
 are active. A program that needs them calls the function inside
 `runWithActiveExtensions({ path: pmRoot }, …)`.

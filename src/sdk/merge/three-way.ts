@@ -288,18 +288,17 @@ function advanceOrderedHistoryBranch(state: HistoryBranchProjection, target: num
 }
 
 /**
- * An event of an older item can carry the move of its text out of the metadata (withItemText). When the other branch
- * gave the item a text before, that part of the event is no edit, and would undo what the other branch wrote. An event
- * whose own branch had a text before it (`own`) moves none.
+ * An event of an older item can carry the move of its text out of the metadata (withItemText), or an older writer can have
+ * written that text beside the field. Either way the item has the text of the base, as the merged item takes it
+ * (takeUpMergeBase). When the other branch gave the item a text before, that part of the event is no edit, and would undo
+ * what the other branch wrote. An event whose own branch had a text before it (`own`) edits that one.
  */
 function withoutRepeatedTextMove(patch: HistoryPatchOp[], own: ReplayDocument, current: ReplayDocument): HistoryPatchOp[] {
-  // Without a text the other branch only cleared or dropped it, and the merged item keeps the one moved here
-  // (takeUpMergeBase). The history of an older writer keeps the field beside the text it wrote.
+  // Without a text the other branch only cleared or dropped it, and the merged item keeps the one moved here.
   const held = own.metadata.body;
   const text = own.body === "" && typeof held === "string" ? normalizeBody(held) : "";
   if (text === "" || current.body === "") return patch;
-  const isMove = patch.some(({ op, path }) => op === "remove" && path === "/metadata/body");
-  return isMove ? patch.filter(({ path, value }) => path !== "/body" || value !== text) : patch;
+  return patch.filter(({ path, value }) => path !== "/body" || value !== text);
 }
 
 /** Rebase collection effects from branch snapshots rather than replaying stale array positions. */

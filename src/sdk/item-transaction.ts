@@ -733,8 +733,7 @@ async function inspectRowTarget(
  * Refuse a row that writes twice for an item whose file records another id: the
  * second command would act on the item that has that id.
  */
-async function assertRowNamesItsItem(config: { pmRoot: string }, storageId: string): Promise<void> {
-  const ownId = (await readExactItemSnapshot(config.pmRoot, storageId))?.document.metadata.id ?? storageId;
+function assertRowNamesItsItem(storageId: string, ownId: string): void {
   if (ownId !== storageId) throw new PmCliError(`The item stored as ${storageId} records the id ${ownId}, so a row that also releases its claim would reach ${ownId}. Repair the item or release it in a row of its own.`, EXIT_CODE.CONFLICT);
 }
 
@@ -1835,19 +1834,21 @@ function withLastRelease(config: BulkMutationStepConfig, mutation: BulkItemClose
       // Another writer can have taken the item since the coordinator inspected the row.
       if (progress === "applied") return done(snapshot);
       const id = progress === "partial" ? snapshot!.storageId : startedTargetId(config, step.id, captured);
-      if (progress === "none") await assertRowNamesItsItem(config, id);
-      const marker = bulkHistoryMarker(config.transactionId, step.id, "apply");
+      // A write of a hook, which can also come after the row, is neither judged nor taken for the row's.
+      const isOwnWrite = (): boolean => attributedHistoryContext(config.pmRoot, id)?.item_transaction_step === bulkHistoryMarker(config.transactionId, step.id, "apply");
       let holder = progress === "partial" ? await readHolderAfterFirstWrite(config, id, step.id) : undefined;
       try {
         return await runWithItemMutationPrecondition({
           pmRoot: config.pmRoot,
           id,
           validate: ({ metadata }) => {
+            if (!isOwnWrite()) return;
+            // Judged under the lock, because the second command of the row acts on the id that the first one stores.
+            if (holder === undefined) assertRowNamesItsItem(id, metadata.id);
             if (hasOtherHolder(metadata, holder)) throw new PmCliError(`Item ${id} has another holder by now`, EXIT_CODE.CONFLICT);
           },
-          // Only the first write of the row itself tells: one nested in a hook of this row can be the claim of another holder.
           committed: ({ metadata }) => {
-            if (attributedHistoryContext(config.pmRoot, id)?.item_transaction_step === marker) holder ??= holderOf(metadata);
+            if (isOwnWrite()) holder ??= holderOf(metadata);
           },
         }, async () => (progress === "partial" ? finishRelease(config, mutation, step.id, id) : step.apply(captured)) as Promise<WorkspaceTransactionJsonValue | undefined>);
       } catch (error: unknown) {
