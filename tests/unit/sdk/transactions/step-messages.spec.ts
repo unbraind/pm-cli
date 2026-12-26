@@ -14,11 +14,11 @@ import { readItemRevision } from "../../../../src/sdk/lifecycle/item-revision.js
 import { assertPlannedCloseReasons } from "../../../../src/sdk/transactions/planned-close-reasons.js";
 import type { HistoryEntry } from "../../../../src/types/index.js";
 import { readJournalFile } from "../../../helpers/transactionJournal.js";
-import { previewItemMutations } from "../../../../src/sdk/item-transaction.js";
+import { commitItemCompletion, previewItemMutations } from "../../../../src/sdk/item-transaction.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
-/** What a peer does before a read of an item's history or a release, right after a step's start was journaled, and right before the step writes. */
-const peer = vi.hoisted(() => ({ reading: undefined as (() => Promise<void>) | undefined, releasing: undefined as (() => Promise<void>) | undefined, started: undefined as (() => Promise<void>) | undefined, writing: undefined as (() => Promise<void>) | undefined }));
+/** What a peer does right after a journal was read, before a read of an item's history or a release, right after a step's start was journaled, and right before the step writes. */
+const peer = vi.hoisted(() => ({ judged: undefined as (() => Promise<void>) | undefined, reading: undefined as (() => Promise<void>) | undefined, releasing: undefined as (() => Promise<void>) | undefined, started: undefined as (() => Promise<void>) | undefined, writing: undefined as (() => Promise<void>) | undefined }));
 /** What an extension hook of the row does before its release, in the process and the guards of the row. */
 const nested = vi.hoisted(() => ({ releasing: undefined as (() => Promise<void>) | undefined }));
 /** Run what a peer does outside the scopes of the transaction, as another process would. */
@@ -36,6 +36,10 @@ vi.mock("../../../../src/sdk/transactions/journal-store.js", async (importOrigin
   return { ...original, recordJournalStep: async (...args: Parameters<typeof original.recordJournalStep>) => {
     await original.recordJournalStep(...args);
     if (args[1].state === "started") await asPeer(async () => peer.started?.());
+  }, readStoredJournal: async (...args: Parameters<typeof original.readStoredJournal>) => {
+    const stored = await original.readStoredJournal(...args);
+    await asPeer(async () => peer.judged?.());
+    return stored;
   } };
 });
 vi.mock("../../../../src/core/checkpoint/mutation-context.js", async (importOriginal) => {
@@ -55,7 +59,7 @@ vi.mock("../../../../src/core/history/read.js", async (importOriginal) => {
 });
 
 // A test that fails must not leave its peer to the next one.
-afterEach(() => { nested.releasing = peer.reading = peer.releasing = peer.started = peer.writing = undefined; });
+afterEach(() => { nested.releasing = peer.judged = peer.reading = peer.releasing = peer.started = peer.writing = undefined; });
 
 const author = "transaction-test";
 const refusal = { context: { code: "close_reason_required" } };
@@ -408,6 +412,23 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       };
       await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
       expect((await client.get(id!)).item).toMatchObject({ status, assignee: "next-holder" });
+    });
+  });
+
+  it("never runs a completion that pauses as a new batch when its journal is cleaned up after the check", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Completed");
+      const completion = { pmRoot: pmPath, transactionId: "cleaned", author, id: id!, reason: "Done", releaseOptions: { pause: true } };
+      await commitItemCompletion({ ...completion, releaseOptions: {} });
+      peer.judged = async () => {
+        peer.judged = undefined;
+        await rm(path.join(pmPath, "transactions", "sdk", "cleaned.json"));
+      };
+      const before = await historyOf(pmPath, id!);
+      await expect(commitItemCompletion(completion)).rejects.toMatchObject({ exitCode: 2, context: { field: "releaseOptions.pause" } });
+      expect((await client.get(id!)).item).toMatchObject({ status: "closed", close_reason: "Done" });
+      expect(await historyOf(pmPath, id!)).toHaveLength(before.length);
+      expect((await readItemTransaction(pmPath, "cleaned"))?.journal.status).toBe("compensated");
     });
   });
 

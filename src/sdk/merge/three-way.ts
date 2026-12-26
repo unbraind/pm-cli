@@ -1252,6 +1252,16 @@ function takeUpMergeSide(side: ItemDocument, base: ItemDocument): ItemDocument {
   return isStale ? { metadata: metadata as ItemMetadata, body: side.body } : withItemText(side);
 }
 
+/**
+ * Take up the base of a merge. Up to 2026.12.26 a write dropped a text that only the metadata held, so an empty branch
+ * does not say that it was cleared. When neither branch has the field any more, a text that one of them has is kept.
+ */
+function takeUpMergeBase(base: ItemDocument, branches: readonly ItemDocument[]): ItemDocument {
+  const taken = withItemText(base);
+  const isUnsure = branches.some(({ body }) => body === "") && !branches.some(({ metadata }) => Object.hasOwn(metadata, "body"));
+  return isUnsure ? { ...taken, body: base.body } : taken;
+}
+
 interface ItemMetadataMergeAccumulator {
   /** Merged metadata values keyed by canonical field name. */
   merged: Record<string, unknown>;
@@ -1488,7 +1498,7 @@ export function mergeItemDocuments(
     );
   }
   const baseAsStored = parseItemMergeSide(baseRaw, "base", options);
-  const [base, ours, theirs] = [withItemText(baseAsStored), takeUpMergeSide(oursAsStored, baseAsStored), takeUpMergeSide(theirsAsStored, baseAsStored)];
+  const [base, ours, theirs] = [takeUpMergeBase(baseAsStored, [oursAsStored, theirsAsStored]), takeUpMergeSide(oursAsStored, baseAsStored), takeUpMergeSide(theirsAsStored, baseAsStored)];
   if (base.metadata.id !== ours.metadata.id || base.metadata.id !== theirs.metadata.id) {
     throw new PmCliError(
       "Duplicate or mismatched item identity: all merge sides must address the common ancestor's item id.",

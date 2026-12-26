@@ -2539,6 +2539,14 @@ async function assertFreshBatchCloseReasons(identity: { pmRoot: string; transact
 export async function commitItemMutations(
   options: CommitItemMutationsOptions,
 ): Promise<CommitItemMutationsResult> {
+  return await commitBatch(options);
+}
+
+/** Commit a batch. One that may only return what its transaction committed before names the error that refuses to run its steps. */
+async function commitBatch(
+  options: CommitItemMutationsOptions,
+  replayOnly?: () => PmCliError,
+): Promise<CommitItemMutationsResult> {
   const identity = validateWorkspaceTransactionIdentity(options);
   const mutations = snapshotBulkMutations(options.mutations);
   const createCompensation = resolveCreateCompensation(options.createCompensation);
@@ -2563,9 +2571,11 @@ export async function commitItemMutations(
   };
   const committed = await commitWorkspaceTransaction({
     ...identity,
-    steps: mutations.map((mutation, index) =>
-      buildStepForMutation(stepConfig, mutation, index),
-    ),
+    steps: mutations.map((mutation, index) => {
+      const step = buildStepForMutation(stepConfig, mutation, index);
+      // Every step is inspected before one writes, and none for a committed journal.
+      return replayOnly === undefined ? step : { ...step, inspect: () => Promise.reject(replayOnly()) };
+    }),
     // Recovery values remain in interrupted and abandoned journals; history redaction does not rewrite this plan.
     recoveryData: JSON.parse(JSON.stringify({ kind: "item-mutations-v1", mutations, createCompensation, createConflict, idPrefix })) as WorkspaceTransactionJsonValue,
     assertRecordedRecoveryData: (recorded, journal) => { legacyIdentity.value = assertRecordedItemControls(identity, recorded, journal, { createCompensation, createConflict, idPrefix }); },
@@ -2680,11 +2690,12 @@ export async function commitItemCompletion(
     ...(onTransition === undefined ? {} : { onTransition }),
   };
   const pauses = (batch.mutations.at(-1) as BulkItemReleaseMutation).options?.pause === true;
+  if (!pauses) return await commitBatch(batch);
+  const refusal = (): PmCliError => new PmCliError("A completion leaves its item closed, so its release cannot pause it. Omit releaseOptions.pause, or release the item with pause instead of completing it.", EXIT_CODE.USAGE, { code: "invalid_argument_value", field: "releaseOptions.pause" });
   // Up to 2026.12.26 a transaction ignored the pause, so a retry can still name one.
-  if (pauses && (await readItemTransaction(batch.pmRoot, batch.transactionId))?.journal.status !== "committed") {
-    throw new PmCliError("A completion leaves its item closed, so its release cannot pause it. Omit releaseOptions.pause, or release the item with pause instead of completing it.", EXIT_CODE.USAGE, { code: "invalid_argument_value", field: "releaseOptions.pause" });
-  }
-  return commitItemMutations(batch);
+  if ((await readItemTransaction(batch.pmRoot, batch.transactionId))?.journal.status !== "committed") throw refusal();
+  // The journal can be cleaned up before the coordinator holds its lock, and the retry must not run as a new batch then.
+  return await commitBatch(batch, refusal);
 }
 
 /** Public contract for test only item transaction internals, shared with white-box specs. */

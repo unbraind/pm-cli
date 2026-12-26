@@ -373,6 +373,17 @@ describe("reads that name only the tracker", () => {
         expect(read.body).toBe("New");
         expect(read.metadata).not.toHaveProperty("body");
       }
+      // Beside a new text, the text that a branch only moved is no edit.
+      for (const [ours, theirs] of [[moved!, renewed!], [renewed!, moved!]]) {
+        const result = mergeItemDocuments(base, ours!, theirs!);
+        expect(result.conflict_fields).toEqual([]);
+        expect(parseItemDocument(result.merged, { format: "toon" }).body).toBe("New");
+      }
+      // An older writer dropped the text that only the metadata held, which is no edit beside a branch that has a text.
+      const dropped = encode({ ...metadata, title: "Renamed", body: "" });
+      for (const [ours, theirs] of [[moved!, dropped], [dropped, moved!]]) expect(parseItemDocument(mergeItemDocuments(base, ours!, theirs!).merged, { format: "toon" })).toMatchObject({ metadata: { title: "Renamed" }, body: own === "" ? "Old" : "" });
+      // Beside a branch that left the item alone, an empty text stands.
+      expect(parseItemDocument(mergeItemDocuments(base, base, dropped).merged, { format: "toon" })).toMatchObject({ metadata: { title: "Renamed" }, body: "" });
       // A branch that emptied the text of the base keeps it empty, whatever the field still says.
       const emptied = own === "" ? [] : [await versionOf("Old", "")];
       for (const ours of emptied) expect(parseItemDocument(mergeItemDocuments(base, ours, base.replace("Built-in", "Theirs")).merged, { format: "toon" })).toMatchObject({ metadata: { title: "Theirs" }, body: "" });
