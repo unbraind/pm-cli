@@ -13,10 +13,10 @@ import {
 import { clearTerminalEvidence, clearedTerminalEvidenceWarnings, terminalEvidenceSnapshot } from "./terminal-evidence.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
-import { requireTerminalReason, type ReleasedClaimReceipt } from "../lifecycle-policy.js";
+import type { ReleasedClaimReceipt } from "../lifecycle-policy.js";
 import { settleUpdateStatus } from "./requested-status.js";
-import { historyMessageOf } from "../../core/checkpoint/mutation-context.js";
-import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, routedReleasedClaim, type ClaimOwnership } from "./released-claim.js";
+import { attributedReader, historyMessageOf, type AttributedReader } from "../../core/checkpoint/mutation-context.js";
+import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning } from "./released-claim.js";
 import { applyRegisteredItemFieldDefaultsForWrite } from "../../core/extensions/item-fields.js";
 import { emptyMutationOptionMessage, isLiteralMutationInput, mutationInputAudience } from "../../core/item/literal-mutation-input.js";
 import { resolveMutationStdinTokenFields } from "../../core/item/parse.js";
@@ -76,7 +76,8 @@ import {
   resolveAuthor,
 } from "../runtime-primitives.js";
 import { mutateItemWithHistoryContextResolver } from "../../core/store/item-store.js";
-import { assertRoutedCloseAdmitted, reconcilePostCloseReleasedClaim, runClose, runCloseObservingOwnership, type RoutedCloseRequest } from "./close.js";
+import { isCloseStatus } from "../../core/item/status.js";
+import { finishClose, planClose, writeClose, type ClosingEdits, type WrittenClose } from "./close.js";
 import { enforceTypeWorkflowTransition } from "./workflow-transition.js";
 import { admitStartTransition, scalarClearRemovesDependency } from "./start-blockers.js";
 import {
@@ -281,10 +282,10 @@ interface UpdateExecutionContext {
   /** The routed close writes the status itself, so this field update stores neither the status option nor a field storing status (pm-tjj008). */
   statusSettled?: boolean;
   recurrenceReason?: string;
-  /** Judges the item this update would leave, before it is written, so a refused routed close writes nothing (pm-tjj008). */
-  admit?: (prospective: Pick<RoutedCloseRequest, "metadata" | "storageId">) => Promise<void>;
-  /** Told the ownership the locked update found, before it writes anything, so a routed close can judge the claim it releases (GH-1851). */
-  onOwnershipFound?: (found: ClaimOwnership, claimPrincipal: string) => void;
+  /** Judges the item this update would leave, under its lock and before it is written; what it throws ends the update. */
+  admit?: (prospective: ItemMetadata) => void;
+  /** Hands the edits to the closure writer, which stores them together with the closure (pm-9u18ud). */
+  closeWith?: (edits: ClosingEdits) => Promise<WrittenClose["result"]>;
 }
 
 interface RecurrenceHistoryContext extends Record<string, unknown> {
@@ -1356,9 +1357,16 @@ interface UpdateMutationContext {
   nowIso: string;
   author: string;
   pmRoot: string;
+  /** Whether the same write closes the item, so its closure settles the claim. */
+  closing: boolean;
   /** Receives the claim a canceled transition clears from another principal. */
   onReleasedClaim: (receipt: ReleasedClaimReceipt) => void;
+  /** Reads what the bulk operation or transaction step around the update says about it, from inside the locked write. */
+  attributed: AttributedReader;
 }
+
+/** Judges a requested status change for an item of this type in this status: throws where it is forbidden, else returns warnings. */
+type TransitionRule = (item: Pick<ItemMetadata, "status" | "type">) => string[];
 
 /** Inputs shared by the close-status routing of an update and its repeated-terminal-state check. */
 export interface CloseRouteContext {
@@ -1370,8 +1378,8 @@ export interface CloseRouteContext {
   fieldFlags: Record<string, boolean>;
   /** Runtime status registry that names the configured close status. */
   statusRegistry: RuntimeStatusRegistry;
-  /** Workflow transition warnings collected before routing. */
-  workflowTransitionWarnings: readonly string[];
+  /** Judges the requested status change from an item's state; absent where the workspace has no rule for it. */
+  admitTransition?: TransitionRule | undefined;
   /** Global CLI options forwarded to nested commands. */
   global: GlobalOptions;
   /** Target item id. */
@@ -2038,23 +2046,64 @@ function blockedByResolutionWarnings(resolution: {
     : [`blocked_by_unresolved:${resolution.unresolved}`];
 }
 
-async function collectWorkflowTransitionWarnings(params: {
+/**
+ * The rule the workspace has for the status change this update asks for, or
+ * undefined where it has none. It judges the status and type it is given: the
+ * stored ones before the update, and the locked ones when it is written.
+ */
+function resolveTransitionRule(params: {
   options: UpdateCommandOptions;
   fieldFlags: Record<string, boolean>;
   workflowEnforcement: GovernanceWorkflowEnforcement;
   typeWorkflows: NormalizedTypeWorkflow[];
   statusRegistry: RuntimeStatusRegistry;
-  typeRegistry: ReturnType<typeof resolveItemTypeRegistry>;
-  pmRoot: string;
-  id: string;
-  settings: Awaited<ReturnType<typeof readSettings>>;
-}): Promise<string[]> {
+}): TransitionRule | undefined {
   if (
     params.workflowEnforcement === "off" ||
     params.typeWorkflows.length === 0 ||
     !params.fieldFlags.status ||
     params.options.status === undefined
   ) {
+    return undefined;
+  }
+  const toStatus = params.options.status;
+  return ({ status, type }) => {
+    const warning = enforceTypeWorkflowTransition({
+      enforcement: params.workflowEnforcement,
+      typeWorkflows: params.typeWorkflows,
+      statusRegistry: params.statusRegistry,
+      typeName: type,
+      fromStatus: status,
+      toStatus,
+    });
+    return warning ? [warning] : [];
+  };
+}
+
+/** The type an update stores, or undefined where it leaves the type alone. A schema field that stores it is written after the option, as it is. */
+function requestedTypeName(option: string | undefined, fieldType: unknown, typeRegistry: ReturnType<typeof resolveItemTypeRegistry>): string | undefined {
+  if (typeof fieldType === "string") return fieldType;
+  return option === undefined ? undefined : (resolveTypeName(option, typeRegistry) ?? option);
+}
+
+/**
+ * Judge the status change of an update from the item as it is stored. Whether a
+ * closure writes the type that a schema field supplies shows only in the locked
+ * write, which judges every closure once more and reports its warnings.
+ */
+async function collectWorkflowTransitionWarnings(params: {
+  admitTransition: TransitionRule | undefined;
+  options: UpdateCommandOptions;
+  /** What a schema field that stores the type supplies. */
+  fieldType: unknown;
+  statusRegistry: RuntimeStatusRegistry;
+  typeRegistry: ReturnType<typeof resolveItemTypeRegistry>;
+  pmRoot: string;
+  id: string;
+  settings: Awaited<ReturnType<typeof readSettings>>;
+}): Promise<string[]> {
+  const { admitTransition, options, fieldType } = params;
+  if (admitTransition === undefined || (fieldType !== undefined && isCloseStatus(options.status, params.statusRegistry))) {
     return [];
   }
   const located = await locateItem(
@@ -2075,34 +2124,15 @@ async function collectWorkflowTransitionWarnings(params: {
   const { document } = await readLocatedItem(located, {
     schema: params.settings.schema,
   });
-  const effectiveType =
-    params.options.type !== undefined
-      ? (resolveTypeName(params.options.type, params.typeRegistry) ??
-        params.options.type)
-      : (document.metadata?.type ?? "");
-  const warning = enforceTypeWorkflowTransition({
-    enforcement: params.workflowEnforcement,
-    typeWorkflows: params.typeWorkflows,
-    statusRegistry: params.statusRegistry,
-    typeName: effectiveType,
-    fromStatus: document.metadata?.status ?? "",
-    toStatus: params.options.status,
-  });
-  return warning ? [warning] : [];
+  const { status, type } = document.metadata;
+  return admitTransition({ status, type: requestedTypeName(options.type, fieldType, params.typeRegistry) ?? type });
 }
 
-/** Delegate the configured close transition to the closure writer, applying other requested fields first and retaining its evidence. */
+/** Route an update that asks for the close status to the closure writer, which stores its other fields in the same write. */
 async function routeCloseStatusUpdate(
   context: CloseRouteContext,
 ): Promise<UpdateResult | undefined> {
-  if (!context.fieldFlags.status) {
-    return undefined;
-  }
-  const targetStatus = normalizeStatusInput(
-    context.options.status as ItemStatus,
-    context.statusRegistry,
-  );
-  if (targetStatus !== context.statusRegistry.close_status) {
+  if (!context.fieldFlags.status || !isCloseStatus(context.options.status, context.statusRegistry)) {
     return undefined;
   }
   assertRoutedCloseKeepsRequiredReason(context);
@@ -2117,123 +2147,55 @@ async function routeCloseStatusUpdate(
     )
     .map(([key]) => key);
   const currentMetadata = await readRoutedItemMetadata(context);
-  const routed = withFieldCloseReason(context);
-  const observed = observeOwnershipFound();
-  const requiredReason = () => requireTerminalReason({ explicit: routed.options.closeReason, message: context.options.message }, context.settings.governance.require_close_reason).closeReason;
-  if (describesCurrentTerminalState(currentMetadata, context.options, context)) {
-    return applyRepeatedTerminalStateUpdate(
-      context,
-      currentMetadata,
-      otherFieldKeys,
-      observed.update,
-      (fieldUpdate) => closeRoutedItem(routed, fieldUpdate, observed.found, observed.principal),
-      async (prospective) => assertRoutedCloseAdmitted({ ...prospective, context, closeReason: requiredReason() }),
-    );
-  }
-  // The closure writer's own input checks, run before the companion fields are written.
-  if (context.options.completedAt !== undefined) resolveIsoOrRelative(context.options.completedAt, new Date(), "completed-at");
-  const closeReason = requiredReason();
-  let preUpdate: UpdateResult | undefined;
-  if (otherFieldKeys.length > 0) {
-    const preUpdateOptions = transferMutationStdinTokenPolicy(context.options, {
-      ...context.options,
-      status: undefined,
-      closeReason: undefined,
-      // The closure writer stamps it; the item is not terminal yet.
-      completedAt: undefined,
-      message: undefined,
-    });
-    preUpdate = await observed.update(context.id, preUpdateOptions, context.global, (prospective) => assertRoutedCloseAdmitted({ ...prospective, context, closeReason }));
-  }
-  return closeRoutedItem(routed, preUpdate, observed.found, observed.principal);
+  const close = () => closeRoutedItem(withFieldCloseReason(context), otherFieldKeys.length > 0);
+  if (!describesCurrentTerminalState(currentMetadata, context.options, context)) return close();
+  return applyRepeatedTerminalStateUpdate(
+    context,
+    currentMetadata,
+    otherFieldKeys,
+    (id, options, global, admit) => runUpdateWithContext(id, options, global, { statusSettled: true, admit }),
+    close,
+  );
 }
 
 /**
- * A field update that records the ownership it found under its lock. The field
- * update before a routed close may write the assignee in any spelling, so the
- * close judges the claim it released from what this update found (GH-1851).
+ * Close the item an update closes. Its other fields and the closure are one
+ * locked write with one history entry, so a refusal of either leaves the item
+ * as it was (pm-9u18ud).
  */
-function observeOwnershipFound(): {
-  update: (id: string, options: UpdateOperationOptions, global: GlobalOptions, admit?: UpdateExecutionContext["admit"]) => Promise<UpdateResult>;
-  readonly found: ClaimOwnership | undefined;
-  readonly principal: string | undefined;
-} {
-  let found: ClaimOwnership | undefined;
-  let principal: string | undefined;
-  return {
-    update: (id, options, global, admit) => runUpdateWithContext(id, options, global, {
+async function closeRoutedItem(context: CloseRouteContext, hasOtherFields: boolean): Promise<UpdateResult> {
+  const { author, message, force, completedAt, closeReason } = context.options;
+  const plan = { ...await planClose(context.id, closeReason, { author, message, force, completedAt }, context.global, true), admitTransition: context.admitTransition };
+  let written: WrittenClose | undefined;
+  let fieldWarnings: string[] = [];
+  if (hasOtherFields) {
+    // The closure records the message, so no field that also reads that option takes it for a value of its own.
+    const fieldOptions = transferMutationStdinTokenPolicy(context.options, { ...context.options, status: undefined, closeReason: undefined, completedAt: undefined, message: undefined });
+    const fields = await runUpdateWithContext(context.id, fieldOptions, context.global, {
       statusSettled: true,
-      admit,
-      onOwnershipFound: (ownership, claimPrincipal) => {
-        found = ownership;
-        principal = claimPrincipal;
+      closeWith: async (edits) => {
+        written = await writeClose(plan, edits);
+        // The closure reports what the shared write warned about.
+        return { ...written.result, warnings: [] };
       },
-    }),
-    get found() {
-      return found;
-    },
-    get principal() {
-      return principal;
-    },
-  };
-}
-
-/** Run the closure writer for a routed close status, keeping the fields and warnings an earlier field update recorded. */
-async function closeRoutedItem(
-  context: CloseRouteContext,
-  preUpdate: UpdateResult | undefined,
-  found: ClaimOwnership | undefined,
-  foundPrincipal: string | undefined,
-): Promise<UpdateResult> {
-  // The field update and the close each resolve their principal from the settings they read, so each ownership is
-  // judged by the principal that found it (Codex reviews on PR #1862).
-  const snapshotPrincipal = resolveClaimPrincipal(resolveAuthor(context.options.author, context.settings.author_default));
-  let closeFound: ClaimOwnership | undefined;
-  let closePrincipal = snapshotPrincipal;
-  const judge = (closeReleased: ReleasedClaimReceipt | undefined) =>
-    routedReleasedClaim({ found, foundPrincipal: foundPrincipal ?? snapshotPrincipal, left: preUpdate?.item, closeFound, closePrincipal, closeReleased });
-  let closeResult: Awaited<ReturnType<typeof runClose>>;
-  try {
-    closeResult = await runCloseObservingOwnership(
-      context.id,
-      context.options.closeReason,
-      {
-        author: context.options.author,
-        message: context.options.message,
-        force: context.options.force,
-        completedAt: context.options.completedAt,
-      },
-      context.global,
-      (ownership, principal) => {
-        closeFound = ownership;
-        closePrincipal = principal;
-      },
-    );
-  } catch (error: unknown) {
-    // A close that committed before a dependent's auto-unblock refused reports its claim in the refusal.
-    throw reconcilePostCloseReleasedClaim(error, judge);
+    });
+    // The advisories below speak for the whole request.
+    fieldWarnings = fields.warnings.filter((warning) => !warning.startsWith("literal_sentinel_stored:"));
   }
-
-  // Advise against the final closed item only: the close can remove what the pre-update stored, so its own advisories are dropped.
-  const advisories = literalSentinelAdvisories("update", context.options as Record<string, unknown>, mutationInputAudience(context.options) === "sdk", closeResult.item);
-  const { released: releasedClaim, closeReportStands } = judge(closeResult.released_claim);
-  const warnings = [
-    ...advisories,
-    ...context.workflowTransitionWarnings,
-    // A field update on a canceled item clears and reports ownership itself; the routed claim below speaks for both.
-    ...(preUpdate?.warnings ?? []).filter((warning) => !warning.startsWith("literal_sentinel_stored:") && !warning.startsWith("claim_released:")),
-    ...closeResult.warnings.filter((warning) => closeReportStands || !warning.startsWith("claim_released:")),
-    ...(closeReportStands || releasedClaim === undefined ? [] : [releasedClaimWarning(String(closeResult.item.id), releasedClaim)]),
-    "auto_routed_from_update_to_close",
-  ];
+  // Fields that turn out to name nothing to store leave the closure to be written alone.
+  written ??= await writeClose(plan);
+  const closed = await finishClose(plan, written);
   return {
-    item: closeResult.item,
-    changed_fields: [
-      ...(preUpdate?.changed_fields ?? []),
-      ...closeResult.changed_fields,
+    item: closed.item,
+    changed_fields: closed.changed_fields,
+    warnings: [
+      ...literalSentinelAdvisories("update", context.options as Record<string, unknown>, mutationInputAudience(context.options) === "sdk", closed.item),
+      ...written.transitionWarnings,
+      ...fieldWarnings,
+      ...closed.warnings,
+      "auto_routed_from_update_to_close",
     ],
-    warnings,
-    ...(releasedClaim === undefined ? {} : { released_claim: releasedClaim }),
+    ...(closed.released_claim === undefined ? {} : { released_claim: closed.released_claim }),
   };
 }
 
@@ -2419,7 +2381,7 @@ function applyPriorityTypeAndOptions(
     context.typeRegistry,
     context.runtimeFieldRegistry,
     context.extensionFieldNames,
-    historyMessageOf(context.options.message, context.pmRoot, document.metadata.id),
+    context.attributed(() => historyMessageOf(context.options.message, context.pmRoot, document.metadata.id)),
   );
   applyTypeOptionMutation(document, context, activeTypeName, changedFields);
   return activeTypeName;
@@ -3193,12 +3155,13 @@ function mutateUpdateDocument(
   // After every field write, so a schema field storing the assignee cannot claim a canceled item again (pm-tjj008).
   if (
     normalizeStatusInput(document.metadata.status, context.statusRegistry) ===
-    context.statusRegistry.canceled_status
+      context.statusRegistry.canceled_status
   ) {
     // The claim is judged as this locked update found it, so an assignee the same update sets or unsets, in any
     // spelling, changes nothing about whose claim was released (GH-1851).
     const released = releasedClaimByOther(beforeMetadata, resolveClaimPrincipal(context.author));
-    if (released !== undefined) {
+    // An update that goes on to close the item leaves the receipt to the closure.
+    if (released !== undefined && !context.closing) {
       context.onReleasedClaim(released);
       warnings.push(releasedClaimWarning(document.metadata.id, released));
     }
@@ -3358,7 +3321,6 @@ async function runUpdateWithContext(
     nowIso,
   );
   const docUpdates = parseDocs(options.doc);
-  const workflowTransitionWarnings: string[] = [];
   const parentReference = await resolveParentReferenceForUpdate({
     id,
     options,
@@ -3392,25 +3354,15 @@ async function runUpdateWithContext(
     return buildNoopUpdateResult({ pmRoot, id, settings, typeRegistry });
   }
 
-  workflowTransitionWarnings.push(
-    ...(await collectWorkflowTransitionWarnings({
-      options,
-      fieldFlags,
-      workflowEnforcement,
-      typeWorkflows,
-      statusRegistry,
-      typeRegistry,
-      pmRoot,
-      id,
-      settings,
-    })),
-  );
+  const attributed = attributedReader();
+  const admitTransition = resolveTransitionRule({ options, fieldFlags, workflowEnforcement, typeWorkflows, statusRegistry });
+  const workflowTransitionWarnings = await collectWorkflowTransitionWarnings({ admitTransition, options, fieldType: runtimeFieldUpdates.type, statusRegistry, typeRegistry, pmRoot, id, settings });
   const routedClose = await routeCloseStatusUpdate({
     options,
     fieldCloseReason: runtimeFieldUpdates.close_reason,
     fieldFlags,
     statusRegistry,
-    workflowTransitionWarnings,
+    admitTransition,
     global,
     id,
     pmRoot,
@@ -3448,24 +3400,11 @@ async function runUpdateWithContext(
     // A retried mutate callback starts again from the locked read, so only its last decision is reported.
     let releasedClaim: ReleasedClaimReceipt | undefined;
     let recurrenceHistoryContext: RecurrenceHistoryContext | undefined;
-    const result = await mutateItemWithHistoryContextResolver({
-      pmRoot,
-      settings,
-      typeToFolder: typeRegistry.type_to_folder,
-      id,
-      op: resolveUpdateHistoryOperation(options, execution),
-      author,
-      message: options.message,
-      resolveHistoryContext: () => recurrenceHistoryContext,
-      force: options.force,
-      bypassAssigneeConflict:
-        options.ownershipMetadataBypass === true ||
-        options.ownershipDependencyBypass === true,
+    const edits: ClosingEdits = {
       extensionFieldNames,
-      skipNoop: true,
-      async mutate(document, { storageId }) {
+      suppliedKeys: new Set(Object.keys(runtimeFieldUpdates)),
+      async mutate(document) {
         releasedClaim = undefined;
-        execution.onOwnershipFound?.({ assignee: document.metadata.assignee, claim_principal: document.metadata.claim_principal }, resolveClaimPrincipal(author));
         const fromStatus = document.metadata.status;
         const evidenceBefore = terminalEvidenceSnapshot(document.metadata);
         lifecycleTransition = prepareRecurrenceTransition({
@@ -3506,6 +3445,8 @@ async function runUpdateWithContext(
           nowIso,
           author,
           pmRoot,
+          closing: execution.closeWith !== undefined,
+          attributed,
           onReleasedClaim: (receipt) => {
             releasedClaim = receipt;
           },
@@ -3515,7 +3456,7 @@ async function runUpdateWithContext(
           document,
           statusRegistry,
         });
-        await execution.admit?.({ metadata: document.metadata, storageId });
+        execution.admit?.(document.metadata);
         // pm-urzubi: judged on the updated metadata, so a start that also drops its blocker is admitted.
         const startWarnings = await admitStartTransition({ pmRoot, settings, metadata: document.metadata, fromStatus, registry: statusRegistry, force: options.force === true });
         const evidenceWarnings = lifecycleTransition === undefined
@@ -3523,7 +3464,24 @@ async function runUpdateWithContext(
           : [];
         return { ...mutation, warnings: [...mutation.warnings, ...startWarnings, ...evidenceWarnings] };
       },
-    });
+    };
+    const write = execution.closeWith ?? ((own: ClosingEdits) => mutateItemWithHistoryContextResolver({
+      pmRoot,
+      settings,
+      typeToFolder: typeRegistry.type_to_folder,
+      id,
+      op: resolveUpdateHistoryOperation(options, execution),
+      author,
+      message: options.message,
+      resolveHistoryContext: () => recurrenceHistoryContext,
+      force: options.force,
+      bypassAssigneeConflict:
+        options.ownershipMetadataBypass === true ||
+        options.ownershipDependencyBypass === true,
+      skipNoop: true,
+      ...own,
+    }));
+    const result = await write(edits);
     await releaseHierarchyMutationLock();
     const orderingCycleWarnings = graphBeforeUpdate
       ? collectNewOrderingCycleWarnings(

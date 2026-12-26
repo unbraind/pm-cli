@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[5]: agent-ux,"area:sdk",data-integrity,"gh:1902",tracker-scope
 created_at: "2026-12-25T05:29:02.561Z"
-updated_at: "2026-12-25T07:11:32.367Z"
+updated_at: "2026-12-25T22:21:52.544Z"
 closed_at: "2026-12-25T06:52:12.567Z"
 completed_at: "2026-12-25T06:52:12.567Z"
 author: "harness:claude-code"
@@ -52,7 +52,7 @@ close_reason: An explicit path never takes another tool's settings.json for a tr
 contract_change:
   api: "resolvePmRoot, the pmRoot and path options, --pm-path and PM_PATH"
   before: Any folder with a settings.json is taken for the tracker
-  after: "A settings.json with keys but without id_prefix and item_format belongs to another tool, and the path stands for .agents/pm below the folder"
+  after: "A settings.json with keys but without id_prefix and item_format belongs to another tool, and the path stands for .agents/pm below the folder. A folder that holds item history, schema/statuses.json or schema/workflows.json, with no tracker below it, stays the tracker"
   migrate: Add id_prefix to the settings of a root-level tracker that names neither key
 escape_class: production_defect
 gate_evidence:

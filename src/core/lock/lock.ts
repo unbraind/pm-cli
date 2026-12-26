@@ -13,6 +13,7 @@ import {
   runActiveOnWriteHooks,
   runActiveServiceOverride,
 } from "../extensions/index.js";
+import { runAsExtensionCallback } from "../extensions/callback-scope.js";
 import { EXIT_CODE } from "../shared/constants.js";
 import { PmCliError, type PmCliErrorContext } from "../shared/errors.js";
 import { toErrorMessage } from "../shared/primitives.js";
@@ -511,11 +512,18 @@ async function isConfirmedDeadLock(info: LockInfo | null): Promise<boolean> {
   );
 }
 
+/**
+ * Whether a contender may replace this lease: once its own TTL has passed, or
+ * the owner is proven dead. One that respects the owner also waits for the TTL
+ * the owner recorded, and for as long as the owner is known to be alive.
+ */
 async function isReclaimableLock(
   info: LockInfo | null,
-  ttlSeconds: number,
+  { ttlSeconds, respectOwner }: { ttlSeconds: number; respectOwner?: boolean },
 ): Promise<boolean> {
-  return isStaleLock(info, ttlSeconds) || (await isConfirmedDeadLock(info));
+  if (respectOwner !== true || info === null) return isStaleLock(info, ttlSeconds) || (await isConfirmedDeadLock(info));
+  if ((await inspectLockOwner(info)) === "alive") return false;
+  return isStaleLock(info, Math.max(ttlSeconds, info.ttl_seconds)) || (await isConfirmedDeadLock(info));
 }
 
 /** Observe a built-in lock's owner lease without acquiring it or changing storage. */
@@ -528,7 +536,7 @@ export async function hasUnexpiredLockOwner(
   return (
     info !== null &&
     info.owner.startsWith(ownerPrefix) &&
-    !(await isReclaimableLock(info, info.ttl_seconds))
+    !(await isReclaimableLock(info, { ttlSeconds: info.ttl_seconds }))
   );
 }
 
@@ -1374,6 +1382,7 @@ async function removeConfirmedStaleLock(params: {
   lockPath: string;
   id: string;
   ttlSeconds: number;
+  respectOwner?: boolean;
   force: boolean;
   forceRequiredForStaleLock: boolean;
   staleRemovals: number;
@@ -1410,7 +1419,7 @@ async function removeConfirmedStaleLock(params: {
       };
     }
     const ownerDead = await isConfirmedDeadLock(currentLockInfo.info);
-    if (!isStaleLock(currentLockInfo.info, params.ttlSeconds) && !ownerDead) {
+    if (!(await isReclaimableLock(currentLockInfo.info, params))) {
       return {
         lockInfo: currentLockInfo,
         shouldRetryCreate: false,
@@ -1543,6 +1552,13 @@ export type AcquireLockOptions = {
    * owner handoff restarts, bounded by maxWaitMs or LOCK_PROGRESS_MAX_WAIT_MS.
    */
   waitPolicy?: "total" | "progress";
+  /**
+   * Leave another owner's lease alone while its process is known to run, and
+   * otherwise until the TTL that owner recorded has passed too, where it is
+   * longer than the one given here. For maintenance that can come back later.
+   * A proven dead owner is still replaced.
+   */
+  respectOwner?: boolean;
 };
 
 /**
@@ -1607,11 +1623,11 @@ export async function acquireLockLease(
     ...(maxWaitMs === undefined ? {} : { max_wait_ms: maxWaitMs }),
   });
   if (lockOverride.handled) {
-    const release = resolveLockOverrideRelease(lockOverride.result);
+    const release = runAsExtensionCallback(() => resolveLockOverrideRelease(lockOverride.result));
     if (release) {
       return {
         release: async () => {
-          await Promise.resolve(release());
+          await runAsExtensionCallback(async () => { await release(); });
           await runActiveServiceOverride("lock_release", {
             pm_root: pmRoot,
             id,
@@ -1680,13 +1696,14 @@ export async function acquireLockLease(
       const entryPath = bound.entryPath(path.basename(lockPath));
       await bound.assertStepConfined();
       let lockInfo = await readLockInfo(lockPath, true, entryPath);
-      if (await isReclaimableLock(lockInfo.info, ttlSeconds)) {
+      if (await isReclaimableLock(lockInfo.info, { ttlSeconds, respectOwner: options.respectOwner })) {
         // Native errors name the tracker path, not the descriptor path.
         const staleRemoval = await removeConfirmedStaleLock({
           directory: bound,
           lockPath,
           id,
           ttlSeconds,
+          respectOwner: options.respectOwner,
           force,
           forceRequiredForStaleLock,
           staleRemovals,

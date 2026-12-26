@@ -30,13 +30,11 @@ describe("pm-gh1576 revision scopes across SDK bundle graphs", () => {
     await precondition.runWithItemMutationPrecondition({
       pmRoot: "/tracker",
       id: "pm-a",
-      historyContext: { step: "guarded" },
       validate: () => seen.push("validate"),
       committed: () => seen.push("committed"),
     }, async () => {
       precondition.assertItemMutationPreconditions("/tracker", document, "PM-A");
       precondition.advanceItemMutationPreconditions("/tracker", document, "PM-A");
-      expect(precondition.itemMutationPreconditionHistoryContext("/tracker", ["PM-A", "pm-a"])).toEqual({ step: "guarded" });
     });
     expect(seen).toEqual(["validate", "committed"]);
   });

@@ -23,6 +23,13 @@ import { isFileMissingError, writeFileAtomic } from "../../core/fs/fs-utils.js";
 import { nowIso } from "../../core/shared/time.js";
 import type { WorkspaceTransactionJournal, WorkspaceTransactionJsonValue } from "../workspace-transaction.js";
 
+/** Lock that every coordinator holds while it reads or writes a journal, so that no two of them work on one. */
+export const WORKSPACE_TRANSACTION_LOCK_ID = "sdk-workspace-transaction";
+/** Lease of the coordinator lock unless a caller chooses another. */
+export const DEFAULT_LOCK_TTL_SECONDS = 30;
+/** How long a caller waits for the coordinator lock unless it chooses otherwise. */
+export const DEFAULT_LOCK_WAIT_MS = 3_000;
+
 /** The end of a snapshot: indented JSON closes at the first column once, and escapes the line breaks in its texts. */
 const SNAPSHOT_END = "\n}\n";
 const LINE_FEED = 0x0a;

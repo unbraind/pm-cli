@@ -117,8 +117,8 @@ export interface TerminalReasonResolution {
 /** Presentation context used to make terminal-policy recovery actionable. */
 export interface TerminalReasonRecoveryContext {
   /** Operation whose input failed terminal-reason governance. */
-  operation: "close" | "create";
-  /** Terminal status requested by a create operation. */
+  operation: "close" | "create" | "update";
+  /** Terminal status that a create or update asks for. */
   status?: string;
 }
 
@@ -185,11 +185,17 @@ export function requireTerminalReasonWithRecovery(
   if (!required || resolution.closeReason !== undefined) {
     return resolution;
   }
-  const examples =
-    recovery.operation === "create"
+  const updates = recovery.operation === "update";
+  const status = recovery.status ?? "closed";
+  const examples = updates
+    ? [
+        `pm update <id> --status ${status} --close-reason "<closing summary>"`,
+        `pm update <id> --status ${status} --message "<closing summary>"`,
+      ]
+    : recovery.operation === "create"
       ? [
-          `pm create --title "<title>" --type <type> --status ${recovery.status ?? "closed"} --close-reason "<closing summary>"`,
-          `pm create --title "<title>" --type <type> --status ${recovery.status ?? "closed"} --resolution "<resolution summary>"`,
+          `pm create --title "<title>" --type <type> --status ${status} --close-reason "<closing summary>"`,
+          `pm create --title "<title>" --type <type> --status ${status} --resolution "<resolution summary>"`,
           `pm create --stdin-json < item.json`,
         ]
       : [
@@ -203,8 +209,9 @@ export function requireTerminalReasonWithRecovery(
     EXIT_CODE.USAGE,
     {
       code: "close_reason_required",
-      required:
-        "Provide an author-controlled closing summary as the reason, message, resolution, or duplicate target.",
+      required: updates
+        ? "Provide an author-controlled closing summary as the close reason. A message counts as one unless the update unsets the reason."
+        : "Provide an author-controlled closing summary as the reason, message, resolution, or duplicate target.",
       why: "governance.require_close_reason is enabled, so tools must not invent immutable closure evidence.",
       examples,
       nextSteps: [

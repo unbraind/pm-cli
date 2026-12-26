@@ -11,9 +11,7 @@ import { DEFAULT_DERIVED_INDEX_MINIMUM_ITEMS } from "../../../../src/core/store/
 import { listAllItemMetadataLight, mutateItem } from "../../../../src/core/store/item-store.js";
 import { acquireLock } from "../../../../src/core/lock/lock.js";
 import { readSettings } from "../../../../src/core/store/settings.js";
-import { resolveItemTypeRegistry } from "../../../../src/core/item/type-registry.js";
-import { resolveRuntimeStatusRegistry } from "../../../../src/core/schema/runtime-schema.js";
-import { assertRoutedCloseAdmitted, runClose } from "../../../../src/sdk/lifecycle/close.js";
+import { planClose, runClose, writeClose } from "../../../../src/sdk/lifecycle/close.js";
 import { runCloseMany } from "../../../../src/sdk/lifecycle/close-many.js";
 import { runDelete } from "../../../../src/sdk/lifecycle/delete.js";
 import { runRestore } from "../../../../src/sdk/lifecycle/restore.js";
@@ -490,14 +488,25 @@ describe("closure evidence of a bulk update", () => {
   });
 });
 
-it("leaves a member that only an extension declares to the write itself when it judges a routed closure", async () => {
+it("stores a member only an extension declares in the same write that closes the item", async () => {
   await withTempPmPath(async (context) => {
     const client = await requiring(context, "");
-    const metadata = { ...(await client.get(await create(client))).item, vendor_note: "kept" };
-    const settings = await readSettings(context.pmPath);
-    settings.schema.unknown_field_policy = "reject";
-    const judged = { metadata, storageId: metadata.id, closeReason: "done", context: { pmRoot: context.pmPath, settings, statusRegistry: resolveRuntimeStatusRegistry(settings.schema), typeRegistry: resolveItemTypeRegistry(settings), global: {}, options: {} } };
-    await expect(assertRoutedCloseAdmitted(judged as never)).resolves.toBeUndefined();
+    const id = await create(client);
+    const file = path.join(context.pmPath, "settings.json");
+    const settings = JSON.parse(await readFile(file, "utf8")) as { schema?: Record<string, unknown> };
+    await writeFile(file, JSON.stringify({ ...settings, schema: { ...settings.schema, unknown_field_policy: "reject" } }));
+    const before = await readFile(itemFile(context, id), "utf8");
+    const plan = await planClose(id, "done", {}, { path: context.pmPath }, true);
+    const edits = (extensionFieldNames: string[]) => writeClose(plan, {
+      extensionFieldNames,
+      mutate: ({ metadata }) => {
+        (metadata as Record<string, unknown>).vendor_note = "kept";
+        return { changedFields: ["vendor_note"] };
+      },
+    });
+    await expect(edits([])).rejects.toThrow("vendor_note");
+    expect(await readFile(itemFile(context, id), "utf8")).toBe(before);
+    expect((await edits(["vendor_note"])).result).toMatchObject({ item: { status: "closed", vendor_note: "kept" }, changedFields: expect.arrayContaining(["vendor_note", "status"]) });
   });
 });
 

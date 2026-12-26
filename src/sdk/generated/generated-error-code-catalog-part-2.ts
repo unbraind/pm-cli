@@ -798,8 +798,13 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
     code: "terminal_state_conflict",
     exit_code: 4,
     stable: true,
-    sources: ["core/telemetry/observability.ts", "sdk/lifecycle/claim.ts"],
-    emitting_commands: ["*", "claim"],
+    sources: [
+      "core/telemetry/observability.ts",
+      "sdk/lifecycle/claim.ts",
+      "sdk/lifecycle/close-many.ts",
+      "sdk/lifecycle/close.ts",
+    ],
+    emitting_commands: ["*", "claim", "close", "close-many"],
   },
   {
     code: "test_measure_requires_execution",

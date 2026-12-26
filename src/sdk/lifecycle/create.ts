@@ -10,6 +10,9 @@ import { isLiteralMutationInput, mutationInputAudience, mutationOptionLabel, typ
 import { assertStoredContentsReadable } from "../../core/store/required-field-guard.js";
 import { assertMutationStringOperand, prepareNativeMutationOptions } from "../runtime/mutation-value-validation.js";
 import { enforceWorkflowMutation } from "../../core/policy/workflow-policy-store.js";
+import { runAsExtensionCallback } from "../../core/extensions/callback-scope.js";
+import { attributedHistoryContext, historyMessageOf, withOwnAttribution, type AttributedReader } from "../../core/checkpoint/mutation-context.js";
+import { historyContextOrUndefined } from "../../core/store/item-store.js";
 import { assertNoCreateDeferralConflicts, buildCreateDeferredFieldEntries, resolveCreateDeferrals, resolveRuntimeClearConstraints, withoutDeferredRuntimeRequirements } from "./create-deferrals.js";
 import {
   assertNoAmbiguousBareCommaEntry,
@@ -1187,6 +1190,12 @@ function resolveEffectiveCreateMode(
   return "progressive";
 }
 
+/** A transaction step gives the history its message where the row gives none, which satisfies a required one. */
+function stepSuppliedOptionKeys(pmRoot: string, explicitId: string | undefined, idPrefix: string): string[] {
+  const isSupplied = explicitId !== undefined && historyMessageOf(undefined, pmRoot, normalizeItemId(explicitId, idPrefix)) !== undefined;
+  return isSupplied ? ["message"] : [];
+}
+
 /** Validate explicit policy, then identify the unmet strict option keys using resolved identity and configured type defaults. */
 async function requireCreateOptionByType(
   typeDefinition: ResolvedItemTypeDefinition,
@@ -1899,11 +1908,7 @@ async function mergeSelectedCreateTemplate(options: CreateCommandOptions, global
     );
   }
   /* c8 ignore next -- template merge path is exercised in templates package integration tests. */
-  const templateOptions = await loadCreateTemplateOptionsFromRuntime(
-    templateName,
-    global,
-    pmRoot,
-  );
+  const templateOptions = await runAsExtensionCallback(() => loadCreateTemplateOptionsFromRuntime(templateName, global, pmRoot));
   const fieldRegistry = resolveRuntimeFieldRegistry(settings.schema);
   const merge = mergeCreateOptionsWithTemplate(templateOptions, options, fieldRegistry);
   const resolvedOptions = normalizeLegacyNoneCreateOptions(prepareNativeMutationOptions("create", merge.options));
@@ -2378,17 +2383,25 @@ function storedCreateText(runtimeValues: Readonly<Record<string, unknown>>, meta
 }
 
 /**
- * Judge the close reason the item will hold, which a create schema field may store as it may store the status. A field
- * storing no text for it never erases the reason judged here.
+ * Judge the close reason the item will hold, which a create schema field may store as it may store the status. Closing
+ * takes a text, so a field that stores none never erases the reason judged here. In any other status the item keeps what
+ * the field stores, text or not, and nothing is lost that a warning could report.
  */
 function settleCreateCloseReason(status: ItemStatus, statusRegistry: RuntimeStatusRegistry, settings: PmSettings, resolvedOptions: CreateCommandOptions, resolution: string | undefined, nowValue: string, runtimeValues: Record<string, unknown>): ReturnType<typeof resolveCreateCloseReason> {
   const stored = storedCreateText(runtimeValues, "close_reason");
   const judged = resolveCreateCloseReason(status, statusRegistry, settings, stored === undefined ? resolvedOptions : { ...resolvedOptions, closeReason: stored }, storedCreateText(runtimeValues, "resolution") ?? resolution, nowValue);
+  const blank = runtimeValues.close_reason === undefined || (stored === undefined && typeof runtimeValues.close_reason === "string");
+  if (status !== statusRegistry.close_status && !blank) return { ...judged, closeReason: stored, warnings: [] };
   if (stored === undefined && judged.closeReason !== undefined) delete runtimeValues.close_reason;
   return judged;
 }
 
-/** Resolve an author-controlled reason for an item created directly in the close status. */
+/**
+ * Resolve the reason an item created in a terminal status stores. The closure
+ * policies judge only the close status; another one, such as canceled, stores
+ * the reason it was given, as an update to it does, and an active one has no
+ * end to explain, so the unused reason is reported.
+ */
 function resolveCreateCloseReason(
   status: ItemStatus,
   statusRegistry: RuntimeStatusRegistry,
@@ -2406,7 +2419,7 @@ function resolveCreateCloseReason(
     status !== statusRegistry.close_status
   ) {
     throw new PmCliError(
-      "--completed-at requires a terminal create status.",
+      `--completed-at requires the create status "${statusRegistry.close_status}", since only a closed item was completed.`,
       EXIT_CODE.USAGE,
     );
   }
@@ -2421,7 +2434,9 @@ function resolveCreateCloseReason(
             "completed-at",
           );
   if (status !== statusRegistry.close_status) {
-    return { closeReason: undefined, completedAt, warnings: [] };
+    const given = resolvedOptions.closeReason;
+    if (given === undefined || isTerminalStatus(status, statusRegistry)) return { closeReason: given, completedAt, warnings: [] };
+    return { closeReason: undefined, completedAt, warnings: [`close_reason_not_stored:${status}:a close reason explains a terminal status`] };
   }
   const reasonInput = settings.governance.require_close_reason
     ? {
@@ -2440,8 +2455,8 @@ function resolveCreateCloseReason(
   };
 }
 
-/** Commit a freshly built item under its per-id lock: write the serialized document, append the create history entry (rolling back the item file if the history append throws), run the item + history `onWrite` hooks, and record the after-command affected item. Returns the collected hook warnings; the lock is always released. */
-async function writeCreatedItem(params: {
+/** Everything one create commits. */
+interface CreatedItemWrite {
   pmRoot: string;
   type: string;
   id: string;
@@ -2460,7 +2475,15 @@ async function writeCreatedItem(params: {
     body: string;
   };
   allowDuplicate: boolean | undefined;
-}): Promise<string[]> {
+}
+
+/** Commit a freshly built item under its per-id lock: write the serialized document, append the create history entry (rolling back the item file if the history append throws), run the item + history `onWrite` hooks, and record the after-command affected item. Returns the collected hook warnings; the lock is always released. */
+function writeCreatedItem(params: CreatedItemWrite): Promise<string[]> {
+  return withOwnAttribution((attributed) => commitCreatedItem(params, attributed));
+}
+
+/** Perform the locked write of one create; `attributed` reads what the bulk operation or transaction step around it says about it. */
+async function commitCreatedItem(params: CreatedItemWrite, attributed: AttributedReader): Promise<string[]> {
   const {
     pmRoot,
     type,
@@ -2603,7 +2626,10 @@ async function writeCreatedItem(params: {
               before: beforeDocument,
               after: afterDocument,
               message: historyMessage,
-              context: workflowPolicy.decisions.length === 0 ? undefined : { workflow_policies: workflowPolicy.decisions },
+              context: historyContextOrUndefined({
+                ...attributed(() => attributedHistoryContext(pmRoot, id)),
+                ...(workflowPolicy.decisions.length === 0 ? {} : { workflow_policies: workflowPolicy.decisions }),
+              }),
             });
             await appendHistoryEntry(historyPath, entry);
           } catch (error: unknown) {
@@ -2880,7 +2906,8 @@ export async function runCreate(
     author,
     unsetFields: resolveCreateUnsetFields(resolvedOptions.unset, runtimeFieldRegistry),
   });
-  const missingRequiredCreateOptions = await requireCreateOptionByType(typeDefinition, resolvedOptions, createMode, clearOptionKeys, unsetTargets.metadataKeys, author, deferrals.optionKeys, audience, routeContext);
+  const satisfiedOptionKeys = new Set([...deferrals.optionKeys, ...stepSuppliedOptionKeys(pmRoot, resolvedOptions.id, settings.id_prefix)]);
+  const missingRequiredCreateOptions = await requireCreateOptionByType(typeDefinition, resolvedOptions, createMode, clearOptionKeys, unsetTargets.metadataKeys, author, satisfiedOptionKeys, audience, routeContext);
   const missingRequiredCreateFlags = missingCreateOptionFlags(missingRequiredCreateOptions);
   const nowValue = nowIso();
 
@@ -3329,7 +3356,7 @@ export async function runCreate(
     left.localeCompare(right),
   );
   const historyMessage = buildHistoryMessage(
-    resolvedOptions.message,
+    historyMessageOf(resolvedOptions.message, pmRoot, id),
     explicitUnsetKeys,
   );
   const changedFields = buildChangedFields(

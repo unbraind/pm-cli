@@ -12,25 +12,24 @@ import {
   buildItemNotFoundError,
   canonicalDocument,
   locateItem,
-  normalizeStatusInput,
   parseItemDocument,
   readLocatedItem,
   resolveIsoOrRelative,
   resolveRuntimeFieldRegistry,
+  resolveRuntimeStatusRegistry,
   serializeItemDocument,
   toItemRecord,
   transferMutationStdinTokenPolicy,
   type GlobalOptions,
-  type RuntimeStatusRegistry,
 } from "../runtime-primitives.js";
+import { isCloseStatus } from "../../core/item/status.js";
 import type { ItemMetadata } from "../../types/index.js";
-import { requireTerminalReason } from "../lifecycle-policy.js";
+import { requireTerminalReasonWithRecovery } from "../lifecycle-policy.js";
 import { CLOSE_REASON_UNSET_ALIASES, expandUnsetFieldTokens } from "./shared-unset-fields.js";
-import type { RoutedCloseRequest } from "./close.js";
 import type { CloseRouteContext, UpdateCommandOptions, UpdateResult } from "./update.js";
 
-/** Refuses a routed close, before its field update is written, on the item that update would leave. */
-type RoutedCloseAdmission = (prospective: Pick<RoutedCloseRequest, "metadata" | "storageId">) => Promise<void>;
+/** Ends a field update, before it is written, whose item no longer repeats the closed state the request describes. */
+class ClosureNeededSignal extends Error {}
 
 /** Receipt for an update that repeats the item's current terminal state, so no closure clock is re-stamped (GH-1628). */
 export const TERMINAL_STATE_UNCHANGED_WARNING = "terminal_state_unchanged";
@@ -79,16 +78,6 @@ function holdsReason(state: TerminalState, requested: string, settings: CloseRou
   return isDeepStrictEqual(asReadBack({ ...state, close_reason: requested }, settings)?.close_reason, held);
 }
 
-/** True when a stored or returned status is the registry's configured close status. */
-function isCloseStatus(
-  status: unknown,
-  statusRegistry: RuntimeStatusRegistry,
-): boolean {
-  return (
-    normalizeStatusInput(status, statusRegistry) === statusRegistry.close_status
-  );
-}
-
 /** True when an update's `--unset` names `close_reason`, tokenized like the update parser. */
 function unsetsCloseReason(options: UpdateCommandOptions): boolean {
   const isCloseReasonAlias = (entry: string): boolean =>
@@ -107,7 +96,10 @@ export function assertRoutedCloseKeepsRequiredReason(context: Pick<CloseRouteCon
   if (!context.settings.governance.require_close_reason || !unsetsCloseReason(context.options)) {
     return;
   }
-  requireTerminalReason({ explicit: context.options.closeReason }, true);
+  requireTerminalReasonWithRecovery({ explicit: context.options.closeReason }, true, {
+    operation: "update",
+    status: resolveRuntimeStatusRegistry(context.settings.schema).close_status,
+  });
 }
 
 /**
@@ -185,7 +177,7 @@ export async function readRoutedItemMetadata(
   return document.metadata;
 }
 
-/** The options that write the fields beside a repeated terminal state: the update's own, without the state. */
+/** The options that write an update's other fields: its own, without the closed state it names. */
 export function companionUpdateOptions(options: UpdateCommandOptions): UpdateCommandOptions {
   return transferMutationStdinTokenPolicy(options, { ...options, status: undefined, closeReason: undefined, completedAt: undefined });
 }
@@ -198,9 +190,8 @@ export function companionUpdateOptions(options: UpdateCommandOptions): UpdateCom
  * read holds no item lock, so the locked write judges the state it will leave
  * once more: another writer may have reopened the item or changed its reason or
  * completion time, and so may the fields themselves. When it no longer repeats
- * the request, `admitClose` first judges the closure, so one that is refused
- * loses nothing, and `closeReopened` hands the written item to the closure
- * writer instead of reporting it unchanged.
+ * the request, that write is abandoned and `close` stores the same fields
+ * together with the closure, so one that is refused loses nothing.
  */
 export async function applyRepeatedTerminalStateUpdate(
   context: CloseRouteContext,
@@ -210,37 +201,35 @@ export async function applyRepeatedTerminalStateUpdate(
     id: string,
     options: UpdateCommandOptions,
     global: GlobalOptions,
-    admit: RoutedCloseAdmission,
+    admit: (prospective: ItemMetadata) => void,
   ) => Promise<UpdateResult>,
-  closeReopened: (fieldUpdate: UpdateResult) => Promise<UpdateResult>,
-  admitClose: RoutedCloseAdmission,
+  close: () => Promise<UpdateResult>,
 ): Promise<UpdateResult> {
   if (otherFieldKeys.length === 0) {
     return {
       item: toItemRecord(metadata),
       changed_fields: [],
-      warnings: [
-        ...context.workflowTransitionWarnings,
-        TERMINAL_STATE_UNCHANGED_WARNING,
-      ],
+      warnings: [TERMINAL_STATE_UNCHANGED_WARNING],
     };
   }
   const repeatsState = (state: TerminalState): boolean => describesCurrentTerminalState(state, context.options, context);
-  let repeats: boolean | undefined;
-  const result = await runUpdate(context.id, companionUpdateOptions(context.options), context.global, async (prospective) => {
-    const left = asReadBack(prospective.metadata, context.settings);
-    repeats = left !== undefined && repeatsState(left);
-    if (!repeats) await admitClose(prospective);
-  });
+  let judged = false;
+  let result: UpdateResult;
+  try {
+    result = await runUpdate(context.id, companionUpdateOptions(context.options), context.global, (prospective) => {
+      const left = asReadBack(prospective, context.settings);
+      if (left === undefined || !repeatsState(left)) throw new ClosureNeededSignal();
+      judged = true;
+    });
+  } catch (error: unknown) {
+    if (error instanceof ClosureNeededSignal) return close();
+    throw error;
+  }
   // An update left with no field to write takes no lock and judges nothing, so the item it read decides.
-  if (!(repeats ?? repeatsState(result.item as unknown as ItemMetadata))) return closeReopened(result);
+  if (!judged && !repeatsState(result.item as unknown as ItemMetadata)) return close();
   return {
     item: result.item,
     changed_fields: result.changed_fields,
-    warnings: [
-      ...context.workflowTransitionWarnings,
-      ...result.warnings,
-      TERMINAL_STATE_UNCHANGED_WARNING,
-    ],
+    warnings: [...result.warnings, TERMINAL_STATE_UNCHANGED_WARNING],
   };
 }

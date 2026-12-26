@@ -1662,6 +1662,15 @@ Compensations are new item-history or relationship events: the
 coordinator never deletes or rewrites immutable history. A crash during
 compensation resumes compensation before a new attempt begins.
 
+A resumed transaction passes `inspect()` the result it journaled for the step.
+Report `applied` with it when tracker state cannot show that the step finished,
+for example because it found nothing to change. Only the leading applied steps
+count as done; a later one is inspected again when its turn comes, since the
+steps before it can still change what it finds. When a crash left a part of a
+step behind that `apply()` would repeat, report `state: "pending"` with
+`partial: true`: the coordinator runs `compensate()` first and then applies the
+step from the start.
+
 Guarded terminal updates are tracked by
 [pm-pllp78](../.agents/pm/issues/pm-pllp78.toon). A bulk update's `match` guard
 is checked under each item lock and advances to the operation's own committed
@@ -2036,9 +2045,33 @@ and explicitly reopen it before retrying; the SDK preserves later lifecycle
 decisions instead of silently reopening the item or reporting it committed.
 A later explicit user close or status update takes precedence over the earlier
 compensation close and is preserved when the transaction resumes.
-Updates stamp a
-durable history marker for applied-detection and are compensated by restoring
-the captured pre-mutation version; closes treat an already-terminal target as
+The outcome of an update or close row also carries what the single command
+reports for that change: `released_claim` when the row cleared another
+principal's claim, `completion` and `follow_up` for a close row, and `warnings`.
+A member is absent when there is nothing to report. A resumed batch keeps the
+receipts its journal recorded and never runs a recorded row again; a row written
+just before the interruption, with no recorded result, reports only `id` and `op`
+([pm-dox5dd](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-dox5dd.toon)).
+Each row's history event names its step in `context.item_transaction_step`,
+which recovery reads to tell an applied row. Its message is the `message` of the
+row, or the same step marker where the row gives none. A create row that unsets
+fields appends ` | explicit_unset=` and their names to either. Only the events of a
+rollback, and of a create row applied again after its rollback deleted the item,
+name the step in the message alone. The marker is never
+stored as a close reason. While `governance.require_close_reason` is on, an
+update row that closes an open item needs `closeReason`, `message` or a schema
+field that stores the reason, or it is refused with `close_reason_required`. In
+a new batch that happens before the first write for the first row that can
+change the state of a stored item, which a release does not. A later row of the
+same item, a row whose id can also reach an item that an earlier row creates, a
+create row with a closed status, and a row of a resumed batch are refused by
+their own write, which undoes the batch. Finish a batch with the release that
+began it or a later one: releases up to 2026.12.25 look for the step in the
+message alone, so they would run a row that has a message of its own a second
+time. Those releases also let a hook's own write to the item of a running row
+name that row's step. Finish or undo a batch before the upgrade when an
+extension writes items from its hooks.
+Updates are compensated by restoring the captured pre-mutation version; closes treat an already closed target as
 applied and are likewise compensated by version restore; releases restore the
 prior claim when a later step fails. A version-restore receipt records the
 storage id the row changed, and rollback restores exactly that item (a target
@@ -2138,7 +2171,7 @@ const result = await commitItemMutations({
     { op: "close", id: "pm-c3d4", reason: "Resolved upstream in Jira" },
   ],
 });
-// result.results is keyed by outcome key (position, op, target): { "1-create-jira-1042": { id, op, disposition }, ... }
+// result.results is keyed by outcome key (position, op, target): { "1-create-jira-1042": { id, op, disposition }, "3-close-pm-c3d4": { id, op, completion }, ... }
 ```
 
 `commitWorkspaceTransaction` remains the escape hatch for arbitrary domains
@@ -2968,6 +3001,14 @@ api.hooks.beforeMutation(({ operation, before, actor }) => {
   return { allow: false, code: "close_requires_claimant", remediation: `Ask ${holder} to close it, or claim it first.` };
 });
 ```
+
+An update that closes an item is one write that performs two operations. When it
+changes other fields too, the guard runs first with `operation: "update"`, from
+the item as it was to the item with those fields changed, and then with
+`"close"`, from there to the closed item. For the `"close"` guard, `sdk.get` and
+`sdk.list` return the edited item before its closure, the guard's `before`. A
+refusal of either stores nothing
+([pm-9u18ud](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-9u18ud.toon)).
 
 Hosts never supply a placeholder: an unattributed write reports
 `author: "unknown"` with `author_source: "unknown"`. `runRegisteredMutationGuardForTest`

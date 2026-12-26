@@ -784,7 +784,7 @@ Use `pm close <duplicate-id> --duplicate-of <canonical-id>` to close duplicates.
 
 `pm close` accepts short aliases for the common flags: `-m` (`--message`), `-r` (`--reason`), and `-d` (`--duplicate-of`). When `governance.require_close_reason` is enabled and no positional/`--reason` text is given, the close reason is derived from the next-best signal in priority order — explicit reason text, then `--duplicate-of` (`Duplicate of <id>`), then `--resolution` — so a single `pm close <id> --resolution "<summary>"` no longer hard-blocks. The resolution is still written to the item's `resolution` field. `pm update-many --status closed` follows the same rule: with the policy on, a reason or message has to come with the command, or both the preview and the apply are refused with `close_reason_required`. The text pm records for a bulk change without a message (`update-many apply <checkpoint>` or `close-many apply <checkpoint>`) goes to the history only and is never stored as a reason ([pm-zm2q04](../.agents/pm/issues/pm-zm2q04.toon)).
 
-A close clears the item's claim (`assignee` and `claim_principal`). When another principal held that claim, judged by the same holder rule as `pm claim` (`claim_principal`, else the assignee), the close receipt reports it as `released_claim: { previous_assignee, previous_principal }` and adds a `claim_released:<id>:<previous assignee>` warning, which text output prints too. `pm close many` and `pm update many` rows, the SDK's `closeItem`, an update routed to close (`pm update <id> --status closed`) and an update to the canceled status report the same, so the previous holder can learn of the handoff without reading history. A close whose auto-unblock of a dependent is refused after it committed reports it in the refusal's `details.released_claim`; a claim too large to fit beside the dependents to unblock is left out and named by `details.released_claim_omitted: "byte_limit"`. An update to canceled now clears `claim_principal` along with the assignee, as a close does. The claim judged is the one the transition found under its lock, so an assignee the same update sets or unsets, in any spelling, changes nothing about what is reported. An update routed to close writes its other fields first. A claim that field update replaced or removed is judged as it found the claim, unless another writer changed ownership before the close; otherwise the claim is judged as the close found it, each by the principal that found it. A transition by the holder itself reports nothing new ([pm-gh1851](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1851.toon); tracker record excluded from npm).
+A close clears the item's claim (`assignee` and `claim_principal`). When another principal held that claim, judged by the same holder rule as `pm claim` (`claim_principal`, else the assignee), the close receipt reports it as `released_claim: { previous_assignee, previous_principal }` and adds a `claim_released:<id>:<previous assignee>` warning, which text output prints too. `pm close many` and `pm update many` rows, the SDK's `closeItem`, an update routed to close (`pm update <id> --status closed`), an update to the canceled status and the update and close rows of an item transaction report the same, so the previous holder can learn of the handoff without reading history. A close whose auto-unblock of a dependent is refused after it committed reports it in the refusal's `details.released_claim`; a claim too large to fit beside the dependents to unblock is left out and named by `details.released_claim_omitted: "byte_limit"`. An update to canceled now clears `claim_principal` along with the assignee, as a close does. The claim judged is the one the transition found under its lock, so an assignee the same update sets or unsets, in any spelling, changes nothing about what is reported. A transition by the holder itself reports nothing new ([pm-gh1851](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1851.toon); tracker record excluded from npm).
 
 Every transition into a terminal status stamps two distinct ISO timestamps: `closed_at` records when the tracker mutation happened, while `completed_at` records when the work actually finished. They initially match, but a delayed close can supply `pm close <id> --completed-at <timestamp>` and a terminal item can be corrected through the governed `pm update <id> --completed-at <timestamp>` path. Reopening clears both fields, and `pm copy` strips both. Time-window context, release notes, and changelog bucketing prefer `completed_at`; legacy items disclose their compatibility path by falling back to `closed_at`, then `updated_at` only when neither lifecycle timestamp exists.
 
@@ -1018,18 +1018,34 @@ Tracker reference: [pm-l6rz](../.agents/pm/issues/pm-l6rz.toon).
 
 Use `pm close <id> "<reason>"` instead of `pm update --status closed`.
 An update that still names the close status routes through `pm close` and
-reports `auto_routed_from_update_to_close`. When the item is already closed
+reports `auto_routed_from_update_to_close`. Its other fields and the closure
+are one write with one `close` history entry, so whatever refuses the closure
+(ownership, missing evidence, a workflow policy, an extension guard) leaves the
+item and its history as they were. Policies and guards judge the other fields as
+an update of the item in the status it had, and then the closure
+([pm-9u18ud](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-9u18ud.toon)).
+
+An item that ended another way, such as a canceled one, is closed like an open
+one: no `--force`, and the ownership, reason and evidence rules apply. The
+reason and completion time of the cancellation are dropped, so they never stand
+as evidence of the closure; pass the closure's own. Resolution and result texts
+stay. `pm close many` still skips every item that already ended, unless forced
+([pm-gh1904](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1904.toon)).
+
+When the item is already closed
 with the same reason (and the same `--completed-at`, if given), the update is
 not a transition: it keeps `closed_at`, writes no closure history, and reports
 `terminal_state_unchanged` instead, even with `--force` (GH-1628). Any other
 requested fields take the ordinary update path: `updated_at` moves and a
 history entry is written only when one of them changes a stored value, so a
 request whose every field already matches leaves the item untouched. A
-different reason is a repeat closure, which still needs `--force`. A blank
-reason while `governance.require_close_reason` is enabled goes to the close
+different reason is a repeat closure, which is refused with
+`terminal_state_conflict` unless `--force` is given. To correct the reason or
+the completion time of a closed item, repeat the update without `--status`. A
+blank reason while `governance.require_close_reason` is enabled goes to the close
 route, which refuses it exactly as it would on an open item. If another writer
-reopens the item before the other fields are written, the request is closed
-through `pm close` as usual.
+reopens the item before the other fields are written, the update closes it with
+those fields as usual.
 
 ## Lifecycle Aliases
 

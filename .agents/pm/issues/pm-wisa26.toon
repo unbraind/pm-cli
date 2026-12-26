@@ -1,0 +1,26 @@
+id: pm-wisa26
+title: A transaction with a shorter lock time takes over the lock of one that still runs
+description: "The coordinator lock is judged by the lock time of the caller that wants it, not of the one that holds it. A schema migration asks for 300 seconds, an item batch for 30."
+type: Issue
+status: open
+priority: 2
+tags[4]: concurrency,locking,sdk,transactions
+created_at: "2026-12-25T19:27:12.442Z"
+updated_at: "2026-12-25T23:56:01.832Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: commitWorkspaceTransaction and the abandon path respect the lock time of the holder; A dead holder on the same host is still replaced at once; A coordinator that lost its lock stops before its next journal write
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: high
+repro_steps: "Hold the coordinator lock with a lock time of 300 seconds and an age of 60, then commit an item batch with the default lock time"
+expected_result: The batch waits and then reports lock_conflict
+actual_result: The batch takes over the lock
+affected_version: 2026.12.25
+component: sdk
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-j8fwia,discovered_from,"2026-12-25T19:27:12.442Z","harness:claude-code","cli:create:dep",detected
+notes[1]{created_at,author,text}:
+  "2026-12-25T23:56:01.157Z","harness:claude-code","The lock sweep of pm gc has the same gap: it removes an expired lock without a check whether the process still runs, and the default sweep runs it before the sweep of the journals. The lock option is now called respectOwner. It also leaves the lock of a process alone that is known to run, whatever its age."
+body: "Found by a review of pull request 1906, which fixed it for the journal sweep of pm gc with the lock option respectOwner. A batch started more than 30 seconds into a migration still takes over its lock, and both write at once. The journal writes of a coordinator are not fenced, so the one that lost the lock does not notice."

@@ -729,7 +729,7 @@ pm gc --scope transactions --dry-run
 pm gc --scope transactions
 ```
 
-Only aged `committed` or `compensated` journals are removed. `applying`, `compensating`, unreadable, and unparseable journals are always retained so cleanup cannot destroy live recovery state.
+Only aged `committed` or `compensated` journals are removed. `applying`, `compensating`, unreadable, and unparseable journals are always retained so cleanup cannot destroy live recovery state. Each journal is judged once more and removed under the lock that running transactions hold, so a retry that began in between keeps its journal. The sweep leaves the lock of a process alone that it knows to run on the same host, and that of a process it cannot check until the time the process asked for has passed; the lock of a process that has ended on the same host is free at once. Only Linux lets it check a process. `pm gc` without `--scope` sweeps expired locks first, also those of running processes, so while a transaction may run for longer than its lock time, sweep with `--scope transactions`. The sweep decides for each aged journal in turn and waits at most three seconds in all for a running transaction. It keeps each journal whose turn finds the lock busy, reports it as `transaction_journal_locked:<file>`, and a later sweep removes it. A dry run takes no lock. The SDK entry of such a journal has the reason `locked`, which code that lists all reasons of a `WorkspaceTransactionGcEntry` has to handle.
 
 ## Temporary-clone acceptance test
 

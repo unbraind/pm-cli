@@ -724,6 +724,15 @@ describe("transaction create ownership (GH-1827)", () => {
       // Default adoption does not accept an item this transaction's rollback closed, as earlier versions did not.
       await expect(client.commitItemMutations({ transactionId: "replanned", mutations: [{ op: "create", id: "alpha", options: { title: "Changed title", type: "Task" } }] }))
         .rejects.toMatchObject({ context: { code: "transaction_create_compensated", item_id: "pm-alpha" } });
+      // Earlier releases recorded no attribution for the closure, so its reason tells whose it is.
+      const hashing = await import("../../../../src/core/history/history.js");
+      const entries = (await readFile(historyPath(pmPath, "pm-alpha"), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+      const { record_hash: _recordHash, record_hash_version: _recordVersion, context: attribution, ...closure } = entries.at(-1)!;
+      expect(attribution).toMatchObject({ transaction_compensation: { transaction_id: "replanned" } });
+      entries[entries.length - 1] = hashing.sealHistoryRecord(closure as never) as unknown as Record<string, unknown>;
+      await writeFile(historyPath(pmPath, "pm-alpha"), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+      await expect(client.commitItemMutations({ transactionId: "replanned", mutations: [{ op: "create", id: "alpha", options: { title: "Alpha", type: "Task" } }] }))
+        .rejects.toMatchObject({ context: { code: "transaction_create_compensated", item_id: "pm-alpha" } });
     });
   });
 
@@ -1934,7 +1943,7 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
   it("refuses to treat a closed item as rolled back while history does not record its state", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "importer", noExtensions: true });
-      const closedRows = plan().mutations.map((row, index) => index === 0 ? { ...row, options: { ...row.options, status: "closed" } } : row) as BulkItemMutation[];
+      const closedRows = plan().mutations.map((row, index) => index === 0 ? { ...row, options: { ...row.options, status: "closed", closeReason: "Imported as done" } } : row) as BulkItemMutation[];
       const first = { ...plan(), mutations: closedRows };
       // The retry runs under close compensation, which a fully compensated attempt may change.
       await expect(client.commitItemMutations({ ...first, onTransition: failAt("step_recorded") })).rejects.toThrow("Downstream fault");

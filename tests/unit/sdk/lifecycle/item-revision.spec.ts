@@ -1198,35 +1198,6 @@ describe("pm-gh1576 guarded writes beyond the item store", () => {
   });
 });
 
-describe("a routed close's post-close refusal carries the claim the routed close judged (GH-1851)", () => {
-  const refusal = (details?: Record<string, unknown>) =>
-    new PmCliError("closed, then refused", EXIT_CODE.CONFLICT, { code: "item_revision_conflict", item_id: "pm-two", reason: "post_close_auto_unblock_refused", ...(details === undefined ? {} : { details: details as never }) });
-  const holder = { previous_assignee: "agent-a", previous_principal: "agent-a" };
-
-  it("rebuilds the refusal only when the close's own claim does not stand, details or not", async () => {
-    const { reconcilePostCloseReleasedClaim } = await import("../../../../src/sdk/lifecycle/close.js");
-    const judged = (released: typeof holder | undefined) => () => ({ released, closeReportStands: false });
-    // A refusal without details gains the judged claim.
-    const bare = reconcilePostCloseReleasedClaim(refusal(), judged(holder)) as PmCliError;
-    expect(bare.context.details).toEqual({ released_claim: holder });
-    expect(bare.context.reason).toBe("post_close_auto_unblock_refused");
-    // A claim the routed close judged to be none is dropped, its omission marker too, and the rest of the details stay.
-    const reported = refusal({ pending_unblock: ["pm-two"], released_claim: { previous_assignee: "agent-c", previous_principal: "agent-c" } });
-    expect((reconcilePostCloseReleasedClaim(reported, judged(undefined)) as PmCliError).context.details).toEqual({ pending_unblock: ["pm-two"] });
-    const omitted = refusal({ pending_unblock: ["pm-two"], released_claim_omitted: "byte_limit" });
-    expect((reconcilePostCloseReleasedClaim(omitted, judged(undefined)) as PmCliError).context.details).toEqual({ pending_unblock: ["pm-two"] });
-    // The close's own claim keeps the refusal as it was, omission included, and any other error passes through.
-    const seen: unknown[] = [];
-    expect(reconcilePostCloseReleasedClaim(omitted, (closeReleased) => {
-      seen.push(closeReleased);
-      return { released: closeReleased, closeReportStands: true };
-    })).toBe(omitted);
-    expect(seen).toEqual([undefined]);
-    const other = new Error("plain");
-    expect(reconcilePostCloseReleasedClaim(other, judged(holder))).toBe(other);
-  });
-});
-
 describe("pm-gh1677 revision refusal recovery replays the caller's tracker scope", () => {
   const conflict = (context: Record<string, unknown> = {}) =>
     new PmCliError("stale", EXIT_CODE.CONFLICT, { code: "item_revision_conflict", item_id: "pm-one", expected_revision: "a".repeat(64), reason: "revision_changed", ...context });

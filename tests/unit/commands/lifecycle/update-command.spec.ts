@@ -1046,51 +1046,32 @@ describe("runUpdate", () => {
       // Only an extension knows the vendor's member.
       const schema = normalizeRuntimeSchemaSettings({ unknown_field_policy: "reject", fields: [{ key: "area", type: "string", required: true, commands: ["update"] }] } as never);
       const settings = { governance: { require_close_reason: true }, schema };
-      const runFieldUpdate = vi.fn(async (_id: string, _options: unknown, _global: unknown, admit: (prospective: unknown) => Promise<void>) => {
+      const runFieldUpdate = vi.fn(async (_id: string, _options: unknown, _global: unknown, admit: (prospective: ItemMetadata) => void) => {
         if (writes) {
-          await admit({ metadata: left, storageId: "pm-race" });
+          admit(left);
           steps.push("written");
         }
         return fieldUpdate;
       });
-      const closeReopened = vi.fn(async () => {
+      const close = vi.fn(async () => {
         steps.push("closed");
         return { item: { ...left, status: "closed" }, changed_fields: ["title", "status"], warnings: ["auto_routed_from_update_to_close"] };
       });
-      const run = (admitClose: (prospective: unknown) => Promise<void>) => applyRepeatedTerminalStateUpdate(
-        {
-          options,
-          id: "pm-race",
-          global: {},
-          statusRegistry,
-          settings,
-          workflowTransitionWarnings: [],
-        } as unknown as CloseRouteContext,
-        stored,
-        ["title"],
-        runFieldUpdate as never,
-        closeReopened as never,
-        admitClose as never,
-      );
-      const result = await run(async (prospective) => {
-        expect(prospective).toEqual({ metadata: left, storageId: "pm-race" });
-        steps.push("admitted");
-      });
+      const context = { options, id: "pm-race", global: {}, statusRegistry, settings } as unknown as CloseRouteContext;
+      const result = await applyRepeatedTerminalStateUpdate(context, stored, ["title"], runFieldUpdate as never, close as never);
       expect(runFieldUpdate).toHaveBeenCalledWith(
         "pm-race",
         expect.objectContaining({ status: undefined, closeReason: undefined, title: "renamed" }),
         {},
         expect.any(Function),
       );
-      expect(steps).toEqual([...(writes ? [...(closes ? ["admitted"] : []), "written"] : []), ...(closes ? ["closed"] : [])]);
-      expect(closeReopened.mock.calls).toEqual(closes ? [[fieldUpdate]] : []);
+      // The field write is abandoned before it stores anything, and the closure stores the same fields itself.
+      expect(steps).toEqual(closes ? ["closed"] : writes ? ["written"] : []);
       expect(result.warnings).toEqual(closes ? ["auto_routed_from_update_to_close"] : ["field_warning", "terminal_state_unchanged"]);
-      if (!writes) return;
-      // A closure that is refused writes nothing.
-      steps.length = 0;
-      const refused = run(async () => { throw new Error("refused"); });
-      await (closes ? expect(refused).rejects.toThrow("refused") : refused);
-      expect(steps).toEqual(closes ? [] : ["written"]);
+      // Any other refusal of the field write is the update's own.
+      runFieldUpdate.mockRejectedValueOnce(new Error("refused"));
+      await expect(applyRepeatedTerminalStateUpdate(context, stored, ["title"], runFieldUpdate as never, close as never)).rejects.toThrow("refused");
+      expect(close).toHaveBeenCalledTimes(closes ? 1 : 0);
     });
 
     it("refuses unsetting a required close reason on a closed item before any write", async () => {

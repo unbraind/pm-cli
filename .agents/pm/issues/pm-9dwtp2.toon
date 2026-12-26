@@ -1,0 +1,49 @@
+id: pm-9dwtp2
+title: Create drops the close reason of a canceled item without a word
+description: "pm create --status canceled --close-reason \"First\" exits 0 and stores no close_reason, although --close-reason is documented as the reason for a directly terminal item and pm update --status canceled --close-reason stores it. An open item loses the reason the same way, also without a warning."
+type: Issue
+status: closed
+priority: 2
+tags[4]: "area:sdk",close,create,lifecycle
+created_at: "2026-12-25T17:47:17.628Z"
+updated_at: "2026-12-26T00:59:49.853Z"
+closed_at: "2026-12-25T18:19:41.298Z"
+completed_at: "2026-12-25T18:19:41.298Z"
+author: "harness:claude-code"
+estimated_minutes: 30
+acceptance_criteria: "pm create stores --close-reason for every terminal status, as pm update does; Creating an active item with --close-reason warns close_reason_not_stored and stores none; The refusal of --completed-at names the status it needs"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: medium
+repro_steps: pm create --title X --type Task --status canceled --close-reason First; pm get <id> --full shows no close_reason
+resolution: "A canceled item keeps the reason it was created with, and an active one reports close_reason_not_stored"
+expected_result: No reason disappears without a word
+actual_result: "A canceled create stores it, an open create warns, and the refusal of --completed-at names the closed status"
+affected_version: 2026.12.25
+component: sdk
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1904,discovered_from,"2026-12-25T17:47:17.628Z","harness:claude-code","cli:create:dep",detected
+notes[2]{created_at,author,text}:
+  "2026-12-25T23:26:31.792Z","harness:claude-code","A canceled item that is created with a reason keeps it, so the closure of a batch rollback can leave the reason unchanged. A retry now recognizes that closure by its attribution, not by the change of the reason."
+  "2026-12-26T00:59:49.853Z","harness:claude-code","Where a schema field stores the reason of a canceled item as something other than text, the item and the receipt keep the value of the field."
+files[2]{path,scope,note}:
+  src/sdk/lifecycle/create.ts,project,stores the reason of every terminal status
+  tests/unit/sdk/lifecycle/routed-close-single-write.spec.ts,project,creating an item that already ended
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/routed-close-single-write.spec.ts,project,300,"harness:claude-code","2026-12-25T18:19:03.267Z",local_mutation,fix/lifecycle-closure-and-transactions
+close_reason: pm create stores the close reason of every terminal status
+contract_change:
+  api: pm create with a close reason
+  before: Only an item created as closed stored it. A canceled one lost it without a word
+  after: "Every terminal status stores it, and an active status drops the option and reports close_reason_not_stored. A schema field that stores the reason keeps its value in every status"
+  migrate: Omit the close reason option for items created open. Read it from canceled ones
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-9dwtp2
+  gate_id: create-terminal-reason
+  negative_control: "With the reason dropped again, tests/unit/sdk/lifecycle/routed-close-single-write.spec.ts fails"
+  local_checks[1]: tests/unit/sdk/lifecycle/routed-close-single-write.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: "Found while writing the specs for pm-gh1904, whose own reproduction uses this command. resolveCreateCloseReason returned early for every status except the close status, so the reason never reached the item. The refusal of --completed-at said it needs a terminal status, but canceled is terminal and was refused too."

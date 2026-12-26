@@ -1,0 +1,24 @@
+id: pm-gh1905
+title: "GH-1905: listAllItemMetadata with only a tracker path silently omits items of custom types"
+description: "listAllItemMetadata(pmRoot) and listAllItemMetadataLight(pmRoot) read only the built-in type folders when format, folders and schema are omitted. Items of a type added with pm schema add-type are missing and the warnings array stays empty, while PmClient.listAllComplete returns them."
+type: Issue
+status: open
+priority: 1
+tags[4]: "area:sdk",custom-types,"gh:1905",performance
+created_at: "2026-12-25T18:18:22.925Z"
+updated_at: "2026-12-25T18:18:22.925Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: Both functions called with only a path return the items of every type the tracker declares; Alternating CLI and short-form reads do not republish the derived index on every switch; The declaration comment says what the omitted arguments default to; A caller that passes its own folders keeps them
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: high
+repro_steps: "Run the script of the issue: an empty tracker, pm schema add-type Experiment, one Task and one Experiment, then the short form of both functions"
+expected_result: "Experiment, Task three times"
+actual_result: "Task for both functions, without a warning; Experiment, Task for PmClient.listAllComplete"
+affected_version: 2026.12.25
+component: sdk
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-yrj7qr,discovered_from,"2026-12-25T18:18:22.925Z","harness:claude-code","cli:create:dep",detected
+body: "Reported from the package fleet: the web package ordered a complete read with the short form and failed on one item of a custom type, and the beads package collects known ids with it. The short form also reads under another cache context than the CLI and PmClient, so alternating both republishes the derived index: pm list --limit 5 on 3,538 items takes 3.5 to 3.8 s instead of about 1 s (2026.12.25). The reporter prefers that omitted format, folders and schema are loaded from the settings of the tracker."

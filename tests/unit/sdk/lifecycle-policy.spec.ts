@@ -92,6 +92,21 @@ describe("SDK terminal lifecycle policy", () => {
     );
   });
 
+  it("names only what an update takes as a reason", () => {
+    expect(() => requireTerminalReasonWithRecovery({}, true, { operation: "update" })).toThrow(
+      expect.objectContaining<PmCliError>({
+        context: expect.objectContaining({
+          required: expect.not.stringMatching(/resolution|duplicate/u),
+          examples: [expect.stringContaining("pm update <id> --status closed --close-reason"), expect.stringContaining("--message")],
+          nextSteps: expect.arrayContaining([expect.stringContaining("update operation")]),
+        }),
+      }),
+    );
+    expect(() => requireTerminalReasonWithRecovery({}, true, { operation: "update", status: "shipped" })).toThrow(
+      expect.objectContaining<PmCliError>({ context: expect.objectContaining({ examples: [expect.stringContaining("--status shipped"), expect.stringContaining("--status shipped")] }) }),
+    );
+  });
+
   it("preserves predecessor edges while clearing transient blocked-state scalars", () => {
     const metadata: ItemMetadata = {
       id: "pm-dependent",

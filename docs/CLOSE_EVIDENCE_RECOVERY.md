@@ -23,19 +23,23 @@ pm --pm-path <tracker-root> update <item-id> \
   --actual-result "Evidence update appended; original close event unchanged"
 ```
 
-An attempt to close an already terminal item also returns evidence-update
-recovery when applicable. `--force` is reserved for an intentional repeated
-lifecycle transition. Adding evidence with `pm update` preserves the original
-close timestamp, close reason, and immutable history event, then appends a
-normal update event. It does not retroactively claim that evidence existed at
-the original close. Failed terminal retries retain `recovery.suggested_retry_args`;
-successful closes never emit failure recovery. Complete closes have no follow-up.
-That refusal's update ends with `--expect-hash <item_hash>`, the revision the
-refusal observed. When another writer changes the item before the retry runs,
-for example by filling the same evidence, the retry is refused with
+An attempt to close an item that is already closed is refused with
+`terminal_state_conflict` and also returns evidence-update recovery when
+applicable. A request that lacks a required reason is refused for that first.
+An item with another terminal status, such as canceled, can be closed without
+`--force`. `--force` is reserved for an intentional repeated lifecycle
+transition. Adding evidence with `pm update` preserves the original close
+timestamp, close reason, and immutable history event, then appends a normal
+update event. It does not retroactively claim that evidence existed at the
+original close. Failed terminal retries retain `recovery.suggested_retry_args`;
+successful closes never emit failure recovery. Complete closes have no
+follow-up. That refusal's update ends with `--expect-hash <item_hash>`, the
+revision the refusal observed. When another writer changes the item before the
+retry runs, for example by filling the same evidence, the retry is refused with
 `item_revision_conflict` naming the current revision, instead of replacing that
 writer's evidence. Read the item again and decide what is still missing
-([pm-gh1850](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1850.toon); tracker record excluded from npm).
+([pm-gh1850](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1850.toon);
+tracker record excluded from npm).
 
 The update flags for the other missing fields are `--resolution` and
 `--expected-result`; include them only when the generated recovery requests them.

@@ -1,0 +1,37 @@
+id: pm-okb97m
+title: A harness filter finds an event recorded with a null harness only through the index
+description: "An event whose recorded agent_harness is null, by an author the identity vocabulary maps to a harness, matches a filter for that harness when the page comes from the index. The verified, recorded and fallback pages read the history files and require the key to be absent, so they leave the event out, and a read that changes its options between pages skips it. pm itself never records null."
+type: Issue
+status: closed
+priority: 3
+tags[4]: events,harness,history,sdk
+created_at: "2026-12-25T17:32:47.507Z"
+updated_at: "2026-12-25T18:19:39.799Z"
+closed_at: "2026-12-25T18:19:39.776Z"
+completed_at: "2026-12-25T18:19:39.776Z"
+author: "harness:claude-code"
+estimated_minutes: 30
+acceptance_criteria: "Index, recorded, verified and fallback pages return the same events for a harness filter, whether the harness is absent, null, empty, another one or the one asked for, with and without an alias of the author"
+parent: pm-doxj
+risk: low
+confidence: high
+resolution: "The matcher treats a null harness as an absent one, as the index does"
+expected_result: "Index, recorded, verified and fallback pages return the same events"
+actual_result: "They do for an absent, null, empty, other and matching harness, with and without an alias of the author"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1894,discovered_from,"2026-12-25T17:32:47.507Z","harness:claude-code","cli:create:dep",detected
+files[2]{path,scope,note}:
+  src/core/history/event-index.ts,project,a null harness counts as absent
+  tests/unit/sdk/history/mutation-event-integrity.spec.ts,project,same events in every kind of page
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/history/mutation-event-integrity.spec.ts,project,300,"harness:claude-code","2026-12-25T18:19:01.240Z",local_mutation,fix/lifecycle-closure-and-transactions
+close_reason: A harness filter finds an event with a null harness in every kind of page
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-okb97m
+  gate_id: harness-filter-parity
+  negative_control: "With only undefined treated as absent, the pages of tests/unit/sdk/history/mutation-event-integrity.spec.ts differ"
+  local_checks[1]: tests/unit/sdk/history/mutation-event-integrity.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: ""

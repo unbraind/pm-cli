@@ -174,11 +174,15 @@ describe("a schema field that stores status", () => {
       await expect(client.update(id, { status: "closed", closeReason: "done", unset: ["goal"], ...evidence } as never)).rejects.toThrow(/active child items remain open/u);
       expect((await client.get(id)).item).toMatchObject({ status: "open", goal: "Important" });
       await client.update(child, { status: "canceled" });
-      // A canceled item refuses too. No command is offered, since only the caller's own update carries its unwritten edits.
-      const refusal = await client.update(child, { status: "closed", closeReason: "done", title: "Renamed", resolution: "Shipped" }).catch((error: unknown) => error);
-      expect(refusal).toMatchObject({ message: expect.stringContaining("already terminal"), context: { required: expect.stringContaining("without the close status and reason") } });
-      expect(refusal).not.toHaveProperty("context.recovery");
+      // A canceled item is closed under the same evidence rules, without force (GH-1904).
+      await expect(client.update(child, { status: "closed", closeReason: "done", title: "Renamed", resolution: "Shipped" })).rejects.toMatchObject({ context: { recovery: { missing: ["--expected-result", "--actual-result"] } } });
       expect((await client.get(child)).item).toMatchObject({ title: "Child", status: "canceled" });
+      await client.update(child, { status: "closed", closeReason: "done", title: "Renamed", ...evidence } as never);
+      // A closed one refuses. No command is offered, since only the caller's own update carries its unwritten edits.
+      const refusal = await client.update(child, { status: "closed", closeReason: "again", title: "Twice" }).catch((error: unknown) => error);
+      expect(refusal).toMatchObject({ message: expect.stringContaining("already terminal"), context: { code: "terminal_state_conflict", required: expect.stringContaining("without the close status and reason") } });
+      expect(refusal).not.toHaveProperty("context.recovery");
+      expect((await client.get(child)).item).toMatchObject({ title: "Renamed", close_reason: "done" });
       // The evidence may come from the same update.
       await client.update(id, { status: "closed", closeReason: "done", unset: ["goal"], ...evidence } as never);
       const closed = (await client.get(id)).item;

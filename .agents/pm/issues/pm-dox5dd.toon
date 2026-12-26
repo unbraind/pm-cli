@@ -2,19 +2,55 @@ id: pm-dox5dd
 title: "SDK item transactions keep only id and op per step, so a step's close or update receipts (released_claim, completion, warnings) never reach the caller"
 description: "A transaction step that closes or updates an item runs the same lifecycle as pm close and pm update, but commitItemMutations and pm item complete with --transaction-id report each step as only its id and op.\n\nSo the receipts the lifecycle returns are dropped at the step boundary: released_claim and its claim_released warning when the step cleared another principal's claim, the close completion receipt, and every other step warning.\n\nFound by Codex reviewing PR #1862 (GH-1851); the same shape holds on main, where no step receipt is carried either, so it was routed here rather than fixed in that PR.\n\nWhere: the close and update step builders in src/sdk/item-transaction.ts return a fixed two-field outcome."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[3]: "area:claims","area:sdk-transactions",receipt-contract
 created_at: "2026-12-14T14:28:54.827Z"
-updated_at: "2026-12-14T14:28:54.827Z"
+updated_at: "2026-12-25T23:56:02.542Z"
+closed_at: "2026-12-25T18:19:34.780Z"
+completed_at: "2026-12-25T18:19:34.780Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "A transaction step that closes or updates an item returns the lifecycle's receipts beside id and op, released_claim and warnings included; pm item complete with --transaction-id and commitItemMutations report the same receipts as the single-item commands for the same transition; A spec closes another principal's claimed item inside a transaction and asserts released_claim and the claim_released warning on that step"
 parent: pm-dj98
 risk: medium
 confidence: high
-expected_result: "A transaction step's outcome carries the receipts the same close or update returns on its own, so a caller sees a released claim or a completion receipt for each step."
-actual_result: "Each step outcome is only id and op; released_claim, completion and warnings from the step's lifecycle are discarded."
+resolution: "Outcomes carry released_claim, completion, follow_up and warnings when there is something to report, and a resumed batch keeps the ones its journal recorded"
+expected_result: A row that closes a claimed item of another principal reports the released claim
+actual_result: "It reports released_claim and the claim_released warning, also through pm item complete with a transaction id"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1851,discovered_from,"2026-12-14T14:28:54.827Z","harness:claude-code","cli:create:dep",detected
+notes[10]{created_at,author,text}:
+  "2026-12-25T18:18:43.244Z","harness:claude-code","Outcomes of update and close rows carry released_claim, completion, follow_up and non-empty warnings, by the names of the single commands. changed_fields stays out: it is no receipt, and a batch would repeat it for every row."
+  "2026-12-25T18:18:43.818Z","harness:claude-code","A resume inspects every row again and used to replace the recorded results. inspect now receives the result the journal recorded, so a receipt survives an interruption. Only a row written but not yet recorded loses it, since the history does not hold the previous holder."
+  "2026-12-25T18:55:23.084Z","harness:claude-code","A resumed batch keeps the outcome of an update that found its item closed as asked, since such a row writes no history that could prove it. A close row with releaseAssignment reports the receipts of its closure; it ended in a type error before."
+  "2026-12-25T19:27:14.006Z","harness:claude-code","A journaled result alone proves that a row finished: one that found nothing to change wrote no history, and running it again after a later row changed the item would undo that row. A preview of an interrupted batch passes the recorded results on, so it judges the batch as the resume does."
+  "2026-12-25T19:58:06.782Z","harness:claude-code","Correction of the note before: a journaled result counts only for the unbroken run of finished rows from the start of the batch. A row that was found done before an earlier row had run, such as a closure of an item that the row before it reopens, is judged when its turn comes. The rule sits in one wrapper around update, close, release and finalize rows, so the result keeps the id of the item the row reached."
+  "2026-12-25T20:41:20.340Z","harness:claude-code","Extension code that a row's write calls (hooks, guards, the storage override) runs outside the attribution of the step, also in what it goes on to do later. A rollback therefore keeps an edit that an extension makes on its own account. The spelling a row uses stays pinned to the item that was inspected, although another writer creates one that answers to it first."
+  "2026-12-25T21:23:54.101Z","harness:claude-code",The release callback that a lock override returns runs outside the attribution of the step as well.
+  "2026-12-25T21:57:36.554Z","harness:claude-code","A locked write now takes the attribution when it begins and runs everything it calls outside it: guards, hooks, storage overrides, the getters of the results they return, and lock callbacks. Isolating each call to an extension one by one had left another path open in every review round. The extensions of a row also start and stop outside its attribution."
+  "2026-12-25T22:25:08.125Z","harness:claude-code","A finalize row uses the same attribution as every other row. The second mechanism, a history context on the write precondition, is removed: every write of the same item inherited it, also one an extension made later. Command handlers of extensions, such as the one that loads a template, run outside the attribution too. A row counts as done once its completing entry is in the history, whatever entry follows."
+  "2026-12-25T23:56:02.541Z","harness:claude-code","A closing row that also releases the assignment reports the warnings of the pair as well, for example that a revision guard named an item which neither command wrote."
+files[5]{path,scope,note}:
+  docs/SDK.md,project,what an outcome carries
+  src/core/extensions/callback-scope.ts,project,Runs extension code outside the scopes of the write that calls it
+  src/sdk/item-transaction.ts,project,outcomes with receipts
+  src/sdk/workspace-transaction.ts,project,inspect receives the recorded result
+  tests/unit/sdk/transactions/lifecycle-receipts.spec.ts,project,"same receipts as the single command, also after a resume"
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/transactions/lifecycle-receipts.spec.ts,project,300,"harness:claude-code","2026-12-25T18:18:47.194Z",local_mutation,fix/lifecycle-closure-and-transactions
+close_reason: Update and close rows of an item transaction report the receipts of the single commands
+contract_change:
+  api: BulkItemMutationOutcome and WorkspaceTransactionStep.inspect
+  before: Outcomes of update and close rows held only id and op. A row that looked done was skipped although an earlier row of the batch was still to change its item
+  after: "Outcomes also carry released_claim, completion, follow_up and warnings when present. inspect receives the journaled result and can report a partial step. Only the leading finished steps are skipped"
+  migrate: Read members by name. Code that compares a whole outcome has to allow the new members
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-dox5dd
+  gate_id: transaction-lifecycle-receipts
+  negative_control: "With recorded results ignored on resume, tests/unit/sdk/transactions/lifecycle-receipts.spec.ts fails"
+  local_checks[1]: tests/unit/sdk/transactions/lifecycle-receipts.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

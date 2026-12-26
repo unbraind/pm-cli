@@ -1959,7 +1959,7 @@ describe("runClose", () => {
     });
   });
 
-  it("judges a routed close's released claim from what its field update found, with every option still applied (Codex review on PR #1862)", async () => {
+  it("judges a routed close's released claim from the ownership its lock found, whatever the same update writes to it (GH-1851)", async () => {
     await withTempPmPath(async (context) => {
       const { runClaim } = await import("../../../../src/sdk/lifecycle/claim.js");
       // A runtime field that writes the assignee under another flag.
@@ -1975,33 +1975,31 @@ describe("runClose", () => {
       const closeRouted = (id: string, author: string, ...options: string[]) =>
         context.runCli(["update", id, "--status", "closed", "--close-reason", "done", "--author", author, ...options, "--json"], { expectJson: true });
       const released = { previous_assignee: "agent-a", previous_principal: "agent-a" };
-      // The field update before the close, as history records it: its patch shows every option reached the write.
-      const fieldWrite = async (id: string) => (await readFile(path.join(context.pmPath, "history", `${id}.jsonl`), "utf8")).trim().split("\n")
-        .map((line) => JSON.parse(line) as { op: string; patch: Array<{ op: string; path: string; value?: unknown }> })
-        .filter((entry) => entry.op === "update").at(-1)?.patch;
-      const removesAssignee = expect.arrayContaining([expect.objectContaining({ op: "remove", path: "/metadata/assignee" })]);
-      for (const [label, options, patch] of [
-        ["reassigned beside a field", ["--description", "routed details", "--assignee", "agent-c"], expect.arrayContaining([expect.objectContaining({ path: "/metadata/assignee", value: "agent-c" })])],
-        ["reassigned through a runtime field", ["--owner", "agent-c"], expect.arrayContaining([expect.objectContaining({ path: "/metadata/assignee", value: "agent-c" })])],
-        ["unset through a runtime field", ["--unset", "owner"], removesAssignee],
-        ["unset", ["--unset", "assignee"], removesAssignee],
-        ["unset beside a field", ["--unset", "assignee", "--unset", "blocked_reason", "--description", "routed details"], removesAssignee],
+      // One entry records the whole update, so history shows no assignee the closure cleared again.
+      const lastEntry = async (id: string) => JSON.parse((await readFile(path.join(context.pmPath, "history", `${id}.jsonl`), "utf8")).trim().split("\n").at(-1)!) as { op: string; patch: Array<{ op: string; path: string }> };
+      for (const [label, options] of [
+        ["reassigned beside a field", ["--description", "routed details", "--assignee", "agent-c"]],
+        ["reassigned through a runtime field", ["--owner", "agent-c"]],
+        ["unset through a runtime field", ["--unset", "owner"]],
+        ["unset", ["--unset", "assignee"]],
+        ["unset beside a field", ["--unset", "assignee", "--unset", "blocked_reason", "--description", "routed details"]],
       ] as const) {
         const id = await claimedByA(`routed ${label}`);
         const closed = closeRouted(id, "agent-b", ...options);
         expect(closed.code, `${label}: ${closed.stderr}`).toBe(0);
         expect((closed.json as { released_claim?: unknown }).released_claim, label).toEqual(released);
         expect((closed.json as { warnings: string[] }).warnings.filter((warning) => warning.startsWith("claim_released:")), label).toEqual([`claim_released:${id}:agent-a`]);
-        expect(await fieldWrite(id), label).toEqual(patch);
+        expect(await lastEntry(id), label).toMatchObject({ op: "close", patch: expect.arrayContaining([expect.objectContaining({ op: "remove", path: "/metadata/assignee" })]) });
       }
-      // The field update still writes every field, ownership included, before the close clears it.
+      // Every other field of the update is stored too.
       const described = await claimedByA("routed description kept");
       expect(closeRouted(described, "agent-b", "--description", "kept details", "--assignee", "agent-c").code).toBe(0);
-      expect((context.runCli(["get", described, "--full", "--json"], { expectJson: true }).json as { item: { description?: string } }).item.description).toBe("kept details");
-      expect(await fieldWrite(described)).toEqual(expect.arrayContaining([expect.objectContaining({ path: "/metadata/assignee", value: "agent-c" }), expect.objectContaining({ path: "/metadata/description", value: "kept details" })]));
-      // A field update on a canceled item clears and reports ownership itself; the routed close reports it once.
+      const kept = (context.runCli(["get", described, "--full", "--json"], { expectJson: true }).json as { item: Record<string, unknown> }).item;
+      expect(kept).toMatchObject({ description: "kept details" });
+      expect(kept).not.toHaveProperty("assignee");
+      // The claim a canceled item still carries is reported once.
       const canceled = createTask(context, "routed from canceled", { status: "canceled", assignee: "agent-a" });
-      const fromCanceled = closeRouted(canceled, "agent-b", "--description", "closing a canceled item", "--force");
+      const fromCanceled = closeRouted(canceled, "agent-b", "--description", "closing a canceled item");
       expect(fromCanceled.code, fromCanceled.stderr).toBe(0);
       expect((fromCanceled.json as { warnings: string[] }).warnings.filter((warning) => warning.startsWith("claim_released:"))).toEqual([`claim_released:${canceled}:agent-a`]);
       expect((fromCanceled.json as { released_claim?: unknown }).released_claim).toEqual(released);

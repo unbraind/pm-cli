@@ -6,13 +6,15 @@
 import fs from "node:fs/promises";
 import { buildDeletedItemError } from "../history/tombstone.js";
 import { normalizeHistoryOperationForWrite } from "../history/operation-contract.js";
+import type { WorkflowPolicyDecision } from "../policy/workflow-policy.js";
 import { enforceWorkflowMutation } from "../policy/workflow-policy-store.js";
 import { recordItemMetadataEnumeration } from "./item-metadata-read-work.js";
-import { isExactItemLookup, outsideExactItemLookup, runWithExactItemLookup } from "./exact-item-lookup-scope.js";
-import { advanceItemMutationPreconditions, assertItemMutationPreconditions, itemMutationPreconditionHistoryContext, transactionCompensationHistoryContext } from "./item-mutation-precondition.js";
-import { checkpointMutationHistoryContext, historyMessageOf } from "../checkpoint/mutation-context.js";
+import { isExactItemLookup, outsideExactItemLookup, pinnedStorageId, runWithExactItemLookup } from "./exact-item-lookup-scope.js";
+import { advanceItemMutationPreconditions, assertItemMutationPreconditions, transactionCompensationHistoryContext } from "./item-mutation-precondition.js";
+import { attributedHistoryContext, historyMessageOf, withOwnAttribution, type AttributedReader } from "../checkpoint/mutation-context.js";
 import { assertStoredContentsReadable, type StoredContentsCandidate } from "./required-field-guard.js";
 import path from "node:path";
+import { runAsExtensionCallback } from "../extensions/callback-scope.js";
 import {
   getActiveExtensionRegistrations,
   hasActiveService,
@@ -83,6 +85,12 @@ export interface LocatedItem {
   item_format: ItemFormat;
 }
 
+/** Identity of a stored item's file: the same for each spelling that reaches it, also where the file system ignores case. */
+export async function storedFileIdentity(itemPath: string): Promise<string> {
+  const { dev, ino } = await fs.stat(itemPath, { bigint: true });
+  return `${dev}:${ino}`;
+}
+
 async function fileExists(targetPath: string): Promise<boolean> {
   try {
     await fs.access(targetPath);
@@ -143,7 +151,8 @@ export async function locateItem(
   preferredFormat?: ItemFormat,
   typeToFolder: Record<string, string> = TYPE_TO_FOLDER,
 ): Promise<LocatedItem | null> {
-  if (isExactItemLookup(pmRoot, rawId)) return locateExactItem(pmRoot, rawId, preferredFormat, typeToFolder);
+  const pinned = pinnedStorageId(pmRoot, rawId);
+  if (pinned !== undefined) return locateExactItem(pmRoot, pinned, preferredFormat, typeToFolder);
   const trimmedRawId = rawId.trim();
   const exactRawId = trimmedRawId.startsWith("#")
     ? trimmedRawId.slice(1)
@@ -397,12 +406,18 @@ export async function listAllItemMetadataWithBody(
   }));
 }
 
-/** Build the minimal host-bound read-only SDK exposed to transactional extension guards. */
+/**
+ * Build the minimal host-bound read-only SDK exposed to transactional extension
+ * guards. `staged` is the item as an earlier operation of the same write left
+ * it, which reads return in place of the stored one.
+ */
 export function createMutationGuardSdk(params: {
   pmRoot: string;
   settings: PmSettings;
   typeToFolder: Record<string, string>;
+  staged?: { itemPath: string; document: ItemDocument };
 }): ExtensionMutationGuardSdk {
+  const { staged } = params;
   return {
     get(id) {
       // A guard reads as a standalone write's guard does: an exact lookup scope pins only the write it was opened
@@ -416,21 +431,23 @@ export function createMutationGuardSdk(params: {
           params.typeToFolder,
         );
         if (!located) return null;
-        const { document } = await readLocatedItem(located, {
-          schema: params.settings.schema,
-        });
+        const { document } = staged !== undefined && (await storedFileIdentity(located.itemPath)) === (await storedFileIdentity(staged.itemPath))
+          ? structuredClone(staged)
+          : await readLocatedItem(located, { schema: params.settings.schema });
         return { item: document.metadata, body: document.body };
       });
     },
     // The listing's onRead hooks resolve their own lookups outside the write's exact scope too.
-    list: () =>
-      outsideExactItemLookup(() => listAllItemMetadata(
+    list: async () => {
+      const items = await outsideExactItemLookup(() => listAllItemMetadata(
         params.pmRoot,
         params.settings.item_format,
         params.typeToFolder,
         undefined,
         params.settings.schema,
-      )),
+      ));
+      return staged === undefined ? items : items.map((item) => (item.id === staged.document.metadata.id ? structuredClone(staged.document.metadata) : item));
+    },
   };
 }
 
@@ -647,7 +664,7 @@ async function prepareLockedItem(params: {
 }
 
 /** A history entry records no context block when nothing attributes the write. */
-function historyContextOrUndefined(context: Record<string, unknown>): Record<string, unknown> | undefined {
+export function historyContextOrUndefined(context: Record<string, unknown>): Record<string, unknown> | undefined {
   return Object.keys(context).length === 0 ? undefined : context;
 }
 
@@ -851,9 +868,23 @@ export type CallerClaimScope = (input: {
 export type ItemMutationCallback = (
   document: ItemDocument,
   mutation: ItemMutationLocation,
-) =>
-  | { changedFields: string[]; warnings?: string[] }
-  | Promise<{ changedFields: string[]; warnings?: string[] }>;
+) => ItemMutationOutcome | Promise<ItemMutationOutcome>;
+
+/** What a locked edit did to the document it was given. */
+export interface ItemMutationOutcome {
+  /** Fields the edit changed. */
+  changedFields: string[];
+  /** Warnings the mutation reports beside its result. */
+  warnings?: string[];
+}
+
+/** An operation a write performs before its own, such as the field update of an item it closes. */
+export interface PrecedingItemMutation {
+  /** Name policies and guards know the operation by. */
+  op: string;
+  /** The edit that performs it. */
+  mutate: ItemMutationCallback;
+}
 
 interface ItemMutationResult {
   item: ItemMetadata;
@@ -878,6 +909,8 @@ interface ItemMutationParams {
   skipNoop?: boolean;
   extensionFieldNames?: readonly string[];
   typeToFolder?: Record<string, string>;
+  /** An operation stored by the same write and history entry; `mutate` receives the document it leaves. */
+  precededBy?: PrecedingItemMutation;
   mutate: ItemMutationCallback;
 }
 
@@ -918,8 +951,8 @@ function assertChangedTypeRegistered(before: string, after: string, typeToFolder
  * Judge the contents before the history policy creates a missing stream, so a refusal leaves nothing behind. A storage
  * service can still supply a value, so with one active only the commit judges.
  */
-function refuseUnreadableBeforeHistory(...finished: Parameters<typeof assertStoredContentsReadable>): void {
-  if (!hasActiveService("item_store_write")) assertStoredContentsReadable(...finished);
+function refuseUnreadableBeforeHistory(...finished: Parameters<typeof assertStoredContentsReadable>): ItemDocument | undefined {
+  return hasActiveService("item_store_write") ? undefined : assertStoredContentsReadable(...finished);
 }
 
 /** Judge what a commit writes: contents pm made in pm's own format, wherever a storage service puts them, any other in the format of its path. */
@@ -938,8 +971,89 @@ async function finishCommit<T>(pmRoot: string, storedByService: boolean, finish:
   }
 }
 
-async function mutateItemWithDeferredHistoryContext(
+/** Mark a document that needs a newer item format, and refuse one this release cannot write. */
+function raiseItemFormatVersion(pmRoot: string, before: ItemDocument, document: ItemDocument, changedFields: string[]): void {
+  const requiredFormat = Math.max(requiredItemFormatVersion(before.metadata), requiredItemFormatVersion(document.metadata));
+  assertProjectRuntimeFormatGuard(resolveWorkspaceRoot(pmRoot), requiredFormat);
+  if (requiredFormat <= effectiveItemFormatVersion(document.metadata)) return;
+  document.metadata.pm_format_version = requiredFormat;
+  changedFields.push("pm_format_version");
+}
+
+/** What the operations of one write made of the locked item, once policies and guards admitted them. */
+interface AdmittedMutation {
+  document: ItemDocument;
+  changedFields: string[];
+  warnings: string[];
+  policyWarnings: string[];
+  policyDecisions: WorkflowPolicyDecision[];
+}
+
+/**
+ * Read a document between two operations of one write back as if it were stored, so that the next one is judged by and
+ * changes what a second write would find. One that no read would accept is refused, although the next one can replace
+ * the value.
+ */
+function readBackStage(id: string, document: ItemDocument, params: Pick<DeferredItemMutationParams, "settings" | "extensionFieldNames">): ItemDocument {
+  const { settings } = params;
+  const extensionFieldNames = resolveActiveExtensionFieldNames(params.extensionFieldNames);
+  const contents = serializeItemDocument(document, { format: "toon", schema: settings.schema, extensionFieldNames });
+  return refuseUnreadableBeforeHistory(id, `${id}.toon`, contents, { settings, extensionFieldNames, document }) ?? document;
+}
+
+/**
+ * Perform the operations of a write one after the other. Each starts from the
+ * document the one before it left, in the form a read returns, and policies and
+ * guards judge it as that change. A write of two operations is thereby held to
+ * the rules of two writes, and the first refusal stores neither (pm-9u18ud).
+ */
+async function performOperations(
   params: DeferredItemMutationParams,
+  locked: { document: ItemDocument; before: ItemDocument; located: LocatedItem; callerClaimScoped: boolean; typeToFolder: Record<string, string> },
+): Promise<AdmittedMutation> {
+  const { pmRoot, settings, author } = params;
+  const { typeToFolder, callerClaimScoped } = locked;
+  const form = { schema: settings.schema, extensionFieldNames: params.extensionFieldNames };
+  const admitted: AdmittedMutation = { document: locked.before, changedFields: [], warnings: [], policyWarnings: [], policyDecisions: [] };
+  let source = locked.document;
+  for (const operation of params.precededBy === undefined ? [params] : [params.precededBy, params]) {
+    const before = admitted.document;
+    const document = canonicalDocument(structuredClone(source), form);
+    const { changedFields, warnings } = await operation.mutate(document, itemMutationLocation(locked.located.id, callerClaimScoped));
+    settleDeferralsUnlessScopedNoop(document, changedFields, callerClaimScoped);
+    admitted.warnings.push(...(warnings ?? []));
+    if (changedFields.length === 0 && (operation !== params || skipsUnchangedWrite(params.skipNoop, callerClaimScoped))) continue;
+    raiseItemFormatVersion(pmRoot, before, document, changedFields);
+    document.metadata.updated_at = nowIso();
+    const after = canonicalDocument(document, form);
+    assertChangedTypeRegistered(before.metadata.type, after.metadata.type, typeToFolder);
+    const policies = await enforceWorkflowMutation({ pmRoot, settings, operation: operation.op, author, before, after });
+    await runActiveBeforeMutationHooks({
+      operation: operation.op,
+      pm_root: pmRoot,
+      before,
+      after,
+      changed_fields: changedFields,
+      author,
+      sdk: createMutationGuardSdk({ pmRoot, settings, typeToFolder, ...(before === locked.before ? {} : { staged: { itemPath: locked.located.itemPath, document: before } }) }),
+    });
+    source = operation === params ? after : readBackStage(locked.located.id, after, params);
+    admitted.document = source === after ? after : canonicalDocument(source, form);
+    admitted.changedFields = [...new Set([...admitted.changedFields, ...changedFields])];
+    admitted.policyWarnings = [...new Set([...admitted.policyWarnings, ...policies.warnings])];
+    admitted.policyDecisions.push(...policies.decisions);
+  }
+  return admitted;
+}
+
+function mutateItemWithDeferredHistoryContext(params: DeferredItemMutationParams): Promise<ItemMutationResult> {
+  return withOwnAttribution((attributed) => mutateLockedItem(params, attributed));
+}
+
+/** Perform one locked item mutation; `attributed` reads what the bulk operation or transaction step around it says about it. */
+async function mutateLockedItem(
+  params: DeferredItemMutationParams,
+  attributed: AttributedReader,
 ): Promise<ItemMutationResult> {
   normalizeHistoryOperationForWrite(params.op);
   const prepared = await prepareLockedItem({
@@ -972,54 +1086,20 @@ async function mutateItemWithDeferredHistoryContext(
       schema: params.settings.schema,
       extensionFieldNames: params.extensionFieldNames,
     });
-    const mutableDocument = canonicalDocument(structuredClone(document), {
-      schema: params.settings.schema,
-      extensionFieldNames: params.extensionFieldNames,
-    });
-    const mutation = await params.mutate(mutableDocument, itemMutationLocation(located.id, callerClaimScoped));
-    settleDeferralsUnlessScopedNoop(mutableDocument, mutation.changedFields, callerClaimScoped);
-    if (skipsUnchangedWrite(params.skipNoop, callerClaimScoped) && mutation.changedFields.length === 0) {
+    const mutation = await performOperations(params, { document, before: beforeDocument, located, callerClaimScoped, typeToFolder });
+    const afterDocument = mutation.document;
+    if (afterDocument === beforeDocument) {
       return {
         item: beforeDocument.metadata,
         body: beforeDocument.body,
         changedFields: [],
-        warnings: [...parseWarnings, ...(mutation.warnings ?? [])],
+        warnings: [...parseWarnings, ...mutation.warnings],
       };
     }
     const historyContext = {
       ...params.resolveHistoryContext?.(),
-      ...checkpointMutationHistoryContext(params.pmRoot, located.id, document.metadata.id),
-      ...itemMutationPreconditionHistoryContext(params.pmRoot, [located.id, document.metadata.id]),
+      ...attributed(() => attributedHistoryContext(params.pmRoot, located.id, document.metadata.id)),
     };
-    const requiredFormat = Math.max(requiredItemFormatVersion(beforeDocument.metadata), requiredItemFormatVersion(mutableDocument.metadata));
-    assertProjectRuntimeFormatGuard(resolveWorkspaceRoot(params.pmRoot), requiredFormat);
-    if (requiredFormat > effectiveItemFormatVersion(mutableDocument.metadata)) {
-      mutableDocument.metadata.pm_format_version = requiredFormat;
-      mutation.changedFields.push("pm_format_version");
-    }
-    mutableDocument.metadata.updated_at = nowIso();
-    const afterDocument = canonicalDocument(mutableDocument, {
-      schema: params.settings.schema,
-      extensionFieldNames: params.extensionFieldNames,
-    });
-    assertChangedTypeRegistered(beforeDocument.metadata.type, afterDocument.metadata.type, typeToFolder);
-    const workflowPolicy = await enforceWorkflowMutation({
-      pmRoot: params.pmRoot, settings: params.settings, operation: params.op,
-      author: params.author, before: beforeDocument, after: afterDocument,
-    });
-    await runActiveBeforeMutationHooks({
-      pm_root: params.pmRoot,
-      operation: params.op,
-      before: beforeDocument,
-      after: afterDocument,
-      changed_fields: mutation.changedFields,
-      author: params.author,
-      sdk: createMutationGuardSdk({
-        pmRoot: params.pmRoot,
-        settings: params.settings,
-        typeToFolder,
-      }),
-    });
     const targetItemFormat: ItemFormat = "toon";
     const serializedAfter = serializeItemDocument(afterDocument, {
       format: targetItemFormat,
@@ -1067,11 +1147,11 @@ async function mutateItemWithDeferredHistoryContext(
           effectiveTargetItemPath,
           effectiveSerializedAfter,
           skipItemWrite,
-        } = resolveItemStoreWriteOverride(
+        } = runAsExtensionCallback(() => resolveItemStoreWriteOverride(
           serviceWriteOverride,
           targetItemPath,
           serializedAfter,
-        );
+        ));
         const overridden = skipItemWrite || effectiveTargetItemPath !== targetItemPath || effectiveSerializedAfter !== serializedAfter;
         return finishCommit(params.pmRoot, overridden, async () => {
           const releaseDerivedIndexLock = await acquireItemMetadataDerivedIndexLock(
@@ -1098,10 +1178,10 @@ async function mutateItemWithDeferredHistoryContext(
               op: params.op,
               before: beforeDocument,
               after: afterDocument,
-              message: historyMessageOf(params.message, params.pmRoot, located.id, document.metadata.id),
+              message: attributed(() => historyMessageOf(params.message, params.pmRoot, located.id, document.metadata.id)),
               context: historyContextOrUndefined({
                 ...historyContext,
-                ...(workflowPolicy.decisions.length === 0 ? {} : { workflow_policies: workflowPolicy.decisions }),
+                ...(mutation.policyDecisions.length === 0 ? {} : { workflow_policies: mutation.policyDecisions }),
                 ...transactionCompensationHistoryContext(params.pmRoot, [located.id, document.metadata.id], params.op),
               }),
             });
@@ -1194,8 +1274,8 @@ async function mutateItemWithDeferredHistoryContext(
       changedFields: mutation.changedFields,
       warnings: [
         ...parseWarnings,
-        ...(mutation.warnings ?? []),
-        ...workflowPolicy.warnings,
+        ...mutation.warnings,
+        ...mutation.policyWarnings,
         ...historyPolicy.warnings,
         ...committed.overrideWarnings,
         ...derivedIndexWarnings,

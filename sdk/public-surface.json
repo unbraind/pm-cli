@@ -3864,6 +3864,22 @@
       ],
       "package_version": "2026.12.24",
       "reason": "Verified mutation event pages gain the optional member verified_state and their query the optional member recorded. Existing calls and readers of a page compile and behave as before; only code that builds a MutationEventPage itself may add the new member."
+    },
+    {
+      "changes": [
+        "signature ./sdk:AcquireLockOptions",
+        "signature ./sdk:BulkItemMutationOutcome",
+        "signature ./sdk:createMutationGuardSdk",
+        "signature ./sdk:ItemMutationCallback",
+        "signature ./sdk:TerminalReasonRecoveryContext",
+        "signature ./sdk:WorkspaceTransactionGcEntry",
+        "signature ./sdk:WorkspaceTransactionGcOptions",
+        "signature ./sdk:WorkspaceTransactionStep",
+        "signature ./sdk:WorkspaceTransactionStepInspection",
+        "signature ./sdk/runtime:AcquireLockOptions"
+      ],
+      "package_version": "2026.12.25",
+      "reason": "Two unions have a new value, which a switch over every value has to handle: WorkspaceTransactionGcEntry.reason has locked (pm-j8fwia), and TerminalReasonRecoveryContext.operation has update (pm-nvzuj9). pm-9u18ud, pm-dox5dd, pm-nvzuj9: everything else is an optional addition. A mutation can name an operation it performs first (precededBy, with the new ItemMutationOutcome and PrecedingItemMutation), a guard SDK can be given a staged item, WorkspaceTransactionStep.inspect receives the journaled result and can report a partial step, an exact lookup scope can pin a second spelling, and BulkItemMutationOutcome carries the receipts of update and close rows; existing callbacks, steps and callers keep compiling"
     }
   ],
   "entrypoints": {
@@ -4054,7 +4070,7 @@
           "classification": "advanced_export",
           "kind": "type",
           "name": "AcquireLockOptions",
-          "signature": "export type AcquireLockOptions = { createParentDirectories?: boolean; maxWaitMs?: number; waitPolicy?: \"total\" | \"progress\"; };"
+          "signature": "export type AcquireLockOptions = { createParentDirectories?: boolean; maxWaitMs?: number; waitPolicy?: \"total\" | \"progress\"; respectOwner?: boolean; };"
         },
         {
           "classification": "supported",
@@ -6004,7 +6020,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "BulkItemMutationOutcome",
-          "signature": "export interface BulkItemMutationOutcome { id: string; op: BulkItemMutation[\"op\"]; disposition?: BulkItemCreateDisposition; }"
+          "signature": "export interface BulkItemMutationOutcome { id: string; op: BulkItemMutation[\"op\"]; disposition?: BulkItemCreateDisposition; released_claim?: ReleasedClaimReceipt; completion?: CloseCompletionReceipt; follow_up?: CloseOperationResult[\"follow_up\"]; warnings?: string[]; }"
         },
         {
           "classification": "advanced_export",
@@ -7666,7 +7682,7 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "createMutationGuardSdk",
-          "signature": "(params: { pmRoot: string; settings: PmSettings; typeToFolder: Record<string, string>; }) => ExtensionMutationGuardSdk | calls: (params: { pmRoot: string; settings: PmSettings; typeToFolder: Record<string, string>; }) => ExtensionMutationGuardSdk"
+          "signature": "(params: { pmRoot: string; settings: PmSettings; typeToFolder: Record<string, string>; staged?: { itemPath: string; document: ItemDocument; }; }) => ExtensionMutationGuardSdk | calls: (params: { pmRoot: string; settings: PmSettings; typeToFolder: Record<string, string>; staged?: { itemPath: string; document: ItemDocument; }; }) => ExtensionMutationGuardSdk"
         },
         {
           "classification": "advanced_export",
@@ -12592,13 +12608,19 @@
           "classification": "advanced_export",
           "kind": "type",
           "name": "ItemMutationCallback",
-          "signature": "export type ItemMutationCallback = (document: ItemDocument, mutation: ItemMutationLocation) => { changedFields: string[]; warnings?: string[]; } | Promise<{ changedFields: string[]; warnings?: string[]; }>;"
+          "signature": "export type ItemMutationCallback = (document: ItemDocument, mutation: ItemMutationLocation) => ItemMutationOutcome | Promise<ItemMutationOutcome>;"
         },
         {
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ItemMutationLocation",
           "signature": "export interface ItemMutationLocation { storageId: string; callerClaimScoped?: true; }"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "interface",
+          "name": "ItemMutationOutcome",
+          "signature": "export interface ItemMutationOutcome { changedFields: string[]; warnings?: string[]; }"
         },
         {
           "classification": "advanced_export",
@@ -17663,6 +17685,12 @@
           "kind": "function",
           "name": "positionalSignatureKey",
           "signature": "(slots: readonly PmCommandPositionalSlotContract[]) => string | calls: (slots: readonly PmCommandPositionalSlotContract[]) => string"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "interface",
+          "name": "PrecedingItemMutation",
+          "signature": "export interface PrecedingItemMutation { op: string; mutate: ItemMutationCallback; }"
         },
         {
           "classification": "advanced_export",
@@ -23722,7 +23750,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "TerminalReasonRecoveryContext",
-          "signature": "export interface TerminalReasonRecoveryContext { operation: \"close\" | \"create\"; status?: string; }"
+          "signature": "export interface TerminalReasonRecoveryContext { operation: \"close\" | \"create\" | \"update\"; status?: string; }"
         },
         {
           "classification": "advanced_export",
@@ -25288,7 +25316,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "WorkspaceTransactionGcEntry",
-          "signature": "export interface WorkspaceTransactionGcEntry { file: string; status: string | null; age_seconds: number | null; stale: boolean; reason?: \"active\" | \"fresh\" | \"unparseable\"; }"
+          "signature": "export interface WorkspaceTransactionGcEntry { file: string; status: string | null; age_seconds: number | null; stale: boolean; reason?: \"active\" | \"fresh\" | \"locked\" | \"unparseable\"; }"
         },
         {
           "classification": "advanced_export",
@@ -25300,7 +25328,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "WorkspaceTransactionGcOptions",
-          "signature": "export interface WorkspaceTransactionGcOptions { dryRun: boolean; retentionDays: number; now?: number; hooks?: WorkspaceTransactionGcHooks; }"
+          "signature": "export interface WorkspaceTransactionGcOptions { dryRun: boolean; retentionDays: number; now?: number; author?: string; lockWaitMs?: number; hooks?: WorkspaceTransactionGcHooks; }"
         },
         {
           "classification": "advanced_export",
@@ -25342,13 +25370,13 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "WorkspaceTransactionStep",
-          "signature": "export interface WorkspaceTransactionStep { id: string; inspect(): Promise<WorkspaceTransactionStepInspection>; prepareCompensation?(): Promise<WorkspaceTransactionJsonValue | undefined>; compensatePending?: boolean; apply(): Promise<WorkspaceTransactionJsonValue | undefined>; compensate(data?: WorkspaceTransactionJsonValue): Promise<void>; }"
+          "signature": "export interface WorkspaceTransactionStep { id: string; inspect(recorded?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection>; prepareCompensation?(): Promise<WorkspaceTransactionJsonValue | undefined>; compensatePending?: boolean; apply(): Promise<WorkspaceTransactionJsonValue | undefined>; compensate(data?: WorkspaceTransactionJsonValue): Promise<void>; }"
         },
         {
           "classification": "advanced_export",
           "kind": "interface",
           "name": "WorkspaceTransactionStepInspection",
-          "signature": "export interface WorkspaceTransactionStepInspection { state: WorkspaceTransactionStepState; result?: WorkspaceTransactionJsonValue; }"
+          "signature": "export interface WorkspaceTransactionStepInspection { state: WorkspaceTransactionStepState; result?: WorkspaceTransactionJsonValue; partial?: boolean; }"
         },
         {
           "classification": "advanced_export",
@@ -37858,7 +37886,7 @@
           "classification": "advanced_export",
           "kind": "type",
           "name": "AcquireLockOptions",
-          "signature": "export type AcquireLockOptions = { createParentDirectories?: boolean; maxWaitMs?: number; waitPolicy?: \"total\" | \"progress\"; };"
+          "signature": "export type AcquireLockOptions = { createParentDirectories?: boolean; maxWaitMs?: number; waitPolicy?: \"total\" | \"progress\"; respectOwner?: boolean; };"
         },
         {
           "classification": "advanced_export",

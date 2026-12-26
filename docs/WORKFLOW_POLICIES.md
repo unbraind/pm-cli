@@ -60,6 +60,14 @@ Parent and dependency selectors inspect direct relationships. Status selectors
 match the destination; other selectors inspect both snapshots so a mutation cannot
 escape a protected scope by removing its tag or changing its type.
 
+An update that closes an item (`pm update <id> --status closed --title ...`) is
+one write that performs both `update` and `close`. Rules judge the other fields
+as an `update` of the item in the status it had, and then the closure as a
+`close` of the edited item. The first refusal is recorded and leaves the item as
+it was. An update of a canceled item also clears a claim the item still has, so a
+rule about `assignee` finds that change in the `update`. A closure without other
+fields clears the claim itself.
+
 | Rule kind | Required properties | Behavior |
 | --- | --- | --- |
 | `require_fields` | `fields` | Checks evidence on lifecycle, scope, or required-field changes |

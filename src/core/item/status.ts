@@ -55,6 +55,11 @@ export function normalizeStatusForRegistry(
   return normalizeStatusInput(status, registry) ?? status;
 }
 
+/** Whether a stored or requested status is the one a closure stores. Another terminal status, such as canceled, is not. */
+export function isCloseStatus(status: unknown, registry: RuntimeStatusRegistry): boolean {
+  return normalizeStatusInput(status, registry) === registry.close_status;
+}
+
 /** Determine whether a status is terminal according to the runtime status registry, applying registry-aware normalization first (with raw fallback). */
 export function isTerminalStatus(
   status: ItemStatus,

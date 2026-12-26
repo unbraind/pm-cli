@@ -1,0 +1,24 @@
+id: pm-hwqp51
+title: A transaction row that releases a claim with pause fails after its writes
+description: "A release row of commitItemMutations accepts pause: true, which the release then runs as two commands. The row reads the item from a result that has none, so the batch fails with a TypeError and is rolled back."
+type: Issue
+status: open
+priority: 2
+tags[3]: lifecycle,sdk,transactions
+created_at: "2026-12-25T23:56:00.060Z"
+updated_at: "2026-12-25T23:56:00.060Z"
+author: "harness:claude-code"
+estimated_minutes: 45
+acceptance_criteria: A release row with pause commits and reports the release with the warnings of both commands; A batch interrupted between the two writes of the row resumes or rolls back without a leftover status; The options type of a release row names the options that the row supports
+parent: pm-doxj
+risk: low
+confidence: high
+severity: medium
+repro_steps: "Claim an item that is in progress, then commit the batch [{ op: release, id, options: { pause: true } }]"
+expected_result: "The batch commits, the item is open again without a claim, and the row reports the release"
+actual_result: Cannot read properties of undefined (reading 'id'); the item is still in progress
+affected_version: 2026.12.25
+component: sdk
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-dox5dd,discovered_from,"2026-12-25T23:56:00.060Z","harness:claude-code","cli:create:dep",detected
+body: ""

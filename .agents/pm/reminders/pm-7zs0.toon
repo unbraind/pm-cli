@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[3]: "area:release",living-map,reliability
 created_at: "2026-06-07T10:24:45.889Z"
-updated_at: "2026-12-21T08:57:13.083Z"
+updated_at: "2026-12-25T18:19:03.952Z"
 reminders[1]{at,text}:
   "2026-11-16T07:00:00.000Z",Independently verify the current UTC-day automatic release or guarded skip and the latest merged delivery. Require at most one automatic daily identity while allowing explicit manual triggers. Check npm latest and GitHub advertisement plus npm/npx/Bun/bunx and fresh Sentry/telemetry. Inspect and preserve any active publication child before recovery; older successful recoveries do not prove today's release. Retain original reliability failures and schedule the following daily check even when this occurrence cannot complete.
 events[1]{start_at,end_at,title,recurrence{freq}}:
@@ -104,7 +104,7 @@ dependencies[16]:
     author: "harness:claude-code"
     source_kind: "cli:update:dep"
     author_source: detected
-comments[287]:
+comments[288]:
   - created_at: "2026-06-10T14:44:30.277Z"
     author: maintainer-agent
     text: "2026-06-10 daily auto-release (scheduled run 27258655654, 06:50Z) FAILED at sentry-telemetry-gate: PM-CLI-1J 'CommandError: {' — a CommandError whose message was the raw guided-error JSON envelope (code tracker_not_initialized) thrown by an ephemeral temp-dir script (readPmItemsForUpsert, source no longer on disk; 2 events 2026-06-09T21:34Z). Gate classifier fix already landed in PR #197 (fba75fb0, merged 11:34Z, adds 'tracker_not_initialized' to KNOWN_EXPECTED_HANDLED_CLI_ISSUE_PATTERNS) but AFTER the scheduled run. Recovery: resolved PM-CLI-1J in Sentry + re-dispatched auto-release.yml with push=true (run 27284359777). Will verify v2026.6.10 npm publish before closing."
@@ -972,6 +972,9 @@ comments[287]:
   - created_at: "2026-12-21T08:57:13.082Z"
     author: "harness:claude-code"
     text: "Release health 2026-12-20 to 2026-12-21: one release per UTC day, no duplicate tags. 12-20: after the two refused cuts during the DeepScan outage (comment 286), PR #1875 (declared outage waiver, pm-sx9bnp) merged 9490a3632 at 16:10Z; closing GH-1874 at 16:12Z started blocker_retry run 50648699961, which passed analyzer provenance under the waiver and cut v2026.12.20 (cut commit 760c6eeaf). Release run 50652387548 succeeded after waiting out npm's publish-time scan hold; GitHub Latest v2026.12.20 at 17:36:26Z; npm latest, npx and bunx resolve 2026.12.20. 12-21: the 03:45Z dispatcher run 50723296742 found HEAD exactly v2026.12.20 and ended no_changes_since_last_tag with no tag. The waiver expires 2026-12-27T12:00Z."
+  - created_at: "2026-12-25T18:19:03.951Z"
+    author: "harness:claude-code"
+    text: "2026-12-25: npm latest is 2026.12.25, published 05:42Z by the scheduled run 51762616727; one automatic cut that day. The rolling reliability report on main stays red for older nights only. Nightly Validation failed on 2026-12-23 and 2026-12-24 because GitHub assigned no macOS runner: three of the four shards were cancelled without one and one during its setup, so the final job reported missing partitions. All 13 other jobs passed, and the run of 2026-12-25 passed completely."
 notes[12]:
   - created_at: "2026-07-02T06:41:55.766Z"
     author: claude-code-agent
