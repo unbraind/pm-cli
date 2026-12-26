@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -225,6 +225,17 @@ describe("transaction-owned finalization step (GH-1656)", () => {
       await expect(finalize(false)).rejects.toThrow("is assigned to someone-else");
       expect((await client.get(item.id)).item).not.toHaveProperty("closed_at");
       await expect(finalize(true)).resolves.toMatchObject({ status: "committed" });
+    });
+  });
+
+  it("refuses a value that changes again when it is stored", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      // A list field over the tags splits each entry, and the item keeps each tag once.
+      await writeFile(path.join(pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "category", metadata_key: "tags", type: "string_array", commands: ["update"] }] }));
+      const { client, item } = await seed(pmPath, { tags: "kept" });
+      const failure = await commitItemMutations({ pmRoot: pmPath, author, transactionId: "finalize-twice", mutations: [{ op: "finalize", id: item.id, set: { tags: ["foo,foo", "foo,foo"] } }] }).catch((error: unknown) => error);
+      expect(failure).toMatchObject({ context: { code: "finalization_invalid_document" }, message: expect.stringContaining("reads back as a different document") });
+      expect((await client.get(item.id)).item).toMatchObject({ tags: ["kept"] });
     });
   });
 

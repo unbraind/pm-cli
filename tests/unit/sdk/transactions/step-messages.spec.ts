@@ -386,6 +386,30 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     });
   });
 
+  it.each(twice)("does not take a claim for that of a $name while the history of the item lacks it", async ({ row, first, status }) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Published first");
+      await client.claim(id!, { author } as never);
+      await client.update(id!, { status: "in_progress", author } as never);
+      const planned = row(id!);
+      const batch = { pmRoot: pmPath, author, transactionId: "published", mutations: [{ ...planned, options: { ...planned.options, force: true } } as BulkItemMutation] };
+      const marker = await start(pmPath, batch);
+      await withTransactionStepMutation({ pmRoot: pmPath, itemId: id!, marker }, () => first(client, id!, marker));
+      // A writer stores the item before the entry of its history, and the row resumes in between.
+      const history = path.join(pmPath, "history", `${id}.jsonl`);
+      const before = await readFile(history, "utf8");
+      await client.claim(id!, { author: "next-holder", force: true } as never);
+      const after = await readFile(history, "utf8");
+      await writeFile(history, before);
+      peer.releasing = async () => {
+        peer.releasing = undefined;
+        await writeFile(history, after);
+      };
+      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
+      expect((await client.get(id!)).item).toMatchObject({ status, assignee: "next-holder" });
+    });
+  });
+
   it("keeps the claim a nested write of the row makes after its first write", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, ids: [id] } = await seed(pmPath, false, "Nested");

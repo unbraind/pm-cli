@@ -53,12 +53,14 @@ import {
   readVerifiedItemMetadataGeneration,
 } from "../core/store/item-metadata-cache.js";
 import { getItemPath } from "../core/store/paths.js";
+import { ITEM_FILE_KEYS } from "../core/schema/runtime-schema.js";
 import { readSettings } from "../core/store/settings.js";
 import type {
   HistoryEntry,
   HistoryPatchOp,
   HistoryReanchorEvidence,
   ItemDocument,
+  ItemMetadata,
 } from "../types/index.js";
 
 /** Documents the history redact command options payload exchanged by command, SDK, and package integrations. */
@@ -613,8 +615,11 @@ function resolveHistoryRedactNextItem(params: {
       EXIT_CODE.USAGE,
     );
   }
-  // Judged by the item as it was: a redaction that empties the text must not bring it back from the metadata.
-  const document = withItemText(canonical, params.currentDocument ?? canonical);
+  // The file as it was decides what the item holds under a reserved name. The history can still have a value that an older
+  // migration dropped from the file, and a redaction that empties the text must not bring it back from the metadata.
+  const held = params.currentDocument ?? canonical;
+  const kept = Object.entries(canonical.metadata).filter(([name]) => !ITEM_FILE_KEYS.includes(name) || Object.hasOwn(held.metadata, name));
+  const document = withItemText({ metadata: Object.fromEntries(kept) as unknown as ItemMetadata, body: canonical.body }, held);
   return {
     document,
     recorded: canonical,

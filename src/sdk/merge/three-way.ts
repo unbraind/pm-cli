@@ -1220,10 +1220,10 @@ function parseItemMergeSide(
   options: ItemDocumentFormatOptions,
 ): ItemDocument {
   try {
-    const document = withItemText(canonicalDocument(
+    const document = canonicalDocument(
       parseItemDocument(raw, { ...options, requireSupportedFormat: true }),
       options,
-    ));
+    );
     const reservedField = Object.entries(
       document.metadata as unknown as Record<string, unknown>,
     ).find(([, value]) => isItemScalarMissingValue(value))?.[0];
@@ -1240,6 +1240,16 @@ function parseItemMergeSide(
       EXIT_CODE.GENERIC_FAILURE,
     );
   }
+}
+
+/**
+ * Take up a branch whose text an older layout holds in its metadata. A field the branch left as the base has it is not
+ * its edit, so a text of its own beside that field is the one it means.
+ */
+function takeUpMergeSide(side: ItemDocument, base: ItemDocument): ItemDocument {
+  const { body: field, ...metadata } = side.metadata as ItemMetadata & { body?: unknown };
+  const isStale = side.body !== "" && field === (base.metadata as { body?: unknown }).body && withItemText(base) !== base;
+  return isStale ? { metadata: metadata as ItemMetadata, body: side.body } : withItemText(side);
 }
 
 interface ItemMetadataMergeAccumulator {
@@ -1468,16 +1478,17 @@ export function mergeItemDocuments(
 ): ItemDocumentMergeResult {
   const preferred: MergePreferredSide = options.preferred ?? "ours";
   const conflictResolution = options.conflictResolution ?? "preferred_side";
-  const ours = parseItemMergeSide(oursRaw, "ours", options);
-  const theirs = parseItemMergeSide(theirsRaw, "theirs", options);
+  const oursAsStored = parseItemMergeSide(oursRaw, "ours", options);
+  const theirsAsStored = parseItemMergeSide(theirsRaw, "theirs", options);
   if (baseRaw.trim().length === 0) {
     throw new PmCliError(
       "Duplicate item identity: add/add item documents have no common ancestor. Preserve both branches and assign distinct item ids before merging.",
       EXIT_CODE.CONFLICT,
-      { code: "item_identity_conflict", item_id: ours.metadata.id },
+      { code: "item_identity_conflict", item_id: oursAsStored.metadata.id },
     );
   }
-  const base = parseItemMergeSide(baseRaw, "base", options);
+  const baseAsStored = parseItemMergeSide(baseRaw, "base", options);
+  const [base, ours, theirs] = [withItemText(baseAsStored), takeUpMergeSide(oursAsStored, baseAsStored), takeUpMergeSide(theirsAsStored, baseAsStored)];
   if (base.metadata.id !== ours.metadata.id || base.metadata.id !== theirs.metadata.id) {
     throw new PmCliError(
       "Duplicate or mismatched item identity: all merge sides must address the common ancestor's item id.",

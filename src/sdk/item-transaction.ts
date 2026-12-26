@@ -43,7 +43,7 @@ import { bindOptionalToReceiver } from "../core/shared/primitives.js";
 import type { HistoryEntry, ItemDocument, ItemTypeDefinition, PmSettings } from "../types/index.js";
 import { stableUpsertValue, type ItemMutationUpsertCandidate } from "./structured-mutations.js";
 import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-validation.js";
-import { readHistoryEntries, verifyHistoryEntries } from "./history-read.js";
+import { getItemAt, readHistoryEntries, verifyHistoryEntries } from "./history-read.js";
 import { readHistorySnapshot } from "../core/history/read.js";
 import { applyItemFinalization, assertValidItemFinalization, isJournalValue } from "./transactions/item-finalization.js";
 import { assertPlannedCloseReasons } from "./transactions/planned-close-reasons.js";
@@ -1771,6 +1771,19 @@ function buildFinalizeStep(
   };
 }
 
+/**
+ * Who holds an item after the first write of a row, as its history records it.
+ * The document alone can show the claim of a writer that has not recorded it
+ * yet, which the row must not take for its own.
+ */
+async function readHolderAfterFirstWrite(config: BulkMutationStepConfig, storageId: string, stepId: string): Promise<{ assignee?: string; principal?: string }> {
+  const history = await readHistoryEntries(getHistoryPath(config.pmRoot, storageId), storageId);
+  const marker = bulkHistoryMarker(config.transactionId, stepId, "apply");
+  const version = historyVersionOffset(history) + history.map((entry) => namesStep(entry, marker)).lastIndexOf(true) + 1;
+  const { document } = await runWithExactItemLookup(config.pmRoot, storageId, () => getItemAt(storageId, String(version), { pmRoot: config.pmRoot }));
+  return { assignee: document.metadata.assignee, principal: document.metadata.claim_principal };
+}
+
 /** Run the release of a row whose first write is stored already, whatever other writers added to the item since. */
 async function finishRelease(config: BulkMutationStepConfig, mutation: BulkItemCloseMutation | BulkItemReleaseMutation, stepId: string, storageId: string): Promise<WorkspaceTransactionJsonValue> {
   const { message, force } = mutation.options!;
@@ -1805,7 +1818,7 @@ function withLastRelease(config: BulkMutationStepConfig, mutation: BulkItemClose
       if (progress === "applied") return done(snapshot);
       const id = progress === "partial" ? snapshot!.storageId : startedTargetId(config, step.id, captured);
       if (progress === "none") await assertRowNamesItsItem(config, id);
-      let holder = progress === "partial" ? { assignee: snapshot!.assignee, principal: snapshot!.claimPrincipal } : undefined;
+      let holder = progress === "partial" ? await readHolderAfterFirstWrite(config, id, step.id) : undefined;
       try {
         return await runWithItemMutationPrecondition({
           pmRoot: config.pmRoot,

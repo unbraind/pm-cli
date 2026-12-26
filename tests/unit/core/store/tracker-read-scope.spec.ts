@@ -13,6 +13,7 @@ import { listAllItemMetadataWithBody } from "../../../../src/core/store/item-sto
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { resolveTrackerReadScope } from "../../../../src/core/store/tracker-read-scope.js";
 import { mergeItemDocuments } from "../../../../src/sdk/merge/three-way.js";
+import { commitImportedItem } from "../../../../src/sdk/package-import-adapters.js";
 import { runHistory } from "../../../../src/sdk/query/history.js";
 import { runHistoryRedact } from "../../../../src/sdk/history-redact.js";
 import { runSchemaAddType } from "../../../../src/sdk/schema.js";
@@ -56,8 +57,8 @@ async function seedOlder(pmPath: string) {
   const { metadata } = parseItemDocument(await readFile(file, "utf8"), { format: "toon" });
   return {
     client, task, experiment, file,
-    store: async (field: unknown, body = ""): Promise<void> => {
-      const after = { metadata: { ...metadata, body: field }, body };
+    store: async (field: unknown, body = "", extra: object = {}): Promise<void> => {
+      const after = { metadata: { ...metadata, ...extra, body: field }, body };
       await writeFile(file, encode({ front_matter: after.metadata, body }));
       const created = createHistoryEntry({ nowIso: metadata.created_at, author: "reader", op: "create", before: { metadata: {}, body: "" } as never, after });
       await writeFile(path.join(pmPath, "history", `${task}.jsonl`), `${JSON.stringify(created)}\n`);
@@ -208,7 +209,7 @@ describe("reads that name only the tracker", () => {
 
   it("keep the history of an item whose field body holds its text, and move the text with the next write", async () => {
     await withTempPmPath(async ({ pmPath }) => {
-      const { client, task, store, verified, text } = await seedOlder(pmPath);
+      const { client, task, file, store, verified, text } = await seedOlder(pmPath);
       const moved = async (id = task) => {
         expect(await text(id)).toBe("Text");
         expect(await verified(id)).toMatchObject({ ok: true });
@@ -228,6 +229,16 @@ describe("reads that name only the tracker", () => {
       await store("Text");
       expect((await client.update(task, { body: "Text" })).changed_fields).toContain("body");
       await moved();
+      expect((await client.update(task, { body: "Text" })).changed_fields).toEqual([]);
+      // A closure after another edit of the same write reports the text with that edit.
+      await store("Text");
+      expect((await client.update(task, { title: "Renamed", body: "Text", status: "closed", closeReason: "Done" } as never)).changed_fields).toEqual(expect.arrayContaining(["title", "body", "status"]));
+      await moved();
+      // A claim that is skipped writes nothing.
+      await store("Text", "", { assignee: "holder" });
+      const held = await readFile(file, "utf8");
+      expect(await client.claim(task, { author: "other", ifAvailable: true } as never)).toMatchObject({ skipped: true });
+      expect(await readFile(file, "utf8")).toBe(held);
       // An empty field holds nothing.
       await store("", "Text");
       await client.update(task, { title: "Changed" } as never);
@@ -237,7 +248,7 @@ describe("reads that name only the tracker", () => {
 
   it("never bring back from such a field what a redaction took out of the text", async () => {
     await withTempPmPath(async ({ pmPath }) => {
-      const { task, store, verified, text } = await seedOlder(pmPath);
+      const { task, file, store, verified, text } = await seedOlder(pmPath);
       // The rule matches the text but not the field, which ends in a line break.
       await store("Secret\n", "Secret");
       await runHistoryRedact(task, { regex: ["^Secret()$"], replacement: "$1" }, { path: pmPath });
@@ -246,6 +257,27 @@ describe("reads that name only the tracker", () => {
       await store("Secret text");
       await runHistoryRedact(task, { literal: ["Secret"], replacement: "Redacted" }, { path: pmPath });
       expect(await text(task)).toBe("Redacted text");
+      // A value that an older migration dropped from the file is only in the history, and cannot stop a redaction there.
+      await store("Other", "Real");
+      const { metadata: { body: _dropped, ...metadata }, body } = parseItemDocument(await readFile(file, "utf8"), { format: "toon" }) as unknown as { metadata: Record<string, unknown>; body: string };
+      await writeFile(file, encode({ ...metadata, body }));
+      await runHistoryRedact(task, { literal: ["Built-in"], replacement: "Redacted" }, { path: pmPath });
+      expect(await text(task)).toBe("Real");
+      expect(await verified()).toMatchObject({ ok: true });
+    });
+  });
+
+  it("import an item whose field body holds its text with a history that verifies", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, task, file, store, verified, text } = await seedOlder(pmPath);
+      await store("Text");
+      const document = parseItemDocument(await readFile(file, "utf8"), { format: "toon" });
+      await client.delete(task, { force: true } as never);
+      await rm(path.join(pmPath, "history", `${task}.jsonl`));
+      const settings = await readSettings(pmPath);
+      expect(await commitImportedItem({ pmRoot: pmPath, id: task, itemPath: file, document, author: "reader", message: "Import", settings, conflictWarningPrefix: "conflict" })).toMatchObject({ committed: true });
+      expect(await text(task)).toBe("Text");
+      expect(await verified()).toMatchObject({ ok: true });
     });
   });
 
@@ -257,6 +289,30 @@ describe("reads that name only the tracker", () => {
       const { merged, conflict_fields: conflicts } = mergeItemDocuments(older, older.replace("Built-in", "Ours"), older.replace("priority: 2", "priority: 1"));
       expect(conflicts).toEqual([]);
       expect(parseItemDocument(merged, { format: "toon" })).toMatchObject({ metadata: { title: "Ours", priority: 1 }, body: "Text" });
+    });
+  });
+
+  it.each(["", "Old"])("merge a new text of a branch that kept the field body of its base, whose own text is %j", async (own) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { file, store } = await seedOlder(pmPath);
+      const versionOf = async (field: string, body: string): Promise<string> => (await store(field, body), await readFile(file, "utf8"));
+      const [base, kept, unrelated] = [await versionOf("Old", own), await versionOf("Old", "New"), await versionOf("Other", "New")];
+      const current = parseItemDocument(base, { format: "toon" });
+      const { body: _field, ...metadata } = current.metadata as unknown as Record<string, unknown>;
+      const [moved, renewed] = ["Old", "New"].map((body) => encode({ ...metadata, body }));
+      // A branch whose writer moved the text, one that wrote the same new text, and one that changed nothing.
+      for (const other of [moved!, renewed!, base]) for (const [ours, theirs] of [[kept, other], [other, kept]]) {
+        const result = mergeItemDocuments(base, ours!, theirs!);
+        expect(result.conflict_fields).toEqual([]);
+        const read = parseItemDocument(result.merged, { format: "toon" });
+        expect(read.body).toBe("New");
+        expect(read.metadata).not.toHaveProperty("body");
+      }
+      // A field the branch changed itself is not the text of the base, and has no place beside another text.
+      expect(() => mergeItemDocuments(base, unrelated, moved!)).toThrow("The item file reserves the name body");
+      // Neither has a value beside another text in the base, which no branch may lose.
+      const beside = await versionOf("Other", "Real");
+      expect(() => mergeItemDocuments(beside, beside.replace("Built-in", "Ours"), beside)).toThrow("The item file reserves the name body");
     });
   });
 

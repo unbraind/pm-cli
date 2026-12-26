@@ -45,6 +45,11 @@ const storeFields = (context: TempPmContext, fields: Array<Record<string, unknow
   writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields }));
 
 describe("a field stored under a core key", () => {
+  it("keeps the text of a field description, and none for a blank or non-text one", () => {
+    const describedAs = (description: unknown) => resolveRuntimeFieldRegistry({ fields: [{ key: "review", type: "string", description } as never] }).definitions[0]?.description;
+    expect([describedAs(" Who reviews "), describedAs(" "), describedAs(7)]).toEqual(["Who reviews", undefined, undefined]);
+  });
+
   it.each(CORE_KEYS)("may hold %s only as %s", (metadataKey, types, held) => {
     for (const type of [undefined, ...RUNTIME_FIELD_TYPE_VALUES]) {
       const definition = { key: "links", metadata_key: metadataKey, ...(type === undefined ? {} : { type }) };
@@ -225,6 +230,7 @@ describe("a field stored under a core key", () => {
     expect(keys([required, { key: "review", type: "string", metadata_key: "body" }])).toEqual([]);
     // One that was never usable never replaced anything.
     expect(keys([required, { key: "review", type: "string", metadata_key: "id" }])).toEqual(["review"]);
+    expect(keys([required, { key: "review", type: "string", metadata_key: "body", cli_flag: "" }])).toEqual(["review"]);
     expect(keys([required, { key: "review", type: "string", metadata_key: "comments", cli_flag: "" }])).toEqual(["review"]);
   });
 

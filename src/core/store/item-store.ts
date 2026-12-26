@@ -1017,6 +1017,14 @@ function readBackStage(id: string, document: ItemDocument, params: Pick<Deferred
   return refuseUnreadableBeforeHistory(id, `${id}.toon`, contents, { settings, extensionFieldNames, document }) ?? document;
 }
 
+/** Documents given to a mutation whose text the stored file still holds in a metadata field. */
+const documentsWithMovingText = new WeakSet<ItemDocument>();
+
+/** Whether the text of a document under mutation moves with the write, so that an edit which asks for that text is a change. */
+export function movesItemText(document: ItemDocument): boolean {
+  return documentsWithMovingText.has(document);
+}
+
 /**
  * Perform the operations of a write one after the other. Each starts from the
  * document the one before it left, in the form a read returns, and policies and
@@ -1032,18 +1040,19 @@ async function performOperations(
   const form = { schema: settings.schema, extensionFieldNames: params.extensionFieldNames };
   const admitted: AdmittedMutation = { document: locked.before, changedFields: [], warnings: [], policyWarnings: [], policyDecisions: [] };
   let source = withItemText(locked.document);
-  // Text that an older layout holds in a metadata field alone moves with this write, which no unchanged edit may skip.
+  // Text that an older layout holds in a metadata field alone moves with the first operation that stores a change.
   let moved = source.body === locked.document.body ? [] : ["body"];
   for (const operation of params.precededBy === undefined ? [params] : [params.precededBy, params]) {
     const before = admitted.document;
     const document = canonicalDocument(structuredClone(source), form);
+    if (moved.length > 0) documentsWithMovingText.add(document);
     const { changedFields: edited, warnings } = await operation.mutate(document, itemMutationLocation(locked.located.id, callerClaimScoped));
-    const changedFields = operation === params ? [...new Set([...moved, ...edited])] : edited;
-    settleDeferralsUnlessScopedNoop(document, changedFields, callerClaimScoped);
+    settleDeferralsUnlessScopedNoop(document, edited, callerClaimScoped);
     admitted.warnings.push(...(warnings ?? []));
-    if (changedFields.length === 0 && (operation !== params || skipsUnchangedWrite(params.skipNoop, callerClaimScoped))) continue;
-    raiseItemFormatVersion(pmRoot, before, document, changedFields);
+    if (edited.length === 0 && (operation !== params || skipsUnchangedWrite(params.skipNoop, callerClaimScoped))) continue;
+    const changedFields = [...new Set([...moved, ...edited])];
     moved = [];
+    raiseItemFormatVersion(pmRoot, before, document, changedFields);
     document.metadata.updated_at = nowIso();
     const after = canonicalDocument(document, form);
     assertChangedTypeRegistered(before.metadata.type, after.metadata.type, typeToFolder);

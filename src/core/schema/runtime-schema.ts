@@ -34,6 +34,7 @@ import type {
   RuntimeWorkflowDefinition,
   TypeWorkflowDefinition,
 } from "../../types/index.js";
+import { toNonEmptyStringOrUndefined } from "../shared/primitives.js";
 import { BUILTIN_FIELD_KEYS } from "./fields-file.js";
 import { BUILTIN_STATUS_SPELLINGS, normalizeStatusToken, resolveStatusTokenId } from "./status-token.js";
 import { recordWorkflowNamesInProgressStatus } from "./status-registry-provenance.js";
@@ -803,7 +804,9 @@ export function inspectRuntimeFieldDefinition(definition: unknown): {
     return drop("metadata_key_empty");
   }
   // The key the field's values are stored under, explicit or the field key it falls back to.
-  if (PM_OWNED_METADATA_KEYS.has(resolveRuntimeFieldMetadataKey(definition, key))) {
+  const metadataKey = resolveRuntimeFieldMetadataKey(definition, key);
+  const isItemFileKey = ITEM_FILE_KEYS.includes(metadataKey);
+  if (PM_OWNED_METADATA_KEYS.has(metadataKey) && !isItemFileKey) {
     return drop("metadata_key_pm_owned");
   }
   const cliFlag = normalizeCliToken(
@@ -819,24 +822,22 @@ export function inspectRuntimeFieldDefinition(definition: unknown): {
   if (definition.value_schema !== undefined && valueSchema === undefined) {
     return drop("value_schema_invalid");
   }
-  // Judged last, so that this reason means a definition that would otherwise be registered.
+  // Judged last, so that these reasons mean a definition that would otherwise be registered.
+  if (isItemFileKey) {
+    return drop("metadata_key_pm_owned");
+  }
   if (resolveFieldTypeMismatch(definition) !== undefined) {
     return drop("metadata_key_type_mismatch");
   }
   const type = resolveRuntimeFieldType(definition);
-  const description =
-    typeof definition.description === "string"
-      ? definition.description.trim()
-      : undefined;
   const resolved: RuntimeFieldDefinitionResolved = {
     key,
-    metadata_key: resolveRuntimeFieldMetadataKey(definition, key),
+    metadata_key: metadataKey,
     cli_flag: cliFlag,
     cli_aliases: normalizeStringList(definition.cli_aliases)
       .map((value) => normalizeCliToken(value))
       .filter((value) => value.length > 0 && value !== cliFlag),
-    description:
-      description && description.length > 0 ? description : undefined,
+    description: toNonEmptyStringOrUndefined(definition.description),
     type,
     commands: resolveRuntimeFieldCommands(definition),
     repeatable: [

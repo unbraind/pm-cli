@@ -75,7 +75,7 @@ import {
   readSettings,
   resolveAuthor,
 } from "../runtime-primitives.js";
-import { mutateItemWithHistoryContextResolver } from "../../core/store/item-store.js";
+import { movesItemText, mutateItemWithHistoryContextResolver } from "../../core/store/item-store.js";
 import { isCloseStatus } from "../../core/item/status.js";
 import { finishClose, planClose, writeClose, type ClosingEdits, type WrittenClose } from "./close.js";
 import { enforceTypeWorkflowTransition } from "./workflow-transition.js";
@@ -3177,7 +3177,7 @@ function mutateUpdateDocument(
   const afterMetadata = toItemRecord(document.metadata);
   const actualChangedFields = [...new Set(changedFields)].filter((field) =>
     field === "body"
-      ? document.body !== beforeBody
+      ? document.body !== beforeBody || movesItemText(document)
       : !stableValueEquals(beforeMetadata[field], afterMetadata[field]),
   );
   const removedDependencies = describeRemovedDependencies(
