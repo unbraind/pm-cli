@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { encode } from "@toon-format/toon";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PmClient, getItemAt, listAllDocumentCandidatesCached, listAllItemMetadata, listAllItemMetadataLight, locateItem, migrateItemFilesToFormat } from "../../../../src/sdk/index.js";
 import { clearActiveExtensionHooks, setActiveExtensionHooks, setActiveExtensionRegistrations } from "../../../../src/core/extensions/index.js";
 import { createEmptyExtensionHookRegistry } from "../../../../src/core/extensions/extension-registries.js";
@@ -23,7 +23,7 @@ import { runUpdateMany } from "../../../../src/sdk/lifecycle/update-many.js";
 import { runHistory } from "../../../../src/sdk/query/history.js";
 import { runHistoryRedact } from "../../../../src/sdk/history-redact.js";
 import { runSchemaAddField, runSchemaAddType } from "../../../../src/sdk/schema.js";
-import type { HistoryEntry } from "../../../../src/types/index.js";
+import type { HistoryEntry, RuntimeSchemaSettings } from "../../../../src/types/index.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 /** Create a task and an item of a type the workspace declares. */
@@ -465,7 +465,7 @@ describe("reads that name only the tracker", () => {
       await runSchemaAddField("external_id", { type: "string", commands: ["update"] } as never, { path: pmPath });
       expect(await readFile(path.join(pmPath, "settings.json"), "utf8")).not.toContain("external_id");
       await client.update(task, { externalId: "A-1" } as never);
-      // A status that the settings file declares is known, also to a migration.
+      // A status that the settings file declares is known.
       const settings = JSON.parse(await readFile(path.join(pmPath, "settings.json"), "utf8")) as { schema: object };
       const statuses = (await readSettings(pmPath)).schema.statuses;
       await writeFile(path.join(pmPath, "settings.json"), JSON.stringify({ ...settings, schema: { ...settings.schema, statuses: [...statuses.map((entry) => entry.id === "canceled" ? { ...entry, aliases: [] } : entry), { id: "cancelled", roles: ["terminal"] }, { id: "reviewed", roles: ["active"] }] } }));
@@ -479,9 +479,12 @@ describe("reads that name only the tracker", () => {
       // Both are created before a file is replaced, because a write migrates the files it finds.
       const ids = [(await client.create({ title: "First", type: "Task" })).item.id, (await client.create({ title: "Second", type: "Task" })).item.id];
       const [cancelled, reviewed] = [await older(ids[0]!, "cancelled"), await older(ids[1]!, "reviewed")];
-      expect(await runWithConfigurationOnlySettings(pmPath, async () => await migrateItemFilesToFormat(pmPath, "toon"))).toMatchObject({ warnings: [], migrated: [cancelled.id, reviewed.id].sort() });
-      for (const [{ file }, status] of [[cancelled, "cancelled"], [reviewed, "reviewed"]] as const) expect(await readFile(file, "utf8")).toContain(`status: ${status}`);
       const warnings: string[] = [];
+      // A migration rewrites nothing while the schema files are not read, unless its caller gives the schema.
+      const limited = async (...given: [string?, Record<string, string>?, RuntimeSchemaSettings?]) => await runWithConfigurationOnlySettings(pmPath, async () => await migrateItemFilesToFormat(pmPath, "toon", ...given));
+      const skipped = { target_format: "toon", scanned: 0, migrated: [], removed: [], warnings: ["item_format_migration_skipped:configuration_only_settings"] };
+      expect(await limited()).toEqual(skipped);
+      expect(await limited(undefined, { Task: "tasks" })).toEqual(skipped);
       const listed = await runWithConfigurationOnlySettings(pmPath, async () => [await listAllItemMetadata(pmPath, undefined, undefined, warnings), await listAllItemMetadataLight(pmPath, undefined, undefined, warnings)]);
       // The limit can end while the settings are read.
       let asked = 0;
@@ -491,6 +494,27 @@ describe("reads that name only the tracker", () => {
         expect(items).toContainEqual(expect.objectContaining({ id: reviewed.id, status: "reviewed" }));
       }
       expect(warnings).toEqual([]);
+      const { schema } = await runWithConfigurationOnlySettings(pmPath, async () => await readSettings(pmPath));
+      expect(await limited(undefined, undefined, schema)).toMatchObject({ warnings: [], migrated: [cancelled.id, reviewed.id].sort() });
+      for (const [{ file }, status] of [[cancelled, "cancelled"], [reviewed, "reviewed"]] as const) expect(await readFile(file, "utf8")).toContain(`status: ${status}`);
+    });
+  });
+
+  it("read the settings of a relative root where the caller is now", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const directory = path.dirname(pmPath);
+      const other = path.join(directory, "elsewhere");
+      await mkdir(path.join(other, path.basename(pmPath)), { recursive: true });
+      const settings = JSON.parse(await readFile(path.join(pmPath, "settings.json"), "utf8")) as object;
+      await writeFile(path.join(pmPath, "settings.json"), JSON.stringify({ ...settings, id_prefix: "aa-" }));
+      await writeFile(path.join(other, path.basename(pmPath), "settings.json"), JSON.stringify({ ...settings, id_prefix: "bb-" }));
+      const at = vi.spyOn(process, "cwd");
+      try {
+        for (const [cwd, idPrefix] of [[directory, "aa-"], [other, "bb-"]] as const) {
+          at.mockReturnValue(cwd);
+          expect(await resolveTrackerReadScope(path.basename(pmPath), { idPrefix: undefined })).toEqual({ idPrefix });
+        }
+      } finally { at.mockRestore(); }
     });
   });
 

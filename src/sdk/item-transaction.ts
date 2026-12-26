@@ -1831,13 +1831,14 @@ function withLastRelease(config: BulkMutationStepConfig, mutation: BulkItemClose
       const id = progress === "partial" ? snapshot!.storageId : startedTargetId(config, step.id, captured);
       if (progress === "none") await assertRowNamesItsItem(config, id);
       let holder = progress === "partial" ? await readHolderAfterFirstWrite(config, id, step.id) : undefined;
+      let isTaken = false;
       try {
         return await runWithItemMutationPrecondition({
           pmRoot: config.pmRoot,
           id,
           validate: ({ metadata }) => {
             const { assignee, principal } = holderOf(metadata);
-            const isTaken = holder !== undefined && assignee !== undefined && (assignee !== holder.assignee || principal !== holder.principal);
+            isTaken = holder !== undefined && assignee !== undefined && (assignee !== holder.assignee || principal !== holder.principal);
             if (isTaken) throw new PmCliError(`Item ${id} has another holder by now`, EXIT_CODE.CONFLICT);
           },
           // Only the first write tells: a write nested in a hook of this row can be the claim of another holder.
@@ -1845,7 +1846,7 @@ function withLastRelease(config: BulkMutationStepConfig, mutation: BulkItemClose
         }, async () => (progress === "partial" ? finishRelease(config, mutation, step.id, id) : step.apply(captured)) as Promise<WorkspaceTransactionJsonValue | undefined>);
       } catch (error: unknown) {
         const after = await inspect(captured);
-        if (after.progress === "applied") return done(after.snapshot);
+        if (isTaken || after.progress === "applied") return done(after.snapshot);
         throw error;
       }
     },

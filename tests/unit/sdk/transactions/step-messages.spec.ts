@@ -450,27 +450,34 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
   });
 
   // A closure clears the claim itself, so only a pause has one left to release.
-  it.each(twice.slice(0, 1))("keeps the claim of another principal under the same assignee while a $name is finished", async ({ row, first, status }) => {
+  it.each((["before the batch resumes", "while it releases"] as const).flatMap((moment) => [{ moment, from: undefined, to: `${author}#2` }, { moment, from: `${author}#1`, to: undefined }]))("keeps the claim of another principal under the same assignee, taken $moment: $from to $to", async ({ moment, from, to }) => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, ids: [id] } = await seed(pmPath, false, "Another principal");
+      const [{ row, first, status }] = twice as [typeof twice[number]];
+      const hold = async (principal: string | undefined) => void await mutateItemWithHistoryContext({
+        pmRoot: pmPath, settings: await readSettings(pmPath), id: id!, op: "update", author, force: true,
+        mutate: ({ metadata }) => {
+          if (principal === undefined) delete metadata.claim_principal;
+          else metadata.claim_principal = principal;
+          return { changedFields: ["claim_principal"] };
+        },
+      });
       await client.claim(id!, { author } as never);
       await client.update(id!, { status: "in_progress", author } as never);
+      if (from !== undefined) await hold(from);
       const planned = row(id!);
       const batch = { pmRoot: pmPath, author, transactionId: "another", mutations: [{ ...planned, options: { ...planned.options, force: true } } as BulkItemMutation] };
       const marker = await start(pmPath, batch);
       await withTransactionStepMutation({ pmRoot: pmPath, itemId: id!, marker }, () => first(client, id!, marker));
-      peer.releasing = async () => {
+      if (moment === "before the batch resumes") await hold(to);
+      else peer.releasing = async () => {
         peer.releasing = undefined;
-        await mutateItemWithHistoryContext({
-          pmRoot: pmPath, settings: await readSettings(pmPath), id: id!, op: "claim", author, force: true,
-          mutate: ({ metadata }) => {
-            metadata.claim_principal = `${author}#2`;
-            return { changedFields: ["claim_principal"] };
-          },
-        });
+        await hold(to);
       };
       await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
-      expect((await client.get(id!)).item).toMatchObject({ status, assignee: author, claim_principal: `${author}#2` });
+      const { item } = await client.get(id!);
+      expect(item).toMatchObject({ status, assignee: author });
+      expect(item.claim_principal).toBe(to);
     });
   });
 

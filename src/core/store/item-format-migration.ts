@@ -21,6 +21,7 @@ import {
 } from "../item/item-format.js";
 import { ITEM_FILE_KEYS } from "../schema/runtime-schema.js";
 import { getItemFormatFromPath, getItemPath } from "./paths.js";
+import { isConfigurationOnlySettingsRead } from "./settings.js";
 import { resolveTrackerReadScope } from "./tracker-read-scope.js";
 import type {
   ItemDocument,
@@ -96,9 +97,15 @@ function migratedContents(
   return isKept ? source.raw : serializeItemDocument(source.document, { format: targetFormat, ...context });
 }
 
+/** Whether a migration would judge items without the schema files. Nothing tells then whether a converted item still holds what its older file did. */
+function lacksSchemaFiles(pmRoot: string, given: RuntimeSchemaSettings | undefined): boolean {
+  return given === undefined && isConfigurationOnlySettingsRead(pmRoot);
+}
+
 /**
  * Rewrite every item file that is stored in another format and report what changed. An omitted folder map or schema is
- * the one of the tracker's settings, so items of custom types are migrated as well.
+ * the one of the tracker's settings, so items of custom types are migrated as well. While settings reads are limited to
+ * the settings file, an omitted schema is incomplete, and no file is rewritten.
  */
 export async function migrateItemFilesToFormat(
   pmRoot: string,
@@ -115,6 +122,9 @@ export async function migrateItemFilesToFormat(
   const migratedIds = new Set<string>();
   const removedPaths = new Set<string>();
   const warnings: string[] = [];
+  if (lacksSchemaFiles(pmRoot, schema)) {
+    return { target_format: targetFormat, scanned: 0, migrated: [], removed: [], warnings: ["item_format_migration_skipped:configuration_only_settings"] };
+  }
   const scope = await resolveTrackerReadScope(pmRoot, { typeToFolder, schema }, warnings);
   const context = { schema: scope.schema, extensionFieldNames: collectRegisteredItemFieldNames(getExtensionRegistrationsOf(pmRoot)) };
   let scanned = 0;

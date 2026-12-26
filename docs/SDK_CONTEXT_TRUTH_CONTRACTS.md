@@ -38,7 +38,8 @@ schema is the one of the tracker's settings, custom types included, so
 derived index
 ([pm-gh1905](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1905.toon)).
 Inside `runWithConfigurationOnlySettings` only the settings file counts: the
-types, statuses and fields that the schema files declare are unknown there.
+types, statuses and fields that the schema files declare are unknown there. A
+migration without a given schema rewrites no file there and says so in a warning.
 The types an extension registers count only while the extensions of that tracker
 are active. A program that needs them calls the function inside
 `runWithActiveExtensions({ path: pmRoot }, …)`.

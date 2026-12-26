@@ -4,6 +4,7 @@
  * Resolves what a reader has to know about a tracker to reach every item it
  * holds, for callers that name only the tracker (GH-1905).
  */
+import path from "node:path";
 import { getExtensionRegistrationsOf } from "../extensions/index.js";
 import { resolveItemTypeRegistry } from "../item/type-registry.js";
 import type { ItemFormat, RuntimeSchemaSettings } from "../../types/index.js";
@@ -37,14 +38,16 @@ export async function resolveTrackerReadScope<Key extends keyof TrackerReadScope
 ): Promise<Pick<TrackerReadScope, Key>> {
   const omitted = (Object.keys(given) as Key[]).filter((key) => given[key] === undefined);
   if (omitted.length === 0) return given as Pick<TrackerReadScope, Key>;
+  // Resolved once, because the cached settings of a relative path belong to the working directory they were read in.
+  const root = path.resolve(pmRoot);
   // Asked before the read, because its host can end the limit while the read runs.
-  const isLimited = isConfigurationOnlySettingsRead(pmRoot);
-  const { settings, warnings: found } = await readSettingsWithMetadata(pmRoot);
+  const isLimited = isConfigurationOnlySettingsRead(root);
+  const { settings, warnings: found } = await readSettingsWithMetadata(root);
   warnings.push(...found.filter((warning) => !warnings.includes(warning)));
   const stored: { [Member in keyof TrackerReadScope]: () => TrackerReadScope[Member] } = {
     idPrefix: () => settings.id_prefix,
     preferredFormat: () => settings.item_format,
-    typeToFolder: () => resolveItemTypeRegistry(settings, getExtensionRegistrationsOf(pmRoot)).type_to_folder,
+    typeToFolder: () => resolveItemTypeRegistry(settings, getExtensionRegistrationsOf(root)).type_to_folder,
     // A policy without the fields it judges by would refuse items that use a declared field.
     schema: () => isLimited ? { ...settings.schema, unknown_field_policy: "allow" } : settings.schema,
   };
