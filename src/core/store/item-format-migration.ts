@@ -119,20 +119,22 @@ export async function migrateItemFilesToFormat(
       "Only toon item-format migration targets are supported. Markdown item files are legacy read-only input.",
     );
   }
+  // The working directory can change while the migration runs.
+  const root = path.resolve(pmRoot);
   const migratedIds = new Set<string>();
   const removedPaths = new Set<string>();
   const warnings: string[] = [];
-  if (lacksSchemaFiles(pmRoot, schema)) {
+  if (lacksSchemaFiles(root, schema)) {
     return { target_format: targetFormat, scanned: 0, migrated: [], removed: [], warnings: ["item_format_migration_skipped:configuration_only_settings"] };
   }
-  const scope = await resolveTrackerReadScope(pmRoot, { typeToFolder, schema }, warnings);
-  const context = { schema: scope.schema, extensionFieldNames: collectRegisteredItemFieldNames(getExtensionRegistrationsOf(pmRoot)) };
+  const scope = await resolveTrackerReadScope(root, { typeToFolder, schema }, warnings);
+  const context = { schema: scope.schema, extensionFieldNames: collectRegisteredItemFieldNames(getExtensionRegistrationsOf(root)) };
   let scanned = 0;
   const alternateFormat = alternateItemFormat(targetFormat);
   const typeEntries = Object.entries(scope.typeToFolder) as Array<[ItemType, string]>;
 
   for (const [itemType, folder] of typeEntries) {
-    const directoryPath = path.join(pmRoot, folder);
+    const directoryPath = path.join(root, folder);
     let files: string[] = [];
     try {
       files = await fs.readdir(directoryPath);
@@ -191,7 +193,7 @@ export async function migrateItemFilesToFormat(
         await assertLegacyAlternateSafeToRemove(sourcePath, withItemText(document), alternatePath, context);
         examinedPath = sourcePath;
         const targetPath = getItemPath(
-          pmRoot,
+          root,
           itemType,
           itemId,
           targetFormat,
@@ -216,7 +218,7 @@ export async function migrateItemFilesToFormat(
         // remove it unconditionally. removeFileIfExists tolerates a concurrently
         // removed file, so no pre-check is needed.
         await removeFileIfExists(alternatePath);
-        removedPaths.add(normalizeRelativePath(pmRoot, alternatePath));
+        removedPaths.add(normalizeRelativePath(root, alternatePath));
         warnings.push(
           ...(await runActiveOnWriteHooks({
             path: alternatePath,
@@ -227,7 +229,7 @@ export async function migrateItemFilesToFormat(
         migratedIds.add(itemId);
       } catch (error) {
         warnings.push(
-          `item_format_migration_skipped:${normalizeRelativePath(pmRoot, examinedPath)}:${errorSummary(error)}`,
+          `item_format_migration_skipped:${normalizeRelativePath(root, examinedPath)}:${errorSummary(error)}`,
         );
       }
     }

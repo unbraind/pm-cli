@@ -18,7 +18,7 @@ export interface TrackerReadScope {
   preferredFormat: ItemFormat;
   /** Folder of every item type: built-in, declared by the schema or registered by an active extension. */
   typeToFolder: Record<string, string>;
-  /** Fields, statuses and types the workspace declares. A read limited to the settings file lacks what the schema files declare, so it refuses no field. */
+  /** Fields, statuses and types the workspace declares. A read limited to the settings file lacks what the schema files declare, so it judges no field. */
   schema: RuntimeSchemaSettings;
 }
 
@@ -48,8 +48,8 @@ export async function resolveTrackerReadScope<Key extends keyof TrackerReadScope
     idPrefix: () => settings.id_prefix,
     preferredFormat: () => settings.item_format,
     typeToFolder: () => resolveItemTypeRegistry(settings, getExtensionRegistrationsOf(root)).type_to_folder,
-    // A policy without the fields it judges by would refuse items that use a declared field.
-    schema: () => isLimited ? { ...settings.schema, unknown_field_policy: "allow" } : settings.schema,
+    // The schema files can declare a field otherwise, so a limited read refuses no field and leaves every value as its file has it.
+    schema: () => isLimited ? { ...settings.schema, fields: [], unknown_field_policy: "allow" } : settings.schema,
   };
   return { ...given, ...Object.fromEntries(omitted.map((key) => [key, stored[key]()])) } as Pick<TrackerReadScope, Key>;
 }

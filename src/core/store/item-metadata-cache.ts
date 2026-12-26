@@ -190,10 +190,13 @@ function computeContextFingerprint(
     .join(",");
   hash.update(`|types:${sortedTypes}`);
   if (schema) {
-    hash.update(`|schema:${JSON.stringify(schema)}`);
+    const declared = JSON.stringify(schema);
+    hash.update(`|schema:${declared}`);
+    // Before the older layouts kept these names, a strict schema refused such an item, and its index left it out. A field
+    // declared under one of them converted the value.
+    const isAffected = schema.unknown_field_policy === "reject" || ITEM_FILE_KEYS.some((name) => declared.includes(`"${name}"`));
+    if (isAffected) hash.update(`|older_layouts:${ITEM_FILE_KEYS.join(",")}`);
   }
-  // Before the older layouts kept these names, a strict schema refused such an item, and its index left it out.
-  if (schema?.unknown_field_policy === "reject") hash.update(`|older_layouts:${ITEM_FILE_KEYS.join(",")}`);
   if (extensionFieldNames.length > 0) {
     hash.update(`|extension_fields:${extensionFieldNames.join(",")}`);
   }

@@ -19,8 +19,8 @@ import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 /** What a peer does right after a journal was read, before a read of an item's history or a release, right after a step's start was journaled, and right before the step writes. */
 const peer = vi.hoisted(() => ({ judged: undefined as (() => Promise<void>) | undefined, reading: undefined as (() => Promise<void>) | undefined, releasing: undefined as (() => Promise<void>) | undefined, started: undefined as (() => Promise<void>) | undefined, writing: undefined as (() => Promise<void>) | undefined }));
-/** What an extension hook of the row does before its release, in the process and the guards of the row. */
-const nested = vi.hoisted(() => ({ releasing: undefined as (() => Promise<void>) | undefined }));
+/** What an extension hook of the row does before its release and right before its step writes, in the process and the guards of the row. */
+const nested = vi.hoisted(() => ({ releasing: undefined as (() => Promise<void>) | undefined, writing: undefined as (() => Promise<void>) | undefined }));
 /** Run what a peer does outside the scopes of the transaction, as another process would. */
 const asPeer = AsyncLocalStorage.snapshot();
 vi.mock("../../../../src/sdk/lifecycle/claim.js", async (importOriginal) => {
@@ -46,6 +46,7 @@ vi.mock("../../../../src/core/checkpoint/mutation-context.js", async (importOrig
   const original = await importOriginal<typeof import("../../../../src/core/checkpoint/mutation-context.js")>();
   return { ...original, withTransactionStepMutation: async (...args: Parameters<typeof original.withTransactionStepMutation>) => {
     await asPeer(async () => peer.writing?.());
+    await runAsExtensionCallback(async () => nested.writing?.());
     return await original.withTransactionStepMutation(...args);
   } };
 });
@@ -59,7 +60,7 @@ vi.mock("../../../../src/core/history/read.js", async (importOriginal) => {
 });
 
 // A test that fails must not leave its peer to the next one.
-afterEach(() => { nested.releasing = peer.judged = peer.reading = peer.releasing = peer.started = peer.writing = undefined; });
+afterEach(() => { nested.releasing = nested.writing = peer.judged = peer.reading = peer.releasing = peer.started = peer.writing = undefined; });
 
 const author = "transaction-test";
 const refusal = { context: { code: "close_reason_required" } };
@@ -478,6 +479,48 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       const { item } = await client.get(id!);
       expect(item).toMatchObject({ status, assignee: author });
       expect(item.claim_principal).toBe(to);
+    });
+  });
+
+  it("keeps a holder whose claim the principal alone had covered, where a release needs the ownership of the item", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Handed on");
+      const [{ row, first, status }] = twice as [typeof twice[number]];
+      const hold = async (principal: string | undefined) => void await mutateItemWithHistoryContext({
+        pmRoot: pmPath, settings: await readSettings(pmPath), id: id!, op: "update", author, force: true,
+        mutate: ({ metadata }) => {
+          metadata.assignee = "bob";
+          if (principal === undefined) delete metadata.claim_principal;
+          else metadata.claim_principal = principal;
+          return { changedFields: ["assignee", "claim_principal"] };
+        },
+      });
+      await client.update(id!, { status: "in_progress", author } as never);
+      await hold(author);
+      await writeSettings(pmPath, { ...await readSettings(pmPath), governance: { ...SETTINGS_DEFAULTS.governance, preset: "custom", ownership_enforcement: "strict" } });
+      const batch = { pmRoot: pmPath, author, transactionId: "covered", mutations: [row(id!)] };
+      const marker = await start(pmPath, batch);
+      await withTransactionStepMutation({ pmRoot: pmPath, itemId: id!, marker }, () => first(client, id!, marker));
+      await hold(undefined);
+      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed" });
+      expect((await client.get(id!)).item).toMatchObject({ status, assignee: "bob" });
+    });
+  });
+
+  it("closes an item that a hook of the row changed and another author claimed before the row wrote", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Claimed first");
+      await client.update(id!, { status: "in_progress", author } as never);
+      nested.writing = async () => {
+        nested.writing = undefined;
+        await client.update(id!, { title: "By a hook", author } as never);
+        await client.claim(id!, { author: "alice", force: true } as never);
+      };
+      await expect(commitItemMutations({ pmRoot: pmPath, author, transactionId: "claimed-first", mutations: [twice[1]!.row(id!)] })).resolves.toMatchObject({ status: "committed" });
+      expect(nested.writing).toBeUndefined();
+      const { item } = await client.get(id!);
+      expect(item).toMatchObject({ title: "By a hook", status: "closed" });
+      expect(item).not.toHaveProperty("assignee");
     });
   });
 

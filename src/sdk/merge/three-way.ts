@@ -289,12 +289,14 @@ function advanceOrderedHistoryBranch(state: HistoryBranchProjection, target: num
 
 /**
  * An event of an older item can carry the move of its text out of the metadata (withItemText). When the other branch
- * gave the item a text before, that part of the event is no edit, and would undo what the other branch wrote.
+ * gave the item a text before, that part of the event is no edit, and would undo what the other branch wrote. An event
+ * whose own branch had a text before it (`own`) moves none.
  */
-function withoutRepeatedTextMove(patch: HistoryPatchOp[], held: unknown, current: ReplayDocument): HistoryPatchOp[] {
+function withoutRepeatedTextMove(patch: HistoryPatchOp[], own: ReplayDocument, current: ReplayDocument): HistoryPatchOp[] {
   // Without a text the other branch only cleared or dropped it, and the merged item keeps the one moved here
   // (takeUpMergeBase). The history of an older writer keeps the field beside the text it wrote.
-  const text = typeof held === "string" ? normalizeBody(held) : "";
+  const held = own.metadata.body;
+  const text = own.body === "" && typeof held === "string" ? normalizeBody(held) : "";
   if (text === "" || current.body === "") return patch;
   const isMove = patch.some(({ op, path }) => op === "remove" && path === "/metadata/body");
   return isMove ? patch.filter(({ path, value }) => path !== "/body" || value !== text) : patch;
@@ -312,13 +314,14 @@ function historyUnionPatchProjection(ours: HistoryEntry[], theirs: HistoryEntry[
   return (entry, current) => {
     if (position++ < shared) return entry.patch;
     const identity = historyEntryIdentity(entry);
+    const oursPosition = oursBranch.positions.get(identity);
+    const own = (oursPosition === undefined ? theirsBranch : oursBranch).document;
     const oursState = advanceOrderedHistoryBranch(oursBranch, oursBranch.positions.get(identity));
     const theirsState = advanceOrderedHistoryBranch(theirsBranch, theirsBranch.positions.get(identity));
-    const scalarPatch = withoutRepeatedTextMove(normalizeReplayPatchOps(entry.patch), prefix.metadata.body, current).filter((operation) => {
+    const scalarPatch = withoutRepeatedTextMove(normalizeReplayPatchOps(entry.patch), own, current).filter((operation) => {
       const [root, field] = operation.path.slice(1).split("/");
       return root !== "metadata" || !unionFields.has(field);
     });
-    const oursPosition = oursBranch.positions.get(identity);
     const next = rebaseHistoryScalarPatch(current, scalarPatch, {
       branch: oursPosition === undefined ? "theirs" : "ours",
       line: (oursPosition ?? theirsBranch.positions.get(identity)!) + 1,

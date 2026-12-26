@@ -3888,7 +3888,7 @@
         "signature ./sdk:WorkspaceTransactionStep"
       ],
       "package_version": "2026.12.26",
-      "reason": "pm-dnmyau and pm-hwqp51 widen two types: a workspace-transaction step callback may read the data the step captured as an added last argument, and the options type of a release row also names the options it supports, such as pause and handoff, beside the open options it took before. setActiveExtensionRegistrations takes the tracker the extensions were activated for as an optional second argument. Existing callers compile and run unchanged, and so does a callback without a parameter of its own; an apply or prepareCompensation callback that declares an optional one receives the captured data in it."
+      "reason": "pm-dnmyau and pm-hwqp51 widen two types: a workspace-transaction step callback may read the data the step captured as an added last argument, and the options type of a release row also names the options it supports, such as pause and handoff, beside the open options it took before. setActiveExtensionRegistrations takes the tracker the extensions were activated for as an optional second argument. A callback without a parameter of its own runs unchanged. The first parameter of apply and prepareCompensation and the second one of inspect receive the captured data, so a callback that declares one must accept a WorkspaceTransactionJsonValue there. Code that hands on apply where a function without a parameter is expected, as in promise.then(step.apply), needs a wrapper to compile."
     }
   ],
   "entrypoints": {

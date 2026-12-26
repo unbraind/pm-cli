@@ -457,6 +457,20 @@ describe("reads that name only the tracker", () => {
     });
   });
 
+  it("keep in a merged history the text a branch restored from the field, above which its file had another one", async () => {
+    const at = (second: number) => `2026-01-01T00:00:0${second}.000Z`;
+    const older = { metadata: { id: "pm-a", title: "First", type: "Task", status: "open", priority: 2, tags: [], created_at: at(0), updated_at: at(0), body: "Old" }, body: "New" };
+    const { body: _field, ...own } = older.metadata;
+    const entry = (second: number, before: object, after: object) => `${JSON.stringify(createHistoryEntry({ nowIso: at(second), author: "reader", op: second === 0 ? "create" : "update", before: before as never, after: after as never }))}\n`;
+    const base = entry(0, { metadata: {}, body: "" }, older);
+    const titled = `${base}${entry(1, older, { ...older, metadata: { ...older.metadata, title: "Second", updated_at: at(1) } })}`;
+    const restored = `${base}${entry(2, older, { metadata: { ...own, updated_at: at(2) }, body: "Old" })}`;
+    for (const [left, right] of [[titled, restored], [restored, titled]] as const) {
+      const entries = mergeHistoryStreams(base, left, right).merged.trim().split("\n").map((line) => JSON.parse(line) as HistoryEntry);
+      expect(replayHistoryToTarget(entries, entries.length - 1)).toMatchObject({ metadata: { title: "Second" }, body: "Old" });
+    }
+  });
+
   it("return an item with a declared field while settings reads are limited to the settings file", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, task } = await seed(pmPath);
@@ -497,6 +511,32 @@ describe("reads that name only the tracker", () => {
       const { schema } = await runWithConfigurationOnlySettings(pmPath, async () => await readSettings(pmPath));
       expect(await limited(undefined, undefined, schema)).toMatchObject({ warnings: [], migrated: [cancelled.id, reviewed.id].sort() });
       for (const [{ file }, status] of [[cancelled, "cancelled"], [reviewed, "reviewed"]] as const) expect(await readFile(file, "utf8")).toContain(`status: ${status}`);
+    });
+  });
+
+  it("leave the value of a field as its file has it while settings reads are limited to the settings file", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { task } = await seed(pmPath);
+      await storeLegacy(pmPath, task, { ticket: "0017" });
+      const file = path.join(pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(file, "utf8")) as { schema: object };
+      // The schema file could declare the field as a string.
+      await writeFile(file, JSON.stringify({ ...settings, schema: { ...settings.schema, fields: [{ key: "ticket", type: "number", commands: ["update"] }] } }));
+      const listed = await runWithConfigurationOnlySettings(pmPath, async () => await listAllItemMetadata(pmPath));
+      expect(listed).toContainEqual(expect.objectContaining({ id: task, ticket: "0017" }));
+    });
+  });
+
+  it("migrate the tracker a relative root named when the migration began", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { task } = await seed(pmPath);
+      const { legacy } = await storeLegacy(pmPath, task, {});
+      const at = vi.spyOn(process, "cwd").mockReturnValue(path.dirname(pmPath));
+      try {
+        const migrating = migrateItemFilesToFormat(path.basename(pmPath), "toon");
+        at.mockReturnValue(path.join(pmPath, "elsewhere"));
+        expect(await migrating).toMatchObject({ migrated: [task], removed: [`tasks/${path.basename(legacy)}`], warnings: [] });
+      } finally { at.mockRestore(); }
     });
   });
 
@@ -617,6 +657,21 @@ describe("reads that name only the tracker", () => {
       }
       expect((await listAllItemMetadataLight(pmPath)).map(({ id }) => id)).toContain(task);
       expect((await listAllItemMetadata(pmPath)).map(({ id }) => id)).toContain(task);
+    });
+  });
+
+  it("do not trust an index built when a field was declared under such a name, and keep every other one", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      await seed(pmPath);
+      const scope = await resolveTrackerReadScope(pmPath, { typeToFolder: undefined, schema: undefined });
+      const folders = Object.entries(scope.typeToFolder).sort(([a], [b]) => a.localeCompare(b)).map(([type, folder]) => `${type}=${folder}`).join(",");
+      for (const [key, isKept] of [["front_matter", false], ["body", false], ["ticket", true]] as const) {
+        const schema = { ...scope.schema, fields: [{ key, type: "number" as const, commands: ["update" as const] }] };
+        await listAllItemMetadata(pmPath, "toon", scope.typeToFolder, [], schema);
+        const { context_fingerprint: current } = JSON.parse(await readFile(path.join(pmPath, "runtime", "metadata-cache.json"), "utf8")) as { context_fingerprint: string };
+        const earlier = createHash("sha256").update(`format:toon|types:${folders}|schema:${JSON.stringify(schema)}`).digest("hex").slice(0, 16);
+        expect(current === earlier).toBe(isKept);
+      }
     });
   });
 

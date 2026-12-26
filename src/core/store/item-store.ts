@@ -1260,7 +1260,7 @@ async function mutateLockedItem(
     const { derivedIndexWarnings, effectiveTargetItemPath, stored } = committed;
     // A write moved out of the tracker leaves a tombstone with no embedded id: carry the written one,
     // as delete does, so an entry bound to that spelling still advances.
-    advanceItemMutationPreconditions(params.pmRoot, stored.document, located.id, [afterDocument.metadata.id], stored.revision);
+    attributed(() => advanceItemMutationPreconditions(params.pmRoot, stored.document, located.id, [afterDocument.metadata.id], stored.revision));
     const hookWarnings = [
       ...(await runActiveOnWriteHooks({
         path: effectiveTargetItemPath,

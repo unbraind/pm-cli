@@ -21,7 +21,7 @@ import { resolveItemTypeRegistry } from "../core/item/type-registry.js";
 import { listAllItemStorageLight, locateExactItem, locateItem, readLocatedItem, runWithExactItemLookup, storedFileIdentity, type LocatedItem } from "../core/store/item-store.js";
 import { assertInitializedTracker } from "../core/store/tracker-preflight.js";
 import { runWithItemMutationPrecondition, type OwnedTransactionCompensation } from "../core/store/item-mutation-precondition.js";
-import { withTransactionStepMutation } from "../core/checkpoint/mutation-context.js";
+import { attributedHistoryContext, withTransactionStepMutation } from "../core/checkpoint/mutation-context.js";
 import { activeCoordinatorStep } from "../core/store/transaction-coordinator-scope.js";
 import { hashDocument, hashHistoryStream } from "../core/history/history.js";
 import { replayHistoryToTarget } from "../core/history/projection.js";
@@ -1783,6 +1783,12 @@ function holderOf({ assignee, claim_principal: principal }: ItemMetadata): ItemH
   return { assignee, principal: principal ?? assignee };
 }
 
+/** Whether someone else holds an item than after the first write of the row, which `left` is undefined before. */
+function hasOtherHolder(metadata: ItemMetadata, left: ItemHolder | undefined): boolean {
+  const { assignee, principal } = holderOf(metadata);
+  return left !== undefined && assignee !== undefined && (assignee !== left.assignee || principal !== left.principal);
+}
+
 /**
  * Who holds an item after the first write of a row, as its history records it.
  * The document alone can show the claim of a writer that has not recorded it
@@ -1831,22 +1837,23 @@ function withLastRelease(config: BulkMutationStepConfig, mutation: BulkItemClose
       const id = progress === "partial" ? snapshot!.storageId : startedTargetId(config, step.id, captured);
       if (progress === "none") await assertRowNamesItsItem(config, id);
       let holder = progress === "partial" ? await readHolderAfterFirstWrite(config, id, step.id) : undefined;
-      let isTaken = false;
       try {
         return await runWithItemMutationPrecondition({
           pmRoot: config.pmRoot,
           id,
           validate: ({ metadata }) => {
-            const { assignee, principal } = holderOf(metadata);
-            isTaken = holder !== undefined && assignee !== undefined && (assignee !== holder.assignee || principal !== holder.principal);
-            if (isTaken) throw new PmCliError(`Item ${id} has another holder by now`, EXIT_CODE.CONFLICT);
+            if (hasOtherHolder(metadata, holder)) throw new PmCliError(`Item ${id} has another holder by now`, EXIT_CODE.CONFLICT);
           },
-          // Only the first write tells: a write nested in a hook of this row can be the claim of another holder.
-          committed: ({ metadata }) => { holder ??= holderOf(metadata); },
+          // Only the first write of the row itself tells: one nested in a hook of this row can be the claim of another holder.
+          committed: ({ metadata }) => {
+            if (attributedHistoryContext(config.pmRoot, id) !== undefined) holder ??= holderOf(metadata);
+          },
         }, async () => (progress === "partial" ? finishRelease(config, mutation, step.id, id) : step.apply(captured)) as Promise<WorkspaceTransactionJsonValue | undefined>);
       } catch (error: unknown) {
         const after = await inspect(captured);
-        if (isTaken || after.progress === "applied") return done(after.snapshot);
+        // The refusal can come from the ownership check of the release as well, and the history need not show a claim.
+        const current = after.progress === "partial" ? await readExactItemSnapshot(config.pmRoot, id) : undefined;
+        if (after.progress === "applied" || (current !== undefined && hasOtherHolder(current.document.metadata, holder))) return done(after.snapshot);
         throw error;
       }
     },
