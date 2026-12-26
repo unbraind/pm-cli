@@ -570,6 +570,11 @@ export type RuntimeFieldDefinitionDropReason =
  */
 export const ITEM_FILE_KEYS: readonly string[] = ["body", "front_matter"];
 
+/** The name of the item file that metadata holds a value under, if any. */
+export function reservedItemFileKey(metadata: object): string | undefined {
+  return ITEM_FILE_KEYS.find((name) => Object.hasOwn(metadata, name));
+}
+
 /**
  * Item metadata only pm writes: the item's identity, its own clocks, its format marker, the claim principal, the
  * recorded test runs and the deferral ledger. Every write and normalize pass coerces a field's metadata key to the

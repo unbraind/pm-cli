@@ -2053,18 +2053,17 @@ compensation close and is preserved when the transaction resumes.
 The outcome of an update, close or release row also carries what the single
 command reports for that change: `released_claim` when an update or close row
 cleared another principal's claim, `completion` and `follow_up` for a close row,
-and `warnings`. A member is absent when there is nothing to report. A release row
-with `pause` returns the item to the open status first, and a close row with
-`releaseAssignment` releases the claim after it closed the item. Such a row is two
-writes: a batch that stopped between them undoes the first and runs the row
-again, unless another writer claimed the item meanwhile, whose claim a release
-leaves alone. The row is refused before its first write when the file of its item
-records another id, because the release would reach the item with that id. A close
-row whose item was closed before the row started is taken for done and releases
-nothing. A
-resumed batch keeps the receipts its journal recorded and never runs a recorded
-row again; a row written just before the interruption, with no recorded result,
-reports only `id` and `op`
+and `warnings`. A member is absent when there is nothing to report. A release
+row with `pause` returns the item to the open status first, and a close row with
+`releaseAssignment` releases the claim after it closed the item. Such a row is
+two writes: a batch that stopped between them runs the missing release when it
+resumes, unless another writer holds the item by then, and a rollback undoes
+both. The row is refused before its first write when the file of its item
+records another id, because the release would reach the item with that id. A
+close row whose item was closed before the row started is taken for done and
+releases nothing. A resumed batch keeps the receipts its journal recorded and
+never runs a recorded row again; a row written just before the interruption,
+with no recorded result, reports only `id` and `op`
 ([pm-dox5dd](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-dox5dd.toon)).
 Each row's history event names its step in `context.item_transaction_step`,
 which recovery reads to tell an applied row. Its message is the `message` of the
@@ -2075,11 +2074,12 @@ name the step in the message alone. The marker is never
 stored as a close reason. While `governance.require_close_reason` is on, an
 update row that closes an open item needs `closeReason`, `message` or a schema
 field that stores the reason, or it is refused with `close_reason_required`. In
-a new batch that happens before the first write for the first row that can
-close a stored item, which a release never does. A later row of the
-same item, a row whose id can also reach an item that an earlier row creates, a
-create row with a closed status, and a row of a resumed batch are refused by
-their own write, which undoes the batch. Finish a batch with the release that
+a new batch that happens before the first write for the first update or close
+row that can close a stored item. A release row with `pause` in a workspace whose
+open status is its close status, a later row of the same item, a row whose id can
+also reach an item that an earlier row creates, a create row with a closed
+status, and a row of a resumed batch are refused by their own write, which undoes
+the batch. Finish a batch with the release that
 began it or a later one: releases up to 2026.12.25 look for the step in the
 message alone, so they would run a row that has a message of its own a second
 time. Those releases also let a hook's own write to the item of a running row

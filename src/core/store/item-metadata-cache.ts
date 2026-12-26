@@ -13,6 +13,7 @@ import {
 } from "../extensions/index.js";
 import { collectRegisteredItemFieldNames } from "../extensions/item-fields.js";
 import { parseItemDocument } from "../item/item-format.js";
+import { ITEM_FILE_KEYS } from "../schema/runtime-schema.js";
 import { evictOldestMemoEntries } from "../shared/memo.js";
 import { isFileMissingError, writeFileAtomic } from "../fs/fs-utils.js";
 import { acquireLock } from "../lock/lock.js";
@@ -191,6 +192,8 @@ function computeContextFingerprint(
   if (schema) {
     hash.update(`|schema:${JSON.stringify(schema)}`);
   }
+  // Before the older layouts kept these names, a strict schema refused such an item, and its index left it out.
+  if (schema?.unknown_field_policy === "reject") hash.update(`|older_layouts:${ITEM_FILE_KEYS.join(",")}`);
   if (extensionFieldNames.length > 0) {
     hash.update(`|extension_fields:${extensionFieldNames.join(",")}`);
   }

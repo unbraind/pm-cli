@@ -1,0 +1,26 @@
+id: pm-grkf65
+title: A read of another tracker judges its items by the fields of the active extensions
+description: "listAllItemMetadata of a strict tracker accepts an item with an undeclared field while extensions of another tracker that register the field are active, and refuses it afterwards. Each switch also republishes the derived index."
+type: Issue
+status: open
+priority: 3
+tags[3]: extensions,sdk,store
+created_at: "2026-12-26T03:31:11.312Z"
+updated_at: "2026-12-26T03:31:11.312Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: A read of a tracker accepts only the fields its schema and its own extensions declare; Reads alternating between two trackers do not republish the index of either; A staged copy keeps the extension fields of its source
+parent: pm-doxj
+risk: low
+confidence: high
+severity: low
+repro_steps: "Register a field team for tracker A, then list a strict tracker B that holds an item with team"
+expected_result: Tracker B is judged by its own schema and extensions
+actual_result: The item is listed while the extensions of A are active
+component: sdk
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1905,discovered_from,"2026-12-26T03:31:11.312Z","harness:claude-code","cli:create:dep",detected
+files[2]{path,scope}:
+  src/core/store/item-metadata-cache.ts,project
+  src/core/store/item-store.ts,project
+body: "The registrations now name the tracker they were activated for (getExtensionRegistrationsOf), which the omitted folder map of a short read and the format migration use. The readers in item-metadata-cache.ts and item-store.ts still take the field names of whichever extensions are active. Staged copies of a tracker have to keep the fields of their source."

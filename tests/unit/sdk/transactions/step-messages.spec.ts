@@ -248,7 +248,7 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     { name: "pause", row: (id: string): BulkItemMutation => ({ op: "release", id, options: { pause: true } }), first: (client: PmClient, id: string, message: string) => client.update(id, { status: "open", message, author } as never), status: "open" },
     { name: "close that releases", row: (id: string): BulkItemMutation => ({ op: "close", id, reason: "Done", options: { releaseAssignment: true } }), first: (client: PmClient, id: string, message: string) => client.close(id, "Done", { message, author } as never), status: "closed" },
   ];
-  it.each(twice.flatMap((kind) => [true, false].flatMap((claimed) => ["resume", "roll back"].map((outcome) => ({ ...kind, claimed, outcome })))))("undoes the first write of a $name before it can $outcome, claimed: $claimed", async ({ row, first, status, claimed, outcome }) => {
+  it.each(twice.flatMap((kind) => [true, false].flatMap((claimed) => ["resume", "roll back"].map((outcome) => ({ ...kind, claimed, outcome })))))("finishes a $name that stopped after its first write, or undoes both writes: $outcome, claimed: $claimed", async ({ row, first, status, claimed, outcome }) => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, ids: [id] } = await seed(pmPath, false, "Stopped");
       if (claimed) await client.claim(id!, { author } as never);
@@ -262,6 +262,8 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       const marker = `bulk-item-transaction half ${stepId} apply`;
       await withTransactionStepMutation({ pmRoot: pmPath, itemId: id!, marker }, () => first(client, id!, marker));
       expect((await client.get(id!)).item).toMatchObject({ status });
+      // What another writer adds meanwhile does not stand in the way of the release.
+      if (outcome === "resume") await client.update(id!, { comment: ["Seen"], author: "peer", force: true } as never);
       const seen: Array<[string, unknown]> = [];
       const onTransition = async ({ transition }: { transition: string }) => {
         seen.push([transition, (await client.get(id!)).item.status]);
@@ -269,8 +271,10 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       };
       if (outcome === "resume") await expect(commitItemMutations({ ...batch, onTransition })).resolves.toMatchObject({ status: "committed", recovered: true });
       else await expect(commitItemMutations({ ...batch, onTransition })).rejects.toThrow("Abort");
-      expect(seen.slice(0, 2)).toEqual([["step_compensating", status], ["step_applied", status]]);
+      expect(seen[0]).toEqual(["step_applied", status]);
       const { item } = await client.get(id!);
+      const steps = (await historyOf(pmPath, id!)).filter(({ context }) => context?.item_transaction_step !== undefined).map(({ op }) => op);
+      expect(steps.slice(0, 2)).toEqual([status === "closed" ? "close" : "update", "release"]);
       expect(item.status).toBe(outcome === "resume" ? status : "in_progress");
       expect(item.assignee).toBe(claimed && outcome === "roll back" ? author : undefined);
       expect((await historyOf(pmPath, id!)).filter(({ op }) => op === "release")).toHaveLength(1);
@@ -287,7 +291,28 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
     return `bulk-item-transaction ${batch.transactionId} ${stepId} apply`;
   };
 
-  it.each(twice)("takes a $name for done once another holder claimed its item after the first write", async ({ row, first, status }) => {
+  it("keeps the status another writer gave a paused item before the missing release ran", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, ids: [id] } = await seed(pmPath, false, "Moved on");
+      await client.claim(id!, { author } as never);
+      await client.update(id!, { status: "in_progress", author } as never);
+      const batch = { pmRoot: pmPath, author, transactionId: "moved-on", mutations: [twice[0]!.row(id!)] };
+      const marker = await start(pmPath, batch);
+      await withTransactionStepMutation({ pmRoot: pmPath, itemId: id!, marker }, () => twice[0]!.first(client, id!, marker));
+      await client.update(id!, { status: "blocked", author: "peer", force: true } as never);
+      await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed", recovered: true });
+      const { item } = await client.get(id!);
+      expect(item).toMatchObject({ status: "blocked" });
+      expect(item).not.toHaveProperty("assignee");
+    });
+  });
+
+  /** Ways another writer becomes the holder of an item. */
+  const takeover: Array<[string, (client: PmClient, id: string) => Promise<unknown>]> = [
+    ["claim", (client, id) => client.claim(id, { author: "next-holder", force: true } as never)],
+    ["update", (client, id) => client.update(id, { assignee: "next-holder", author: "next-holder", force: true } as never)],
+  ];
+  it.each(twice.flatMap((kind) => takeover.map(([by, take]) => ({ ...kind, by, take }))))("takes a $name for done once another holder took its item by $by after the first write", async ({ row, first, status, take }) => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, ids: [id] } = await seed(pmPath, false, "Taken over");
       await client.claim(id!, { author } as never);
@@ -295,7 +320,7 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       const batch = { pmRoot: pmPath, author, transactionId: "taken", mutations: [row(id!)] };
       const marker = await start(pmPath, batch);
       await withTransactionStepMutation({ pmRoot: pmPath, itemId: id!, marker }, () => first(client, id!, marker));
-      await client.claim(id!, { author: "next-holder", force: true } as never);
+      await take(client, id!);
       const written = await historyOf(pmPath, id!);
       await expect(commitItemMutations(batch)).resolves.toMatchObject({ status: "committed", recovered: true });
       expect((await client.get(id!)).item).toMatchObject({ status, assignee: "next-holder" });
@@ -424,6 +449,42 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       const { results } = await commitItemMutations(batch);
       expect(Object.values(results)).toEqual([expect.objectContaining({ id: occupant })]);
       expect([await historyOf(pmPath, id), await historyOf(pmPath, occupant)]).toEqual(written);
+    });
+  });
+
+  it("previews the item an earlier version wrote for a row that finished", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, operand, occupant } = await seedRenamedPrefix(pmPath);
+      const batch = { pmRoot: pmPath, author, transactionId: "finished", mutations: [{ op: "update", id: operand, options: { title: "Written" } }] satisfies BulkItemMutation[] };
+      const marker = await start(pmPath, batch);
+      await client.create({ id: occupant, title: "Occupant", type: "Task" } as never);
+      await withTransactionStepMutation({ pmRoot: pmPath, itemId: occupant, marker }, () => client.update(occupant, { title: "Written", message: marker, author } as never));
+      // Stop once the journal holds the result of the row, which names the item, beside the receipt that names the other.
+      await expect(commitItemMutations({ ...batch, onTransition: ({ transition }) => { if (transition === "committing") throw new WorkspaceTransactionInterruptedError("Crash"); } })).rejects.toThrow("Crash");
+      expect((await previewItemMutations(batch)).records).toEqual([expect.objectContaining({ id: occupant, execution: "adopted", item: expect.objectContaining({ title: "Written" }) })]);
+    });
+  });
+
+  it("takes a closure an earlier version stored on the item its id reaches by then for done, without the release", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, id, operand, occupant } = await seedRenamedPrefix(pmPath);
+      const batch = { pmRoot: pmPath, author, transactionId: "half-closed", mutations: [{ op: "close", id: operand, reason: "Done", options: { releaseAssignment: true } }] satisfies BulkItemMutation[] };
+      const marker = await start(pmPath, batch);
+      await client.create({ id: occupant, title: "Occupant", type: "Task" } as never);
+      await withTransactionStepMutation({ pmRoot: pmPath, itemId: occupant, marker }, () => client.close(occupant, "Done", { message: marker, author } as never));
+      const written = [await historyOf(pmPath, id), await historyOf(pmPath, occupant)];
+      const { results } = await commitItemMutations(batch);
+      expect(Object.values(results)).toEqual([expect.objectContaining({ id: occupant, op: "close" })]);
+      expect([await historyOf(pmPath, id), await historyOf(pmPath, occupant)]).toEqual(written);
+    });
+  });
+
+  it("refuses a row that also releases when its item is gone before the write", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { ids: [id] } = await seed(pmPath, false, "Gone");
+      peer.started = async () => { await rm(path.join(pmPath, "tasks", `${id}.toon`)); };
+      await expect(commitItemMutations({ pmRoot: pmPath, author, transactionId: "gone", mutations: [{ op: "close", id: id!, reason: "Done", options: { releaseAssignment: true } }] })).rejects.toMatchObject({ exitCode: 3 });
+      expect((await historyOf(pmPath, id!)).map(({ op }) => op)).toEqual(["create"]);
     });
   });
 

@@ -37,14 +37,15 @@ schema is the one of the tracker's settings, custom types included, so
 `listAllItemMetadata(pmRoot)` returns every item the CLI lists and uses the same
 derived index
 ([pm-gh1905](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1905.toon)).
-The types and fields an extension registers count only while the extensions of
-that tracker are active. A program that needs them calls the function inside
+The types an extension registers count only while the extensions of that tracker
+are active. A program that needs them calls the function inside
 `runWithActiveExtensions({ path: pmRoot }, …)`.
 A folder map you pass is kept as it is, and only the folders it names are read,
 whatever types the items there have.
 `locateItem(pmRoot, id)` and `migrateItemFilesToFormat(pmRoot, format)` resolve
-what they are not given the same way. Pass a `warnings` array to learn when the
-settings could not be read: the built-in types are all that is listed then.
+what they are not given the same way. When the settings cannot be read, the types
+they declare are missing from the result. The listing functions add a warning to
+the `warnings` array you pass, and the migration returns it among its `warnings`.
 
 Consumers should branch on the stable diagnostic code:
 

@@ -16,7 +16,7 @@ import {
   parseItemDocument,
   serializeItemDocument,
 } from "../item/item-format.js";
-import { ITEM_FILE_KEYS } from "../schema/runtime-schema.js";
+import { reservedItemFileKey } from "../schema/runtime-schema.js";
 import { EXIT_CODE } from "../shared/constants.js";
 import { PmCliError } from "../shared/errors.js";
 import { getItemFormatFromPath, getItemPath } from "./paths.js";
@@ -67,11 +67,18 @@ async function assertLegacyAlternateSafeToRemove(
   context: { schema: RuntimeSchemaSettings; extensionFieldNames: readonly string[] },
 ): Promise<void> {
   if (sourcePath === alternatePath) return;
-  parseItemDocument(await fs.readFile(alternatePath, "utf8"), {
+  const { metadata } = parseItemDocument(await fs.readFile(alternatePath, "utf8"), {
     format: "json_markdown",
     requireSupportedFormat: true,
     ...context,
   });
+  assertNoReservedKey(alternatePath, metadata);
+}
+
+/** Refuse an item of the older layout, which keeps its fields apart from names the current file has no place for. */
+function assertNoReservedKey(itemPath: string, metadata: object): void {
+  const reserved = reservedItemFileKey(metadata);
+  if (reserved !== undefined) throw new PmCliError(`${path.basename(itemPath)} holds a value under the reserved name ${reserved}`, EXIT_CODE.USAGE);
 }
 
 /**
@@ -154,9 +161,7 @@ export async function migrateItemFilesToFormat(
               `item_format_migration_parse_warning:${itemId}:${warning}`,
             ),
         });
-        // The old format kept its fields apart from these names; the new one would lose the value or read back another item.
-        const reserved = ITEM_FILE_KEYS.find((name) => Object.hasOwn(parsedDocument.metadata, name));
-        if (reserved !== undefined) throw new PmCliError(`The ${targetFormat} item file reserves the name ${reserved}`, EXIT_CODE.USAGE);
+        assertNoReservedKey(sourcePath, parsedDocument.metadata);
         await assertLegacyAlternateSafeToRemove(sourcePath, alternatePath, context);
         const targetPath = getItemPath(
           pmRoot,

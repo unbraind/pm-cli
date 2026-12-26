@@ -1,4 +1,5 @@
 /** A read that names only the tracker reaches the items of every type it declares (GH-1905). */
+import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -132,7 +133,7 @@ describe("reads that name only the tracker", () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, task } = await seed(pmPath);
       const { legacy, contents } = await storeLegacy(pmPath, task, { [name]: { id: task, title: "Nested" } });
-      const skipped = { migrated: [], warnings: [expect.stringMatching(new RegExp(`^item_format_migration_skipped:tasks/${task}\\.md:.*reserves_the_name_${name}`, "u"))] };
+      const skipped = { migrated: [], warnings: [expect.stringMatching(new RegExp(`^item_format_migration_skipped:tasks/${task}\\.md:.*under_the_reserved_name_${name}$`, "u"))] };
       for (const policy of ["allow", "reject"]) {
         if (policy === "reject") await refuseUnknownFields(pmPath);
         expect(await migrateItemFilesToFormat(pmPath, "toon"), policy).toMatchObject(skipped);
@@ -140,12 +141,53 @@ describe("reads that name only the tracker", () => {
         const warnings: string[] = [];
         expect((await listAllItemMetadata(pmPath, undefined, undefined, warnings)).find(({ id }) => id === task), policy).toMatchObject({ title: "Built-in" });
         expect(warnings).toEqual([]);
+        // A write would lose the value, so it is refused as well.
+        await expect(client.update(task, { title: "Changed" } as never), policy).rejects.toThrow(policy === "allow" ? `reserves the name ${name}` : name);
+        expect(await readFile(legacy, "utf8")).toBe(contents);
       }
-      // A write would lose the value, so it is refused as well; an unrelated name is refused on read.
-      await expect(client.update(task, { title: "Changed" } as never)).rejects.toThrow(name);
-      expect(await readFile(legacy, "utf8")).toBe(contents);
+      // An unrelated name is still refused on read.
       await writeFile(legacy, contents.replace(`"${name}"`, '"undeclared"'));
       expect((await listAllItemMetadata(pmPath)).map(({ id }) => id)).not.toContain(task);
+    });
+  });
+
+  it("keep a leftover file of the older layout beside the current one when it holds what that one cannot", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { task } = await seed(pmPath);
+      const current = path.join(pmPath, "tasks", `${task}.toon`);
+      const stored = await readFile(current, "utf8");
+      const { legacy, contents } = await storeLegacy(pmPath, task, { body: "Only here" });
+      await writeFile(current, stored);
+      for (const policy of ["allow", "reject"]) {
+        if (policy === "reject") await refuseUnknownFields(pmPath);
+        expect(await migrateItemFilesToFormat(pmPath, "toon"), policy).toMatchObject({ removed: [], warnings: [expect.stringContaining(`${task}.md_holds_a_value_under_the_reserved_name_body`)] });
+        expect(await readFile(legacy, "utf8")).toBe(contents);
+        expect(await readFile(current, "utf8")).toBe(stored);
+      }
+    });
+  });
+
+  it("do not trust an index that left such an item out, as versions up to 2026.12.25 build it", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { task } = await seed(pmPath);
+      await storeLegacy(pmPath, task, { body: "Kept" });
+      await refuseUnknownFields(pmPath);
+      expect(await listAllItemMetadataLight(pmPath)).toHaveLength(2);
+      const runtime = path.join(pmPath, "runtime");
+      const { context_fingerprint: current } = JSON.parse(await readFile(path.join(runtime, "metadata-cache.json"), "utf8")) as { context_fingerprint: string };
+      const scope = await resolveTrackerReadScope(pmPath, { typeToFolder: undefined, schema: undefined });
+      const folders = Object.entries(scope.typeToFolder).sort(([a], [b]) => a.localeCompare(b)).map(([type, folder]) => `${type}=${folder}`).join(",");
+      const earlier = createHash("sha256").update(`format:toon|types:${folders}|schema:${JSON.stringify(scope.schema)}`).digest("hex").slice(0, 16);
+      expect(earlier).not.toBe(current);
+      for (const name of await readdir(runtime)) {
+        if (!name.startsWith("metadata-cache")) continue;
+        const index = JSON.parse((await readFile(path.join(runtime, name), "utf8")).replaceAll(current, earlier)) as { entries?: Record<string, unknown>; collections?: Record<string, unknown>; entry_count?: number };
+        for (const rows of [index.entries, index.collections]) if (rows !== undefined) delete rows[`tasks/${task}.md`];
+        if (index.entry_count !== undefined) index.entry_count = 1;
+        await writeFile(path.join(runtime, name.replace(current, earlier)), JSON.stringify(index));
+      }
+      expect((await listAllItemMetadataLight(pmPath)).map(({ id }) => id)).toContain(task);
+      expect((await listAllItemMetadata(pmPath)).map(({ id }) => id)).toContain(task);
     });
   });
 
