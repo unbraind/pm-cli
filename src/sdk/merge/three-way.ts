@@ -292,7 +292,8 @@ function advanceOrderedHistoryBranch(state: HistoryBranchProjection, target: num
  * moved the text before, that part of the event is no edit, and would undo what the other branch wrote since.
  */
 function withoutRepeatedTextMove(patch: HistoryPatchOp[], held: unknown, current: ReplayDocument): HistoryPatchOp[] {
-  if (typeof held !== "string" || Object.hasOwn(current.metadata, "body")) return patch;
+  // Without a text the other branch only cleared or dropped it, and the merged item keeps the one moved here (takeUpMergeBase).
+  if (typeof held !== "string" || Object.hasOwn(current.metadata, "body") || current.body === "") return patch;
   const isMove = patch.some(({ op, path }) => op === "remove" && path === "/metadata/body");
   return isMove ? patch.filter(({ path, value }) => path !== "/body" || value !== normalizeBody(held)) : patch;
 }

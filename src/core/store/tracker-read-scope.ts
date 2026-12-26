@@ -7,7 +7,7 @@
 import { getExtensionRegistrationsOf } from "../extensions/index.js";
 import { resolveItemTypeRegistry } from "../item/type-registry.js";
 import type { ItemFormat, RuntimeSchemaSettings } from "../../types/index.js";
-import { readSettingsWithMetadata } from "./settings.js";
+import { isConfigurationOnlySettingsRead, readSettingsWithMetadata } from "./settings.js";
 
 /** The settings of a tracker that decide which item files a read finds and how it parses them. */
 export interface TrackerReadScope {
@@ -17,8 +17,8 @@ export interface TrackerReadScope {
   preferredFormat: ItemFormat;
   /** Folder of every item type: built-in, declared by the schema or registered by an active extension. */
   typeToFolder: Record<string, string>;
-  /** Fields, statuses and types the workspace declares. */
-  schema: RuntimeSchemaSettings;
+  /** Fields, statuses and types the workspace declares. None while settings reads are limited to the settings file, which lacks what the schema files declare. */
+  schema: RuntimeSchemaSettings | undefined;
 }
 
 /**
@@ -43,7 +43,8 @@ export async function resolveTrackerReadScope<Key extends keyof TrackerReadScope
     idPrefix: () => settings.id_prefix,
     preferredFormat: () => settings.item_format,
     typeToFolder: () => resolveItemTypeRegistry(settings, getExtensionRegistrationsOf(pmRoot)).type_to_folder,
-    schema: () => settings.schema,
+    // A policy without the fields it judges by would refuse items that use a declared field.
+    schema: () => isConfigurationOnlySettingsRead(pmRoot) ? undefined : settings.schema,
   };
   return { ...given, ...Object.fromEntries(omitted.map((key) => [key, stored[key]()])) } as Pick<TrackerReadScope, Key>;
 }

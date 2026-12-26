@@ -12,7 +12,7 @@ import { createHistoryEntry } from "../../../../src/core/history/history.js";
 import { replayHistoryToTarget } from "../../../../src/core/history/projection.js";
 import { parseItemDocument, serializeItemDocument } from "../../../../src/core/item/item-format.js";
 import { listAllItemMetadataWithBody } from "../../../../src/core/store/item-store.js";
-import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
+import { readSettings, runWithConfigurationOnlySettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { resolveTrackerReadScope } from "../../../../src/core/store/tracker-read-scope.js";
 import { mergeHistoryStreams, mergeItemDocuments } from "../../../../src/sdk/merge/three-way.js";
 import { commitImportedItem } from "../../../../src/sdk/package-import-adapters.js";
@@ -22,7 +22,7 @@ import { runUpdate } from "../../../../src/sdk/lifecycle/update.js";
 import { runUpdateMany } from "../../../../src/sdk/lifecycle/update-many.js";
 import { runHistory } from "../../../../src/sdk/query/history.js";
 import { runHistoryRedact } from "../../../../src/sdk/history-redact.js";
-import { runSchemaAddType } from "../../../../src/sdk/schema.js";
+import { runSchemaAddField, runSchemaAddType } from "../../../../src/sdk/schema.js";
 import type { HistoryEntry } from "../../../../src/types/index.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
@@ -406,10 +406,11 @@ describe("reads that name only the tracker", () => {
 
   it.each([
     { name: "two mere moves", first: { priority: "1" }, other: [{ title: "Revised" }], body: "Old", title: "Revised" },
+    { name: "a move after the text was cleared", first: { body: "" }, other: [{ title: "Revised" }], body: "Old", title: "Revised" },
     { name: "a new text beside a mere move", other: [{ title: "Revised" }], body: "New", title: "Revised" },
-    { name: "a move that a later edit of the same branch follows", other: [{ title: "Revised" }, { body: "Next" }, { body: "Old" }], body: "Old", title: "Revised" },
+    { name: "a move that a later edit of the same branch follows", other: [{ title: "Revised" }, { body: "Next" }, { body: "Old" }], body: "Old", title: "Revised", item: "New" },
     { name: "the same text written with the move", other: [{ title: "Revised", body: "Later" }], body: "Later", title: "Revised" },
-  ])("merge the histories of two branches that moved the text: $name", async ({ first = { body: "New" }, other, body, title }) => {
+  ])("merge the histories of two branches that moved the text: $name", async ({ first = { body: "New" }, other, body, title, item = body }) => {
     await withTempPmPath(async ({ pmPath }) => {
       const { client, task, file, store } = await seedOlder(pmPath);
       const history = path.join(pmPath, "history", `${task}.jsonl`);
@@ -428,7 +429,25 @@ describe("reads that name only the tracker", () => {
         const last = replayHistoryToTarget(entries, entries.length - 1);
         expect(last).toMatchObject({ metadata: { title }, body });
         expect(last.metadata).not.toHaveProperty("body");
+        // The merged item agrees with it, but takes a text that a branch changed and changed back for unchanged, as in any item.
+        const merged = parseItemDocument(mergeItemDocuments(base.item, left.item, right.item, { conflictResolution: "latest_document_update" }).merged, { format: "toon" });
+        expect(merged).toMatchObject({ metadata: { title }, body: item });
       }
+    });
+  });
+
+  it("return an item with a declared field while settings reads are limited to the settings file", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { client, task } = await seed(pmPath);
+      await refuseUnknownFields(pmPath);
+      // The field is declared in its schema file alone, which a limited read does not open.
+      await runSchemaAddField("external_id", { type: "string", commands: ["update"] } as never, { path: pmPath });
+      expect(await readFile(path.join(pmPath, "settings.json"), "utf8")).not.toContain("external_id");
+      await client.update(task, { externalId: "A-1" } as never);
+      const warnings: string[] = [];
+      const listed = await runWithConfigurationOnlySettings(pmPath, async () => [await listAllItemMetadata(pmPath, undefined, undefined, warnings), await listAllItemMetadataLight(pmPath, undefined, undefined, warnings)]);
+      for (const items of [...listed, await listAllItemMetadata(pmPath, undefined, undefined, warnings)]) expect(items).toContainEqual(expect.objectContaining({ id: task, external_id: "A-1" }));
+      expect(warnings).toEqual([]);
     });
   });
 
