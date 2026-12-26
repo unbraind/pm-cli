@@ -1860,14 +1860,13 @@ function withLastRelease(config: BulkMutationStepConfig, mutation: BulkItemClose
     },
     async apply(captured): Promise<WorkspaceTransactionJsonValue | undefined> {
       const { snapshot, progress } = await inspect(captured);
-      // Another writer can have taken the item since the coordinator inspected the row.
-      if (progress === "applied") return done(snapshot);
-      const id = progress === "partial" ? snapshot!.storageId : startedTargetId(config, step.id, captured);
+      const isWritten = progress !== "none";
+      const id = isWritten ? snapshot!.storageId : startedTargetId(config, step.id, captured);
       // Where the item has the status of the first write already, that write can be left out, and the lock never judges the id.
-      if (progress === "none" && snapshot !== undefined) assertRowNamesItsItem(id, snapshot.id);
-      const guard = guardRowHolder(config, step.id, id, progress === "partial" ? await readHolderAfterFirstWrite(config, id, step.id) : undefined);
+      if (!isWritten && snapshot !== undefined) assertRowNamesItsItem(id, snapshot.id);
+      const guard = guardRowHolder(config, step.id, id, isWritten ? await readHolderAfterFirstWrite(config, id, step.id) : undefined);
       try {
-        return await runWithItemMutationPrecondition(guard.condition, async () => (progress === "partial" ? finishRelease(config, mutation, step.id, id) : step.apply(captured)) as Promise<WorkspaceTransactionJsonValue | undefined>);
+        return await runWithItemMutationPrecondition(guard.condition, async () => (isWritten ? finishRelease(config, mutation, step.id, id) : step.apply(captured)) as Promise<WorkspaceTransactionJsonValue | undefined>);
       } catch (error: unknown) {
         const after = await inspect(captured);
         if (after.progress === "applied" || (after.progress === "partial" && await guard.isTakenOver())) return done(after.snapshot);

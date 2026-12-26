@@ -2066,8 +2066,8 @@ close row whose item was closed before the row started is taken for done and
 releases nothing. A resumed batch keeps the receipts its journal recorded and
 never runs a recorded row again; a row written or half written just before the
 interruption, with no recorded result, reports only `id` and `op`, and the
-warnings of a release it still ran. A row whose item was claimed between its two
-writes reports only `id` and `op` as well
+warnings of a release it still ran. A row whose item someone else claimed between its
+two writes reports only `id` and `op` as well
 ([pm-dox5dd](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-dox5dd.toon)).
 Each row's history event names its step in `context.item_transaction_step`,
 which recovery reads to tell an applied row. Its message is the `message` of the

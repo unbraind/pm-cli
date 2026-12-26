@@ -94,7 +94,11 @@ function migratedContents(
   context: { schema: RuntimeSchemaSettings; extensionFieldNames: readonly string[] },
 ): string {
   const isKept = source.format === targetFormat && ITEM_FILE_KEYS.some((name) => Object.hasOwn(source.document.metadata, name));
-  return isKept ? source.raw : serializeItemDocument(source.document, { format: targetFormat, ...context });
+  if (isKept) return source.raw;
+  const contents = serializeItemDocument(source.document, { format: targetFormat, ...context });
+  // Refuses contents that no read accepts under this schema, so the item stays readable in its older file.
+  parseItemDocument(contents, { format: targetFormat, ...context });
+  return contents;
 }
 
 /** Whether a migration would judge items without the schema files. Nothing tells then whether a converted item still holds what its older file did. */

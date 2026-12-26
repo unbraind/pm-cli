@@ -541,6 +541,19 @@ describe("reads that name only the tracker", () => {
     });
   });
 
+  it("leave a file alone that no read would accept in the current format", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const { task } = await seed(pmPath);
+      const { legacy, contents } = await storeLegacy(pmPath, task, { confidence: 50 });
+      // The command refuses this name, which only a schema file written by hand declares.
+      await writeFile(path.join(pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "confidence", type: "string", commands: ["update"], required: true, required_types: ["Task"] }] }));
+      const { migrated, removed, warnings } = await migrateItemFilesToFormat(pmPath, "toon");
+      expect({ migrated, removed }).toEqual({ migrated: [], removed: [] });
+      expect(warnings).toEqual([expect.stringMatching(new RegExp(`^item_format_migration_skipped:tasks/${task}.md:.*missing_required_schema_field`, "u"))]);
+      expect(await readFile(legacy, "utf8")).toBe(contents);
+    });
+  });
+
   it("migrate the tracker a relative root named when the migration began", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const { task } = await seed(pmPath);
