@@ -2129,8 +2129,12 @@ The receipt holds the blocked fields themselves, every item the dependent waited
 for, whether a link of the closed item made it wait, and the open status and the
 note that the row gave, so an undo rebuilds nothing from the history of the dependent, and a changed
 `workflow.open_status` does not mislead it. It reads the history to tell which writes happened.
-Where that read fails, a resume or an undo stops with a
-`WorkspaceTransactionInterruptedError`, and the same call finishes it later. A kill between an item file and its history entry can mislead it
+Where the file cannot be read, a resume or an undo stops with a
+`WorkspaceTransactionInterruptedError`, and the same call finishes it later. Where a
+failed row had started the undo, the call rejects with an `AggregateError` whose
+`errors` hold the row's error and this one, and `abandon` or the same call finishes the undo.
+A history that can be read but is damaged, as by a merge conflict, counts as an
+empty one, so the item alone decides. A kill between an item file and its history entry can mislead it
 ([pm-eqlsg9](../.agents/pm/issues/pm-eqlsg9.toon)). On a dependent that takes
 another writer's change as well. On the item of the row the kill is enough: a
 closure without its entry stays when the batch is undone, a resume then leaves

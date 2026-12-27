@@ -90,7 +90,7 @@ export function isBlockedAsRecorded(metadata: ItemMetadata, { created_at: create
 }
 
 /** Whether a status makes an item wait. */
-function isBlockedStatus(status: ItemStatus, statuses: RuntimeStatusRegistry): boolean {
+export function isBlockedStatus(status: ItemStatus, statuses: RuntimeStatusRegistry): boolean {
   return statuses.blocked_statuses.has(normalizeStatusForRegistry(status, statuses));
 }
 
@@ -252,9 +252,12 @@ export function waitsByReturn(record: RecordedDependent, history: readonly Histo
   return at >= 0 && setsStatus(since[at]!) && !since.slice(at + 1).some(setsStatus);
 }
 
-/** Whether an entry gave the item the status of a closed one. An entry holds what the write itself changed, also in a file edited by hand before. */
-export function closesItem({ patch }: HistoryEntry, statuses: RuntimeStatusRegistry): boolean {
-  return patch.some(({ path, value }) => path === "/metadata/status" && isCloseStatus(value, statuses));
+/**
+ * Whether an entry closed the item, also one that was closed already. An entry
+ * holds what the write itself changed, also in a file edited by hand before.
+ */
+export function closesItem({ op, patch }: HistoryEntry, statuses: RuntimeStatusRegistry): boolean {
+  return op === "close" || patch.some(({ path, value }) => path === "/metadata/status" && isCloseStatus(value, statuses));
 }
 
 /** Operations that record what an item's file held already, which tells nothing about when it got that. */

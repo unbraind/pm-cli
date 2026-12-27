@@ -719,6 +719,59 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
     });
   });
 
+  it("names the read failure among the errors where a failed row had started the undo, and finishes it afterwards (pm-f8r2kz)", async () => {
+    await withBlocked(async (context) => {
+      const before = await readItem(context, "beta");
+      await expect(commit(context, [closings[0]![1], refused], once("step_recorded", undefined, async () => {
+        peer.entriesReading = async (id) => { if (id === "pm-beta") throw failedRead(); };
+      }))).rejects.toMatchObject({ name: "AggregateError", errors: [{ message: expect.stringContaining("missing") }, { name: "WorkspaceTransactionInterruptedError", cause: { code: "EIO" } }] });
+      expect(await readJournalFile(journalPath(context))).toMatchObject({ status: "compensating" });
+      delete peer.entriesReading;
+      await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
+      const { updated_at: _updated, ...fields } = before;
+      expect(await readItem(context, "beta")).toMatchObject(fields);
+    });
+  });
+
+  it("finishes the dependents of an item that a row closed once more (pm-f8r2kz)", async () => {
+    await withBlocked(async (context) => {
+      await context.client.close("alpha", "Done", evidence);
+      await context.client.update("beta", { status: "blocked", blockedBy: "pm-alpha", author: "peer", force: true });
+      const again: BulkItemMutation = { op: "update", id: "alpha", options: { status: "closed", closeReason: "Done again", force: true, ...evidence } };
+      peer.entriesReading = async (id) => { if (id === "pm-beta") throw failedRead(); };
+      await expect(commit(context, [again])).rejects.toMatchObject({ name: "WorkspaceTransactionInterruptedError" });
+      delete peer.entriesReading;
+      expect(await readItem(context, "beta")).toMatchObject({ status: "blocked" });
+      await commit(context, [again]);
+      expect(await readItem(context, "alpha")).toMatchObject({ status: "closed", close_reason: "Done again" });
+      expect(await readItem(context, "beta")).toMatchObject({ status: "open" });
+    });
+  });
+
+  it.each([["before the row reaches it", false], ["after the batch stopped at another dependent", true]])("leaves a dependent alone that a peer opened before the receipt named it and blocked again %s (pm-f8r2kz)", async (_name, isResumed) => {
+    await withBlocked(async (context) => {
+      await context.client.create({ id: "gamma", title: "Gamma", type: "Task", status: "blocked", blockedBy: "pm-alpha" });
+      const open = () => asPeer(() => context.client.update("beta", { status: "open", unset: ["blocked_by", "blocked_reason"], author: "peer", force: true }));
+      const block = () => asPeer(() => context.client.update("beta", { status: "blocked", blockedBy: "pm-alpha", blockedReason: "Peer", author: "peer", force: true }));
+      let isOpened = false;
+      peer.entriesReading = async (id) => {
+        if (id === "pm-beta" && !isOpened) { isOpened = true; await open(); }
+        if (isResumed && id === "pm-gamma" && existsSync(getLockPath(context.pmPath, "pm-gamma"))) throw failedRead();
+      };
+      if (isResumed) {
+        await expect(commit(context, [closings[0]![1]])).rejects.toMatchObject({ name: "WorkspaceTransactionInterruptedError" });
+        delete peer.entriesReading;
+        await block();
+      } else {
+        peer.started = async () => { if (isOpened) { delete peer.started; await block(); } };
+      }
+      const { results } = await commit(context, [closings[0]![1]]);
+      if (!isResumed) expect(Object.values(results)).toMatchObject([{ warnings: ["auto_unblock_skipped:pm-beta:blocked_later", "auto_unblocked:pm-gamma:resolved_blockers=pm-alpha"] }]);
+      expect(await readItem(context, "beta")).toMatchObject({ status: "blocked", blocked_reason: "Peer" });
+      expect(await readItem(context, "gamma")).toMatchObject({ status: "open" });
+    });
+  });
+
   it("returns the wait for one item of the batch when a peer made the dependent wait for the other one again", async () => {
     await withBlocked(async (context) => {
       await context.client.create({ id: "omega", title: "Omega", type: "Task" });

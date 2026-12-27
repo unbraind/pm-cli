@@ -159,7 +159,8 @@ export interface WorkspaceTransactionCommitResult {
  * Interruption that leaves the journal resumable and skips the normal
  * in-process compensation path. Deterministic crash tests throw it from
  * `onTransition`, and a step throws it where a read fails that can succeed
- * when the same transaction runs again.
+ * when the same transaction runs again. Where a failed step had started the
+ * compensation, it is one of the `errors` of the `AggregateError` instead.
  */
 export class WorkspaceTransactionInterruptedError extends Error {
   /** Create one explicit crash-boundary interruption. */

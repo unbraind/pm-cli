@@ -50,7 +50,7 @@ import { stableUpsertValue, type ItemMutationUpsertCandidate } from "./structure
 import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-validation.js";
 import { readHistoryEntries, verifyHistoryEntries } from "./history-read.js";
 import { readHistorySnapshot } from "../core/history/read.js";
-import { closesItem, currentIncarnation, describeDependent, isBlockedAsRecorded, isBlockedSince, isRecordedDependent, isReplacedSince, judgeDependentProgress, returnBlockedFields, waitsByReturn, type Closure, type DependentMark, type DependentProgress, type RecordedDependent } from "./transactions/dependent-record.js";
+import { closesItem, currentIncarnation, describeDependent, isBlockedAsRecorded, isBlockedSince, isBlockedStatus, isRecordedDependent, isReplacedSince, judgeDependentProgress, returnBlockedFields, waitsByReturn, type Closure, type DependentMark, type DependentProgress, type RecordedDependent } from "./transactions/dependent-record.js";
 import { applyItemFinalization, assertValidItemFinalization, isJournalValue } from "./transactions/item-finalization.js";
 import { assertPlannedCloseReasons } from "./transactions/planned-close-reasons.js";
 import { deriveOutcomeKey, deriveStepId, matchPlanRows, parseItemTransactionPlan, readItemRecoveryData, type ItemTransactionPlan, type ItemTransactionPlanMatch } from "./transactions/item-plan.js";
@@ -663,6 +663,8 @@ async function readDependentHistory(pmRoot: string, id: string): Promise<History
 function dependentRecorder(config: { pmRoot: string; transactionId: string }, stepId: string, captured: WorkspaceTransactionJsonValue | undefined, recapture: Recapture, closedAt?: string): DependentRecorder {
   const receipt = captured as Record<string, WorkspaceTransactionJsonValue>;
   const records = new Map((readRecordedDependents(config, stepId, receipt.dependents) ?? []).map((record) => [record.target_id, record]));
+  /** Those that did not wait for the closed item any more when the receipt named the others. */
+  const passedOver = new Set<string>();
   const recordOf = (itemId: string): RecordedDependent | undefined => [...records.values()].find((record) => record.item_id === itemId);
   const store = () => recapture!({ ...receipt, dependents: [...records.values()] as unknown as WorkspaceTransactionJsonValue });
   const readStatuses = async () => resolveRuntimeStatusRegistry((await readSettings(config.pmRoot)).schema);
@@ -674,13 +676,16 @@ function dependentRecorder(config: { pmRoot: string; transactionId: string }, st
   };
   return {
     async announce(changes) {
+      const statuses = await readStatuses();
       for (const change of changes.filter((candidate) => recordOf(candidate.id) === undefined)) {
         const id = await storageIdOf(config.pmRoot, change.id);
         // Read before the item, so that a change in between counts among the later entries.
         const history = await readDependentHistory(config.pmRoot, id);
         const snapshot = await readExactItemSnapshot(config.pmRoot, id);
-        if (snapshot === undefined || (closedAt !== undefined && isBlockedSince(history, closedAt, await readStatuses()))) continue;
-        records.set(id, await describe(id, snapshot.document, history, change));
+        if (snapshot === undefined) continue;
+        // One that a peer has opened meanwhile waits for nothing, and a later block is that peer's own.
+        if (!isBlockedStatus(snapshot.status, statuses) || (closedAt !== undefined && isBlockedSince(history, closedAt, statuses))) passedOver.add(id);
+        else records.set(id, await describe(id, snapshot.document, history, change));
       }
       await store();
     },
@@ -688,11 +693,12 @@ function dependentRecorder(config: { pmRoot: string; transactionId: string }, st
       // The caller holds the lock of the item it found under this id.
       const id = (await locateStorageId(config.pmRoot, change.id))!;
       const earlier = records.get(id);
+      if (earlier === undefined) return passedOver.has(id) ? "blocked_later" : "another_item";
       // Told first by the item, so a history that cannot be read stops nothing for another one.
-      if (earlier?.created_at !== document.metadata.created_at) return "another_item";
+      if (earlier.created_at !== document.metadata.created_at) return "another_item";
       const history = await readDependentHistory(config.pmRoot, id);
-      if (isReplacedSince(earlier!, history)) return "another_item";
-      if (isBlockedSince(history, earlier!, await readStatuses())) return "blocked_later";
+      if (isReplacedSince(earlier, history)) return "another_item";
+      if (isBlockedSince(history, earlier, await readStatuses())) return "blocked_later";
       // The history is counted again as well: maintenance can have shortened it before the journal
       // named the item, and a wrong count would hide the entry of the step.
       const current = await describe(id, document, history, change);
