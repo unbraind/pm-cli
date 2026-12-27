@@ -6,14 +6,17 @@ status: open
 priority: 2
 tags[4]: "area:cli",performance,secret-guard,startup
 created_at: "2026-12-27T10:38:26.903Z"
-updated_at: "2026-12-27T10:38:40.743Z"
+updated_at: "2026-12-27T12:08:23.084Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "The first and the second guard scan in one process are timed separately, and the result names the cause of the start-up cost.; A cold create whose text cannot match any rule spends at most 5 ms in the guard on the machine that measured 28 ms before.; Every precondition that skips a rule is proven not to hide a finding: a differential test over the detector corpus and generated texts reports the same findings with and without it.; The start-up budgets and the detection grammar are unchanged."
 parent: pm-9rxu
 risk: medium
 confidence: 80
+expected_result: A cold create whose text cannot match any rule spends at most 5 ms in the secret guard.
 actual_result: 28.4 ms of a 377 ms cold create are spent in evaluateMutationGuard for a one-letter title.
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-yse5dt,related,"2026-12-27T12:08:22.752Z","harness:claude-code","cli:update:dep",detected
 files[3]{path,scope,note}:
   scripts/bench/cli-transport-budgets.json,project,the start-up limits
   src/core/shared/secret-rules.ts,project,the patterns that are compiled at first use

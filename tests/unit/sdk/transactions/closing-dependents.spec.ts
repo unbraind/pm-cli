@@ -102,6 +102,34 @@ async function importOther({ pmPath }: Context, id: string, status: string, fiel
   });
 }
 
+/** Let a peer act whose clock is an hour behind. */
+async function withClockBehind(act: () => Promise<unknown>): Promise<void> {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() - 3_600_000 });
+  try {
+    await act();
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+/** Give the open status another name, and keep the old one as an alias. */
+async function renameOpen({ pmPath }: Context): Promise<void> {
+  const { statuses, workflow } = (await readSettings(pmPath)).schema;
+  const renamed = statuses.map((status) => (status.id === "open" ? { ...status, id: "todo", aliases: ["open"] } : status));
+  await writeFile(path.join(pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: renamed }));
+  await writeFile(path.join(pmPath, "schema", "workflows.json"), JSON.stringify({ workflow: { ...workflow, open_status: "todo" } }));
+  const registry = resolveRuntimeStatusRegistry((await readSettings(pmPath)).schema);
+  expect([registry.open_status, registry.alias_to_id.get("open")]).toEqual(["todo", "todo"]);
+}
+
+/** Drop the names of the dependents from the receipts, as in the journal of a version that did not record them. */
+async function forgetDependents(context: Context, named = ["pm-beta"]): Promise<void> {
+  const journal = await readJournalFile<{ compensationData: Record<string, Record<string, unknown>> }>(journalPath(context));
+  expect(Object.values(journal.compensationData)).toMatchObject([{ dependents: named.map((id) => ({ target_id: id })) }]);
+  for (const receipt of Object.values(journal.compensationData)) delete receipt.dependents;
+  await writeJournalFile(journalPath(context), journal);
+}
+
 /** Give another status the role of the open one, which unblocking gives. */
 async function openAsInProgress({ pmPath }: Context): Promise<void> {
   const file = path.join(pmPath, "schema", "workflows.json");
@@ -728,11 +756,15 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
     });
   });
 
-  it("returns a dependent to its wait after the workspace gave another status the role of the open one", async () => {
+  it.each<[string, (context: Context) => Promise<void>, string]>([
+    ["gave another status the role of the open one", openAsInProgress, "open"],
+    ["renamed the open status", renameOpen, "todo"],
+  ])("returns a dependent to its wait after the workspace %s", async (_name, change, status) => {
     await withBlocked(async (context) => {
       await expect(commit(context, [closings[0]![1]], once("step_recorded", undefined, crash))).rejects.toThrow("Crash");
       expect(await readItem(context, "beta")).toMatchObject({ status: "open" });
-      await openAsInProgress(context);
+      await change(context);
+      expect(await readItem(context, "beta")).toMatchObject({ status });
       await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
       expect(await readItem(context, "beta")).toMatchObject({ status: "blocked", blocked_by: "pm-alpha", blocked_reason: "Waits for Alpha" });
     });
@@ -938,14 +970,16 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
       });
     });
 
-    it("leaves them blocked when a peer has closed the item that the row only changed", async () => {
+    it.each([["before the row", true], ["since", false]])("leaves them blocked when a peer has closed the item that the row only changed %s", async (_name, isBefore) => {
       await withBlocked(async (context) => {
         const titled: BulkItemMutation = { op: "update", id: "alpha", options: { title: "New title" } };
-        await expect(commit(context, [titled], once("step_applied", undefined, crash))).rejects.toThrow("Crash");
+        const stop = () => expect(commit(context, [titled], once("step_applied", undefined, crash))).rejects.toThrow("Crash");
+        if (!isBefore) await stop();
         // Beta is locked while the peer closes Alpha, so its closure leaves Beta blocked.
         const release = await acquireLock(context.pmPath, "pm-beta", 1800, "other", false, false, 0);
         await context.client.close("alpha", "Done by a peer", { ...evidence, author: "peer", force: true });
         await release();
+        if (isBefore) await stop();
         await expect(commit(context, [titled])).resolves.toMatchObject({ status: "committed" });
         expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toMatchObject([{ status: "closed" }, { status: "blocked" }]);
       });
@@ -980,9 +1014,96 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
       await withBlocked(async (context) => {
         await context.client.update("beta", { status: "open", blockedBy: "none", force: true });
         await expect(commit(context, [closing], once("step_applied", undefined, crash))).rejects.toThrow("Crash");
-        await context.client.create({ id: "late", title: "Late", type: "Task", status: "blocked", blockedBy: "pm-alpha", author: "peer" });
+        // Only the receipt tells that the row had no dependents, because the item looks older than the closure.
+        await withClockBehind(() => context.client.create({ id: "late", title: "Late", type: "Task", status: "blocked", blockedBy: "pm-alpha", author: "peer" }));
         await expect(commit(context, [closing])).resolves.toMatchObject({ status: "committed" });
         expect(await readItem(context, "late")).toMatchObject({ status: "blocked", blocked_by: "pm-alpha" });
+      });
+    });
+
+    it.each(["blocked", "waiting"])("leaves one that somebody gave the status %s after the closure where the receipt names no dependents", async (status) => {
+      await withBlocked(async (context) => {
+        const { statuses } = (await readSettings(context.pmPath)).schema;
+        await writeFile(path.join(context.pmPath, "schema", "statuses.json"), JSON.stringify({ statuses: [...statuses, { id: "waiting", roles: ["blocked"] }] }));
+        await context.client.create({ id: "gamma", title: "Gamma", type: "Task" });
+        await stopBeforeUnblocking(context, [closings[0]![1]]);
+        await forgetDependents(context);
+        await context.client.update("gamma", { status, blockedBy: "pm-alpha", blockedReason: "Verify Alpha first", author: "peer" });
+        // Its history is found by the name of the file, however the file spells the id.
+        const file = getItemPath(context.pmPath, "Task", "pm-gamma", "toon");
+        await writeFile(file, (await readFile(file, "utf8")).replace(/^id: pm-gamma$/mu, "id: gamma"));
+        expect(await readFile(file, "utf8")).toMatch(/^id: gamma$/mu);
+        // An edit after the closure does not make the item wait since then.
+        await context.client.update("beta", { title: "Beta, edited", author: "peer", force: true });
+        await expect(commit(context, [closings[0]![1]])).resolves.toMatchObject({ status: "committed" });
+        expect(await readItem(context, "gamma")).toMatchObject({ status, blocked_by: "pm-alpha", blocked_reason: "Verify Alpha first" });
+        expect(await readItem(context, "beta")).toMatchObject({ status: "open", title: "Beta, edited" });
+      });
+    });
+
+    it("unblocks those that waited all along where the receipt names none, by either link and without a history", async () => {
+      await withBlocked(async (context) => {
+        await context.client.create({ id: "gamma", title: "Gamma", type: "Task", status: "blocked", blockedReason: "By hand" });
+        await context.client.update("alpha", { dep: ["id=pm-gamma,kind=blocks"] });
+        const release = await acquireLock(context.pmPath, "pm-gamma", 1800, "peer", false, false, 0);
+        await stopBeforeUnblocking(context, [closings[0]![1]]);
+        await release();
+        expect(await readItem(context, "gamma")).toMatchObject({ status: "blocked" });
+        await forgetDependents(context, ["pm-beta", "pm-gamma"]);
+        await rm(historyFile(context, "pm-beta"));
+        await expect(commit(context, [closings[0]![1]])).resolves.toMatchObject({ status: "committed" });
+        for (const id of ["beta", "gamma"]) expect(await readItem(context, id)).toMatchObject({ status: "open" });
+      });
+    });
+
+    it("leaves one that it has named but not written, and that somebody opened and blocked again", async () => {
+      await withBlocked(async (context) => {
+        await stopBeforeUnblocking(context, [closings[0]![1]]);
+        await context.client.update("beta", { status: "open", unset: ["blocked_by"], author: "peer", force: true });
+        await context.client.update("beta", { status: "blocked", blockedBy: "pm-alpha", blockedReason: "Verify Alpha first", author: "peer", force: true });
+        await expect(commit(context, [closings[0]![1]])).resolves.toMatchObject({ status: "committed" });
+        expect(await readItem(context, "beta")).toMatchObject({ status: "blocked", blocked_by: "pm-alpha", blocked_reason: "Verify Alpha first" });
+      });
+    });
+
+    it.each<[string, (context: Context) => Promise<unknown>, RegExp, string]>([
+      ["another title", () => Promise.resolve(), /^title: .*$/mu, "title: By hand"],
+      ["the status of an open one", async ({ client, pmPath }) => {
+        const release = await acquireLock(pmPath, "pm-beta", 1800, "peer", false, false, 0);
+        await client.close("alpha", "Done before", evidence);
+        await release();
+      }, /^status: closed$/mu, "status: open"],
+    ])("unblocks them although the file of the closed item was given %s by hand before", async (_name, prepare, line, text) => {
+      await withBlocked(async (context) => {
+        await prepare(context);
+        const file = getItemPath(context.pmPath, "Task", "pm-alpha", "toon");
+        const before = await readFile(file, "utf8");
+        await writeFile(file, before.replace(line, text));
+        expect(await readFile(file, "utf8")).not.toBe(before);
+        await stopBeforeUnblocking(context, [closings[0]![1]]);
+        await expect(commit(context, [closings[0]![1]])).resolves.toMatchObject({ status: "committed" });
+        expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toMatchObject([{ status: "closed" }, { status: "open" }]);
+      });
+    });
+
+    it("leaves one that it had unblocked and somebody blocked again whose clock is behind", async () => {
+      await withBlocked(async (context) => {
+        await expect(commit(context, [closings[0]![1]], once("step_applied", undefined, crash))).rejects.toThrow("Crash");
+        await withClockBehind(() => context.client.update("beta", { status: "blocked", blockedBy: "pm-alpha", blockedReason: "Verify Alpha first", author: "peer", force: true }));
+        const [closure, blocking] = [(await history(context, "pm-alpha")).at(-1)!, (await history(context, "pm-beta")).at(-1)!];
+        expect(blocking.ts < closure.ts).toBe(true);
+        await expect(commit(context, [closings[0]![1]])).resolves.toMatchObject({ status: "committed" });
+        expect(await readItem(context, "beta")).toMatchObject({ status: "blocked", blocked_reason: "Verify Alpha first" });
+      });
+    });
+
+    it("leaves one that an earlier version had unblocked and somebody blocked again", async () => {
+      await withBlocked(async (context) => {
+        await expect(commit(context, [closings[0]![1]], once("step_applied", undefined, crash))).rejects.toThrow("Crash");
+        await forgetDependents(context);
+        await context.client.update("beta", { status: "blocked", blockedBy: "pm-alpha", blockedReason: "Verify Alpha first", author: "peer", force: true });
+        await expect(commit(context, [closings[0]![1]])).resolves.toMatchObject({ status: "committed" });
+        expect(await readItem(context, "beta")).toMatchObject({ status: "blocked", blocked_reason: "Verify Alpha first" });
       });
     });
 

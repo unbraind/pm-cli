@@ -2111,14 +2111,21 @@ changed since return, and where another writer closed the item again, the
 dependents that this undo had blocked are unblocked again too. A batch that
 stopped after a closure but before the unblocking finishes it when it resumes;
 a dependent that the row had unblocked and somebody blocked again stays blocked,
-and so does another item that a peer created at the id of one.
+and so does an item whose history shows that somebody blocked it after the
+closure, or another one that a peer created at the id of a dependent. Where the
+receipt names no dependents yet, an item that was blocked before the closure is
+unblocked even if somebody made it wait for the closed one only afterwards.
 Once another writer ends a wait that a dependent had again, for an item it had
 waited for before, an undo no longer changes it.
 The receipt holds the blocked fields themselves and the open status that the row
 gave, so an undo rebuilds nothing from the history of the dependent, and a changed
 `workflow.open_status` does not mislead it. It reads the history to tell which writes happened,
-so a kill between an item and its history, followed by another writer's change,
-can still mislead it ([pm-eqlsg9](../.agents/pm/issues/pm-eqlsg9.toon)).
+so a kill between an item file and its history entry can mislead it
+([pm-eqlsg9](../.agents/pm/issues/pm-eqlsg9.toon)). On a dependent that takes
+another writer's change as well. On the item of the row the kill is enough: a
+closure without its entry stays when the batch is undone, a resume then leaves
+the dependents blocked, and a rollback without its entry is refused each time it
+is repeated. Compare the items of such a batch before you go on.
 While a batch is unfinished, history maintenance leaves the items it names as
 they are ([pm-1o19vg](../.agents/pm/issues/pm-1o19vg.toon)): `historyCompact`,
 `historyRedact` and `historyRepair` refuse a rewrite of recorded entries with
@@ -2608,8 +2615,9 @@ History redaction does not rewrite transaction journals: values removed from
 item history can remain in interrupted or abandoned journals. GC retains those
 recovery receipts. Do not include secrets in batch mutations. The receipt of a
 closing row also copies the blocked reason, the unblock note and the links of the
-dependents it unblocked, which no row has to name. A committed journal keeps them
-until transaction GC removes it, so run that after a redaction of such an item.
+dependents it unblocked, which no row has to name. A committed journal keeps them,
+also after a redaction of the item, until transaction GC removes it. GC takes
+only journals older than `checkpoints.retention_days`, 14 days unless you lower it.
 The status receipt contains the validated journal and a SHA-256 `planDigest`
 over its ordered payload-bound step identifiers. Started/completed lists report
 persisted coordinator progress: a crash after apply but before recording can
