@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createHistoryEntry } from "../../../../src/core/history/history.js";
 import { resolveRuntimeStatusRegistry } from "../../../../src/core/schema/runtime-schema.js";
 import { SETTINGS_DEFAULTS } from "../../../../src/core/shared/constants.js";
-import { closesItem, describeDependent, isBlockedSince, isRecordedItem, judgeDependentProgress, waitsByReturn, type Closure, type DependentMark, type DependentProgress } from "../../../../src/sdk/transactions/dependent-record.js";
+import { closesItem, describeDependent, isBlockedSince, isReplacedSince, judgeDependentProgress, waitsByReturn, type Closure, type DependentMark, type DependentProgress } from "../../../../src/sdk/transactions/dependent-record.js";
 import type { HistoryEntry, ItemDocument, ItemMetadata } from "../../../../src/types/index.js";
 
 const [alpha, omega] = ["pm-alpha", "pm-omega"];
@@ -157,12 +157,16 @@ describe("how far a step got on a dependent (pm-22pvb2)", () => {
     };
     expect(progressOf([unblocks, blocks(omega), opens], [alpha, "omega"])).toBe("returned");
     expect(progressOf([unblocks, blocks(omega)], [alpha, "omega"])).toBe("written");
+    // A link alone made nothing wait, so nobody ended a wait with it.
+    expect(progressOf([unblocks, links(omega, "blocked_by"), unlinks(omega)], [alpha, "omega"])).toBe("written");
+    expect(progressOf([unblocks, blocks(omega), unlinks(omega)], [alpha, "omega"])).toBe("written");
+    expect(progressOf([unblocks, blocks(omega), names(alpha), unlinks(omega)], [alpha, "omega"])).toBe("returned");
     expect(progressOf([unblocks, blocks(omega), opens], [alpha])).toBe("written");
     // A link into another workspace can name an item of the same id, and is no wait for this one.
-    const linksOutside: Write = { change: (item) => withLink(item, { ...link(omega, "blocked_by"), source_kind: "external" }) };
-    expect(progressOf([unblocks, linksOutside, unlinks(omega)], [alpha, "omega"])).toBe("written");
+    const linksOutside = (id: string): Write => ({ change: (item) => withLink(item, { ...link(id, "blocked_by"), source_kind: "external" }) });
+    for (const id of [alpha, omega]) expect(progressOf([unblocks, linksOutside(id), unlinks(id)], [alpha, "omega"])).toBe("written");
     // Such a link names what an item waits for, so it is no wait for the closed one either.
-    const blocksOutside: Write = { change: (item) => linksOutside.change({ ...item, status: "blocked" }, {}) };
+    const blocksOutside: Write = { change: (item) => linksOutside(omega).change({ ...item, status: "blocked" }, {}) };
     const blocksByScalar: Write = { change: (item) => ({ ...item, status: "blocked", blocked_by: omega }) };
     for (const names of [blocksOutside, blocksByScalar]) expect(judge([unblocks, names, opens], {}, "open", true)).toBe("written");
     // All its own links are back, so no wait of the item is missing.
@@ -170,29 +174,31 @@ describe("how far a step got on a dependent (pm-22pvb2)", () => {
   });
 
   it.each<[string, boolean, Write[], Write[]]>([
-    ["nobody changed it", true, [], []],
-    ["it was unblocked and edited", true, [], [unblocks, edits]],
-    ["it was deleted and restored", true, [], [deletes, restores]],
-    ["it was imported again", true, [], [{ ...restores, op: "import" }]],
-    ["another item took its id", false, [], [deletes, { ...restores, op: "import" }]],
-    ["another item took its id and was edited", false, [edits], [unblocks, deletes, { ...restores, op: "create" }, edits]],
-    ["it had taken the id of another one before", true, [deletes, { ...restores, op: "import" }], [unblocks]],
-  ])("knows the recorded item when %s: %s", (_name, expected, before, since) => {
+    ["nobody changed it", false, [], []],
+    ["it was unblocked and edited", false, [], [unblocks, edits]],
+    ["it was deleted and restored", false, [], [deletes, restores]],
+    ["it was imported again", false, [], [{ ...restores, op: "import" }]],
+    ["another item took its id", true, [], [deletes, { ...restores, op: "import" }]],
+    ["another item took its id and was edited", true, [edits], [unblocks, deletes, { ...restores, op: "create" }, edits]],
+    ["it had taken the id of another one before", false, [deletes, { ...restores, op: "import" }], [unblocks]],
+  ])("tells by the history whether another item replaced the recorded one when %s: %s", (_name, expected, before, since) => {
     const named = leave(before);
     const record = describeDependent("pm-beta", { metadata: named.metadata, body: "" }, named.history, { ...unblocking, isLinked: false });
-    const { metadata, history } = leave([...before, ...since]);
-    expect(isRecordedItem(record, metadata, history)).toBe(expected);
-    expect(isRecordedItem(record, { ...metadata, created_at: times(99) }, history)).toBe(false);
+    expect(isReplacedSince(record, leave([...before, ...since]).history)).toBe(expected);
   });
 
-  it("knows the recorded item that had no history when the receipt named it", () => {
-    const { metadata, history } = leave([edits]);
-    const record = describeDependent("pm-beta", { metadata, body: "" }, [], { ...unblocking, isLinked: false });
-    expect(isRecordedItem(record, metadata, [])).toBe(true);
-    expect(isRecordedItem(record, metadata, history)).toBe(true);
+  it("takes no entry for a replacement where a compaction dropped the last recorded one", () => {
+    const named = leave([edits]);
+    const record = describeDependent("pm-beta", { metadata: named.metadata, body: "" }, named.history, { ...unblocking, isLinked: false });
+    const { history } = leave([edits, unblocks]);
+    expect(isReplacedSince(record, history.slice(-1))).toBe(false);
+  });
+
+  it("takes no entry for a replacement where the receipt could read none", () => {
+    const record = describeDependent("pm-beta", { metadata: leave([]).metadata, body: "" }, [], { ...unblocking, isLinked: false });
+    expect(isReplacedSince(record, [])).toBe(false);
     // A repair can have brought back what was there before the receipt.
-    expect(isRecordedItem(record, metadata, leave([deletes, { ...restores, op: "import" }, unblocks]).history)).toBe(true);
-    expect(isRecordedItem(record, { ...metadata, created_at: times(99) }, history)).toBe(false);
+    expect(isReplacedSince(record, leave([deletes, { ...restores, op: "import" }, unblocks]).history)).toBe(false);
   });
 
   it.each<[string, DependentProgress, Write[], Fields?]>([

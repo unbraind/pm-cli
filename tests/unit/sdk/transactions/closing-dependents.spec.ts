@@ -669,6 +669,37 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
     });
   });
 
+  it("undoes the rest where a peer has replaced a dependent whose history cannot be read (pm-f8r2kz)", async () => {
+    await withBlocked(async (context) => {
+      await expect(commit(context, [closings[0]![1], refused], once("step_applied", undefined, async () => {
+        await replaceItem(context, "beta", "open");
+        peer.entriesReading = async (id) => { if (id === "pm-beta") throw failedRead(); };
+      }))).rejects.toThrow("missing");
+      delete peer.entriesReading;
+      expect(await readJournalFile(journalPath(context))).toMatchObject({ status: "compensated" });
+      expect([(await readItem(context, "alpha")).status, (await readItem(context, "beta")).title]).toEqual(["open", "Other"]);
+    });
+  });
+
+  it.each([["whose history cannot be read", false], ["of the same creation time", true]])("commits where a peer replaces a dependent before its lock with one %s (pm-f8r2kz)", async (_name, isSameTime) => {
+    await withBlocked(async (context) => {
+      const { created_at: createdAt } = await readItem(context, "beta");
+      peer.entriesRead = async (id) => {
+        if (id !== "pm-beta") return;
+        delete peer.entriesRead;
+        peer.started = async () => {
+          delete peer.started;
+          await replaceItem(context, "beta", "blocked", { ...byPeer, ...(isSameTime ? { created_at: createdAt } : {}) });
+          if (!isSameTime) peer.entriesReading = async (read) => { if (read === "pm-beta") throw failedRead(); };
+        };
+      };
+      const { results } = await commit(context, [closings[0]![1]]);
+      delete peer.entriesReading;
+      expect(Object.values(results)).toMatchObject([{ warnings: ["auto_unblock_skipped:pm-beta:another_item"] }]);
+      expect(await readItem(context, "beta")).toMatchObject({ title: "Other", status: "blocked" });
+    });
+  });
+
   it("stops the undo where the history of a dependent cannot be read, and finishes it afterwards (pm-f8r2kz)", async () => {
     await withBlocked(async (context) => {
       await expect(commit(context, [closings[0]![1]], once("step_applied", undefined, async () => {

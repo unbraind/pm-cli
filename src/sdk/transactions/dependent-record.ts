@@ -138,20 +138,40 @@ export function currentIncarnation(history: readonly HistoryEntry[]): readonly H
 }
 
 /**
- * Whether an item is still the recorded one. Another one that a peer created at
- * its id can carry its creation time, but began after the last recorded entry.
- * Where the receipt could read no entry, a repair can bring earlier ones back, so
- * only the creation time tells.
+ * Whether an item with the recorded creation time is another one all the same,
+ * as after an import that kept the time: it began after the last recorded entry.
+ * Where the receipt could read no entry, a repair can bring earlier ones back,
+ * so only the creation time tells.
  */
-export function isRecordedItem(record: RecordedDependent, { created_at: created }: ItemMetadata, history: readonly HistoryEntry[]): boolean {
+export function isReplacedSince(record: RecordedDependent, history: readonly HistoryEntry[]): boolean {
   const start = history.length - currentIncarnation(history).length;
-  return created === record.created_at && (record.history_end === undefined || start <= Math.max(lastRecordedIndex(history, record), 0));
+  return record.history_end !== undefined && start > Math.max(lastRecordedIndex(history, record), 0);
 }
 
 /** What an entry of a dependent's history is to a step: its unblocking, the return of that, or another write of its transaction. */
 export type DependentMark = "written" | "returned" | "own" | undefined;
 
 const WAIT_PATH = /^(?:\/metadata(?:\/(?:status|blocked_by|dependencies)(?:\/.*)?)?)?$/u;
+
+/** Whether an item is blocked, which of its recorded blockers it names, and what it waits for: those, or the closed item where it names none. */
+interface Wait { isBlocked: boolean; named: string[]; all: string[] }
+
+/**
+ * Tell what makes an item wait, by the fields it has at one moment.
+ *
+ * @param own - The blockers that the recorded item named, and the closed item.
+ */
+function waitReader(own: readonly string[], { blocker_ids: blockerIds, is_linked: isLinked }: RecordedDependent, closure: Closure): (metadata: Partial<ItemMetadata>) => Wait {
+  const recorded = [...own, ...blockerIds.map((id) => normalizeItemId(id, closure.idPrefix))];
+  const unnamed = isLinked ? [normalizeItemId(closure.id, closure.idPrefix)] : [];
+  return (metadata) => {
+    const isBlocked = metadata.status !== undefined && isBlockedStatus(metadata.status, closure.statuses);
+    // A blocker that only its own link had named is one again where the item is blocked, not by a link alone.
+    const known = isBlocked ? recorded : own;
+    const named = blockersOf(metadata, closure).filter((id) => known.includes(id));
+    return { isBlocked, named, all: isBlocked && !namesBlocker(metadata) ? unnamed : named };
+  };
+}
 
 /**
  * Whether another writer ended a wait that a dependent had again, in the entries
@@ -165,18 +185,11 @@ const WAIT_PATH = /^(?:\/metadata(?:\/(?:status|blocked_by|dependencies)(?:\/.*)
  * unless only the item itself held the link: nobody then blocked it for the closed
  * one. That wait goes on when the item names another blocker next.
  */
-function endedWait(entries: readonly HistoryEntry[], { blocked, blocker_ids: blockerIds, is_linked: isLinked }: RecordedDependent, closure: Closure, markOf: (entry: HistoryEntry) => DependentMark): boolean {
-  const closed = normalizeItemId(closure.id, closure.idPrefix);
-  const own = [...blockersOf(blocked, closure), closed];
-  const recorded = [...own, ...blockerIds.map((id) => normalizeItemId(id, closure.idPrefix))];
-  const unnamed = isLinked ? [closed] : [];
-  const waitOf = (metadata: Partial<ItemMetadata>) => {
-    const isBlocked = metadata.status !== undefined && isBlockedStatus(metadata.status, closure.statuses);
-    const named = blockersOf(metadata, closure).filter((id) => recorded.includes(id));
-    return { isBlocked, named, all: isBlocked && !namesBlocker(metadata) ? unnamed : named };
-  };
+function endedWait(entries: readonly HistoryEntry[], record: RecordedDependent, closure: Closure, markOf: (entry: HistoryEntry) => DependentMark): boolean {
+  const own = [...blockersOf(record.blocked, closure), normalizeItemId(closure.id, closure.idPrefix)];
+  const waitOf = waitReader(own, record, closure);
   // The step left the item waiting for nothing.
-  let current: ReplayDocument = { metadata: { dependencies: (blocked.dependencies ?? []).filter((link) => link.kind !== "blocked_by") }, body: "" };
+  let current: ReplayDocument = { metadata: { dependencies: (record.blocked.dependencies ?? []).filter((link) => link.kind !== "blocked_by") }, body: "" };
   let wait = waitOf(current.metadata);
   return entries.some((entry) => {
     const patch = entry.patch.filter(({ path }) => WAIT_PATH.test(path));
