@@ -2115,9 +2115,9 @@ and so does an item whose history shows that somebody blocked it after the
 closure, or another one that a peer created at the id of a dependent. Where the
 receipt names no dependents yet, an item that was blocked before the closure is
 unblocked even if somebody made it wait for the closed one only afterwards.
-Where it names them, every entry it did not know counts as later, also one that a
-git merge or a salvaged history brings in during the pause, so an item that such an
-entry blocked stays blocked.
+Where it names them, every entry after the last one it knew counts as later, also one
+that a git merge or a salvaged history brings in during the pause, so an item that
+such an entry blocked stays blocked. One that a merge sorts in before counts as earlier.
 Once another writer ends a wait that a dependent had again, for an item it had
 waited for before, an undo no longer changes it. A block that names no item is
 such a wait only where a link of the closed item had made the dependent wait.
