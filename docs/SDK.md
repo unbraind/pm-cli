@@ -2617,8 +2617,10 @@ item history can remain in interrupted or abandoned journals. GC retains those
 recovery receipts. Do not include secrets in batch mutations. The receipt of a
 closing row also copies the blocked reason, the unblock note and the links of the
 dependents it unblocked, which no row has to name. A committed journal keeps them,
-also after a redaction of the item, until transaction GC removes it. GC takes
-only journals older than `checkpoints.retention_days`, 14 days unless you lower it.
+also after a redaction of the item, until transaction GC removes it. `pm gc`
+takes only journals older than `checkpoints.retention_days`, 14 days unless you
+lower it; a direct call of `runWorkspaceTransactionGc` uses the `retentionDays` it
+is given, so 0 removes a committed journal at once.
 The status receipt contains the validated journal and a SHA-256 `planDigest`
 over its ordered payload-bound step identifiers. Started/completed lists report
 persisted coordinator progress: a crash after apply but before recording can

@@ -142,6 +142,8 @@ describe("how far a step got on a dependent (pm-22pvb2)", () => {
     expect(judge([unblocks, blocksUnnamed, opens], extra, "open", linked)).toBe(expected);
     expect(judge([unblocks, waits, opens], extra, "open", linked)).toBe(expected);
     expect(judge([unblocks, blocksUnnamed], extra, "open", linked)).toBe("written");
+    // The wait goes on when the item names another blocker next.
+    expect(judge([unblocks, blocksUnnamed, names(omega)], extra, "open", linked)).toBe("written");
     // Without its name the item still waits for the closed one where that names it.
     expect(judge([unblocks, blocks(alpha), { change: ({ blocked_by: _by, ...item }) => without(item, () => true) }], extra, "open", linked)).toBe(expected === "written" ? "returned" : "written");
   });

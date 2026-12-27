@@ -1,4 +1,4 @@
-import { readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { link, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -8,6 +8,7 @@ import {
   type WorkspaceTransactionTransitionContext,
 } from "../../../../src/sdk/index.js";
 import { acquireLock } from "../../../../src/core/lock/lock.js";
+import { isSameFile } from "../../../../src/core/fs/fs-utils.js";
 import { getHistoryPath } from "../../../../src/core/store/paths.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { runHistoryCompactBulk } from "../../../../src/sdk/history-compact.js";
@@ -193,6 +194,24 @@ describe("histories that an unfinished transaction needs (pm-1o19vg)", () => {
       const after = await readFile(file, "utf8");
       expect(after.length).toBeGreaterThan(before.length);
       expect(after.startsWith(before)).toBe(true);
+    });
+  });
+
+  // A redaction refuses every spelling but the item's own by itself.
+  it.each(rewrites.filter(([operation]) => operation !== "history-redact"))("%s finds the item of an unfinished batch under a spelling that only its filesystem takes for the same", async (_operation, rewrite) => {
+    await withTracker(async (context) => {
+      await seed(context, ["update"]);
+      await stopAfter(context, "batch", [rows.update!]);
+      const files = (id: string) => [getHistoryPath(context.pmPath, id), path.join(context.pmPath, "tasks", `${id}.toon`)];
+      const [own, alias] = [files("pm-update"), files("PM-UPDATE")];
+      // Second names stand in for a filesystem that ignores case, where they exist already.
+      for (const [index, file] of own.entries()) await link(file, alias[index]!).catch((error: NodeJS.ErrnoException) => { expect(error.code).toBe("EEXIST"); });
+      await expect(rewrite(context, "PM-UPDATE")).rejects.toMatchObject({ context: { code: "history_transaction_unfinished", transaction_ids: ["batch"] } });
+      expect(await unfinishedTransactionsOf(context.pmPath, "PM-UPDATE", "pm-")).toEqual(["batch"]);
+      // An item of its own, where the filesystem tells the two apart.
+      await rm(alias[0]!);
+      await writeFile(alias[0]!, "");
+      expect(await unfinishedTransactionsOf(context.pmPath, "PM-UPDATE", "pm-")).toEqual(await isSameFile(own[0]!, alias[0]!) ? ["batch"] : []);
     });
   });
 

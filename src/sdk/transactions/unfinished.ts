@@ -11,10 +11,11 @@
  */
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { isFileMissingError } from "../../core/fs/fs-utils.js";
+import { isFileMissingError, isSameFile } from "../../core/fs/fs-utils.js";
 import { normalizeItemId, normalizeRawItemId } from "../../core/item/id.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
+import { getHistoryPath } from "../../core/store/paths.js";
 import { renderPmCommand } from "../command-line.js";
 import { mapWithFixedConcurrency } from "../extension/concurrency.js";
 import { readItemRecoveryData } from "./item-plan.js";
@@ -79,7 +80,10 @@ export async function unfinishedTransactionsOf(pmRoot: string, itemId: string, i
   const read = await mapWithFixedConcurrency(files.filter((name) => name.endsWith(".json")), JOURNAL_READS, async (name) => [name, await readKnownJournal(path.join(directory, name), before.get(name), idPrefix)] as const);
   const journals = new Map(read.filter((entry): entry is [string, KnownJournal] => entry[1] !== undefined));
   known = { directory, journals };
-  return [...journals].filter(([, { named }]) => named?.has(itemId)).map(([name]) => name.slice(0, -".json".length)).sort();
+  // A filesystem that ignores case finds the item under any spelling, and a journal names it in lower case as well.
+  const folded = itemId.toLowerCase();
+  const spellings = folded !== itemId && await isSameFile(getHistoryPath(pmRoot, itemId), getHistoryPath(pmRoot, folded)) ? [itemId, folded] : [itemId];
+  return [...journals].filter(([, { named }]) => spellings.some((id) => named?.has(id))).map(([name]) => name.slice(0, -".json".length)).sort();
 }
 
 /** Refuse to rewrite the history of an item that an unfinished transaction names. */

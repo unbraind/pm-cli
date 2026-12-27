@@ -19,9 +19,12 @@ interface MutationTarget {
 export interface DependentRecorder {
   /** Record them durably before the first one is written, with the status that the writes give them. */
   announce: (itemIds: readonly string[], status: string) => Promise<void>;
-  /** Record one again under its lock, where it is no longer what was recorded. False for another item that took its id. */
-  confirm: (itemId: string, document: ItemDocument, status: string) => Promise<boolean>;
+  /** Record one again under its lock, where it is no longer what was recorded, or answer why it stays as it is. */
+  confirm: (itemId: string, document: ItemDocument, status: string) => Promise<DependentRefusal | undefined>;
 }
+
+/** Why a step leaves a dependent alone: another item took its id, or somebody blocked it since the step named it. */
+export type DependentRefusal = "another_item" | "blocked_later";
 
 interface MutationAttribution extends MutationTarget {
   /** History message of an effect the caller gave none, kept apart so that no writer takes it for the caller's words (pm-zm2q04). */
@@ -86,8 +89,8 @@ function matchingContext(pmRoot: string, itemIds: readonly string[]): MutationAt
 export interface DependentWriter {
   /** Run the write to one of them. */
   write: <T>(dependentId: string, write: () => Promise<T>) => Promise<T>;
-  /** Called by that write once it holds the lock, before it changes the document, which it leaves alone where this answers false. */
-  confirm: (dependentId: string, document: ItemDocument) => Promise<boolean>;
+  /** Called by that write once it holds the lock, before it changes the document, which it leaves alone where this answers a reason. */
+  confirm: (dependentId: string, document: ItemDocument) => Promise<DependentRefusal | undefined>;
 }
 
 /**
@@ -101,7 +104,7 @@ export interface DependentWriter {
  */
 export async function announceDependentWrites(pmRoot: string, itemIds: readonly string[], dependentIds: readonly string[], status: string): Promise<DependentWriter> {
   const context = matchingContext(pmRoot, itemIds);
-  if (context?.dependents === undefined) return { write: (_dependentId, write) => write(), confirm: async () => true };
+  if (context?.dependents === undefined) return { write: (_dependentId, write) => write(), confirm: async () => undefined };
   const { historyContext, dependents } = context;
   // Also where there is none: a step that names none has none to finish, whoever blocks an item on the closed one later.
   await dependents.announce(dependentIds, status);

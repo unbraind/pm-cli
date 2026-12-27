@@ -423,7 +423,7 @@ async function autoUnblockResolvedDependents(
           const unresolved = blockers.filter((blocker) => !blocker.resolved).map((blocker) => blocker.id);
           if (!statusRegistry.blocked_statuses.has(document.metadata.status)) skipped = `status=${document.metadata.status}`;
           else if (unresolved.length > 0) skipped = `unresolved_blockers=${unresolved.join(",")}`;
-          else if (!(await dependents.confirm(candidate.id, document))) skipped = "another_item";
+          else skipped = await dependents.confirm(candidate.id, document);
           if (skipped !== undefined) return { changedFields: [] };
           blockerIds = [...new Set([...candidate.blocker_ids, ...blockers.map((blocker) => blocker.id)])];
           /* c8 ignore start -- normal auto-unblock candidates carry dependency metadata; fallback preserves hand-edited scalar-only blockers. */

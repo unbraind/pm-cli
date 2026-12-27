@@ -239,7 +239,7 @@ export function isBlockedSince(history: readonly HistoryEntry[], since: string |
     const status = normalizeStatusInput(value, statuses);
     return status === undefined ? undefined : statuses.blocked_statuses.has(status);
   };
-  const later = typeof since === "string" ? givenStatuses(history, true).filter(({ ts }) => compareTimestampStrings(ts, since) > 0) : givenStatuses(history.slice(since.history_length), false);
+  const later = typeof since === "string" ? givenStatuses(history, true).filter(({ ts }) => compareTimestampStrings(ts, since) > 0) : givenStatuses(history.slice(since.history_length), history[since.history_length - 1]?.op === "delete");
   return later.some(({ op, status, earlier, isNew }) => !MAINTENANCE.test(op) && blocks(status) === true && (isNew || blocks(earlier) === false));
 }
 

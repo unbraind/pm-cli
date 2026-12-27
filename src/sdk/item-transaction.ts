@@ -9,7 +9,7 @@ import crypto from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { runGet, type GetResult } from "./query/get.js";
 import { constants, readFileSync, type Stats } from "node:fs";
-import { isFileMissingError, readRegularFile, transactionPreviewNonRegularFileError } from "../core/fs/fs-utils.js";
+import { isFileMissingError, isSameFile, readRegularFile, transactionPreviewNonRegularFileError } from "../core/fs/fs-utils.js";
 import { cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { getActiveExtensionHooks, getActiveExtensionRegistrations, runWithPreviewMutationGuards, setActiveExtensionRegistrations } from "../core/extensions/index.js";
@@ -640,21 +640,27 @@ const readDependentHistory = (pmRoot: string, id: string): Promise<HistoryEntry[
 /**
  * Add the dependents that a closing row is about to unblock to its receipt, as
  * they are before, so a rollback can return them (pm-22pvb2). Each is recorded
- * again under its lock where another writer changed it in between.
+ * again under its lock where another writer changed it in between. One that
+ * somebody blocked since is left alone: judged by the history whose length is
+ * recorded, and under the lock by what follows it, so no entry escapes both.
+ *
+ * @param closedAt - When the item was closed, for a row that stopped before it named any dependent.
  */
-function dependentRecorder(config: { pmRoot: string; transactionId: string }, stepId: string, captured: WorkspaceTransactionJsonValue | undefined, recapture: Recapture): DependentRecorder {
+function dependentRecorder(config: { pmRoot: string; transactionId: string }, stepId: string, captured: WorkspaceTransactionJsonValue | undefined, recapture: Recapture, closedAt?: string): DependentRecorder {
   const receipt = captured as Record<string, WorkspaceTransactionJsonValue>;
   const records = new Map((readRecordedDependents(config, stepId, receipt.dependents) ?? []).map((record) => [record.target_id, record]));
   const recordOf = (itemId: string): RecordedDependent | undefined => [...records.values()].find((record) => record.item_id === itemId);
   const store = () => recapture!({ ...receipt, dependents: [...records.values()] as unknown as WorkspaceTransactionJsonValue });
+  const readStatuses = async () => resolveRuntimeStatusRegistry((await readSettings(config.pmRoot)).schema);
   return {
     async announce(ids, status) {
       for (const itemId of ids.filter((candidate) => recordOf(candidate) === undefined)) {
         const id = await storageIdOf(config.pmRoot, itemId);
         // Read before the item, so that a change in between counts among the later entries.
-        const { length } = await readDependentHistory(config.pmRoot, id);
+        const history = await readDependentHistory(config.pmRoot, id);
         const snapshot = await readExactItemSnapshot(config.pmRoot, id);
-        if (snapshot !== undefined) records.set(id, describeDependent(id, snapshot.document, length, status));
+        if (snapshot === undefined || (closedAt !== undefined && isBlockedSince(history, closedAt, await readStatuses()))) continue;
+        records.set(id, describeDependent(id, snapshot.document, history.length, status));
       }
       await store();
     },
@@ -662,15 +668,17 @@ function dependentRecorder(config: { pmRoot: string; transactionId: string }, st
       // The caller holds the lock of the item it found under this id.
       const id = (await locateStorageId(config.pmRoot, itemId))!;
       const earlier = records.get(id);
-      if (earlier?.created_at !== document.metadata.created_at) return false;
+      if (earlier?.created_at !== document.metadata.created_at) return "another_item";
+      const history = await readDependentHistory(config.pmRoot, id);
+      if (isBlockedSince(history, earlier!, await readStatuses())) return "blocked_later";
       // The history is counted again as well: maintenance can have shortened it before the journal
       // named the item, and a wrong count would hide the entry of the step.
-      const current = describeDependent(id, document, (await readDependentHistory(config.pmRoot, id)).length, status);
+      const current = describeDependent(id, document, history.length, status);
       if (!isDeepStrictEqual(current, earlier)) {
         records.set(id, current);
         await store();
       }
-      return true;
+      return undefined;
     },
   };
 }
@@ -1208,12 +1216,6 @@ async function resolveSnapshotStorageId(pmRoot: string, storageId: string, ownId
     const [sameItem, sameHistory] = await Promise.all([isSameFile(stored.itemPath, own.itemPath), isSameFile(getHistoryPath(pmRoot, storageId), getHistoryPath(pmRoot, ownId))]);
     return sameItem && sameHistory ? ownId : storageId;
   });
-}
-
-/** True when two paths name one file (a case alias on a case-insensitive filesystem, or a hard link); false once either is gone. */
-async function isSameFile(left: string, right: string): Promise<boolean> {
-  const [leftStats, rightStats] = await Promise.allSettled([stat(left), stat(right)]);
-  return leftStats.status === "fulfilled" && rightStats.status === "fulfilled" && leftStats.value.dev === rightStats.value.dev && leftStats.value.ino === rightStats.value.ino;
 }
 
 /** The storage id the store's lookup resolves a raw id to now, as `get` resolves it; undefined when none answers. */
@@ -2050,6 +2052,8 @@ interface WrittenRow {
   storageId: string;
   /** The dependents that still wait for the row, where it stopped in between. */
   dependentIds: string[];
+  /** When the row closed the item, where its receipt names no dependents yet. */
+  closedAt?: string;
 }
 
 /** Read what a row that can close its item has written and what it still has to unblock, or nothing where it has not written. A finished undo drops the receipt. */
@@ -2072,8 +2076,8 @@ async function findWrittenRow(config: BulkMutationStepConfig, stepId: string, ca
   if (closure === undefined || !isCloseStatus(snapshot.status, statuses)) return row;
   const waiting = await runInActiveExtensionScope(config.pmRoot, () => listWaitingDependents(config.pmRoot, snapshot.storageId));
   const recorded = readRecordedDependents(config, stepId, read.receipt.dependents);
-  const dependentIds = recorded === undefined ? await keepEarlierWaits(config.pmRoot, waiting, closure.ts, statuses) : await keepUnwrittenDependents(config, stepId, snapshot.storageId, waiting, recorded, statuses);
-  return { ...row, dependentIds };
+  if (recorded === undefined) return { ...row, dependentIds: await keepEarlierWaits(config.pmRoot, waiting, closure.ts, statuses), closedAt: closure.ts };
+  return { ...row, dependentIds: await keepUnwrittenDependents(config, stepId, snapshot.storageId, waiting, recorded, statuses) };
 }
 
 /**
@@ -2107,9 +2111,9 @@ async function keepUnwrittenDependents(config: { pmRoot: string; transactionId: 
 }
 
 /** Unblock the dependents that an interrupted closing row left waiting, if any, as a part of its step. */
-async function finishDependents(config: BulkMutationStepConfig, stepId: string, { storageId, dependentIds }: WrittenRow, captured: WorkspaceTransactionJsonValue | undefined, recapture: Recapture): Promise<string[]> {
+async function finishDependents(config: BulkMutationStepConfig, stepId: string, { storageId, dependentIds, closedAt }: WrittenRow, captured: WorkspaceTransactionJsonValue | undefined, recapture: Recapture): Promise<string[]> {
   if (dependentIds.length === 0) return [];
-  return writeAsStep(config, stepId, storageId, () => unblockWaitingDependents(config.pmRoot, storageId, dependentIds, config.author), dependentRecorder(config, stepId, captured, recapture));
+  return writeAsStep(config, stepId, storageId, () => unblockWaitingDependents(config.pmRoot, storageId, dependentIds, config.author), dependentRecorder(config, stepId, captured, recapture, closedAt));
 }
 
 /**

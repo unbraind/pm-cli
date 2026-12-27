@@ -11,6 +11,7 @@ import {
   type WorkspaceTransactionTransitionContext,
 } from "../../../../src/sdk/index.js";
 import { acquireLock } from "../../../../src/core/lock/lock.js";
+import type { PmCliError } from "../../../../src/core/shared/errors.js";
 import { readLocatedItem } from "../../../../src/core/store/item-store.js";
 import { getItemPath } from "../../../../src/core/store/paths.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
@@ -100,6 +101,15 @@ async function importOther({ pmPath }: Context, id: string, status: string, fiel
     pmRoot: pmPath, id: `pm-${id}`, itemPath: getItemPath(pmPath, "Task", `pm-${id}`, "toon"), author: "peer", message: "Import", settings: await readSettings(pmPath), conflictWarningPrefix: "spec_import_lock_conflict",
     document: { metadata: { id: `pm-${id}`, title: "Other", description: "", type: "Task", status, priority: 2, tags: [], created_at: "2026-11-16T00:00:00.000Z", updated_at: "2026-11-16T00:00:00.000Z", ...fields }, body: "" } as never,
   });
+}
+
+/** How a peer blocks Beta. */
+const byPeer = { blocked_by: "pm-alpha", blocked_reason: "Peer" };
+
+/** A peer opens Beta and blocks it again. */
+async function openAndBlock({ client }: Context): Promise<void> {
+  await client.update("beta", { status: "open", unset: ["blocked_by", "blocked_reason"], depRemove: ["id=pm-alpha,kind=blocked_by"], author: "peer", force: true });
+  await client.update("beta", { status: "blocked", blockedBy: "pm-alpha", blockedReason: "Peer", author: "peer", force: true });
 }
 
 /** Let a peer act whose clock is an hour behind, or ahead by the given hours. */
@@ -842,6 +852,48 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
     });
   });
 
+  it("leaves a dependent blocked that a peer opened and blocked again between its naming and its lock", async () => {
+    await withBlocked(async (context) => {
+      let starts = 0;
+      peer.started = async () => { if ((starts += 1) === 2) await asPeer(() => openAndBlock(context)); };
+      const { results } = await commit(context, [closings[0]![1]]);
+      expect(Object.values(results)).toMatchObject([{ warnings: ["auto_unblock_skipped:pm-beta:blocked_later"] }]);
+      expect(await readItem(context, "beta")).toMatchObject({ status: "blocked", blocked_reason: "Peer" });
+    });
+  });
+
+  it.each<[string, boolean, (context: Context) => Promise<unknown>, ((context: Context) => Promise<unknown>)?]>([
+    ["opens and blocks a named dependent again", true, openAndBlock],
+    ["opens and blocks a dependent again that no receipt names", false, openAndBlock],
+    ["replaces a named dependent", true, (context) => replaceItem(context, "beta", "blocked", byPeer)],
+    ["replaces a dependent that no receipt names", false, (context) => replaceItem(context, "beta", "blocked", byPeer)],
+    ["deletes a dependent that no receipt names, and stores another item there", false, ({ client }) => client.delete("beta", { author: "peer", force: true }), (context) => importOther(context, "beta", "blocked", byPeer)],
+  ])("keeps the block of a peer that %s at any moment before a resumed batch locks it", async (_name, isNamed, act, finish) => {
+    const outcomes: string[] = [];
+    // Each round lets the peer act one read of the dependent's history later, until the batch holds the lock.
+    while (outcomes.at(-1) !== "locked") {
+      await withBlocked(async (context) => {
+        const release = await acquireLock(context.pmPath, "pm-beta", 1800, "peer", false, false, 0);
+        await expect(commit(context, [closings[0]![1]], once("step_applied", undefined, crash))).rejects.toThrow("Crash");
+        await release();
+        if (!isNamed) await forgetDependents(context);
+        let reads = 0;
+        let outcome = "unreached";
+        peer.entriesReading = async (id) => {
+          if (id !== "pm-beta" || (reads += 1) !== outcomes.length + 1) return;
+          delete peer.entriesReading;
+          outcome = await act(context).then(() => "kept", (error: PmCliError) => { expect(error.context.code).toBe("lock_conflict"); return "locked"; });
+          if (finish !== undefined && outcome === "kept") peer.entriesRead = async () => { delete peer.entriesRead; await finish(context); };
+        };
+        await commit(context, [closings[0]![1]]);
+        expect(outcome).not.toBe("unreached");
+        expect(await readItem(context, "beta"), `read ${reads}`).toMatchObject(outcome === "kept" ? { status: "blocked", ...byPeer } : { title: "Beta", status: "open" });
+        outcomes.push(outcome);
+      });
+    }
+    expect(outcomes.length).toBeGreaterThan(2);
+  });
+
   it("counts the history of a dependent again that a compaction shortened before the row named it", async () => {
     await withBlocked(async (context) => {
       for (const title of ["One", "Two", "Three"]) await context.client.update("beta", { title });
@@ -1063,7 +1115,9 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
         expect(await readFile(file, "utf8")).toMatch(/^id: gamma$/mu);
         // An edit after the closure does not make the item wait since then.
         await context.client.update("beta", { title: "Beta, edited", author: "peer", force: true });
-        await expect(commit(context, [closings[0]![1]])).resolves.toMatchObject({ status: "committed" });
+        // The row passes over an item that somebody blocked since, so it has nothing to say about it.
+        const { results } = await commit(context, [closings[0]![1]]);
+        expect(Object.values(results)).toMatchObject([{ warnings: ["auto_unblocked:pm-beta:resolved_blockers=pm-alpha"] }]);
         expect(await readItem(context, "gamma")).toMatchObject({ status, blocked_by: "pm-alpha", blocked_reason: "Verify Alpha first" });
         expect(await readItem(context, "beta")).toMatchObject({ status: "open", title: "Beta, edited" });
       });

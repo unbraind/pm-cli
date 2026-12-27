@@ -17,6 +17,12 @@ export async function ensureDir(dirPath: string): Promise<void> {
   await fs.mkdir(dirPath, { recursive: true });
 }
 
+/** True when two paths name one file (a case alias on a case-insensitive filesystem, or a hard link); false once either is gone. */
+export async function isSameFile(left: string, right: string): Promise<boolean> {
+  const [leftStats, rightStats] = await Promise.allSettled([fs.stat(left), fs.stat(right)]);
+  return leftStats.status === "fulfilled" && rightStats.status === "fulfilled" && leftStats.value.dev === rightStats.value.dev && leftStats.value.ino === rightStats.value.ino;
+}
+
 /** Implements path exists for the public runtime surface of this module. */
 export async function pathExists(targetPath: string): Promise<boolean> {
   try {
