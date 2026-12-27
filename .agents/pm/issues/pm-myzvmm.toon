@@ -1,0 +1,24 @@
+id: pm-myzvmm
+title: "The secret guard adds about 28 ms to every cold mutation by compiling its patterns, which leaves the create start-up budget no room on a slower runner"
+description: A cold pm create spends about 28 of 377 ms in the secret guard although its text is one letter long. The hosted start-up gate for create then failed at 400 ms against a limit of 398 ms on a slower runner.
+type: Issue
+status: open
+priority: 2
+tags[4]: "area:cli",performance,secret-guard,startup
+created_at: "2026-12-27T10:38:26.903Z"
+updated_at: "2026-12-27T12:08:23.084Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "The first and the second guard scan in one process are timed separately, and the result names the cause of the start-up cost.; A cold create whose text cannot match any rule spends at most 5 ms in the guard on the machine that measured 28 ms before.; Every precondition that skips a rule is proven not to hide a finding: a differential test over the detector corpus and generated texts reports the same findings with and without it.; The start-up budgets and the detection grammar are unchanged."
+parent: pm-9rxu
+risk: medium
+confidence: 80
+expected_result: A cold create whose text cannot match any rule spends at most 5 ms in the secret guard.
+actual_result: 28.4 ms of a 377 ms cold create are spent in evaluateMutationGuard for a one-letter title.
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-yse5dt,related,"2026-12-27T12:08:22.752Z","harness:claude-code","cli:update:dep",detected
+files[3]{path,scope,note}:
+  scripts/bench/cli-transport-budgets.json,project,the start-up limits
+  src/core/shared/secret-rules.ts,project,the patterns that are compiled at first use
+  src/sdk/mutation-guard.ts,project,runs every rule over each guarded value
+body: "## Observed\n\nEvery guarded mutation spends about 28 ms of CPU time in the secret guard before it does any work, even when its only text is a one-letter title. A CPU profile of five cold `pm create --create-mode progressive --title T --type Task --json` runs (Node 26.13.1, x64 Linux, 200 microsecond samples, mapped back through the bundle's source maps) gives, per run of about 377 ms:\n\n- `evaluateMutationGuard`: 28.4 ms in total\n- `flatMatches` in `src/core/shared/secret-rules.ts`: 12.4 ms of its own time\n- `findPrivateHomePathMatches` in the same file: 9.6 ms of its own time\n\nThe text is far too short for matching to cost that. The likely cause is that each pattern is compiled at its first use in the process, the home-path pattern with its Unicode classes above all. That is an inference from the profile, to be confirmed by timing the first and the second scan in one process.\n\n## Why it matters\n\nThe cold start-up gate allows `create` a best run of 398 ms (373 ms and a 25 ms noise margin). A hosted run of the static gates on 2026-12-27 measured 400 ms and failed, while two earlier heads of the same branch had passed. The limit is so close that a slower hosted runner can stop a release without any regression.\n\n## Directions\n\n- Scan every distinct text once per process and skip a rule when a cheap, exact precondition cannot hold, for example no path separator and no encoded byte for the home-path rule. The precondition must be proven never to hide a finding.\n- Compile a rule's pattern only when its precondition holds.\n- Leave the detection grammar and the start-up budgets as they are."

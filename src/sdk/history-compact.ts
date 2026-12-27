@@ -459,10 +459,20 @@ function buildHistoryCompactEntries(params: {
 }
 
 /** Implements run history compact for the public runtime surface of this module. */
-export async function runHistoryCompact(
+export function runHistoryCompact(
   id: string,
   options: HistoryCompactCommandOptions,
   global: GlobalOptions,
+): Promise<HistoryCompactResult> {
+  return compactHistory(id, options, global);
+}
+
+/** Compact one stream. A sweep spares the ones that an unfinished transaction needs, forced or not. */
+async function compactHistory(
+  id: string,
+  options: HistoryCompactCommandOptions,
+  global: GlobalOptions,
+  sparesTransactions = false,
 ): Promise<HistoryCompactResult> {
   const { pmRoot, settings, typeRegistry } = await resolveHistoryWorkspace(
     global.path,
@@ -480,6 +490,7 @@ export async function runHistoryCompact(
     typeRegistry,
     operation: "history-compact",
     options,
+    sparesTransactions,
     /** Derive the checkpoint plan from the transaction's single input snapshot. */
     transform: (snapshot) =>
       buildHistoryCompactPlan(subject, options, snapshot),
@@ -647,6 +658,8 @@ export interface HistoryCompactBulkItemResult extends ItemRevisionConflictRowFie
   entries_after: number | null;
   /** Value that configures or reports skip reason for this contract. */
   skip_reason: HistoryCompactBulkSkipReason | null;
+  /** The unfinished transactions that keep the stream as it is, for a stream skipped as `unfinished_transaction`. */
+  transaction_ids?: string[];
   /** Value that configures or reports changed for this contract. */
   changed: boolean;
   /** Value that configures or reports error for this contract. */
@@ -797,24 +810,23 @@ async function runHistoryCompactBulkRow(params: {
   compacted: boolean;
   errored: boolean;
 }> {
-  if (!params.row.selected) {
-    return {
-      selected: false,
-      compacted: false,
-      errored: false,
-      result: {
-        id: params.row.id,
-        outcome: "skipped",
-        entries_before: params.row.entries,
-        entries_after: null,
-        skip_reason: params.row.skip_reason,
-        changed: false,
-        error: null,
-      },
-    };
-  }
+  const skipped = (why: Pick<HistoryCompactBulkItemResult, "skip_reason" | "transaction_ids">) => ({
+    selected: false,
+    compacted: false,
+    errored: false,
+    result: {
+      id: params.row.id,
+      outcome: "skipped" as const,
+      entries_before: params.row.entries,
+      entries_after: null,
+      ...why,
+      changed: false,
+      error: null,
+    },
+  });
+  if (!params.row.selected) return skipped({ skip_reason: params.row.skip_reason });
   try {
-    const result = await runHistoryCompact(
+    const result = await compactHistory(
       params.row.id,
       {
         dryRun: params.dryRun,
@@ -823,6 +835,7 @@ async function runHistoryCompactBulkRow(params: {
         force: params.options.force,
       },
       params.global,
+      true,
     );
     return {
       selected: true,
@@ -839,6 +852,11 @@ async function runHistoryCompactBulkRow(params: {
       },
     };
   } catch (error) {
+    // Refused also under the item lock, so a transaction that starts during the sweep keeps its history. Whoever settles
+    // it can name the item on its own.
+    if (error instanceof PmCliError && error.code === "history_transaction_unfinished") {
+      return skipped({ skip_reason: "unfinished_transaction", transaction_ids: error.context.transaction_ids as string[] });
+    }
     return {
       selected: true,
       compacted: false,

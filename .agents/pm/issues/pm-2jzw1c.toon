@@ -1,0 +1,22 @@
+id: pm-2jzw1c
+title: "An interrupted undo leaves a dependent open that waited for two items of the batch, when another writer closes one of them again"
+description: "The receipt of the last closure alone names a dependent that waited for several items of a batch. If somebody closes that item again before a stopped undo is repeated, the dependent does not wait for the other, reopened item any more."
+type: Issue
+status: open
+priority: 3
+tags[4]: "area:sdk",dependents,rollback,transactions
+created_at: "2026-12-27T11:37:37.808Z"
+updated_at: "2026-12-27T11:47:47.657Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "After the sequence in the body, beta is blocked and waits for alpha.; If alpha is closed again before the undo ends, beta is open.; A decision that another writer made about beta since the unblocking stays, as for the dependents of a single closure.; Specs cover both orders of the two closures and an undo that is not interrupted."
+parent: pm-doxj
+risk: medium
+confidence: 90
+expected_result: "Beta waits for alpha again, because alpha is open and nobody decided that beta may start."
+actual_result: "Beta stays open without its link to alpha, while alpha is open again."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-22pvb2,discovered_from,"2026-12-27T11:37:37.808Z","harness:claude-code","cli:create:dep",detected
+files[1]{path,scope,note}:
+  src/sdk/item-transaction.ts,project,compensateByRestore returns the dependents of its own row only
+body: "## Observed\n\nBeta waits for alpha and omega. A batch closes both, so the second closure unblocks beta, and only that row's receipt names it. The undo runs backwards:\n\n1. It reopens omega and stops at the lock of beta, which another writer holds.\n2. Another writer closes omega again.\n3. The undo is repeated. Omega is closed by somebody else's decision, so the row returns none of its dependents. The undo then reopens alpha, and the batch is settled as abandoned.\n\nBeta stays open without its link to alpha, although alpha is open again and nobody decided that beta may start. Without the other writer's closure the repeated undo returns beta correctly.\n\nMeasured on 2026-12-27 on the build of PR #1912. Released versions never return dependents of a rolled back closure at all, so this is a remaining gap and no regression.\n\n## Direction\n\nA dependent belongs to every item it had waited for, not only to the row whose closure was the last one. When the undo reopens an item, it should also return the dependents that later rows of the same batch recorded with that item among their blockers and that still show the unblocking. The blocker that somebody closed again stays in the links, which is harmless: it is resolved. If the reopened item is closed again meanwhile, the same dependents have to be unblocked, as the undo does for its own."

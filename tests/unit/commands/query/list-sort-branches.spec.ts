@@ -8,8 +8,7 @@ const pathExistsMock = vi.fn<() => Promise<boolean>>();
 const readFileIfExistsMock = vi.fn<() => Promise<string | null>>();
 const writeFileAtomicMock = vi.fn<() => Promise<void>>();
 const readSettingsMock = vi.fn<() => Promise<unknown>>();
-const listAllItemMetadataMock = vi.fn<() => Promise<ItemMetadata[]>>();
-const listAllItemMetadataWithBodyMock = vi.fn<() => Promise<Array<ItemMetadata & { body: string }>>>();
+const listSharedItemMetadataMock = vi.fn<() => Promise<ItemMetadata[]>>();
 let trackerRoot: string;
 
 vi.mock("../../../../src/core/fs/fs-utils.js", () => ({
@@ -23,9 +22,7 @@ vi.mock("../../../../src/core/store/settings.js", () => ({
 }));
 
 vi.mock("../../../../src/core/store/item-store.js", () => ({
-  listAllItemMetadata: listAllItemMetadataMock,
-  listAllItemMetadataLight: listAllItemMetadataMock,
-  listAllItemMetadataWithBody: listAllItemMetadataWithBodyMock,
+  listSharedItemMetadata: listSharedItemMetadataMock,
 }));
 
 beforeAll(async () => {
@@ -110,8 +107,7 @@ describe("runList sorting branches", () => {
         updated_at: "2026-02-18T00:06:00.000Z",
       },
     ];
-    listAllItemMetadataMock.mockResolvedValue(baseItems);
-    listAllItemMetadataWithBodyMock.mockResolvedValue(baseItems.map((item) => ({ ...item, body: "" })));
+    listSharedItemMetadataMock.mockResolvedValue(baseItems);
   });
 
   it("orders open items before terminal then applies priority/updated/id tie-breakers", async () => {
@@ -141,7 +137,7 @@ describe("runList sorting branches", () => {
   });
 
   it("covers terminal-first comparator branch", async () => {
-    listAllItemMetadataMock.mockResolvedValueOnce([
+    listSharedItemMetadataMock.mockResolvedValueOnce([
       {
         id: "pm-terminal-first",
         title: "terminal-first",
@@ -188,7 +184,7 @@ describe("runList sorting branches", () => {
   });
 
   it("covers nullable deadline and parent sort branches", async () => {
-    listAllItemMetadataMock.mockResolvedValueOnce([
+    listSharedItemMetadataMock.mockResolvedValueOnce([
       {
         id: "pm-parent-a",
         title: "parent-a",
@@ -233,7 +229,7 @@ describe("runList sorting branches", () => {
     const byDeadlineAsc = await runList(undefined, { sort: "deadline", order: "asc" }, { path: trackerRoot });
     expect(byDeadlineAsc.items.map((item) => item.id)).toEqual(["pm-parent-a", "pm-parent-b", "pm-parent-null"]);
 
-    listAllItemMetadataMock.mockResolvedValueOnce([
+    listSharedItemMetadataMock.mockResolvedValueOnce([
       {
         id: "pm-parent-a",
         title: "parent-a",

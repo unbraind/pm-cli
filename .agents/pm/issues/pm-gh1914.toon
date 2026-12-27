@@ -1,0 +1,29 @@
+id: pm-gh1914
+title: "GH-1914: the first example of README and quickstart links a test script that exists only in this repository"
+description: "The 60 second example in README.md, the quickstart and the agent guide link node scripts/run-tests.mjs and the file src/core/lock/lock.ts. Both exist only in this repository, so everyone who copies the example into a project of their own gets exit code 5 in the first minute, and the next line closes the item as tested."
+type: Issue
+status: open
+priority: 2
+tags[4]: agent-ux,docs,"gh:1914",onboarding
+created_at: "2026-12-27T06:52:47.879Z"
+updated_at: "2026-12-27T06:52:49.716Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: Every command of the README example and of the quickstart section Link Work Artifacts succeeds in an empty folder with the packed CLI. One line says where the test command of the own project belongs. Commands of this repository stand only in contributor documents. A test runs the code block of the README in an empty folder.
+parent: pm-u9d0
+risk: low
+confidence: high
+severity: medium
+repro_steps: 1) Install the CLI in an empty folder and run pm init. 2) Follow the 60 second example of README.md line by line.
+expected_result: Every line succeeds.
+actual_result: "pm test --run exits 5, because scripts/run-tests.mjs does not exist there."
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-surv,related,"2026-12-27T06:52:47.879Z","harness:claude-code","cli:create:dep",detected
+  pm-xgcp18,related,"2026-12-27T06:52:47.879Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-27T06:52:49.716Z","harness:claude-code","Reproduced from the documents of the current build: README.md line 93, docs/QUICKSTART.md line 128 and docs/AGENT_GUIDE.md line 91 name a script that the package does not contain, and README.md line 92 and docs/QUICKSTART.md line 126 name a source file of this repository. The gate that would find such lines is pm-xgcp18, and pm-surv fixed the same command in the guidance that init writes.\n"
+files[3]{path,scope}:
+  README.md,project
+  docs/QUICKSTART.md,project
+  docs/AGENT_GUIDE.md,project
+body: ""

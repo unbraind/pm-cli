@@ -7,6 +7,7 @@ import {
   ensureDir,
   isFileAbsentError,
   isFileMissingError,
+  isSameFile,
   pathExists,
   readFileIfExists,
   removeFileIfExists,
@@ -40,6 +41,16 @@ describe("core/fs/fs-utils", () => {
     else expect(error.context.preview_storage?.relative_entry).toBe(relative);
     if (entry && relative === undefined) expect([error.message, JSON.stringify(error), ...(error.context.nextSteps ?? [])].join("\n")).not.toContain(entry);
     expect(error.context.nextSteps).toEqual(expect.arrayContaining([expect.stringContaining("do not follow link targets")]));
+  });
+
+  it("tells whether two paths name one file", async () => {
+    await withTempDir("pm-cli-fs-utils-", async (tempDir) => {
+      const [file, second, other, missing] = ["file", "second", "other", "missing"].map((name) => path.join(tempDir, name)) as [string, string, string, string];
+      await fs.writeFile(file, "same");
+      await fs.link(file, second);
+      await fs.writeFile(other, "same");
+      expect(await Promise.all([[file, file], [file, second], [file, other], [file, missing], [missing, file], [missing, missing]].map(([left, right]) => isSameFile(left!, right!)))).toEqual([true, true, false, false, false, false]);
+    });
   });
 
   it("creates directories and resolves path existence", async () => {

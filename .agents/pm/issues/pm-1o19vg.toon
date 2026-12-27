@@ -2,11 +2,13 @@ id: pm-1o19vg
 title: "History compaction drops the step markers of an unfinished transaction, so its retry writes a finished row again"
 description: "Each row of an item transaction proves itself by a marker in the history of its item. pm history-compact merges that event into a checkpoint. When a batch stopped after a row and the history is compacted before the retry, the row counts as never written, runs again, and overwrites what others changed in between."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: "area:sdk",history,integrity,transactions
 created_at: "2026-12-26T16:17:41.020Z"
-updated_at: "2026-12-26T17:07:34.761Z"
+updated_at: "2026-12-27T16:16:39.245Z"
+closed_at: "2026-12-27T02:01:54.613Z"
+completed_at: "2026-12-27T02:01:54.613Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: "A retry never writes a row again that an earlier attempt finished, also when the history of its item was compacted, repaired or redacted in between; the refusal names the transaction and the command that settles it; a test covers every row kind for each of the three rewrites; an item without an unfinished transaction is compacted as before"
@@ -15,14 +17,63 @@ risk: medium
 confidence: high
 severity: high
 repro_steps: "Commit a batch with one update row and stop it at step_applied, run pm history-compact on the item, change its title as another author, then commit the same batch again"
+resolution: "history-compact, history-redact and history-repair refuse with history_transaction_unfinished, name the transaction and say how to settle it; bulk compaction skips the stream. After a forced rewrite the transaction refuses the row instead of writing it again."
 expected_result: "The title of the other author stays, or the retry is refused"
-actual_result: The row runs again and overwrites the title
+actual_result: The compaction is refused; after a forced one the retry is refused and the title of the other author stays
 affected_version: 2026.12.26
 component: sdk
-dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-hwqp51,discovered_from,"2026-12-26T16:17:41.020Z","harness:claude-code","cli:create:dep",detected
+  pm-hs54pa,related,"2026-12-27T02:01:18.421Z","harness:claude-code","cli:update:dep",detected
+comments[5]{created_at,author,text}:
+  "2026-12-27T02:00:43.647Z","harness:claude-code","history-compact, history-redact and history-repair refuse with history_transaction_unfinished while an unfinished transaction names the item. The check runs before the plan is reported, previews included, and again under the item lock. Bulk compaction skips such streams with skip_reason unfinished_transaction and the transaction ids. A repair that only appends passes, because it keeps the history a transaction relies on.\n\nThe refusal names the transaction and how to settle it: commit the same document again under its id (pm item mutate --transaction-id <id> --from <document>), or abandon it with client.itemTransactions.abandon. With --force the rewrite runs and warns; the transaction then refuses the row with transaction_partial_mutation instead of writing it again, also after a rewrite by an earlier version.\n\nA row reads the history it starts from under the item lock, so a rewrite either finds the journal or ends before the row reads. pm health no longer calls such a stream unrepairable. history-repair --salvage-tail is not refused: a transaction whose history cannot be read could not be settled without it.\n\nThe CLI and MCP still have no command to list, resume or abandon such a transaction; that is pm-hs54pa.\n\nTests: tests/unit/sdk/transactions/unfinished-history.spec.ts (every row kind against each of the three rewrites, races, forced rewrites, bulk) and tests/unit/sdk/governance/history-drift-remedies.spec.ts.\n"
+  "2026-12-27T03:04:06.340Z","harness:claude-code","Review of PR #1912 found four cases, all reproduced, fixed and covered in tests/unit/sdk/transactions/unfinished-history.spec.ts:\n\n- An append-only repair was refused when the stream held CRLF line ends or extra spaces. The check now compares records, not bytes.\n- `history-compact --all-streams --force` could rewrite a stream of a transaction that started while the sweep waited for the item. The sweep now asks under the item lock and skips the stream even when forced.\n- A batch of 2026.12.26 whose close or release row had been compacted could be neither resumed nor abandoned. Such a row now counts as done when the item is in the state the row leaves, can be abandoned when it never wrote, and is refused only where it would run again.\n- The read of a row's starting history waited for the lock less patiently than the write of the same row, and ignored its `force`. Both now use the same rules.\n"
+  "2026-12-27T06:52:52.250Z","harness:claude-code","Three corrections from the review: a forced rewrite names the transactions it finds under the item lock, also one that began while the rewrite waited; the journals are read 16 at a time, so a tracker with hundreds of them does not run out of file descriptors; and the documents say what --force risks instead of calling the transaction lost, because a close or release row can still settle after a forced compaction.\n"
+  "2026-12-27T10:38:41.967Z","harness:claude-code","Review follow-up: an id written with a leading hash sign or spaces around it (`\" #PM-Upper\"`) now finds the unfinished transaction too. The lookup normalised only the letter case and the prefix before, while the commands accept the hash sign.\n"
+  "2026-12-27T16:16:32.023Z","harness:claude-code","Review follow-up: on a filesystem that ignores case, `pm history-repair PM-UPDATE` found the item `pm-update` and rewrote its history although an unfinished transaction names the item. The lookup compared spellings only. It now also takes the lower-case spelling where both names lead to one history file, so two items that differ only in case on another filesystem stay apart. Evidence: `tests/unit/sdk/transactions/unfinished-history.spec.ts` (\"finds the item of an unfinished batch under a spelling that only its filesystem takes for the same\"), with second names of the files where the filesystem tells them apart, for a compaction and a repair. A redaction refuses any other spelling by itself already.\n"
 notes[1]{created_at,author,text}:
   "2026-12-26T17:07:34.761Z","harness:claude-code","Reported in the review of PR #1907: a handoff row that started and never wrote is refused as well when its history was compacted before the batch is abandoned, and the journal stays in compensating. When compaction refuses or skips an item that an unfinished batch names, this case is gone too."
-files[1]{path,scope,note}:
-  src/sdk/item-transaction.ts,project,stepProgress reads the markers and readRestoreReceipt the fingerprint
+files[6]:
+  - path: src/core/fs/fs-utils.ts
+    scope: project
+    note: isSameFile tells whether two spellings lead to one history file
+  - path: src/sdk/history-compact.ts
+    scope: project
+  - path: src/sdk/history/maintenance.ts
+    scope: project
+  - path: src/sdk/item-transaction.ts
+    scope: project
+    note: stepProgress reads the markers and readRestoreReceipt the fingerprint
+  - path: src/sdk/transactions/unfinished.ts
+    scope: project
+  - path: tests/unit/sdk/transactions/unfinished-history.spec.ts
+    scope: project
+tests[2]:
+  - command: node scripts/run-tests.mjs test -- tests/unit/sdk/transactions/unfinished-history.spec.ts
+    scope: project
+    provenance:
+      author: "harness:claude-code"
+      created_at: "2026-12-27T01:06:33.929Z"
+      source_kind: local_mutation
+      source_ref: feat/sdk-process-identity-transaction-integrity
+  - command: node scripts/run-tests.mjs test -- tests/unit/sdk/governance/history-drift-remedies.spec.ts
+    scope: project
+    timeout_seconds: 2400
+    provenance:
+      author: "harness:claude-code"
+      created_at: "2026-12-27T02:00:47.260Z"
+      source_kind: local_mutation
+      source_ref: feat/sdk-process-identity-transaction-integrity
+docs[2]{path,scope}:
+  docs/COMMANDS.md,project
+  docs/SDK.md,project
+close_reason: "History maintenance leaves the history that an unfinished transaction needs, and a retry never writes a finished row again"
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-1o19vg
+  gate_id: unfinished-history
+  negative_control: "Without the check that the starting history is still there, the forced compaction case of unfinished-history.spec.ts fails; without the item lock around the read of that history, the race case does"
+  local_checks[2]: tests/unit/sdk/transactions/unfinished-history.spec.ts passed,tests/unit/sdk/governance/history-drift-remedies.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: "Found while reviewing the transaction rows of pm-hwqp51. Release 2026.12.26 behaves the same way for update and finalize rows. The receipt of a row holds a fingerprint and the length of the history before the write, so recovery can tell a rewritten history from a row that never ran. Two remedies are possible: compaction refuses, or skips, an item that an unfinished transaction names, or recovery refuses a started row whose captured history prefix is gone. The first keeps the batch resumable. Rewrites by history-repair and history-redact need the same rule."

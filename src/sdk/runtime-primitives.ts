@@ -235,6 +235,7 @@ export { acquireLock, acquireLockLease } from "../core/lock/lock.js";
 export { printError, printResult, writeStderr, writeStdout } from "../core/output/output.js";
 export { renderRowsAsCsv, renderRowsAsTable } from "../core/output/tabular.js";
 export { parseLimit } from "../core/shared/numeric-parsers.js";
+export { captureProcessIdentity, inspectProcessOwner, type ProcessIdentity, type ProcessOwnerState } from "../core/shared/process-identity.js";
 export {
   resolveConfiguredPmPackageRoot,
   resolvePmCliVersion,

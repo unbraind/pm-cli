@@ -3,16 +3,17 @@ import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { acquireLock } from "../../../../src/core/lock/lock.js";
 import {
-  captureLockOwnerIdentity,
-  inspectLockOwner,
-  readLockHostIdentity,
-} from "../../../../src/core/lock/lock-owner.js";
+  captureProcessIdentity,
+  inspectProcessOwner,
+  readHostIdentity,
+} from "../../../../src/core/shared/process-identity.js";
 import {
   runLockGc,
   scanLockHealth,
 } from "../../../../src/core/lock/lock-gc.js";
 import { targetsLockPath } from "../../../helpers/lockPaths.js";
 import { withTempDir } from "../../../helpers/temp.js";
+import { seesOwnProc } from "../../../helpers/ownProc.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -35,15 +36,15 @@ it("cannot prove process death from legacy, foreign, malformed or unavailable ho
       process_start_identity: "invalid",
     },
   ]) {
-    expect(await inspectLockOwner(identity)).toBe("unknown");
+    expect(await inspectProcessOwner(identity)).toBe("unknown");
   }
   vi.spyOn(fs, "readlink").mockRejectedValue(
     new Error("Host identity unavailable"),
   );
-  expect(await readLockHostIdentity()).toBeNull();
-  expect(await captureLockOwnerIdentity()).toEqual({});
+  expect(await readHostIdentity()).toBeNull();
+  expect(await captureProcessIdentity()).not.toHaveProperty("host_identity");
   expect(
-    await inspectLockOwner({
+    await inspectProcessOwner({
       pid: process.pid,
       host_identity: "foreign",
       process_start_identity: "1",
@@ -53,38 +54,40 @@ it("cannot prove process death from legacy, foreign, malformed or unavailable ho
 
 it("rejects malformed boot and namespace observations instead of inventing a host identity", async () => {
   vi.spyOn(fs, "readFile").mockResolvedValue("invalid");
-  vi.spyOn(fs, "readlink").mockResolvedValue("pid:[1]");
-  expect(await readLockHostIdentity()).toBeNull();
+  let namespace = "pid:[1]";
+  vi.spyOn(fs, "readlink").mockImplementation((async (link: string) => {
+    if (link === "/proc/self") return String(process.pid);
+    return link === "/proc/self/ns/pid" ? namespace : "time:[4026531834]";
+  }) as typeof fs.readlink);
+  expect(await readHostIdentity()).toBeNull();
   vi.mocked(fs.readFile).mockResolvedValue(
     "00000000-0000-0000-0000-000000000000\n",
   );
-  vi.mocked(fs.readlink).mockResolvedValue("invalid");
-  expect(await readLockHostIdentity()).toBeNull();
+  expect(await readHostIdentity()).toMatch(/^[0-9a-f]{64}$/u);
+  namespace = "invalid";
+  expect(await readHostIdentity()).toBeNull();
 });
 
-it.skipIf(process.platform !== "linux")(
+it.skipIf(!seesOwnProc)(
   "distinguishes live owners, PID reuse, definite death and permission-denied probes",
   async () => {
-    const identity = {
-      pid: process.pid,
-      ...(await captureLockOwnerIdentity()),
-    };
-    expect(await inspectLockOwner(identity)).toBe("alive");
+    const identity = await captureProcessIdentity();
+    expect(await inspectProcessOwner(identity)).toBe("alive");
     expect(
-      await inspectLockOwner({ ...identity, process_start_identity: "0" }),
+      await inspectProcessOwner({ ...identity, process_start_identity: "0" }),
     ).toBe("dead");
     const kill = vi.spyOn(process, "kill").mockImplementation(() => {
       throw Object.assign(new Error("denied"), { code: "EPERM" });
     });
-    expect(await inspectLockOwner(identity)).toBe("unknown");
+    expect(await inspectProcessOwner(identity)).toBe("unknown");
     for (const failure of [null, "unavailable", new Error("Unavailable process probe")]) {
       kill.mockImplementation(() => { throw failure; });
-      expect(await inspectLockOwner(identity)).toBe("unknown");
+      expect(await inspectProcessOwner(identity)).toBe("unknown");
     }
     kill.mockImplementation(() => {
       throw Object.assign(new Error("gone"), { code: "ESRCH" });
     });
-    expect(await inspectLockOwner(identity)).toBe("dead");
+    expect(await inspectProcessOwner(identity)).toBe("dead");
     kill.mockRestore();
     const originalRead = fs.readFile.bind(fs);
     vi.spyOn(fs, "readFile").mockImplementation((...args) =>
@@ -92,12 +95,12 @@ it.skipIf(process.platform !== "linux")(
         ? Promise.reject(new Error("inaccessible"))
         : originalRead(...args),
     );
-    expect(await inspectLockOwner(identity)).toBe("unknown");
-    expect(await captureLockOwnerIdentity()).toEqual({});
+    expect(await inspectProcessOwner(identity)).toBe("unknown");
+    expect(await captureProcessIdentity()).toEqual({ pid: process.pid });
   },
 );
 
-it.skipIf(process.platform !== "linux")(
+it.skipIf(!seesOwnProc)(
   "allows exactly one early-recovery owner and retains audit provenance",
   async () => {
     await withTempDir("pm-dead-lock-", async (root) => {
@@ -134,7 +137,7 @@ it.skipIf(process.platform !== "linux")(
   },
 );
 
-it.skipIf(process.platform !== "linux")(
+it.skipIf(!seesOwnProc)(
   "GC and health share dead-owner proof, and GC records the prior owner",
   async () => {
     await withTempDir("pm-dead-lock-gc-", async (root) => {
@@ -179,7 +182,7 @@ it.skipIf(process.platform !== "linux")(
   },
 );
 
-it.skipIf(process.platform !== "linux").each(["gc", "acquire"])(
+it.skipIf(!seesOwnProc).each(["gc", "acquire"])(
   "%s preserves its dead-owner audit obligation when later host probes become unavailable",
   async (operation) => {
     await withTempDir("pm-dead-lock-gc-audit-", async (root) => {
@@ -297,7 +300,7 @@ it.each(["ENOENT", "EACCES", "ENOTDIR"])(
   },
 );
 
-it.skipIf(process.platform !== "linux")(
+it.skipIf(!seesOwnProc)(
   "keeps malformed timestamps behind explicit stale-lock policy even with matching process coordinates",
   async () => {
     await withTempDir("pm-invalid-lock-time-", async (root) => {
@@ -325,13 +328,13 @@ it.skipIf(process.platform !== "linux")(
   },
 );
 
-it.skipIf(process.platform !== "linux")(
+it.skipIf(!seesOwnProc)(
   "caps dead-owner health samples while counting the complete lock population",
   async () => {
     await withTempDir("pm-lock-health-samples-", async (root) => {
       const locks = path.join(root, "locks");
       await fs.mkdir(locks);
-      const identity = await captureLockOwnerIdentity();
+      const identity = await captureProcessIdentity();
       for (let index = 0; index < 21; index += 1) {
         const id = `dead-${index}`;
         await fs.writeFile(
@@ -354,7 +357,7 @@ it.skipIf(process.platform !== "linux")(
   },
 );
 
-it.skipIf(process.platform !== "linux").each(["EACCES", "ENOENT"])(
+it.skipIf(!seesOwnProc).each(["EACCES", "ENOENT"])(
   "retains the observed dead-owner lock when its recovery audit fails with %s",
   async (code) => {
     await withTempDir("pm-lock-audit-failure-", async (root) => {

@@ -53,6 +53,13 @@ what they are not given the same way. When the settings cannot be read, the type
 they declare are missing from the result. The listing functions add a warning to
 the `warnings` array you pass, and the migration returns it among its `warnings`.
 
+The returned items are the caller's own
+([pm-wh7k9x](../.agents/pm/issues/pm-wh7k9x.toon)). They hold copies of what the
+process keeps for later reads, so a tag pushed into a result, or a changed link
+or comment, stores nothing and shows up in no other read. This holds for every
+listing above, for the results of `PmClient`, and for the items that an
+extension is given as a search provider or to rank `context` and `next`.
+
 Consumers should branch on the stable diagnostic code:
 
 ```ts

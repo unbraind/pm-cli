@@ -9,6 +9,7 @@ import type { HealthCheck } from "../../../../src/sdk/governance/health.js";
 
 const runHistoryRepair = vi.hoisted(() => vi.fn());
 vi.mock("../../../../src/sdk/history-repair.js", () => ({ runHistoryRepair }));
+vi.mock("../../../../src/sdk/transactions/unfinished.js", () => ({ unfinishedTransactionsOf: async (_pmRoot: string, id: string) => [`batch-of-${id}`] }));
 
 const {
   applyHistoryRepairRefusals,
@@ -59,6 +60,18 @@ describe("history drift remedies", () => {
     // A version-skewed stream is never previewed, and malformed details are ignored.
     expect(runHistoryRepair.mock.calls.map(([id]) => id)).not.toContain("pm-skew");
     await expect(findHistoryRepairRefusals(driftCheck({ chain_mismatches: "pm-x" }), {}, "/tracker")).resolves.toEqual([]);
+  });
+
+  it("calls a stream that waits for an unfinished transaction repairable, and names the transaction (pm-1o19vg)", async () => {
+    previews({
+      "pm-waits:append": new PmCliError("no bridge", 4, { code: "history_append_only_repair_unavailable", reason: "patch_does_not_replay" }),
+      "pm-waits:rewrite": new PmCliError("waits", 4, { code: "history_transaction_unfinished" }),
+    });
+    const check = driftCheck({ chain_mismatches: ["pm-waits"] }, ["history_drift_chain_mismatch:pm-waits"]);
+    const refusals = await findHistoryRepairRefusals(check, {}, "/tracker");
+    expect(refusals).toEqual([{ id: "pm-waits", reason: "patch_does_not_replay", unfinished_transactions: ["batch-of-pm-waits"] }]);
+    applyHistoryRepairRefusals(check, refusals);
+    expect(check.warnings).toEqual(["history_drift_chain_unbridgeable:pm-waits"]);
   });
 
   it("re-codes refused chain mismatches and drops the redundant warning of a skewed stream", () => {

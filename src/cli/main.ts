@@ -1883,7 +1883,7 @@ function usageResolverArgv(context: RunPmCliErrorContext): string[] {
 
 function createTelemetryCommandErrorEmitter(params: { invocationArgv: string[]; bootstrapGlobal: GlobalOptions; bootstrapPmRoot: string }): TelemetryCommandErrorEmitter {
   return async (event) => {
-    const errorCategory = resolveTelemetryErrorCategory(event.errorCode);
+    const errorCategory = resolveTelemetryErrorCategory(event.errorCode, event.exitCode);
     const commandResolution = deriveTelemetryCommandResolution({
       ok: false,
       errorCode: event.errorCode,

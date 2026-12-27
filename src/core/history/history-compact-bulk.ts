@@ -23,7 +23,8 @@ export type HistoryCompactBulkSkipReason =
   | "no_stream"
   | "already_compact"
   | "scope_mismatch"
-  | "below_threshold";
+  | "below_threshold"
+  | "unfinished_transaction";
 
 /**
  * One history stream considered for bulk compaction.

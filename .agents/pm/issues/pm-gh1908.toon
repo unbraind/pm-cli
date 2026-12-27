@@ -2,11 +2,13 @@ id: pm-gh1908
 title: "GH-1908: the SDK does not export process identity and owner liveness, so six packages rebuild them"
 description: "The lock module tells alive, dead and unknown owners apart, but exports none of it. Packages rebuild the check and differ; one depended on the system clock and took over a running job."
 type: Issue
-status: open
+status: closed
 priority: 1
 tags[4]: "area:sdk",extension-api,"gh:1908",process-identity
 created_at: "2026-12-26T06:18:22.934Z"
-updated_at: "2026-12-26T06:18:29.134Z"
+updated_at: "2026-12-27T10:38:43.373Z"
+closed_at: "2026-12-27T02:01:49.686Z"
+completed_at: "2026-12-27T02:01:49.686Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "A package records its own process and a child process, and later tells alive, dead and unknown apart with SDK calls only. Tests cover a reused PID, a restart of the machine, a stepped system clock and a foreign host. The contract documents what macOS and Windows return. The lock module uses the exported functions, so there is one implementation."
@@ -14,14 +16,58 @@ parent: pm-doxj
 risk: medium
 confidence: high
 severity: high
+resolution: "captureProcessIdentity and inspectProcessOwner are exported from the root and the runtime entry. A package records its own process or a child and later learns alive, dead or unknown; dead needs proof. docs/SDK.md states what each host exposes."
 expected_result: captureProcessIdentity and inspectProcessOwner are exported from the SDK runtime entry and documented
-actual_result: None of the functions of src/core/lock/lock-owner.ts is in sdk/public-surface.json
+actual_result: "Both are exported with their types, documented per host, and used by the locks, their garbage collection and the history index"
 affected_version: 2026.12.25
 component: sdk
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-02z97f,related,"2026-12-26T06:18:22.934Z","harness:claude-code","cli:create:dep",detected
   pm-gh1609,related,"2026-12-26T06:18:22.934Z","harness:claude-code","cli:create:dep",detected
-files[2]{path,scope,note}:
-  sdk/public-surface.json,project,Exported surface that lacks the functions
-  src/core/lock/lock-owner.ts,project,Process identity and owner inspection to export
+comments[5]:
+  - created_at: "2026-12-27T02:00:41.654Z"
+    author: "harness:claude-code"
+    text: "The SDK exports captureProcessIdentity, inspectProcessOwner and the types ProcessIdentity and ProcessOwnerState from the root and the runtime entry. The code moved from src/core/lock/lock-owner.ts to src/core/shared/process-identity.ts; the lock, its garbage collection and the history event index call the same functions, so there is one implementation.\n\nWhat a package gets: capture of its own process or of a child by PID as plain JSON, and alive, dead or unknown for any stored record. Dead needs proof (same boot and PID namespace, and a PID that is free or has another start). Another host, another boot, a missing coordinate or a denied probe is unknown. Neither function reads the clock, so a stepped system time changes nothing.\n\nmacOS and Windows expose the PID alone, so the answer there is unknown and the record needs an expiry; docs/SDK.md states this in a table per host.\n\nTests: tests/unit/core/shared/process-identity.spec.ts and tests/unit/core/lock/lock-owner.spec.ts (own process, child, reused PID, other boot, stepped clock, foreign host, PID-only host, malformed records)."
+    edited_at: "2026-12-27T02:11:22.918Z"
+  - created_at: "2026-12-27T03:04:06.923Z"
+    author: "harness:claude-code"
+    text: "Review of PR #1912 found four cases, all reproduced, fixed and covered in tests/unit/core/shared/process-identity.spec.ts and tests/unit/core/item/core-item-lock-coverage.spec.ts:\n\n- `captureProcessIdentity(child.pid)` with the undefined PID of a child that failed to start answered the identity of the caller. It now throws a TypeError. Only a call without an argument means the own process.\n- An identity with a host but no start looked verifiable to a reader, so a crashed gate holder was never reclaimed. The host is now recorded only together with a start.\n- Processes in different time namespaces read different start ticks for the same process, which could answer dead for a living one. The time namespace is now a part of the host identity. The initial one adds nothing, so identities of earlier versions keep matching.\n- A sandbox with its own PID namespace that shows the outer `/proc` compared unrelated processes. The start is trusted only where `/proc/self` names the own PID.\n"
+  - created_at: "2026-12-27T06:52:51.655Z"
+    author: "harness:claude-code"
+    text: "Two corrections from the review of process identities. A /proc of an outer PID namespace is now told by the NSpid line of the process status, also where both numbers are equal by chance. The cleanup gate of a lock names its host again where the start of its owner is unknown; without it, a reader in another namespace could have retired the gate of a running process.\n"
+  - created_at: "2026-12-27T09:18:02.284Z"
+    author: "harness:claude-code"
+    text: "Sixth review of process identity and the lock gate:\n\n- One spec of the history index imitated `/proc` incompletely and failed on Windows, which has none. It imitates the process numbers too.\n- Nineteen specs that tell real processes apart failed in a sandbox with a PID namespace of its own that still shows the outer `/proc`. The code rightly answers `unknown` there. These specs run only where `/proc` shows the namespace of the test, which is checked without the code under test, so a defect on ordinary Linux still fails them. Checked in such a sandbox: 248 passed, 33 skipped.\n- Two proposals about the cleanup gate were declined. A gate of another boot or PID namespace stays until somebody removes it, as docs/CONFIGURATION.md describes, because nothing on this host proves that its owner ended. A gate whose owner could not read its host keeps the rule for receipts without a host, because macOS and Windows never have one and could otherwise never recover a gate.\n- The conformance spec with twenty writers and a wait of one second failed twice while other suites loaded the machine; it refused a write and lost none. Main and this branch refuse equally often under the same load: 113 and 121 of 960 writes with a wait of 120 and 250 ms, and none in 55 rounds each with one second.\n"
+  - created_at: "2026-12-27T10:38:43.373Z"
+    author: "harness:claude-code"
+    text: "Start-up cost follow-up: naming the owner of a clean-up gate read the boot id and both namespaces twice. The host is now read again only where the capture left it out, which a host without a readable process start does. A cold `pm create` makes 50 reads of `/proc` for process identity instead of 71.\n"
+files[6]:
+  - path: sdk/public-surface.json
+    scope: project
+    note: Exported surface that lacks the functions
+  - path: src/core/lock/lock.ts
+    scope: project
+  - path: src/core/shared/process-identity.ts
+    scope: project
+  - path: tests/helpers/ownProc.ts
+    scope: project
+    note: Tells specs whether /proc shows their own PID namespace
+  - path: tests/unit/core/item/core-item-lock-coverage.spec.ts
+    scope: project
+    note: gate of a holder with an incomplete identity
+  - path: tests/unit/core/shared/process-identity.spec.ts
+    scope: project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/core/shared/process-identity.spec.ts,project,"harness:claude-code","2026-12-27T00:38:09.502Z",local_mutation,feat/sdk-process-identity-transaction-integrity
+docs[1]{path,scope}:
+  docs/SDK.md,project
+close_reason: "The SDK exports process identity and owner liveness, and the lock module uses the same functions"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1908
+  gate_id: process-identity
+  negative_control: "With a reused PID answered as alive, 12 tests of process-identity.spec.ts and lock-owner.spec.ts fail; with the check of the host left out, three do"
+  local_checks[2]: tests/unit/core/shared/process-identity.spec.ts passed,tests/unit/core/lock/lock-owner.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: "Packages that record which process owns a resource need to tell later whether that process still runs, and that a reused PID is not mistaken for it. The lock module of the SDK already does this for its own locks (pm-02z97f, pm-gh1609), but exports nothing of it, so six packages carry their own versions, which differ. One of them depended on the system clock: after a step of one second a live lease holder looked dead, and a second controller took over a running training loop.\n\nProposed surface, exported from the runtime entry of the SDK:\n- `captureProcessIdentity(pid?)` returns what this host can verify later (PID, host identity, start identity) as plain JSON to store in a record.\n- `inspectProcessOwner(identity)` returns `alive`, `dead` or `unknown`. It returns `dead` only with proof. This is what the lock module does for its owners today.\n\nThe contract states: `unknown` for another host, another PID namespace, and missing or malformed fields; no dependence on the wall clock; what macOS and Windows return, so that packages need no code of their own for them."

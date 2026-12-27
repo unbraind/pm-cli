@@ -177,6 +177,17 @@ describe("shared constants and errors contracts", () => {
     expect(resolveTelemetryErrorCategory("custom_signal")).toBe("unknown");
   });
 
+  it("takes the category of the exit code where the error code names none (pm-gh1911)", () => {
+    const byExitCode = Object.fromEntries(Object.entries(EXIT_CODE).map(([name, code]) => [name, resolveTelemetryErrorCategory("workflow_policy_refused", code)]));
+    expect(byExitCode).toEqual({
+      SUCCESS: "unknown", GENERIC_FAILURE: "unknown", USAGE: "usage", NOT_FOUND: "validation", CONFLICT: "conflict", DEPENDENCY_FAILED: "runtime", NO_EFFECT: "unknown", PARTIAL_EFFECT: "unknown",
+    });
+    expect(resolveTelemetryErrorCategory(undefined, EXIT_CODE.CONFLICT)).toBe("conflict");
+    // An explicit category, and one that the name of the code tells, stay.
+    expect(resolveTelemetryErrorCategory("no_update_fields", EXIT_CODE.USAGE)).toBe("validation");
+    expect(resolveTelemetryErrorCategory("invalid_deadline", EXIT_CODE.USAGE)).toBe("validation");
+  });
+
   it("constructs PmCliError with expected runtime shape", () => {
     const error = new PmCliError("conflict", EXIT_CODE.CONFLICT);
     expect(error).toBeInstanceOf(Error);

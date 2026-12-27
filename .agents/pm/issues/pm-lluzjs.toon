@@ -1,0 +1,24 @@
+id: pm-lluzjs
+title: "A write to an item whose history ends in a half-written line glues its entry onto that line, so the entry is lost without a warning"
+description: "After a kill during a history append, the next write to the item succeeds, but its entry continues the broken line and no reader can parse it. history-repair --salvage-tail, which could have taken the broken tail off before, then refuses the file."
+type: Issue
+status: open
+priority: 2
+tags[3]: "area:storage",durability,history
+created_at: "2026-12-27T18:19:48.590Z"
+updated_at: "2026-12-27T18:20:00.573Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "After a history ends in a half-written line, the next write to the item either leaves a readable entry of its own or refuses before it changes the item, and names the repair in both cases.; An update, an ordinary close that unblocks the item and a transaction row behave the same way.; history-repair returns a history whose broken line is no longer the last one to a verified chain without dropping a readable entry.; Specs cut the last line at several bytes, and check the item, the history and the repair after the next write."
+parent: pm-o2kc
+risk: medium
+confidence: 90
+expected_result: "The entry of the write is readable, or the write refuses and names the repair"
+actual_result: The write succeeds and its entry is part of an unreadable line
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-eqlsg9,related,"2026-12-27T18:19:48.590Z","harness:claude-code","cli:create:dep",detected
+  pm-rpucvb,related,"2026-12-27T18:19:48.590Z","harness:claude-code","cli:create:dep",detected
+files[2]{path,scope,note}:
+  src/core/fs/fs-utils.ts,project,appendLineAtomic writes behind whatever the file ends with
+  src/core/store/item-store.ts,project,appends the history entry of a write under the item lock
+body: "## Observed\n\nWhen the last line of an item's history is only half written, as a kill during the append leaves it, the next write to the item reports success, but its history entry is lost: `appendLineAtomic` opens the file for appending and writes the entry straight behind the broken text, without a line break in between. Both then form one line that no reader can parse.\n\nReproduced on 2026-12-27 on the build of PR #1912, and the code is the same in 2026.12.27. The history of a blocked item got `{\"ts\":\"2026-12-27T` appended without a line break. An update, an ordinary close of its blocker and a closing row of a batch each succeeded and changed the item file. The history still had two lines, and the second one began `{\"ts\":\"2026-12-27T{\"hash_algorithm\":\"sha256\",\"ts\":...`.\n\n## Why it matters\n\n- The change is in the item and nowhere in the history, which is the only source of `restore`, of the undo of a transaction and of a merge.\n- Before the write, `history-repair --salvage-tail` can take the broken tail off. Afterwards it refuses the file.\n- The write gives no warning, so nobody knows that the history needs a repair.\n\n## Possible fix\n\nThe append happens under the item's lock, so it can look at the last byte first. Where the file does not end in a line break, either refuse with the repair to run, or put a line break before the entry, so that the broken line stays on its own and the new entry is readable. The second keeps the tracker usable after a kill; the repair then has to accept a broken line that is not the last one."

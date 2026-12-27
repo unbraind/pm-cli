@@ -51,6 +51,7 @@ import { normalizeItemId, normalizeRawItemId } from "../item/id.js";
 import {
   acquireItemMetadataDerivedIndexLock,
   listAllDocumentCandidatesCached,
+  listSharedDocumentCandidates,
   listAllDocumentsCached,
   listAllDocumentsCachedLight,
   publishItemMetadataDerivedIndex,
@@ -322,7 +323,9 @@ export async function readLocatedItemSnapshot(
  * List the metadata of every item of a tracker. An omitted format, folder map
  * or schema is the one of the tracker's settings, so a call with only the path
  * returns the items of custom types as well. A given folder map is kept: only
- * the folders it names are read.
+ * the folders it names are read. The result is the caller's own: editing a
+ * returned item, or a list or object in it, stores nothing and never changes
+ * what a later read returns.
  */
 export async function listAllItemMetadata(
   pmRoot: string,
@@ -345,11 +348,29 @@ export async function listAllItemMetadata(
 }
 
 /**
+ * Read the metadata of every item without copying it, for a read of pm that
+ * goes through all items and returns few of them. The values belong to the
+ * cache of the process: such a read edits none, and copies those it returns or
+ * gives to an extension.
+ */
+export async function listSharedItemMetadata(
+  pmRoot: string,
+  scope: { preferredFormat: ItemFormat | undefined; typeToFolder: Record<string, string>; schema: RuntimeSchemaSettings | undefined },
+  warnings: string[] | undefined,
+  tiers: { includeBody: boolean; includeCollections: boolean },
+): Promise<Array<ItemMetadata & { body?: string }>> {
+  await assertReadableTrackerRoot(pmRoot);
+  const candidates = await listSharedDocumentCandidates(pmRoot, scope.preferredFormat, scope.typeToFolder, warnings, scope.schema, tiers);
+  recordItemMetadataEnumeration(candidates.length);
+  return candidates.map(({ metadata, body }) => (tiers.includeBody ? { ...metadata, body: body! } : metadata));
+}
+
+/**
  * Light variant of {@link listAllItemMetadata}: returns item-metadata WITHOUT the heavy
  * collection fields (comments/notes/learnings/files/tests/test_runs/docs). Skips the
  * large collections cache so the hot list path stays cheap. Only use for callers that
  * read just the light scalar/small fields — see {@link listAllDocumentsCachedLight}.
- * Omitted arguments default as they do there.
+ * Omitted arguments default as they do there, and the result is the caller's own as well.
  */
 export async function listAllItemMetadataLight(
   pmRoot: string,
@@ -391,7 +412,8 @@ export async function listAllItemStorageLight(
 
 /**
  * List item metadata with bodies, optionally bypassing the derived-index fast path when an integrity workflow must
- * re-read authoritative files. Omitted arguments default as in {@link listAllItemMetadata}.
+ * re-read authoritative files. Omitted arguments default as in {@link listAllItemMetadata}, and the result is the
+ * caller's own as well.
  */
 export async function listAllItemMetadataWithBody(
   pmRoot: string,
@@ -892,6 +914,8 @@ export interface ItemMutationOutcome {
   changedFields: string[];
   /** Warnings the mutation reports beside its result. */
   warnings?: string[];
+  /** The activity time to store instead of the time of the write, where the edit returns the item to an earlier state. */
+  updatedAt?: string;
 }
 
 /** An operation a write performs before its own, such as the field update of an item it closes. */
@@ -999,6 +1023,8 @@ function raiseItemFormatVersion(pmRoot: string, before: ItemDocument, document: 
 /** What the operations of one write made of the locked item, once policies and guards admitted them. */
 interface AdmittedMutation {
   document: ItemDocument;
+  /** When the last operation that changed the item was performed. */
+  at?: string;
   changedFields: string[];
   warnings: string[];
   policyWarnings: string[];
@@ -1050,14 +1076,15 @@ async function performOperations(
     const before = admitted.document;
     const document = canonicalDocument(structuredClone(source), form);
     if (unmoved !== undefined) storedItems.set(document, unmoved);
-    const { changedFields: edited, warnings } = await operation.mutate(document, itemMutationLocation(locked.located.id, callerClaimScoped));
+    const { changedFields: edited, warnings, updatedAt } = await operation.mutate(document, itemMutationLocation(locked.located.id, callerClaimScoped));
     settleDeferralsUnlessScopedNoop(document, edited, callerClaimScoped);
     admitted.warnings.push(...(warnings ?? []));
     if (edited.length === 0 && (operation !== params || skipsUnchangedWrite(params.skipNoop, callerClaimScoped))) continue;
     const changedFields = unmoved === undefined || unmoved.body === source.body ? edited : [...new Set(["body", ...edited])];
     unmoved = undefined;
     raiseItemFormatVersion(pmRoot, before, document, changedFields);
-    document.metadata.updated_at = nowIso();
+    admitted.at = nowIso();
+    document.metadata.updated_at = updatedAt ?? admitted.at;
     const after = canonicalDocument(document, form);
     assertChangedTypeRegistered(before.metadata.type, after.metadata.type, typeToFolder);
     const policies = await enforceWorkflowMutation({ pmRoot, settings, operation: operation.op, author, before, after });
@@ -1206,7 +1233,7 @@ async function mutateLockedItem(
               await fs.rm(located.itemPath);
             }
             const entry = createHistoryEntry({
-              nowIso: afterDocument.metadata.updated_at,
+              nowIso: mutation.at!,
               author: params.author,
               op: params.op,
               before: beforeDocument,

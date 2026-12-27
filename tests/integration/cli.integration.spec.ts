@@ -1035,6 +1035,9 @@ describe("CLI integration (sandboxed PM_PATH)", () => {
       const parseEnvelope = parseJsonErrorEnvelope(parseFailure.stderr);
       expect(parseEnvelope.code).toBe("unknown_option");
 
+      const typoFailure = context.runCli(["create", "Task", "--title", "Typo", "--acceptance-criterea", "Works", "--json"]);
+      expect(typoFailure.code).toBe(2);
+
       const globalRoot = context.env.PM_GLOBAL_PATH;
       expect(typeof globalRoot).toBe("string");
       const queuePath = path.join(globalRoot as string, "runtime", "telemetry", "events.jsonl");
@@ -1080,6 +1083,10 @@ describe("CLI integration (sandboxed PM_PATH)", () => {
       expect(parseError?.event.payload.error_code).toBe("unknown_option");
       expect(parseError?.event.payload.command_resolution).toBe("invalid_option");
       expect(parseError?.event.payload.resolution_stage).toBe("parse");
+
+      // A code that names no category is grouped by the exit code (pm-gh1911).
+      const typoError = events.find((entry) => entry.event.event_type === "command_error" && entry.event.command === "create");
+      expect(typoError?.event.payload).toMatchObject({ error_code: "mutating_flag_typo_requires_retry", exit_code: 2, error_category: "usage", command_resolution: "invalid_usage" });
     });
   });
 

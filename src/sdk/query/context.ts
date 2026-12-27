@@ -58,7 +58,7 @@ import {
   type CalendarAgenda,
   type CalendarRow,
 } from "./calendar.js";
-import { runList, type ListOptions } from "./list.js";
+import { runSharedList, type ListOptions } from "./list.js";
 import {
   readRecentActivity,
   type ActivityHistoryReadReceipt,
@@ -919,7 +919,7 @@ function isBlockedStatus(
 // Projection flags belong to list/calendar/activity output shaping and must not
 // leak into runContext's downstream calls, which need full ItemMetadata rows.
 // --parent is a context-level subtree scope computed here transitively, so it
-// must not reach runList (whose --parent matches direct children only).
+// must not reach runSharedList (whose --parent matches direct children only).
 const LIST_PROJECTION_FLAGS = [
   "compact",
   "brief",
@@ -2125,7 +2125,7 @@ interface ContextRuntime {
 }
 
 interface ContextCorpus {
-  listed: Awaited<ReturnType<typeof runList>>;
+  listed: Awaited<ReturnType<typeof runSharedList>>;
   listedItemMetadata: ItemMetadata[];
   allItems: ItemMetadata[];
   fullCorpus: ItemMetadata[];
@@ -2155,12 +2155,12 @@ function contextListWasFiltered(filters: Record<string, unknown>): boolean {
 /** Reuse the listed corpus when unfiltered; otherwise scan once without filters so reverse `blocks` edges and parents outside the filter resolve. */
 async function loadContextEdgeCorpus(
   global: GlobalOptions,
-  listed: Awaited<ReturnType<typeof runList>>,
+  listed: Awaited<ReturnType<typeof runSharedList>>,
 ): Promise<ItemMetadata[]> {
   if (!contextListWasFiltered(listed.filters)) {
     return listed.items as ItemMetadata[];
   }
-  const unfiltered = await runList(
+  const unfiltered = await runSharedList(
     undefined,
     buildUnpaginatedContextListOptions({}, { excludeTerminal: false }),
     global,
@@ -2264,11 +2264,11 @@ async function loadContextCorpus(
   global: GlobalOptions,
   runtime: Omit<ContextRuntime, "tokenBudget">,
 ): Promise<ContextCorpus> {
-  // One full-corpus scan serves every consumer: runList always reads all item
+  // One full-corpus scan serves every consumer: runSharedList always reads all item
   // files before filtering, so deriving the non-terminal subset in memory is
   // free and keeps terminal blocker targets available for the shared
   // edge-aware blocked classification (GH-578).
-  const listed = await runList(
+  const listed = await runSharedList(
     undefined,
     buildUnpaginatedContextListOptions(runtime.baseListOptions, {
       excludeTerminal: false,

@@ -15,6 +15,7 @@ import { collectRegisteredItemFieldNames } from "../extensions/item-fields.js";
 import { parseItemDocument } from "../item/item-format.js";
 import { ITEM_FILE_KEYS, isStoredUnderItemFileKey } from "../schema/runtime-schema.js";
 import { evictOldestMemoEntries } from "../shared/memo.js";
+import { ownCopy } from "../shared/own-copy.js";
 import { isFileMissingError, writeFileAtomic } from "../fs/fs-utils.js";
 import { acquireLock } from "../lock/lock.js";
 import { ITEM_FILE_EXTENSIONS, getItemFormatFromPath } from "./paths.js";
@@ -246,9 +247,11 @@ interface MemoizedEnvelope {
  * against the file's stat signature on every load. Commands that scan the corpus more
  * than once per invocation (`pm next`, `pm context`) and long-lived in-process hosts
  * (the MCP server) would otherwise re-read and re-parse multi-megabyte JSON on every
- * scan. Envelopes handed out from the memo are shared, so they must be treated as
- * read-only — the write path always goes through `mutateItem` on a `structuredClone`d
- * document parsed fresh from the item file, never through listed cache metadata.
+ * scan. Envelopes handed out from the memo are shared, so this module treats them as
+ * read-only: every listing returns copies, {@link listSharedDocumentCandidates} is
+ * for reads of pm that copy what they return themselves, and the write path always
+ * goes through `mutateItem` on a `structuredClone`d document parsed fresh from the
+ * item file.
  *
  * The cap bounds memory when one long-lived process serves many project roots
  * (3 envelopes per root). Hits re-insert their entry so Map insertion order tracks
@@ -1723,7 +1726,27 @@ function canUseDerivedIndex(params: {
 }
 
 /**
- * List all item documents using a persistent on-disk metadata cache.
+ * List all item documents using a persistent on-disk metadata cache. The
+ * documents are the caller's own: the values of the cache, which later reads of
+ * this process return again, are copied, so an edit of a result changes nothing
+ * but that result (pm-wh7k9x).
+ */
+export async function listAllDocumentCandidatesCached(
+  pmRoot: string,
+  preferredFormat: ItemFormat | undefined,
+  typeToFolder: Record<string, string>,
+  warnings: string[] | undefined,
+  schema: RuntimeSchemaSettings | undefined,
+  options: ListCacheOptions = {},
+): Promise<CachedDocumentCandidate[]> {
+  const candidates = await listSharedDocumentCandidates(pmRoot, preferredFormat, typeToFolder, warnings, schema, options);
+  return candidates.map((candidate) => ({ ...candidate, metadata: ownCopy(candidate.metadata) }));
+}
+
+/**
+ * Read every item document, sharing its values with the cache of the process. A
+ * read of pm uses this where it goes through many items and returns few: it
+ * edits none of the values, and copies those it returns or gives to an extension.
  *
  * Metadata and bodies are stored in two separate cache files so the hot path
  * (`pm list` and friends, which discard bodies) never loads or rewrites the much
@@ -1732,7 +1755,7 @@ function canUseDerivedIndex(params: {
  * registers one. Only files whose mtime/ctime/size changed since the last run are
  * re-parsed.
  */
-export async function listAllDocumentCandidatesCached(
+export async function listSharedDocumentCandidates(
   pmRoot: string,
   preferredFormat: ItemFormat | undefined,
   typeToFolder: Record<string, string>,

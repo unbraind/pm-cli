@@ -1,0 +1,23 @@
+id: pm-gh1917
+title: "GH-1917: the guard against an older pm reads the version pin from the current folder, not from the project of the selected tracker"
+description: "An older pm changes a pinned project without a refusal when the tracker is selected by --pm-path or PM_PATH from another folder, and refuses a project without a pin when it is called from a pinned one."
+type: Issue
+status: open
+priority: 1
+tags[4]: "area:cli",compatibility,"gh:1917",tracker-selection
+created_at: "2026-12-27T12:39:48.781Z"
+updated_at: "2026-12-27T12:39:50.266Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "The pin is read from the project that owns the tracker that is about to change, for --pm-path, for PM_PATH and for discovery.; A project without a pin is changed also from the folder of a pinned one.; The refusal names the file in which the pin was found and the project it protects.; A refused command leaves the tracker unchanged, proven by comparing its files.; A spec covers both ways of selection in both directions, and a command without a selection."
+parent: pm-doxj
+risk: medium
+confidence: 95
+expected_result: "Only a change of the pinned project is refused, from whichever folder the command runs."
+actual_result: "The pinned tracker is written from another folder, and an unpinned one is refused from the pinned folder."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-1eted6,related,"2026-12-27T12:39:48.781Z","harness:claude-code","cli:create:dep",detected
+files[2]{path,scope,note}:
+  src/cli/runtime-compatibility-boundary.ts,project,runs the guard before the tracker is resolved
+  src/sdk/environment/project-runtime-compatibility.ts,project,finds the pins from the folder it is given
+body: "Filed from GH-1917: https://github.com/unbraind/pm-cli/issues/1917\n\n## Observed\n\nThe guard that keeps an older pm from changing a project pinned to a newer one looks for the pin in the folder the command runs in, not in the project whose tracker it is about to change. Reproduced on the build of 2026-12-27 with a project pinned to an invented newer version and one without a pin:\n\n| Command | Result |\n| --- | --- |\n| update of the pinned tracker from inside its project | refused, exit code 4 |\n| the same from another folder with `--pm-path` | written, exit code 0 |\n| the same from another folder with `PM_PATH` | written, exit code 0 |\n| update of the unpinned tracker with `--pm-path`, from the pinned folder | refused, exit code 4 |\n\nSo the guard misses the case it exists for whenever a tracker is selected, and refuses a project that has no pin. The refusal does not name the file with the pin.\n\n## Where\n\n`src/cli/runtime-compatibility-boundary.ts` runs `assertProjectRuntimeCompatibility` of `src/sdk/environment/project-runtime-compatibility.ts` before the tracker is resolved. The store's own guard for item formats already starts from the root of the tracker.\n\n## Direction\n\nResolve the selected tracker first, with the same rules as the command itself (option, variable, discovery), and look for pins from its project upwards. Without a selection nothing changes."

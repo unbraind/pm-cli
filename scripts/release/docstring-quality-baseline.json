@@ -89,7 +89,6 @@
     "src/core/session/session-state.ts": 6,
     "src/core/shared/command-types.ts": 7,
     "src/core/shared/conflict-markers.ts": 5,
-    "src/core/shared/constants.ts": 1,
     "src/core/shared/errors.ts": 19,
     "src/core/shared/primitives.ts": 6,
     "src/core/shared/serial-queue.ts": 1,

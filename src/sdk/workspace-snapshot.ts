@@ -18,11 +18,12 @@ import {
 import path from "node:path";
 import { isFileMissingError, writeFileAtomic } from "../core/fs/fs-utils.js";
 import { appendWorkspaceAuditEvent } from "../core/history/workspace-history.js";
-import { acquireLockLease, waitForStaleCleanupGate } from "../core/lock/lock.js";
+import { waitForStaleCleanupGate } from "../core/lock/lock.js";
 import { getLockPath } from "../core/store/paths.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { withHostEnvironmentBoundary } from "./environment/host-environment-errors.js";
+import { acquireCoordinatorLease, WORKSPACE_TRANSACTION_LOCK_ID } from "./transactions/journal-store.js";
 
 /** Current content-addressed workspace snapshot manifest schema identifier. */
 export const SNAPSHOT_SCHEMA =
@@ -44,7 +45,6 @@ const EXCLUDED_ROOT_NAMES = new Set([
   "transactions",
 ]);
 const SNAPSHOT_TARGET_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
-const WORKSPACE_WRITER_LOCK_ID = "sdk-workspace-transaction";
 const SNAPSHOT_HOST_FAULT_CODES = {
   capacity: { code: "workspace_snapshot_storage_exhausted" },
   permission: { code: "workspace_snapshot_permission_denied" },
@@ -134,7 +134,7 @@ class WorkspaceLockHeartbeat {
   private async renew(): Promise<void> {
     const releaseGate = await waitForStaleCleanupGate(
       this.lockPath,
-      WORKSPACE_WRITER_LOCK_ID,
+      WORKSPACE_TRANSACTION_LOCK_ID,
     );
     if (releaseGate === null) {
       throw new Error("Workspace writer lock cleanup gate stayed held");
@@ -150,7 +150,7 @@ class WorkspaceLockHeartbeat {
       }
       const lock = parsed as Record<string, unknown>;
       if (
-        lock.id !== WORKSPACE_WRITER_LOCK_ID ||
+        lock.id !== WORKSPACE_TRANSACTION_LOCK_ID ||
         lock.owner !== this.owner ||
         lock.pid !== process.pid
       ) {
@@ -810,18 +810,10 @@ export async function restoreWorkspaceSnapshotWithRecovery(
   const author = options.author?.trim() || "pm-sdk";
   const lockTtlSeconds = options.lockTtlSeconds ?? 60;
   const lockWaitMs = options.lockWaitMs ?? 5_000;
-  const workspaceLease = await acquireLockLease(
-    pmRoot,
-    WORKSPACE_WRITER_LOCK_ID,
-    lockTtlSeconds,
-    author,
-    false,
-    false,
-    lockWaitMs,
-  );
+  const workspaceLease = await acquireCoordinatorLease(pmRoot, lockTtlSeconds, author, lockWaitMs);
   const releaseWorkspaceLock = workspaceLease.release;
   const heartbeat = new WorkspaceLockHeartbeat(
-    getLockPath(pmRoot, WORKSPACE_WRITER_LOCK_ID),
+    getLockPath(pmRoot, WORKSPACE_TRANSACTION_LOCK_ID),
     author,
     lockTtlSeconds,
   );
@@ -874,7 +866,7 @@ export async function restoreWorkspaceSnapshotWithRecovery(
       .replaceAll("\\", "/");
     await heartbeat.stop();
     heartbeatStopped = true;
-    const stagedWorkspaceLock = getLockPath(staging, WORKSPACE_WRITER_LOCK_ID);
+    const stagedWorkspaceLock = getLockPath(staging, WORKSPACE_TRANSACTION_LOCK_ID);
     const stagedRoot = staging;
     // Copying the lock and swapping the root replace the live lock file, so
     // both run inside the lease fence: a lost lease refuses with lock_lost
@@ -883,7 +875,7 @@ export async function restoreWorkspaceSnapshotWithRecovery(
       await mkdir(path.dirname(stagedWorkspaceLock), { recursive: true });
       await writeFile(
         stagedWorkspaceLock,
-        await readFile(getLockPath(pmRoot, WORKSPACE_WRITER_LOCK_ID)),
+        await readFile(getLockPath(pmRoot, WORKSPACE_TRANSACTION_LOCK_ID)),
         { flag: "wx" },
       );
       swapStarted = true;

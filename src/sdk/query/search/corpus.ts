@@ -11,7 +11,7 @@ import {
 import { collectRegisteredItemFieldNames } from "../../../core/extensions/item-fields.js";
 import { isPathWithinDirectory } from "../../../core/fs/path-utils.js";
 import { parseItemDocument } from "../../../core/item/item-format.js";
-import { listAllDocumentCandidatesCached } from "../../../core/store/item-metadata-cache.js";
+import { listSharedDocumentCandidates } from "../../../core/store/item-metadata-cache.js";
 import { listAllItemMetadata } from "../../../core/store/item-store.js";
 import {
   getItemPath,
@@ -202,7 +202,7 @@ async function loadDocuments(
   };
 
   const listWarnings: string[] = [];
-  const cachedDocuments = await listAllDocumentCandidatesCached(
+  const cachedDocuments = await listSharedDocumentCandidates(
     pmRoot,
     itemFormat,
     typeToFolder,

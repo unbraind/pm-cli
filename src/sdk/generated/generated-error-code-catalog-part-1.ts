@@ -856,6 +856,11 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     sources: ["core/history/event-index.ts", "core/history/history.ts"],
   },
   {
+    code: "history_transaction_unfinished",
+    exit_code: 4,
+    sources: ["sdk/transactions/unfinished.ts"],
+  },
+  {
     code: "history_union_rebase_conflict",
     exit_code: 4,
     sources: ["sdk/merge/history-scalar-rebase.ts"],
@@ -1466,10 +1471,5 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     code: "merge_receipt_evidence_invalid",
     exit_code: 4,
     sources: ["core/diagnostics/remediation.ts", "sdk/merge/reconcile.ts"],
-  },
-  {
-    code: "merge_receipt_history_reference_missing",
-    exit_code: 1,
-    sources: ["core/diagnostics/remediation.ts"],
   },
 ];

@@ -15,13 +15,12 @@ import { runActiveOnReadHooks } from "../extensions/index.js";
 import { isFileMissingError } from "../fs/fs-utils.js";
 import {
   acquireLock,
-  captureProcessIdentity,
-  isProcessIdentityAlive,
   hasUnexpiredLockOwner,
   isLockUnavailable,
 } from "../lock/lock.js";
 import { EXIT_CODE } from "../shared/constants.js";
 import { PmCliError } from "../shared/errors.js";
+import { isProcessIdentityAlive, readProcessStartIdentity } from "../shared/process-identity.js";
 import { copyParsedJson } from "../shared/serialization.js";
 import { isMillisecondPrecisionRfc3339DateTime } from "../shared/time.js";
 import { readHistorySnapshot } from "./read.js";
@@ -269,10 +268,10 @@ async function beginHistoryEventIndexInvalidation(
   const directory = historyEventIndexInvalidationDirectory(pmRoot);
   await fs.mkdir(directory, { recursive: true });
   const token = randomUUID();
-  const processIdentity = await captureProcessIdentity();
+  const processStartIdentity = await readProcessStartIdentity(process.pid);
   const pendingPath = path.join(
     directory,
-    `${processIdentity.pid}-${processIdentity.process_start_identity ?? "unknown"}-${Date.now()}-${token}.pending`,
+    `${process.pid}-${processStartIdentity ?? "unknown"}-${Date.now()}-${token}.pending`,
   );
   await fs.writeFile(pendingPath, "pending\n", { flag: "wx" });
   return {

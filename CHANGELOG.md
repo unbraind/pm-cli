@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- GH-1911: most error codes get the telemetry category unknown, although the exit code tells the kind of error ([pm-gh1911](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1911.toon))
+- SDK listings hand out the objects of the in-memory index, so a local edit of a result changes later reads ([pm-wh7k9x](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-wh7k9x.toon))
+- History compaction drops the step markers of an unfinished transaction, so its retry writes a finished row again ([pm-1o19vg](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-1o19vg.toon))
+- Undoing a transaction leaves the dependents its closing row unblocked, and can fail over them ([pm-22pvb2](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-22pvb2.toon))
+- A transaction with a shorter lock time takes over the lock of one that still runs ([pm-wisa26](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-wisa26.toon))
+- GH-1908: the SDK does not export process identity and owner liveness, so six packages rebuild them ([pm-gh1908](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1908.toon))
+
 ## 2026.12.27 - 2026-12-27
 
 ### Fixed

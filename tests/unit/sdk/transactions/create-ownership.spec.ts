@@ -2574,7 +2574,7 @@ describe("retrying a create compensated by delete (GH-1829)", () => {
       await expect(client.commitItemMutations({ ...batch, onTransition: failAt("step_applied", new WorkspaceTransactionInterruptedError("Crash")) })).rejects.toThrow("Crash");
       // The peer deletes the item, redacts text from its history (an audit entry that changes no state), then imports another item there.
       await peer.delete("alpha", { force: true });
-      await expect(peer.historyRedact("pm-alpha", { literal: ["secret"] })).resolves.toMatchObject({ changed: true });
+      await expect(peer.historyRedact("pm-alpha", { literal: ["secret"], force: true })).resolves.toMatchObject({ changed: true });
       await importItem(pmPath, "pm-alpha", "Imported");
       if (path === "retry") await expect(client.commitItemMutations(batch)).rejects.toMatchObject({ context: { code: "transaction_create_conflict", item_id: "pm-alpha" } });
       else expect((await client.itemTransactions.abandon("redacted-replacement", { reason: "Re-plan" })).journal.status).toBe("abandoned");

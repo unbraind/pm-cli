@@ -22,6 +22,7 @@ import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
 import { getLockPath } from "../../../../src/core/store/paths.js";
 import { withTempDir } from "../../../helpers/temp.js";
+import { seesOwnProc } from "../../../helpers/ownProc.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -1069,7 +1070,7 @@ describe("lock creation proof and native error restating", () => {
     });
   });
 
-  it.skipIf(process.platform !== "linux")("names the tracker path when a dead-owner reclaim fails to record its audit", async () => {
+  it.skipIf(!seesOwnProc)("names the tracker path when a dead-owner reclaim fails to record its audit", async () => {
     await withTempDir("pm-lock-proof-", async (tempDir) => {
       const { pmRoot } = await makeTracker(tempDir);
       const locksDir = path.join(pmRoot, "locks");

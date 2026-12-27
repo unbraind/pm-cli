@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags: []
 created_at: "2026-10-27T03:16:18.150Z"
-updated_at: "2026-10-30T08:48:53.279Z"
+updated_at: "2026-12-27T02:11:10.116Z"
 closed_at: "2026-10-30T08:48:52.146Z"
 completed_at: "2026-10-30T08:48:52.146Z"
 author: "harness:codex"
@@ -103,8 +103,8 @@ learnings[2]{created_at,author,text}:
   "2026-10-29T10:46:55.208Z","harness:codex","A generation-retirement fence is safe only when every eligible removal path for a readable token participates in it. Test mixed liveness outcomes between concurrent recoverers, pause one after its token check until the other publishes a replacement, and prove exactly one holder plus unchanged original recovery evidence. A passing two-dead-owner race alone does not cover the age-policy fallback."
 files[8]{path,scope}:
   src/core/lock/lock-gc.ts,project
-  src/core/lock/lock-owner.ts,project
   src/core/lock/lock.ts,project
+  src/core/shared/process-identity.ts,project
   tests/integration/locking/lock-owner-recovery.integration.spec.ts,project
   tests/unit/core/item/core-item-lock-coverage.spec.ts,project
   tests/unit/core/lock/lock-crash-recovery.spec.ts,project

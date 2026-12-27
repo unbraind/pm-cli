@@ -9,8 +9,8 @@ import {
 import {
   _testOnly as lockInternals,
   acquireLock,
-  isProcessIdentityAlive,
 } from "../../../../src/core/lock/lock.js";
+import { isProcessIdentityAlive, readHostIdentity } from "../../../../src/core/shared/process-identity.js";
 import {
   clearActiveExtensionHooks,
   setActiveExtensionHooks,
@@ -1450,6 +1450,37 @@ describe("core/lock/lock additional branch coverage", () => {
       await expect(fs.access(gatePath)).rejects.toMatchObject({
         code: "ENOENT",
       });
+    });
+  });
+
+  it("reclaims the gate of an ended owner whose start this host could not read", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const id = "pm-lock-stale-cleanup-start-unreadable";
+      const lockPath = getLockPath(pmPath, id);
+      const gatePath = `${lockPath}.stale-cleanup`;
+      await fs.mkdir(path.dirname(lockPath), { recursive: true });
+      const realReadFile = fs.readFile.bind(fs);
+      const readFileSpy = vi.spyOn(fs, "readFile").mockImplementation(async (targetPath, options) => {
+        if (String(targetPath) === `/proc/${process.pid}/stat`) throw Object.assign(new Error("proc unavailable"), { code: "ENOENT" });
+        return await realReadFile(targetPath, options);
+      });
+      // Its owner crashes here: the gate is never released.
+      expect(await lockInternals.acquireStaleCleanupGate(lockPath, id)).not.toBeNull();
+      readFileSpy.mockRestore();
+      const host = await readHostIdentity();
+      expect(JSON.parse(await fs.readFile(`${gatePath}/owner.json`, "utf8"))).toEqual({ pid: process.pid, ...(host === null ? {} : { host_identity: host }), token: expect.any(String) });
+      const orphanedAt = new Date(Date.now() - 2 * 60 * 60_000);
+      await fs.utimes(gatePath, orphanedAt, orphanedAt);
+      const killSpy = vi.spyOn(process, "kill").mockImplementation(() => {
+        throw Object.assign(new Error("gone"), { code: "ESRCH" });
+      });
+      try {
+        const release = await lockInternals.acquireStaleCleanupGate(lockPath, id);
+        expect(release).not.toBeNull();
+        await release?.();
+      } finally {
+        killSpy.mockRestore();
+      }
     });
   });
 

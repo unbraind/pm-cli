@@ -439,6 +439,8 @@ export { resolveItemTypeRegistry } from "../core/item/type-registry.js";
 
 export { acquireLock, acquireLockLease, type LockLease } from "../core/lock/lock.js";
 
+export { captureProcessIdentity, inspectProcessOwner, type ProcessIdentity, type ProcessOwnerState } from "../core/shared/process-identity.js";
+
 export {
   resolveRuntimeFieldRegistry,
   resolveRuntimeStatusRegistry
