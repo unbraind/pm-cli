@@ -914,6 +914,8 @@ export interface ItemMutationOutcome {
   changedFields: string[];
   /** Warnings the mutation reports beside its result. */
   warnings?: string[];
+  /** The activity time to store instead of the time of the write, where the edit returns the item to an earlier state. */
+  updatedAt?: string;
 }
 
 /** An operation a write performs before its own, such as the field update of an item it closes. */
@@ -1021,6 +1023,8 @@ function raiseItemFormatVersion(pmRoot: string, before: ItemDocument, document: 
 /** What the operations of one write made of the locked item, once policies and guards admitted them. */
 interface AdmittedMutation {
   document: ItemDocument;
+  /** When the last operation that changed the item was performed. */
+  at?: string;
   changedFields: string[];
   warnings: string[];
   policyWarnings: string[];
@@ -1072,14 +1076,15 @@ async function performOperations(
     const before = admitted.document;
     const document = canonicalDocument(structuredClone(source), form);
     if (unmoved !== undefined) storedItems.set(document, unmoved);
-    const { changedFields: edited, warnings } = await operation.mutate(document, itemMutationLocation(locked.located.id, callerClaimScoped));
+    const { changedFields: edited, warnings, updatedAt } = await operation.mutate(document, itemMutationLocation(locked.located.id, callerClaimScoped));
     settleDeferralsUnlessScopedNoop(document, edited, callerClaimScoped);
     admitted.warnings.push(...(warnings ?? []));
     if (edited.length === 0 && (operation !== params || skipsUnchangedWrite(params.skipNoop, callerClaimScoped))) continue;
     const changedFields = unmoved === undefined || unmoved.body === source.body ? edited : [...new Set(["body", ...edited])];
     unmoved = undefined;
     raiseItemFormatVersion(pmRoot, before, document, changedFields);
-    document.metadata.updated_at = nowIso();
+    admitted.at = nowIso();
+    document.metadata.updated_at = updatedAt ?? admitted.at;
     const after = canonicalDocument(document, form);
     assertChangedTypeRegistered(before.metadata.type, after.metadata.type, typeToFolder);
     const policies = await enforceWorkflowMutation({ pmRoot, settings, operation: operation.op, author, before, after });
@@ -1228,7 +1233,7 @@ async function mutateLockedItem(
               await fs.rm(located.itemPath);
             }
             const entry = createHistoryEntry({
-              nowIso: afterDocument.metadata.updated_at,
+              nowIso: mutation.at!,
               author: params.author,
               op: params.op,
               before: beforeDocument,

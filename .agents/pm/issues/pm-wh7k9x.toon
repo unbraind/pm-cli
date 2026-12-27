@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[3]: "area:sdk",cache,integrity
 created_at: "2026-12-26T15:51:46.491Z"
-updated_at: "2026-12-27T02:01:56.786Z"
+updated_at: "2026-12-27T03:04:08.081Z"
 closed_at: "2026-12-27T02:01:56.646Z"
 completed_at: "2026-12-27T02:01:56.646Z"
 author: "harness:claude-code"
@@ -24,8 +24,9 @@ affected_version: 2026.12.26
 component: sdk
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1905,discovered_from,"2026-12-26T15:51:46.491Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-27T02:00:44.304Z","harness:claude-code","Every listing of the SDK returns copies. listAllDocumentCandidatesCached copies the metadata at the single exit that all listings share, and the declaration comments state that the result is the caller's own.\n\nReads of pm that go through all items and return few use an internal function that shares the values with the cache: list, search, context and next. list and search copy the rows they return, and a search provider of an extension is given copies. context and next return no value of the cache. The internal functions are not exported.\n\nCost, measured with the scale benchmark of 10,000 items against main on the same machine (median, SDK transport): list 43 to 45 ms, next 218 to 221 ms, search 132 to 136 ms. A first version that copied inside those queries too cost list 43 to 79 ms and next 218 to 273 ms. No time budget is exceeded. The token budgets of next, context and search are exceeded by the same amounts on main.\n\nTests: tests/unit/core/store/listing-isolation.spec.ts edits the result of each of 15 listings and reads all of them again, and checks for list, search, context and next that neither the result nor what an extension is given holds an object of the cache.\n"
+  "2026-12-27T03:04:08.081Z","harness:claude-code","Review of PR #1912 found one regression in the same change: a listing with a truthy `includeBody` that is not the boolean true, such as the text \"true\" from an untyped caller, no longer returned bodies. It does again; tests/unit/core/store/listing-isolation.spec.ts covers it.\n"
 files[8]:
   - path: src/core/shared/own-copy.ts
     scope: project

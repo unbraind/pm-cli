@@ -21,7 +21,7 @@ import { resolveItemTypeRegistry } from "../core/item/type-registry.js";
 import { listAllItemStorageLight, locateExactItem, locateItem, mutateItem, readLocatedItem, runWithExactItemLookup, storedFileIdentity, type LocatedItem } from "../core/store/item-store.js";
 import { assertInitializedTracker } from "../core/store/tracker-preflight.js";
 import { runWithItemMutationPrecondition, type OwnedTransactionCompensation } from "../core/store/item-mutation-precondition.js";
-import { attributedHistoryContext, withTransactionStepMutation } from "../core/checkpoint/mutation-context.js";
+import { attributedHistoryContext, withTransactionStepMutation, type DependentRecorder } from "../core/checkpoint/mutation-context.js";
 import { activeCoordinatorStep } from "../core/store/transaction-coordinator-scope.js";
 import { hashDocument, hashHistoryStream } from "../core/history/history.js";
 import { replayHistoryToTarget } from "../core/history/projection.js";
@@ -32,7 +32,7 @@ import { isConfigurationOnlySettingsRead, readSettings } from "../core/store/set
 import { DEFAULT_RUNTIME_SCHEMA_FILE_PATHS, filePathForSchemaSection, loadRuntimeSchemaFromOptionalFiles, normalizeRuntimeSchemaSettings, resolveRuntimeStatusRegistry } from "../core/schema/runtime-schema.js";
 import { isCloseStatus } from "../core/item/status.js";
 import type { CloseCompletionReceipt, CloseOperationResult, ReleasedClaimReceipt } from "./lifecycle-policy.js";
-import { hasWaitingDependents, unblockWaitingDependents, type CloseResult } from "./lifecycle/close.js";
+import { autoUnblockMessage, listWaitingDependents, unblockWaitingDependents, type CloseResult } from "./lifecycle/close.js";
 import type { CloseTaskResult, PauseTaskResult } from "./runtime-public-contracts.js";
 import type { ReleaseMutationOptions, ReleaseResult } from "./lifecycle/claim.js";
 import { validateSettings } from "../core/store/settings-validator.js";
@@ -42,12 +42,12 @@ import { PmCliError } from "../core/shared/errors.js";
 import { renderPmCommand } from "./command-line.js";
 import { acquireLock } from "../core/lock/lock.js";
 import { bindOptionalToReceiver } from "../core/shared/primitives.js";
-import { stableStringify } from "../core/shared/serialization.js";
-import type { Dependency, HistoryEntry, ItemDocument, ItemMetadata, ItemTypeDefinition, PmSettings } from "../types/index.js";
+import type { HistoryEntry, ItemDocument, ItemMetadata, ItemTypeDefinition, PmSettings } from "../types/index.js";
 import { stableUpsertValue, type ItemMutationUpsertCandidate } from "./structured-mutations.js";
 import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-validation.js";
 import { readHistoryEntries, verifyHistoryEntries } from "./history-read.js";
 import { readHistorySnapshot } from "../core/history/read.js";
+import { describeDependent, isBlockedAsRecorded, isRecordedDependent, returnBlockedFields, showsUnblocking, type RecordedDependent, type UnblockedState } from "./transactions/dependent-record.js";
 import { applyItemFinalization, assertValidItemFinalization, isJournalValue } from "./transactions/item-finalization.js";
 import { assertPlannedCloseReasons } from "./transactions/planned-close-reasons.js";
 import { deriveOutcomeKey, deriveStepId, matchPlanRows, parseItemTransactionPlan, readItemRecoveryData, type ItemTransactionPlan, type ItemTransactionPlanMatch } from "./transactions/item-plan.js";
@@ -621,18 +621,75 @@ function bulkHistoryMarker(
  * Extensions start and stop outside, so what they write then is their own. A
  * finalization, which bypasses action dispatch, gets their scope from here.
  */
-async function writeAsStep<T>(config: { pmRoot: string; transactionId: string }, stepId: string, itemId: string, write: () => Promise<T>, recordDependents?: (ids: readonly string[]) => Promise<void>): Promise<T> {
-  const step = { pmRoot: config.pmRoot, itemId, marker: bulkHistoryMarker(config.transactionId, stepId, "apply"), recordDependents };
+async function writeAsStep<T>(config: { pmRoot: string; transactionId: string }, stepId: string, itemId: string, write: () => Promise<T>, dependents?: DependentRecorder): Promise<T> {
+  const step = { pmRoot: config.pmRoot, itemId, marker: bulkHistoryMarker(config.transactionId, stepId, "apply"), dependents };
   return runInActiveExtensionScope(config.pmRoot, () => withTransactionStepMutation(step, write));
 }
 
 /** The second argument of a step's `apply`, which replaces what its start captured. */
 type Recapture = Parameters<WorkspaceTransactionStep["apply"]>[1];
 
-/** Add the dependents that a closing row is about to unblock to its receipt, so a rollback finds them (pm-22pvb2). */
-function dependentRecorder(captured: WorkspaceTransactionJsonValue | undefined, recapture: Recapture): (ids: readonly string[]) => Promise<void> {
+/** Fingerprint a history, so that a later reader can tell whether it still begins with these entries. */
+const startOf = (history: readonly HistoryEntry[]) => ({ target_history_hash: hashHistoryStream(history), target_history_length: history.length });
+
+/** The history of a dependent. One that cannot be read names no step, so the state of the item decides alone. */
+const readDependentHistory = (pmRoot: string, id: string): Promise<HistoryEntry[]> => readHistoryEntries(getHistoryPath(pmRoot, id), id).catch(() => []);
+
+/**
+ * Add the dependents that a closing row is about to unblock to its receipt, as
+ * they are before, so a rollback can return them (pm-22pvb2). Each is recorded
+ * again under its lock where another writer changed it in between.
+ */
+function dependentRecorder(config: { pmRoot: string; transactionId: string }, stepId: string, captured: WorkspaceTransactionJsonValue | undefined, recapture: Recapture): DependentRecorder {
   const receipt = captured as Record<string, WorkspaceTransactionJsonValue>;
-  return (ids) => recapture!({ ...receipt, dependent_ids: [...new Set([...(receipt.dependent_ids ?? []) as string[], ...ids])] });
+  const records = new Map((readRecordedDependents(config, stepId, receipt.dependents) ?? []).map((record) => [record.target_id, record]));
+  const describe = async (id: string, document: ItemDocument): Promise<void> => {
+    const length = records.get(id)?.history_length ?? (await readDependentHistory(config.pmRoot, id)).length;
+    records.set(id, describeDependent(id, document, length));
+  };
+  const store = () => recapture!({ ...receipt, dependents: [...records.values()] as unknown as WorkspaceTransactionJsonValue });
+  return {
+    async announce(ids) {
+      for (const id of ids.filter((candidate) => !records.has(candidate))) {
+        const snapshot = await readExactItemSnapshot(config.pmRoot, id);
+        if (snapshot !== undefined) await describe(id, snapshot.document);
+      }
+      await store();
+    },
+    async confirm(id, document) {
+      if (records.get(id)?.item_hash === hashDocument(document)) return;
+      await describe(id, document);
+      await store();
+    },
+  };
+}
+
+/** The dependents a receipt names, or undefined where its row stopped before it named any. */
+function readRecordedDependents(config: { transactionId: string }, stepId: string, recorded: WorkspaceTransactionJsonValue | undefined): RecordedDependent[] | undefined {
+  if (recorded === undefined) return undefined;
+  if (!Array.isArray(recorded) || !recorded.every((value) => isRecordedDependent(value))) throw invalidReceiptError(config.transactionId, stepId, "dependents");
+  return recorded as unknown as RecordedDependent[];
+}
+
+/** What unblocking left on the dependents of an item. */
+async function unblockedStateOf(pmRoot: string, closedId: string): Promise<UnblockedState> {
+  return { status: resolveRuntimeStatusRegistry((await readSettings(pmRoot)).schema).open_status, note: autoUnblockMessage(closedId) };
+}
+
+/**
+ * How far a step got on a dependent. The last marker since the step recorded it
+ * decides, unless a later entry starts from the recorded item: then the step had
+ * not written yet, or had returned it, whatever the item shows by now. With
+ * neither, as after a kill between the item and its history or a forced
+ * rewrite, the note of the unblocking on the item decides.
+ */
+async function dependentProgress(config: { pmRoot: string; transactionId: string }, stepId: string, record: RecordedDependent, metadata: ItemMetadata, unblocked: UnblockedState): Promise<"unwritten" | "written" | "returned"> {
+  const [written, returned] = [bulkHistoryMarker(config.transactionId, stepId, "apply"), bulkHistoryMarker(config.transactionId, stepId, "compensate")];
+  const since = (await readDependentHistory(config.pmRoot, record.target_id)).slice(record.history_length);
+  const at = since.map((entry) => namesStep(entry, written) || namesStep(entry, returned)).lastIndexOf(true);
+  const isAsRecorded = since.slice(at + 1).some((entry) => entry.before_hash === record.item_hash);
+  if (at >= 0) return namesStep(since[at]!, written) && !isAsRecorded ? "written" : "returned";
+  return !isAsRecorded && showsUnblocking(metadata, record, unblocked) ? "written" : "unwritten";
 }
 
 /**
@@ -743,7 +800,8 @@ async function inspectRowTarget(
   if (snapshot === undefined) return { snapshot, progress: "none" };
   config.onTarget?.(snapshot.storageId);
   const progress = await stepProgress(config.pmRoot, snapshot.storageId, config.transactionId, stepId, releases);
-  if (progress === "none") await assertStartingHistoryKept(config, snapshot.storageId, stepId, captured);
+  // A row that closes or releases is judged by what the item is now, and only refused when it would run again.
+  if (progress === "none" && (mutation.op === "update" || mutation.op === "finalize")) await assertStartingHistoryKept(config, snapshot.storageId, stepId, captured);
   // The receipt cannot undo a closure on an item it does not name. The version that wrote it there took the row for done.
   const recordedId = readRestoreReceipt(captured, config.transactionId, stepId)?.recordedId;
   const isForeignClosure = releases && progress === "partial" && recordedId !== undefined && recordedId !== snapshot.storageId;
@@ -763,9 +821,11 @@ function assertRowNamesItsItem(storageId: string, ownId: string): void {
  * that rewrites a history holds that lock and looks for journals that name the
  * item, so it either finds this one or is done before the row reads (pm-1o19vg).
  */
-async function readStartingHistory({ pmRoot, author }: { pmRoot: string; author: string }, storageId: string): Promise<HistoryEntry[]> {
+async function readStartingHistory({ pmRoot, author }: { pmRoot: string; author: string }, mutation: BulkItemMutation, storageId: string): Promise<HistoryEntry[]> {
   const { locks, governance } = await readSettings(pmRoot);
-  const release = await acquireLock(pmRoot, storageId, locks.ttl_seconds, author, false, governance.force_required_for_stale_lock, locks.wait_ms);
+  const { force } = (mutation.op === "finalize" ? mutation : mutation.options ?? {}) as { force?: boolean };
+  // Taken as the write of the row takes it, so whatever lets that one through lets this read through.
+  const release = await acquireLock(pmRoot, storageId, locks.ttl_seconds, author, Boolean(force), governance.force_required_for_stale_lock, locks.wait_ms, { waitPolicy: "progress" });
   try {
     return await readHistoryEntries(getHistoryPath(pmRoot, storageId), storageId);
   } finally {
@@ -787,11 +847,12 @@ async function prepareRestoreCompensation(
       EXIT_CODE.NOT_FOUND,
     );
   }
+  await assertStartingHistoryKept(config, snapshot.storageId, stepId, captured);
   // The store keys the item's history by its storage id, and rollback restores exactly that id, even if the row's id
   // later resolves elsewhere or the item's embedded id names another file.
-  const history = await readStartingHistory(config, snapshot.storageId);
+  const history = await readStartingHistory(config, mutation, snapshot.storageId);
   if (history.length === 0) throw new PmCliError(`Bulk ${mutation.op} target ${mutation.id} has no restorable history`, EXIT_CODE.NOT_FOUND);
-  return { target_id: snapshot.storageId, target_updated_at: snapshot.updatedAt, target_version: String(historyVersionOffset(history) + history.length), target_history_hash: hashHistoryStream(history), target_history_length: history.length };
+  return { target_id: snapshot.storageId, target_updated_at: snapshot.updatedAt, target_version: String(historyVersionOffset(history) + history.length), ...startOf(history) };
 }
 
 /** Preserve recovery data instead of overwriting changes whose ownership cannot be proved. */
@@ -807,9 +868,9 @@ function readReceiptTargetId(value: unknown, transactionId: string, stepId: stri
  * storage id that names no single item, or one recorded without the restore
  * point and history fingerprint pm always writes beside it.
  */
-function invalidReceiptError(transactionId: string, stepId: string, problem: "target_id" | "restore_point" | "dependent_ids" = "target_id"): PmCliError {
+function invalidReceiptError(transactionId: string, stepId: string, problem: "target_id" | "restore_point" | "dependents" = "target_id"): PmCliError {
   const restorePoint = problem === "restore_point";
-  const found = problem === "dependent_ids" ? "names a dependent by no valid item id" : "names no valid item id";
+  const found = problem === "dependents" ? "names a dependent by no valid item id or without its history fingerprint" : "names no valid item id";
   return new PmCliError(`Workspace transaction ${transactionId} journal is invalid (step ${stepId} compensation receipt ${restorePoint ? "names its target but lacks the restore point or history fingerprint recorded beside it" : found})`, EXIT_CODE.CONFLICT, {
     code: "transaction_journal_invalid",
     required: "A valid durable journal is required before transaction recovery can continue.",
@@ -869,7 +930,10 @@ function hasOwnedCompensationEffects(
  * that lands after the proof, even one that later restores the same document
  * hash, refuses the rollback instead of granting it on stale history.
  */
-async function readOwnershipHistory(pmRoot: string, id: string): Promise<{ history: HistoryEntry[]; assertOwnedUnderLock: (document: ItemDocument, refusal: () => PmCliError) => void }> {
+async function readOwnershipHistory(pmRoot: string, id: string): Promise<{
+  history: HistoryEntry[];
+  assertOwnedUnderLock: (document: ItemDocument, refusal: () => PmCliError) => void;
+}> {
   const historyPath = getHistoryPath(pmRoot, id);
   const snapshot = await readHistorySnapshot(historyPath, id);
   return {
@@ -878,8 +942,8 @@ async function readOwnershipHistory(pmRoot: string, id: string): Promise<{ histo
       let owned: boolean;
       try {
         // The stream is byte-identical to the proof (never decoded text; a stream absent at proof time has no captured
-        // bytes, so the comparison throws), and the locked document is the state its newest entry produced.
-        // The canonical verifier compares the document in the newest entry's hash algorithm and item-hash epoch.
+        // bytes, so the comparison throws). The locked document is also the state the newest entry produced. The
+        // canonical verifier compares it in the newest entry's hash algorithm and item-hash epoch.
         owned = readFileSync(historyPath).equals(snapshot.raw_bytes!) && verifyHistoryEntries(snapshot.entries, document).ok;
       } catch (cause: unknown) {
         // An unreadable or vanished stream is the same typed refusal, keeping the filesystem error as its cause.
@@ -923,7 +987,12 @@ function readRestoreReceipt(data: WorkspaceTransactionJsonValue | undefined, tra
   return typeof receipt.target_updated_at === "string" ? { receipt, recordedId, target: receipt.target_updated_at } : undefined;
 }
 
-/** Idempotently restore an item to its captured pre-mutation version. */
+/**
+ * Idempotently restore an item to its captured pre-mutation version, and then
+ * the dependents that its closure unblocked. A dependent waits again only for
+ * an item that is open again: blocked first, it would stay so for good where
+ * another writer's change keeps the item closed.
+ */
 async function compensateByRestore(
   config: { pmRoot: string; author: string; transactionId: string },
   itemId: string,
@@ -932,6 +1001,27 @@ async function compensateByRestore(
 ): Promise<void> {
   const read = readRestoreReceipt(data, config.transactionId, stepId);
   if (read === undefined) return;
+  const { recordedId, receipt } = read;
+  const dependents = readRecordedDependents(config, stepId, receipt.dependents) ?? [];
+  await restoreRowItem(config, itemId, stepId, data, read);
+  if (recordedId === undefined || dependents.length === 0) return;
+  const isClosed = async (): Promise<boolean | undefined> => {
+    const blocker = await readExactItemSnapshot(config.pmRoot, recordedId);
+    return blocker && isCloseStatus(blocker.status, resolveRuntimeStatusRegistry((await readSettings(config.pmRoot)).schema));
+  };
+  if (await isClosed() === false) for (const dependent of [...dependents].reverse()) await returnDependent(config, itemId, stepId, recordedId, dependent);
+  // A peer can close the item again meanwhile. Its closure misses a dependent that returns after it, which this one unblocks.
+  if (await isClosed() === true) await unblockReturnedDependents(config, recordedId, dependents);
+}
+
+/** Restore the item of a row, unless nothing of the row is left on it. */
+async function restoreRowItem(
+  config: { pmRoot: string; author: string; transactionId: string },
+  itemId: string,
+  stepId: string,
+  data: WorkspaceTransactionJsonValue | undefined,
+  read: NonNullable<ReturnType<typeof readRestoreReceipt>>,
+): Promise<void> {
   // A receipt that recorded the storage id restores exactly that item; an older receipt resolves the row id as it did.
   const { receipt, recordedId, target } = read;
   const written = recordedId === undefined ? undefined : await readRowTarget(config, itemId, stepId, data);
@@ -962,83 +1052,46 @@ async function compensateByRestore(
   // Ownership is proven, so guards and workflow policies judge this rollback without being able to wedge it (pm-wb6ktl).
   const refuse = () => partialMutationError(config, current.id, stepId);
   const condition = { pmRoot: config.pmRoot, id: current.id, validate: (document: ItemDocument) => assertOwnedUnderLock(document, refuse), compensation: ownedCompensation(config, itemId, stepId, "restore", journalBound) };
-  // While the item is still closed, so that a rollback stopped in between finds the step applied and starts here again.
-  await reblockDependents(config, itemId, stepId, receipt.dependent_ids);
   // A recorded storage id is restored exactly: no other item answering to the same operand stands in for it.
   await runWithItemMutationPrecondition(condition, recordedId === undefined ? applyRestore : () => runWithExactItemLookup(config.pmRoot, recordedId, applyRestore));
 }
 
-/** Return every dependent that the closing write of a row unblocked to what it was, as part of undoing the row (pm-22pvb2). */
-async function reblockDependents(config: { pmRoot: string; author: string; transactionId: string }, rowId: string, stepId: string, recorded: WorkspaceTransactionJsonValue | undefined): Promise<void> {
-  if (recorded === undefined) return;
-  if (!Array.isArray(recorded)) throw invalidReceiptError(config.transactionId, stepId, "dependent_ids");
-  for (const value of [...recorded].reverse()) {
-    if (typeof value !== "string" || !isSingleFileItemId(value)) throw invalidReceiptError(config.transactionId, stepId, "dependent_ids");
-    await reblockDependent(config, rowId, stepId, value);
-  }
-}
-
 /**
- * Undo the write of one step to one dependent. Where nobody else wrote to it
- * since, its exact version before that write returns, so an earlier row of the
- * same batch can be undone on it as well. Otherwise only what the step changed,
- * and nobody changed again, returns, and the other writer's work stays.
+ * Return a dependent to what it was before a step unblocked it, in one locked
+ * write that decides on the item as it is then. Only what the step changed, and
+ * nobody changed again, returns, so another writer's work stays.
  */
-async function reblockDependent(config: { pmRoot: string; author: string; transactionId: string }, rowId: string, stepId: string, dependentId: string): Promise<void> {
+async function returnDependent(config: { pmRoot: string; author: string; transactionId: string }, rowId: string, stepId: string, closedId: string, record: RecordedDependent): Promise<void> {
   const { pmRoot, author, transactionId } = config;
-  const located = await readItemSnapshot(pmRoot, dependentId);
-  // A peer deleted it, so there is nothing left to block.
-  if (located === undefined) return;
-  const { storageId } = located;
-  const { history, assertOwnedUnderLock } = await readOwnershipHistory(pmRoot, storageId);
-  const applied = bulkHistoryMarker(transactionId, stepId, "apply");
-  const undone = bulkHistoryMarker(transactionId, stepId, "compensate");
-  const at = history.map((entry) => namesStep(entry, applied) || namesStep(entry, undone)).lastIndexOf(true);
-  // The step stopped before this dependent, left it as another writer had changed it, or has undone its write already.
-  if (at < 1 || namesStep(history[at]!, undone)) return;
-  // A peer deleted the dependent and created another item at its id, which the step never wrote.
-  if (!currentIncarnation(history).includes(history[at]!)) return;
-  const options = { force: true, author, message: undone };
-  const isStepsState = history.at(-1)!.after_hash === history[at]!.after_hash && history.slice(at).every((entry) => isTransactionHistoryEntry(entry, transactionId));
-  if (isStepsState) {
-    const overtaken = partialMutationError(config, storageId, stepId);
-    try {
-      const condition = { pmRoot, id: storageId, validate: (document: ItemDocument) => assertOwnedUnderLock(document, () => overtaken), compensation: ownedCompensation(config, rowId, stepId, "restore", true) };
-      await runWithItemMutationPrecondition(condition, () => runWithExactItemLookup(pmRoot, storageId, () => restore(storageId, String(historyVersionOffset(history) + at), options, { pmRoot })));
-      return;
-    } catch (error: unknown) {
-      // Another writer changed the dependent before the lock was held, so its change stays, as below.
-      if (error !== overtaken) throw error;
-    }
-  }
-  const before = (replayHistoryToTarget(history, at - 1) as unknown as ItemDocument).metadata;
-  const after = (replayHistoryToTarget(history, at) as unknown as ItemDocument).metadata;
+  const id = record.target_id;
   await runInActiveExtensionScope(pmRoot, async () => {
-    const settings = await readSettings(pmRoot);
-    const condition = { pmRoot, id: storageId, validate: () => {}, compensation: ownedCompensation(config, rowId, stepId, "restore", true, "update") };
-    await runWithItemMutationPrecondition(condition, () => runWithExactItemLookup(pmRoot, storageId, () => mutateItem({
-      pmRoot, settings, id: storageId, op: "update", ...options, skipNoop: true,
-      mutate: ({ metadata }) => ({ changedFields: returnUnblockedFields(metadata, before, after) }),
-    })));
+    const [settings, unblocked] = await Promise.all([readSettings(pmRoot), unblockedStateOf(pmRoot, closedId)]);
+    // Another item that a peer created at the id was never written by the step.
+    const isWritten = async (metadata: ItemMetadata): Promise<boolean> => metadata.created_at === record.created_at && await dependentProgress(config, stepId, record, metadata, unblocked) === "written";
+    // Judged before the lock too: a peer that holds an item without anything to undo must not stop the rollback.
+    const snapshot = await readExactItemSnapshot(pmRoot, id);
+    if (snapshot === undefined || !(await isWritten(snapshot.document.metadata))) return;
+    const condition = { pmRoot, id, validate: () => {}, compensation: ownedCompensation(config, rowId, stepId, "restore", true, "update") };
+    try {
+      await runWithItemMutationPrecondition(condition, () => runWithExactItemLookup(pmRoot, id, () => mutateItem({
+        pmRoot, settings, id, op: "update", author, message: bulkHistoryMarker(transactionId, stepId, "compensate"), force: true, skipNoop: true,
+        mutate: async (document) => (await isWritten(document.metadata)) ? returnBlockedFields(document, record, unblocked) : { changedFields: [] },
+      })));
+    } catch (error: unknown) {
+      // Only where a peer deleted it meanwhile is there nothing left to block.
+      if (await readExactItemSnapshot(pmRoot, id) !== undefined) throw error;
+    }
   });
 }
 
-/** Give each field that unblocking changed its earlier value, unless someone changed it since. Returns the names of those fields. */
-function returnUnblockedFields(metadata: ItemMetadata, before: ItemMetadata, after: ItemMetadata): string[] {
-  const [current, earlier, unblocked] = [metadata, before, after] as unknown as Record<string, unknown>[] as [Record<string, unknown>, Record<string, unknown>, Record<string, unknown>];
-  const isSame = (left: unknown, right: unknown): boolean => stableStringify(left ?? null) === stableStringify(right ?? null);
-  const fields = ["status", "blocked_by", "blocked_reason", "unblock_note"].filter((field) => !isSame(earlier[field], unblocked[field]) && isSame(current[field], unblocked[field]));
-  for (const field of fields) {
-    if (earlier[field] === undefined) delete current[field];
-    else current[field] = earlier[field];
+/** Unblock the dependents that wait as an undo returned them, for an item that a peer closed again. */
+async function unblockReturnedDependents(config: { pmRoot: string; author: string }, closedId: string, dependents: readonly RecordedDependent[]): Promise<void> {
+  const waiting: string[] = [];
+  for (const dependent of dependents) {
+    const snapshot = await readExactItemSnapshot(config.pmRoot, dependent.target_id);
+    if (snapshot !== undefined && isBlockedAsRecorded(snapshot.document.metadata, dependent)) waiting.push(dependent.target_id);
   }
-  // Another writer can have added a link meanwhile, so the ones that unblocking removed return beside it.
-  const links = metadata.dependencies ?? [];
-  const isLinked = (list: readonly Dependency[] | undefined, link: Dependency): boolean => list?.some((entry) => entry.id === link.id && entry.kind === link.kind) === true;
-  const removed = (before.dependencies ?? []).filter((link) => !isLinked(after.dependencies, link) && !isLinked(links, link));
-  if (removed.length === 0) return fields;
-  metadata.dependencies = [...links, ...removed];
-  return [...fields, "dependencies"];
+  await runInActiveExtensionScope(config.pmRoot, () => unblockWaitingDependents(config.pmRoot, closedId, waiting, config.author));
 }
 
 /** What one SDK-built transaction step may undo: registered only by buildStepForMutation. */
@@ -1800,7 +1853,7 @@ function buildUpdateStep(
             },
           // An update that sets the close status routes to close, which looks its located id up again, so the write
           // stays on the storage id the guard and the receipt name.
-          }, () => writeAsStep(config, stepId, storageId, () => writeAtStorageTarget(config.pmRoot, mutation.id, storageId, applyUpdate), dependentRecorder(captured, recapture)));
+          }, () => writeAsStep(config, stepId, storageId, () => writeAtStorageTarget(config.pmRoot, mutation.id, storageId, applyUpdate), dependentRecorder(config, stepId, captured, recapture)));
       const updatedItem = updated.item as Record<string, unknown>;
       config.uniqueIndex.invalidate();
       return lifecycleOutcome(String(updatedItem.id), "update", updated);
@@ -1952,27 +2005,55 @@ function guardRowHolder(config: BulkMutationStepConfig, stepId: string, id: stri
   };
 }
 
-/** The item that a row closed and that still blocks dependents, because the row stopped before it had unblocked them. */
-async function findUnfinishedClosure(config: BulkMutationStepConfig, stepId: string, captured: WorkspaceTransactionJsonValue | undefined): Promise<CreateTargetSnapshot | undefined> {
+/** A closure of a row that stopped before it had unblocked all dependents. */
+interface UnfinishedClosure {
+  /** The item that the row closed. */
+  snapshot: CreateTargetSnapshot;
+  /** The dependents that still wait for the row. */
+  dependentIds: string[];
+}
+
+/** Find the item that a row closed and the dependents that it still has to unblock, if the row stopped in between. */
+async function findUnfinishedClosure(config: BulkMutationStepConfig, stepId: string, captured: WorkspaceTransactionJsonValue | undefined): Promise<UnfinishedClosure | undefined> {
   const read = readRestoreReceipt(captured, config.transactionId, stepId);
   const start = read?.receipt.target_history_length;
   if (read?.recordedId === undefined || typeof start !== "number") return undefined;
   const history = await readHistoryEntries(getHistoryPath(config.pmRoot, read.recordedId), read.recordedId);
   const marker = bulkHistoryMarker(config.transactionId, stepId, "apply");
+  const written = history.map((entry) => namesStep(entry, marker)).lastIndexOf(true);
   // Decided first by what every row reads anyway: a row that has not written has nothing to finish.
-  if (!history.slice(start).some((entry) => namesStep(entry, marker))) return undefined;
+  if (written < start) return undefined;
   const snapshot = await readExactItemSnapshot(config.pmRoot, read.recordedId);
-  if (snapshot === undefined) return undefined;
+  // A peer can have deleted the item the row wrote, or created another one at its id.
+  if (snapshot === undefined || !currentIncarnation(history).includes(history[written]!)) return undefined;
   const statuses = resolveRuntimeStatusRegistry((await readSettings(config.pmRoot)).schema);
-  // Only a row that closed the item itself unblocks its dependents, and only while the item stays closed.
-  const earlier = (replayHistoryToTarget(history, start - 1) as unknown as ItemDocument).metadata.status;
-  if (!isCloseStatus(snapshot.status, statuses) || isCloseStatus(earlier, statuses)) return undefined;
-  return await runInActiveExtensionScope(config.pmRoot, () => hasWaitingDependents(config.pmRoot, snapshot.storageId)) ? snapshot : undefined;
+  const wasClosed = (at: number): boolean => isCloseStatus((replayHistoryToTarget(history, at) as unknown as ItemDocument).metadata.status, statuses);
+  // Only a row whose own write closed the item unblocks its dependents, and only while the item stays closed.
+  if (!isCloseStatus(snapshot.status, statuses) || wasClosed(start - 1) || !wasClosed(written)) return undefined;
+  const waiting = await runInActiveExtensionScope(config.pmRoot, () => listWaitingDependents(config.pmRoot, snapshot.storageId));
+  const dependentIds = await keepUnwrittenDependents(config, stepId, snapshot.storageId, waiting, readRecordedDependents(config, stepId, read.receipt.dependents));
+  return dependentIds.length === 0 ? undefined : { snapshot, dependentIds };
+}
+
+/**
+ * Of the dependents that wait now, those the step has still to write. Once the
+ * receipt names dependents, only these belong to the step, and one that it
+ * wrote waits again because someone blocked it since, which stays.
+ */
+async function keepUnwrittenDependents(config: { pmRoot: string; transactionId: string }, stepId: string, closedId: string, waiting: string[], recorded: RecordedDependent[] | undefined): Promise<string[]> {
+  if (recorded === undefined) return waiting;
+  const unblocked = await unblockedStateOf(config.pmRoot, closedId);
+  const unwritten: string[] = [];
+  for (const dependent of recorded.filter(({ target_id: id }) => waiting.includes(id))) {
+    const snapshot = await readExactItemSnapshot(config.pmRoot, dependent.target_id);
+    if (snapshot !== undefined && await dependentProgress(config, stepId, dependent, snapshot.document.metadata, unblocked) === "unwritten") unwritten.push(dependent.target_id);
+  }
+  return unwritten;
 }
 
 /** Unblock the dependents that an interrupted closing row left waiting, as a part of its step. */
-function finishDependents(config: BulkMutationStepConfig, stepId: string, closedId: string, captured: WorkspaceTransactionJsonValue | undefined, recapture: Recapture): Promise<string[]> {
-  return writeAsStep(config, stepId, closedId, () => unblockWaitingDependents(config.pmRoot, closedId, config.author), dependentRecorder(captured, recapture));
+function finishDependents(config: BulkMutationStepConfig, stepId: string, { snapshot: { storageId }, dependentIds }: UnfinishedClosure, captured: WorkspaceTransactionJsonValue | undefined, recapture: Recapture): Promise<string[]> {
+  return writeAsStep(config, stepId, storageId, () => unblockWaitingDependents(config.pmRoot, storageId, dependentIds, config.author), dependentRecorder(config, stepId, captured, recapture));
 }
 
 /**
@@ -1985,15 +2066,20 @@ function withDependents(config: BulkMutationStepConfig, mutation: BulkItemCloseM
     ...step,
     async inspect(recorded, captured): Promise<WorkspaceTransactionStepInspection> {
       const inspection = await step.inspect(recorded, captured);
-      const isDone = inspection.state !== "applied" || recorded !== undefined || (await findUnfinishedClosure(config, step.id, captured)) === undefined;
-      return isDone ? inspection : { state: "pending", unfinished: true };
+      if (inspection.state === "applied") {
+        const isDone = recorded !== undefined || (await findUnfinishedClosure(config, step.id, captured)) === undefined;
+        return isDone ? inspection : { state: "pending", unfinished: true };
+      }
+      // A rollback can have stopped after it restored the item, so one that named dependents runs again and returns the rest.
+      const named = readRecordedDependents(config, step.id, readRestoreReceipt(captured, config.transactionId, step.id)?.receipt.dependents);
+      return named === undefined || named.length === 0 ? inspection : { ...inspection, unfinished: true };
     },
     async apply(captured, recapture): Promise<WorkspaceTransactionJsonValue | undefined> {
       const closed = await findUnfinishedClosure(config, step.id, captured);
       if (closed === undefined) return step.apply(captured, recapture);
-      const warnings = await finishDependents(config, step.id, closed.storageId, captured, recapture);
+      const warnings = await finishDependents(config, step.id, closed, captured, recapture);
       config.uniqueIndex.invalidate();
-      return lifecycleOutcome(closed.document.metadata.id, mutation.op, { warnings });
+      return lifecycleOutcome(closed.snapshot.document.metadata.id, mutation.op, { warnings });
     },
   };
 }
@@ -2037,7 +2123,7 @@ function withLastRelease(config: BulkMutationStepConfig, mutation: BulkItemClose
         return await runWithItemMutationPrecondition(guard.condition, async () => {
           if (!isWritten) return step.apply(captured, recapture);
           const closed = mutation.op === "close" ? await findUnfinishedClosure(config, step.id, captured) : undefined;
-          const warnings = closed === undefined ? [] : await finishDependents(config, step.id, id, captured, recapture);
+          const warnings = closed === undefined ? [] : await finishDependents(config, step.id, closed, captured, recapture);
           return finishRelease(config, mutation, step.id, id, warnings);
         });
       } catch (error: unknown) {
@@ -2082,7 +2168,7 @@ function buildCloseStep(
         mutation.reason,
         mergeTransactionMutationOptions(mutation.options, { author: config.author }),
         { pmRoot: config.pmRoot },
-      )), dependentRecorder(captured, recapture))) as CloseResult | (CloseTaskResult & { warnings?: string[] });
+      )), dependentRecorder(config, stepId, captured, recapture))) as CloseResult | (CloseTaskResult & { warnings?: string[] });
       config.uniqueIndex.invalidate();
       // A row that also releases the assignment ran two commands: it reports the closure, with the warnings of both and of the pair.
       const receipts = "close" in closed ? { ...closed.close, warnings: [...closed.close.warnings, ...(closed.release.warnings ?? []), ...(closed.warnings ?? [])] } : closed;

@@ -3894,14 +3894,17 @@
       "changes": [
         "signature ./sdk:AcquireLockOptions",
         "signature ./sdk:HistoryCompactBulkItemResult",
+        "signature ./sdk:HistoryMaintenanceParams",
+        "signature ./sdk:ItemMutationOutcome",
         "signature ./sdk:PmCliErrorContext",
         "signature ./sdk:resolveTelemetryErrorCategory",
         "signature ./sdk:WorkspaceTransactionStep",
         "signature ./sdk:WorkspaceTransactionStepInspection",
+        "signature ./sdk/governance:HistoryMaintenanceParams",
         "signature ./sdk/runtime:AcquireLockOptions"
       ],
       "package_version": "2026.12.26",
-      "reason": "Additive only: AcquireLockOptions.respectOwner also takes \"lease\", a workspace transaction step's apply is given a second argument it may ignore, an inspection may answer unfinished, bulk compaction rows and errors may carry transaction_ids, bulk compaction has one more skip reason, and resolveTelemetryErrorCategory takes an optional exit code; no member is removed and every existing call keeps its type."
+      "reason": "Additive only: AcquireLockOptions.respectOwner also takes \"lease\", a workspace transaction step's apply is given a second argument it may ignore, an inspection may answer unfinished, bulk compaction rows and errors may carry transaction_ids, bulk compaction has one more skip reason, and resolveTelemetryErrorCategory takes an optional exit code; no member is removed and every existing call keeps its type. HistoryMaintenanceParams takes an optional sparesTransactions, and the outcome of an item edit an optional updatedAt."
     }
   ],
   "entrypoints": {
@@ -6174,7 +6177,7 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "captureProcessIdentity",
-          "signature": "(pid?: number) => Promise<ProcessIdentity> | calls: (pid?: number) => Promise<ProcessIdentity>"
+          "signature": "(pid?: number | undefined) => Promise<ProcessIdentity> | calls: (pid?: number | undefined) => Promise<ProcessIdentity>"
         },
         {
           "classification": "advanced_export",
@@ -11562,7 +11565,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "HistoryMaintenanceParams",
-          "signature": "export interface HistoryMaintenanceParams<Result> { pmRoot: string; subject: HistorySubject; settings: PmSettings; typeRegistry: ItemTypeRegistry; operation: HistoryMaintenanceOperation; options: HistoryMaintenanceOptions; transform: (snapshot: HistoryMaintenanceSnapshot) => HistoryMaintenancePlan<Result> | Promise<HistoryMaintenancePlan<Result>>; reseed?: (snapshot: HistoryMaintenanceSnapshot, stream: { absent: boolean; }) => HistoryMaintenancePlan<Result> | Promise<HistoryMaintenancePlan<Result>>; }"
+          "signature": "export interface HistoryMaintenanceParams<Result> { pmRoot: string; subject: HistorySubject; settings: PmSettings; typeRegistry: ItemTypeRegistry; operation: HistoryMaintenanceOperation; options: HistoryMaintenanceOptions; sparesTransactions?: boolean; transform: (snapshot: HistoryMaintenanceSnapshot) => HistoryMaintenancePlan<Result> | Promise<HistoryMaintenancePlan<Result>>; reseed?: (snapshot: HistoryMaintenanceSnapshot, stream: { absent: boolean; }) => HistoryMaintenancePlan<Result> | Promise<HistoryMaintenancePlan<Result>>; }"
         },
         {
           "classification": "supported",
@@ -12654,7 +12657,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ItemMutationOutcome",
-          "signature": "export interface ItemMutationOutcome { changedFields: string[]; warnings?: string[]; }"
+          "signature": "export interface ItemMutationOutcome { changedFields: string[]; warnings?: string[]; updatedAt?: string; }"
         },
         {
           "classification": "advanced_export",
@@ -32490,7 +32493,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "HistoryMaintenanceParams",
-          "signature": "export interface HistoryMaintenanceParams<Result> { pmRoot: string; subject: HistorySubject; settings: PmSettings; typeRegistry: ItemTypeRegistry; operation: HistoryMaintenanceOperation; options: HistoryMaintenanceOptions; transform: (snapshot: HistoryMaintenanceSnapshot) => HistoryMaintenancePlan<Result> | Promise<HistoryMaintenancePlan<Result>>; reseed?: (snapshot: HistoryMaintenanceSnapshot, stream: { absent: boolean; }) => HistoryMaintenancePlan<Result> | Promise<HistoryMaintenancePlan<Result>>; }"
+          "signature": "export interface HistoryMaintenanceParams<Result> { pmRoot: string; subject: HistorySubject; settings: PmSettings; typeRegistry: ItemTypeRegistry; operation: HistoryMaintenanceOperation; options: HistoryMaintenanceOptions; sparesTransactions?: boolean; transform: (snapshot: HistoryMaintenanceSnapshot) => HistoryMaintenancePlan<Result> | Promise<HistoryMaintenancePlan<Result>>; reseed?: (snapshot: HistoryMaintenanceSnapshot, stream: { absent: boolean; }) => HistoryMaintenancePlan<Result> | Promise<HistoryMaintenancePlan<Result>>; }"
         },
         {
           "classification": "supported",
@@ -38100,7 +38103,7 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "captureProcessIdentity",
-          "signature": "(pid?: number) => Promise<ProcessIdentity> | calls: (pid?: number) => Promise<ProcessIdentity>"
+          "signature": "(pid?: number | undefined) => Promise<ProcessIdentity> | calls: (pid?: number | undefined) => Promise<ProcessIdentity>"
         },
         {
           "classification": "supported",

@@ -507,8 +507,9 @@ tracker record excluded from npm).
 import { captureProcessIdentity, inspectProcessOwner } from "@unbrained/pm-cli/sdk/runtime";
 
 const owner = await captureProcessIdentity();            // this process
-const worker = await captureProcessIdentity(child.pid);  // a child, right after its start
-await saveRecord({ owner, worker });                      // plain JSON
+await once(child, "spawn");                              // a child that failed to start has no PID
+const worker = await captureProcessIdentity(child.pid);  // the child, right after its start
+await saveRecord({ owner, worker });                     // plain JSON
 
 const state = await inspectProcessOwner((await readRecord()).owner);
 // "alive": keep out. "dead": the resource is free. "unknown": apply your own expiry.
@@ -516,24 +517,28 @@ const state = await inspectProcessOwner((await readRecord()).owner);
 
 | Host    | What an identity holds                                                       | What `inspectProcessOwner` answers |
 | ------- | ---------------------------------------------------------------------------- | ---------------------------------- |
-| Linux   | PID, `host_identity` (boot and PID namespace) and `process_start_identity`    | `alive`, `dead` or `unknown`       |
+| Linux   | PID, `host_identity` (boot, PID and time namespace), `process_start_identity` | `alive`, `dead` or `unknown`       |
 | macOS   | PID alone                                                                    | `unknown`                          |
 | Windows | PID alone                                                                    | `unknown`                          |
 
-- `dead` needs proof: the boot and PID namespace of the capture, and a PID that
-  is free or belongs to a process with another start. `alive` needs the same
-  PID and start. A process that ended counts as alive until its parent has
-  collected its exit status.
-- `unknown` covers another host, another boot of the same host, another PID
-  namespace, a missing or malformed coordinate and a probe the system denied.
-  Do not take a resource over at once because of it: that can start a second
-  owner. Give the record an expiry its owner renews, as the locks of the tracker
-  do with their TTL.
+- `dead` needs proof: the boot, PID namespace and time namespace of the capture,
+  and a PID that is free or belongs to a process with another start. `alive`
+  needs the same PID and start. A process that ended counts as alive until its
+  parent has collected its exit status.
+- `unknown` covers another host, another boot of the same host, another PID or
+  time namespace, a missing or malformed coordinate and a probe the system
+  denied. Do not take a resource over at once because of it: that can start a
+  second owner. Give the record an expiry its owner renews, as the locks of the
+  tracker do with their TTL.
+- A sandbox with a PID namespace of its own that still shows the outer `/proc`
+  behaves like macOS: that `/proc` numbers other processes, so the identity
+  holds the PID alone.
 - Neither function reads the clock, so a stepped or corrected system time
   changes no answer.
 - `inspectProcessOwner` accepts any value from a stored record and sends no
   signal. `captureProcessIdentity` refuses a PID that is no positive integer
-  with a `TypeError`.
+  with a `TypeError`, the `undefined` of a child that failed to start included.
+  Only a call without an argument means the own process.
 
 The locks above use the same two functions, so a package and the tracker agree
 on whether an owner lives.
@@ -1708,8 +1713,10 @@ Another coordinator, or a snapshot restore, waits until the time the holder aske
 for has passed, also when it asks for less itself; only a holder that is proven
 dead is replaced sooner. Every journal write is fenced with that lease. An
 attempt that took longer and lost the lock stops with `lock_lost` before its next
-journal write and undoes nothing, since another coordinator may continue the same
-journal by then. Commit the same plan again to continue it
+journal write and starts no undo, since another coordinator may continue the same
+journal by then. The write of a step is not fenced: one that was under way when
+the lease ended, an undo included, still lands. Choose `lockTtlSeconds` above the
+longest expected attempt. Commit the same plan again to continue it
 ([pm-wisa26](../.agents/pm/issues/pm-wisa26.toon)).
 
 If a process stops between the domain write and the journal update, rerunning
@@ -2096,17 +2103,23 @@ skips close validation and does not auto-unblock the items the compensated
 item blocks: those may be other writers' items, and keep it as a closed
 blocker. The dependents that a closing row unblocked are a part of that row
 ([pm-22pvb2](../.agents/pm/issues/pm-22pvb2.toon)): its receipt names them in
-`dependent_ids`, the history entry of each names the step, and undoing the row
-blocks them again. Where another writer changed such a dependent meanwhile, only
-the fields that unblocking changed and nobody changed since return. A batch that
-stopped after a closure but before the unblocking finishes it when it resumes.
+`dependents`, the history entry of each names the step, and undoing the row
+blocks them again once the item itself is open. Where another writer changed
+such a dependent meanwhile, only the fields that unblocking changed and nobody
+changed since return, and where another writer closed the item again, the
+dependents are unblocked again too. A batch that
+stopped after a closure but before the unblocking finishes it when it resumes;
+a dependent that the row had unblocked and somebody blocked again stays blocked.
+The receipt holds the blocked fields themselves, so an undo rebuilds nothing from
+the history of the dependent.
 While a batch is unfinished, history maintenance leaves the items it names as
 they are ([pm-1o19vg](../.agents/pm/issues/pm-1o19vg.toon)): `historyCompact`,
 `historyRedact` and `historyRepair` refuse with `history_transaction_unfinished`
 and list the batches in `context.transaction_ids`, and bulk compaction skips
 these streams. A retry refuses a started row with `transaction_partial_mutation`
-when a forced rewrite left no proof whether the row wrote. Inspection decides ownership from
-immutable history: an existing item counts as the row's own create only when
+when a forced rewrite left no proof whether the row wrote; a close or release
+row counts as done where its item is closed or released. Inspection decides
+ownership from immutable history: an existing item counts as the row's own create only when
 its history opens with a create carrying that transaction step's marker (a
 marker match, which a create copying the marker can imitate until
 [pm-ze28j4](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-ze28j4.toon)

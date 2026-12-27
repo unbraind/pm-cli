@@ -1737,7 +1737,7 @@ async function loadListItems(
     contentFiltersNeedCollections(contentFieldFilters);
   const contentNeedsBody = contentFiltersNeedBody(contentFieldFilters);
   const { item_format: preferredFormat, schema } = runtime.settings;
-  const includeBody = options.includeBody === true || projectionNeedsBody || contentNeedsBody;
+  const includeBody = Boolean(options.includeBody) || projectionNeedsBody || contentNeedsBody;
   // The query goes through every item and returns a page, which its caller copies.
   return await listSharedItemMetadata(
     runtime.pmRoot,

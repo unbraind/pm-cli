@@ -8,10 +8,19 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import path from "node:path";
+import type { ItemDocument } from "../../types/index.js";
 
 interface MutationTarget {
   pmRoot: string;
   itemId: string;
+}
+
+/** Records which other items an operation changes as a consequence, so that they can be undone with it. */
+export interface DependentRecorder {
+  /** Record them durably before the first one is written. */
+  announce: (itemIds: readonly string[]) => Promise<void>;
+  /** Record one again under its lock, where it is no longer what was recorded. */
+  confirm: (itemId: string, document: ItemDocument) => Promise<void>;
 }
 
 interface MutationAttribution extends MutationTarget {
@@ -19,8 +28,7 @@ interface MutationAttribution extends MutationTarget {
   historyMessage?: string;
   /** What the history entry says about the operation, whatever message it has. */
   historyContext: Record<string, unknown>;
-  /** Record durably, before they are written, which other items the operation changes as a consequence. */
-  recordDependents?: (itemIds: readonly string[]) => Promise<void>;
+  dependents?: DependentRecorder;
 }
 
 const mutationAttribution = new AsyncLocalStorage<MutationAttribution | undefined>();
@@ -64,7 +72,7 @@ export function withCheckpointMutation<T>({ checkpointId, ...target }: MutationT
 }
 
 /** Attribute the writes to one item to a transaction step. Its marker is the history message only where the row gives none (pm-nvzuj9). */
-export function withTransactionStepMutation<T>({ marker, ...target }: MutationTarget & Pick<MutationAttribution, "recordDependents"> & { marker: string }, operation: () => Promise<T>): Promise<T> {
+export function withTransactionStepMutation<T>({ marker, ...target }: MutationTarget & Pick<MutationAttribution, "dependents"> & { marker: string }, operation: () => Promise<T>): Promise<T> {
   return withAttribution({ ...target, historyMessage: marker, historyContext: { item_transaction_step: marker } }, operation);
 }
 
@@ -74,8 +82,13 @@ function matchingContext(pmRoot: string, itemIds: readonly string[]): MutationAt
   return context?.pmRoot === path.resolve(pmRoot) && itemIds.includes(context.itemId) ? context : undefined;
 }
 
-/** Runs the write to one dependent of an attributed change. */
-export type DependentWriter = <T>(dependentId: string, write: () => Promise<T>) => Promise<T>;
+/** Makes the writes to the dependents of a change. */
+export interface DependentWriter {
+  /** Run the write to one of them. */
+  write: <T>(dependentId: string, write: () => Promise<T>) => Promise<T>;
+  /** Called by that write once it holds the lock, before it changes the document. */
+  confirm: DependentRecorder["confirm"];
+}
 
 /**
  * Announce the other items that a committed change of `itemIds` is about to
@@ -87,10 +100,11 @@ export type DependentWriter = <T>(dependentId: string, write: () => Promise<T>) 
  */
 export async function announceDependentWrites(pmRoot: string, itemIds: readonly string[], dependentIds: readonly string[]): Promise<DependentWriter> {
   const context = matchingContext(pmRoot, itemIds);
-  if (context?.recordDependents === undefined || dependentIds.length === 0) return (_dependentId, write) => write();
-  await context.recordDependents(dependentIds);
-  const { historyContext } = context;
-  return (itemId, write) => withAttribution({ pmRoot, itemId, historyContext }, write);
+  if (context?.dependents === undefined) return { write: (_dependentId, write) => write(), confirm: async () => {} };
+  const { historyContext, dependents } = context;
+  // Also where there is none: a step that names none has none to finish, whoever blocks an item on the closed one later.
+  await dependents.announce(dependentIds);
+  return { write: (itemId, write) => withAttribution({ pmRoot, itemId, historyContext }, write), confirm: dependents.confirm };
 }
 
 /** Read the attribution at commit time. */

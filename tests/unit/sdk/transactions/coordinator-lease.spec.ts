@@ -103,6 +103,36 @@ describe("the lease of a transaction coordinator (pm-wisa26)", () => {
     expect(events).toEqual(["apply:one", "apply:two"]);
   });
 
+  it("finishes no unfinished step after another coordinator took the lock", async () => {
+    await expect(commit({ steps: [step("one")], onTransition: interruptAt("step_applied") })).rejects.toThrow("Crash");
+    events = [];
+    const unfinished: WorkspaceTransactionStep = { ...step("one"), inspect: async () => {
+      events.push("inspect:one");
+      // The second look, when the turn of the step has come, is the last one before it is applied.
+      if (events.length === 2) await loseLock();
+      return { state: "pending", unfinished: true };
+    } };
+    await expect(commit({ steps: [unfinished] })).rejects.toMatchObject({ code: "lock_lost" });
+    expect(events).toEqual(["inspect:one", "inspect:one"]);
+  });
+
+  it("undoes a step whose own transaction on another tracker lost its lock", async () => {
+    const otherRoot = await mkdtemp(path.join(tmpdir(), "pm-coordinator-lease-other-"));
+    try {
+      const otherLock = path.join(otherRoot, "locks", `${LOCK}.lock`);
+      const nested: WorkspaceTransactionStep = { ...step("two"), apply: async () => {
+        const loses = { ...step("inner"), apply: async () => { await writeFile(otherLock, JSON.stringify({ ...JSON.parse(await readFile(otherLock, "utf8")) as object, token: "other", owner: "other" })); return undefined; } };
+        await commitWorkspaceTransaction({ pmRoot: otherRoot, transactionId: "nested", author: "agent", steps: [loses] });
+        return undefined;
+      } };
+      await expect(commit({ steps: [step("one"), nested] })).rejects.toMatchObject({ code: "lock_lost" });
+      expect(events).toEqual(["apply:one", "compensate:one"]);
+      expect(await readWorkspaceTransaction(pmRoot, "batch")).toMatchObject({ status: "compensated" });
+    } finally {
+      await rm(otherRoot, { recursive: true, force: true });
+    }
+  });
+
   it("stops a rollback the same way", async () => {
     const steps = [step("one"), { ...step("two"), apply: () => Promise.reject(new Error("Refused")) }];
     const lost = commit({ steps, onTransition: async ({ transition }) => { if (transition === "step_compensating") await loseLock(); } });

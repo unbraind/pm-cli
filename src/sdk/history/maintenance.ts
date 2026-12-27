@@ -93,6 +93,8 @@ export interface HistoryMaintenanceParams<Result> {
   operation: HistoryMaintenanceOperation;
   /** Preview and ownership controls. */
   options: HistoryMaintenanceOptions;
+  /** Refuse a history that an unfinished transaction needs also where `force` is set, as a sweep over many items does. */
+  sparesTransactions?: boolean;
   /** Pure planning or evidence reads; persistence belongs in the returned transaction callbacks. */
   transform: (
     snapshot: HistoryMaintenanceSnapshot,
@@ -137,9 +139,10 @@ function assertTransformableStream(
  * item: refuse it, or, where the caller forces it, warn about each of them. A
  * plan that only appends keeps every record they rely on.
  */
-async function judgeUnfinishedTransactions<Result>({ pmRoot, subject, settings, operation, options }: HistoryMaintenanceParams<Result>, raw: string, rewrittenEntries: HistoryEntry[]): Promise<string[]> {
-  if (historyEntriesToRaw(rewrittenEntries).startsWith(raw)) return [];
-  if (options.force !== true) await assertNoUnfinishedTransaction(pmRoot, subject.id, settings.id_prefix, operation);
+async function judgeUnfinishedTransactions<Result>({ pmRoot, subject, settings, operation, options, sparesTransactions }: HistoryMaintenanceParams<Result>, entries: readonly HistoryEntry[], rewrittenEntries: readonly HistoryEntry[]): Promise<string[]> {
+  // Judged by the records, not the bytes: a stream can hold line ends or spaces that a rewrite would write differently.
+  if (historyEntriesToRaw(rewrittenEntries.slice(0, entries.length)) === historyEntriesToRaw([...entries])) return [];
+  if (options.force !== true || sparesTransactions === true) await assertNoUnfinishedTransaction(pmRoot, subject.id, settings.id_prefix, operation);
   return (await unfinishedTransactionsOf(pmRoot, subject.id, settings.id_prefix)).map((transaction) => `history_transaction_unfinished:${subject.id}:${transaction}`);
 }
 
@@ -181,7 +184,7 @@ export async function runHistoryMaintenance<Result>(
       EXIT_CODE.GENERIC_FAILURE,
     );
   }
-  const judge = () => judgeUnfinishedTransactions(params, planSnapshot.raw, plan.rewrittenEntries);
+  const judge = () => judgeUnfinishedTransactions(params, planSnapshot.entries, plan.rewrittenEntries);
   // A preview refuses what the write would refuse. The write asks again under the item lock.
   const forced = plan.changed ? await judge() : [];
   const warnings =

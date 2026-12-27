@@ -374,10 +374,13 @@ function findAutoUnblockCandidates(
     .sort((left, right) => left.id.localeCompare(right.id));
 }
 
+/** How the history and the note of a dependent name the closure that unblocked it. */
+export const autoUnblockMessage = (closedId: string): string => `Auto-unblocked after blocker ${closedId} closed`;
+
 async function autoUnblockResolvedDependents(
   pmRoot: string,
   settings: Awaited<ReturnType<typeof readSettings>>,
-  items: ItemMetadata[],
+  candidates: ReturnType<typeof findAutoUnblockCandidates>,
   /** The id the closure was planned for, and the one the stored item records, which can differ. */
   closedIds: readonly [string, string],
   author: string,
@@ -387,8 +390,7 @@ async function autoUnblockResolvedDependents(
   releasedClaim: ReleasedClaimReceipt | undefined,
 ): Promise<string[]> {
   const [closedId] = closedIds;
-  const candidates = findAutoUnblockCandidates(items, closedId, statusRegistry);
-  const writeDependent = await announceDependentWrites(pmRoot, closedIds, candidates.map(({ id }) => id));
+  const dependents = await announceDependentWrites(pmRoot, closedIds, candidates.map(({ id }) => id));
   /** The blockers of the dependent as locked and their state now, whichever side names the link, by the rule every read surface uses. */
   const currentBlockers = async (metadata: ItemMetadata): Promise<ReturnType<typeof resolveItemBlockers>> => {
     const current = await listAllItemMetadataLight(pmRoot, settings.item_format, typeToFolder, undefined, settings.schema);
@@ -407,13 +409,13 @@ async function autoUnblockResolvedDependents(
     let blockerIds = candidate.blocker_ids;
     let skipped: string | undefined;
     try {
-      const unblocked = await writeDependent(candidate.id, () => mutateItem({
+      const unblocked = await dependents.write(candidate.id, () => mutateItem({
         pmRoot,
         settings,
         id: candidate.id,
         op: "update",
         author,
-        message: `Auto-unblocked after blocker ${closedId} closed`,
+        message: autoUnblockMessage(closedId),
         skipNoop: true,
         async mutate(document) {
           // Another writer can have changed the dependent or its blockers since the candidates were read, so the locked item and a fresh read decide (pm-knqs5f).
@@ -422,6 +424,7 @@ async function autoUnblockResolvedDependents(
           if (!statusRegistry.blocked_statuses.has(document.metadata.status)) skipped = `status=${document.metadata.status}`;
           else if (unresolved.length > 0) skipped = `unresolved_blockers=${unresolved.join(",")}`;
           if (skipped !== undefined) return { changedFields: [] };
+          await dependents.confirm(candidate.id, document);
           blockerIds = [...new Set([...candidate.blocker_ids, ...blockers.map((blocker) => blocker.id)])];
           /* c8 ignore start -- normal auto-unblock candidates carry dependency metadata; fallback preserves hand-edited scalar-only blockers. */
           const dependencies = document.metadata.dependencies ?? [];
@@ -436,7 +439,7 @@ async function autoUnblockResolvedDependents(
           document.metadata.status = statusRegistry.open_status;
           delete document.metadata.blocked_by;
           delete document.metadata.blocked_reason;
-          document.metadata.unblock_note = `Auto-unblocked after blocker ${closedId} closed; all blockers resolved (${blockerIds.join(", ")}).`;
+          document.metadata.unblock_note = `${autoUnblockMessage(closedId)}; all blockers resolved (${blockerIds.join(", ")}).`;
           if (remainingDependencies.length > 0) {
             document.metadata.dependencies = remainingDependencies;
           } else {
@@ -1292,16 +1295,17 @@ async function readDependentScope(pmRoot: string) {
   return { settings, typeToFolder, items, statusRegistry: resolveRuntimeStatusRegistry(settings.schema) };
 }
 
-/** Whether a closed item still blocks a dependent it resolves, as after a stop between its closure and the unblocking. */
-export async function hasWaitingDependents(pmRoot: string, closedId: string): Promise<boolean> {
+/** The dependents that a closed item resolves but still blocks, as after a stop between its closure and the unblocking. */
+export async function listWaitingDependents(pmRoot: string, closedId: string): Promise<string[]> {
   const { items, statusRegistry } = await readDependentScope(pmRoot);
-  return findAutoUnblockCandidates(items, closedId, statusRegistry).length > 0;
+  return findAutoUnblockCandidates(items, closedId, statusRegistry).map(({ id }) => id);
 }
 
-/** Unblock the dependents that a stored closure left waiting, and return the warnings its close would have reported. */
-export async function unblockWaitingDependents(pmRoot: string, closedId: string, author: string): Promise<string[]> {
+/** Unblock those of the given dependents that a stored closure left waiting, and return the warnings its close would have reported. */
+export async function unblockWaitingDependents(pmRoot: string, closedId: string, dependentIds: readonly string[], author: string): Promise<string[]> {
   const { settings, items, typeToFolder, statusRegistry } = await readDependentScope(pmRoot);
-  return autoUnblockResolvedDependents(pmRoot, settings, items, [closedId, closedId], resolveAuthor(author, settings.author_default), statusRegistry, typeToFolder, resolvePmCommandScopeArgs({ path: pmRoot }), undefined);
+  const candidates = findAutoUnblockCandidates(items, closedId, statusRegistry).filter(({ id }) => dependentIds.includes(id));
+  return autoUnblockResolvedDependents(pmRoot, settings, candidates, [closedId, closedId], resolveAuthor(author, settings.author_default), statusRegistry, typeToFolder, resolvePmCommandScopeArgs({ path: pmRoot }), undefined);
 }
 
 /** Unblock what the committed closure resolves and build its result. */
@@ -1327,7 +1331,7 @@ export async function finishClose(plan: ClosePlan, { result, completion, release
         pmRoot,
         settings,
         // The dependents are the ones the stored item names, also where its closing update changed its links.
-        plan.trackerItems.map((item) => (item.id === result.item.id ? result.item : item)),
+        findAutoUnblockCandidates(plan.trackerItems.map((item) => (item.id === result.item.id ? result.item : item)), plan.id, plan.statusRegistry),
         [plan.id, result.item.id],
         author,
         plan.statusRegistry,

@@ -53,12 +53,17 @@ it("cannot prove process death from legacy, foreign, malformed or unavailable ho
 
 it("rejects malformed boot and namespace observations instead of inventing a host identity", async () => {
   vi.spyOn(fs, "readFile").mockResolvedValue("invalid");
-  vi.spyOn(fs, "readlink").mockResolvedValue("pid:[1]");
+  let namespace = "pid:[1]";
+  vi.spyOn(fs, "readlink").mockImplementation((async (link: string) => {
+    if (link === "/proc/self") return String(process.pid);
+    return link === "/proc/self/ns/pid" ? namespace : "time:[4026531834]";
+  }) as typeof fs.readlink);
   expect(await readHostIdentity()).toBeNull();
   vi.mocked(fs.readFile).mockResolvedValue(
     "00000000-0000-0000-0000-000000000000\n",
   );
-  vi.mocked(fs.readlink).mockResolvedValue("invalid");
+  expect(await readHostIdentity()).toMatch(/^[0-9a-f]{64}$/u);
+  namespace = "invalid";
   expect(await readHostIdentity()).toBeNull();
 });
 
@@ -90,7 +95,7 @@ it.skipIf(process.platform !== "linux")(
         : originalRead(...args),
     );
     expect(await inspectProcessOwner(identity)).toBe("unknown");
-    expect(await captureProcessIdentity()).toEqual({ pid: process.pid, host_identity: identity.host_identity });
+    expect(await captureProcessIdentity()).toEqual({ pid: process.pid });
   },
 );
 

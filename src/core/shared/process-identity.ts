@@ -8,6 +8,7 @@
  */
 import fs from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { isFileMissingError } from "../fs/fs-utils.js";
 
 /**
  * What a host lets a reader verify about a process later, as plain JSON to
@@ -20,7 +21,7 @@ import { createHash } from "node:crypto";
 export interface ProcessIdentity {
   /** Process id, as the namespace of the capturing process numbers it. */
   pid: number;
-  /** Opaque name of one boot of one host and one PID namespace in it. Absent where the host does not expose both. */
+  /** Opaque name of one boot of one host with the PID and time namespace in it. Absent where the host does not expose them, or the start is unknown. */
   host_identity?: string;
   /** When the process started, counted from that boot and unaffected by the wall clock. Absent where the host does not expose it, or the process had ended. */
   process_start_identity?: string;
@@ -34,6 +35,9 @@ export type RecordedProcessIdentity = { [Field in keyof ProcessIdentity]?: unkno
  * ended, or neither can be proven here.
  */
 export type ProcessOwnerState = "alive" | "dead" | "unknown";
+
+/** The time namespace every process starts in. The kernel gives it this fixed number. */
+const INITIAL_TIME_NAMESPACE = "time:[4026531834]";
 
 const isProcessId = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
@@ -51,30 +55,58 @@ export function parseLinuxProcessStartIdentity(raw: string): string | null {
   return startTime !== undefined && /^\d+$/u.test(startTime) ? startTime : null;
 }
 
+/**
+ * Whether `/proc` numbers processes as this process does. A sandbox can have a
+ * PID namespace of its own and still show the `/proc` of the outer one, where
+ * the same number names another process.
+ */
+async function procNumbersThisNamespace(): Promise<boolean> {
+  return (await fs.readlink("/proc/self")) === String(process.pid);
+}
+
 /** Read the host process-start coordinate used to distinguish PID reuse. */
 export async function readProcessStartIdentity(
   pid: number,
 ): Promise<string | null> {
   try {
-    return parseLinuxProcessStartIdentity(
-      await fs.readFile(`/proc/${pid}/stat`, "utf8"),
-    );
+    const [ours, stat] = await Promise.all([
+      procNumbersThisNamespace(),
+      fs.readFile(`/proc/${pid}/stat`, "utf8"),
+    ]);
+    return ours ? parseLinuxProcessStartIdentity(stat) : null;
   } catch {
     return null;
   }
 }
 
-/** Opaque same-boot, same-PID-namespace coordinate, or null where the host does not expose it. */
+/**
+ * The time namespace as a part of the host identity, because the kernel shifts
+ * a start tick by the offset of the namespace that reads it. The initial one,
+ * and a kernel without such namespaces, add nothing, so identities recorded
+ * before this part existed keep matching.
+ */
+async function readTimeNamespacePart(): Promise<string> {
+  try {
+    const namespace = await fs.readlink("/proc/self/ns/time");
+    return namespace === INITIAL_TIME_NAMESPACE ? "" : `:${namespace}`;
+  } catch (error: unknown) {
+    if (isFileMissingError(error)) return "";
+    throw error;
+  }
+}
+
+/** Opaque coordinate of the boot, PID namespace and time namespace, or null where the host does not expose it. */
 export async function readHostIdentity(): Promise<string | null> {
   try {
-    const [boot, namespace] = await Promise.all([
+    const [boot, namespace, time] = await Promise.all([
       fs.readFile("/proc/sys/kernel/random/boot_id", "utf8"),
       fs.readlink("/proc/self/ns/pid"),
+      readTimeNamespacePart(),
     ]);
     if (!/^[a-f0-9-]{36}\s*$/u.test(boot) || !/^pid:\[\d+\]$/u.test(namespace))
       return null;
     return createHash("sha256")
-      .update(`${boot.trim()}:${namespace}`)
+      .update(`${boot.trim()}:${namespace}${time}`)
       .digest("hex");
   } catch {
     return null;
@@ -88,11 +120,16 @@ export async function readHostIdentity(): Promise<string | null> {
  * out, never guessed. Capture a child right after its start: a PID names its
  * next holder once the child has ended and was collected.
  *
- * @throws TypeError when `pid` is no positive integer.
+ * Only a call without an argument means the own process. The `pid` of a child
+ * that failed to start is `undefined`, and it is refused like any other value
+ * that names no process.
+ *
+ * @throws TypeError when `pid` is given and is no positive integer.
  */
 export async function captureProcessIdentity(
-  pid: number = process.pid,
+  ...args: [pid?: number]
 ): Promise<ProcessIdentity> {
+  const pid: unknown = args.length === 0 ? process.pid : args[0];
   if (!isProcessId(pid)) throw new TypeError("Process id must be a positive integer");
   const [host, start] = await Promise.all([
     readHostIdentity(),
@@ -100,7 +137,8 @@ export async function captureProcessIdentity(
   ]);
   return {
     pid,
-    ...(host === null ? {} : { host_identity: host }),
+    // A host without a start proves nothing later, and a reader takes it for an owner it could verify.
+    ...(host === null || start === null ? {} : { host_identity: host }),
     ...(start === null ? {} : { process_start_identity: start }),
   };
 }
@@ -108,13 +146,15 @@ export async function captureProcessIdentity(
 /**
  * Tell whether the process a stored identity names still runs.
  *
- * - `dead` only with proof: this is the boot and PID namespace of the capture,
- *   and the PID is free or belongs to a process that started at another time.
+ * - `dead` only with proof: this is the boot, PID namespace and time namespace
+ *   of the capture, and the PID is free or belongs to a process that started at
+ *   another time.
  * - `alive` when the process with that PID and start still exists. One that
  *   ended counts until its parent has collected its exit status.
  * - `unknown` for everything else: another host, another boot of the same host,
- *   another PID namespace, a missing or malformed coordinate, a probe the
- *   system denied, and always on macOS and Windows.
+ *   another PID or time namespace, a `/proc` of another PID namespace, a
+ *   missing or malformed coordinate, a probe the system denied, and always on
+ *   macOS and Windows.
  *
  * A record with an `unknown` owner needs a rule of its own, such as an expiry
  * the owner renews: taking it over at once can start a second owner. After a

@@ -1,6 +1,6 @@
-import { readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   PmClient,
   WorkspaceTransactionInterruptedError,
@@ -17,6 +17,17 @@ import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 type Context = { client: PmClient; pmPath: string };
 const author = "agent";
+/** What happens right after the start of a step was recorded. */
+const journal: { started?: () => Promise<void> } = vi.hoisted(() => ({}));
+vi.mock("../../../../src/sdk/transactions/journal-store.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../../../src/sdk/transactions/journal-store.js")>();
+  return { ...original, recordJournalStep: async (...args: Parameters<typeof original.recordJournalStep>) => {
+    await original.recordJournalStep(...args);
+    if (args[1].state === "started") await journal.started?.();
+  } };
+});
+afterEach(() => { delete journal.started; });
+
 const evidence = { resolution: "Done", expectedResult: "Works", actualResult: "Works" };
 
 /** One row of every kind, each on an item of its own. */
@@ -158,12 +169,17 @@ describe("histories that an unfinished transaction needs (pm-1o19vg)", () => {
     });
   });
 
-  it("still appends a repair to such a history, which keeps every record", async () => {
+  it.each<[string, (raw: string) => string]>([
+    ["as pm writes it", (raw) => raw],
+    ["with the line ends of Windows", (raw) => raw.replaceAll("\n", "\r\n")],
+    ["with other spaces and an empty line", (raw) => raw.replaceAll('{"', '{ "').replace("\n", "\n\n")],
+  ])("still appends a repair to such a history %s, which keeps every record", async (_name, write) => {
     await withTracker(async (context) => {
       await seed(context, ["update"]);
       await stopAfter(context, "batch", [rows.update!]);
       const file = getHistoryPath(context.pmPath, "pm-update");
-      const before = await readFile(file, "utf8");
+      const before = write(await readFile(file, "utf8"));
+      await writeFile(file, before);
       const itemPath = path.join(context.pmPath, "tasks", "pm-update.toon");
       await writeFile(itemPath, (await readFile(itemPath, "utf8")).replace("Written", "Edited"));
       await expect(context.client.historyRepair("update", { appendOnly: true })).resolves.toMatchObject({ changed: true });
@@ -196,7 +212,7 @@ describe("histories that an unfinished transaction needs (pm-1o19vg)", () => {
       await stopAfter(context, "batch", [rows.update!]);
       const file = path.join(context.pmPath, "transactions", "sdk", "batch.json");
       const journal = await readJournalFile<Record<string, unknown>>(file);
-      await writeJournalFile(file, { ...journal, recoveryData: { kind: "custom" }, results: { a: { id: "pm-result" }, b: "text", c: null }, compensationData: { a: { target_id: "pm-target", dependent_ids: ["pm-one", 2] }, b: 1 } });
+      await writeJournalFile(file, { ...journal, recoveryData: { kind: "custom" }, results: { a: { id: "pm-result" }, b: "text", c: null }, compensationData: { a: { target_id: "pm-target", dependents: [{ target_id: "pm-one" }, { target_id: 2 }, "text", null] }, b: 1 } });
       for (const id of ["pm-result", "pm-target", "pm-one"]) expect(await unfinishedTransactionsOf(context.pmPath, id, "pm-"), id).toEqual(["batch"]);
       expect(await unfinishedTransactionsOf(context.pmPath, "pm-update", "pm-")).toEqual([]);
     });
@@ -215,6 +231,110 @@ describe("histories that an unfinished transaction needs (pm-1o19vg)", () => {
       await rm(folder, { recursive: true });
       await writeFile(folder, "no folder");
       await expect(unfinishedTransactionsOf(context.pmPath, "pm-update", "pm-")).rejects.toThrow("sdk");
+    });
+  });
+
+  // Versions up to 2026.12.26 compact such a history without a question.
+  describe.each(["close", "release"])("a %s row whose history was compacted", (kind) => {
+    const row = rows[kind]!;
+    const first = rows.update!;
+    const settle = async (context: Context, isWritten: boolean): Promise<void> => {
+      await seed(context, ["update", kind]);
+      if (isWritten) await stopAfter(context, "batch", [first, row]);
+      else {
+        let starts = 0;
+        journal.started = async () => { if ((starts += 1) === 2) await crash(); };
+        await expect(context.client.commitItemMutations({ transactionId: "batch", mutations: [first, row] })).rejects.toThrow("Crash");
+        delete journal.started;
+      }
+      await context.client.historyCompact(row.id, { force: true });
+    };
+    const title = async ({ client }: Context) => ((await client.get("update")).item as { title: string }).title;
+
+    it("is done when the item is as the row leaves it, and is not written again", async () => {
+      await withTracker(async (context) => {
+        await settle(context, true);
+        const before = await readFile(getHistoryPath(context.pmPath, storageId(row)), "utf8");
+        await expect(context.client.commitItemMutations({ transactionId: "batch", mutations: [first, row] })).resolves.toMatchObject({ status: "committed" });
+        expect(await readFile(getHistoryPath(context.pmPath, storageId(row)), "utf8")).toBe(before);
+        expect(await title(context)).toBe("Written");
+      });
+    });
+
+    it("can be abandoned when it never wrote", async () => {
+      await withTracker(async (context) => {
+        await settle(context, false);
+        await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
+        expect(await title(context)).toBe("Secret");
+      });
+    });
+
+    it("is refused when it would run again, and the batch is undone", async () => {
+      await withTracker(async (context) => {
+        await settle(context, false);
+        await expect(context.client.commitItemMutations({ transactionId: "batch", mutations: [first, row] })).rejects.toMatchObject({ code: "transaction_partial_mutation" });
+        expect((await context.client.itemTransactions.status("batch"))?.journal.status).toBe("compensated");
+        expect(await title(context)).toBe("Secret");
+      });
+    });
+  });
+
+  it("spares a stream of a forced sweep that a transaction names only while the sweep waits for the item", async () => {
+    await withTracker(async (context) => {
+      const { client, pmPath } = context;
+      await seed(context, ["update"]);
+      await stopAfter(context, "batch", [rows.update!]);
+      const settings = await readSettings(pmPath);
+      await writeSettings(pmPath, { ...settings, locks: { ...settings.locks, wait_ms: 5_000 } });
+      const journals = path.join(pmPath, "transactions");
+      await rename(journals, `${journals}-later`);
+      const before = await readFile(getHistoryPath(pmPath, "pm-update"), "utf8");
+      const release = await acquireLock(pmPath, "pm-update", 1800, author, false, false, 0);
+      const sweep = runHistoryCompactBulk({ scope: "all-streams", minEntries: 0, author, force: true }, { path: pmPath });
+      await new Promise((resolve) => { setTimeout(resolve, 400); });
+      await rename(`${journals}-later`, journals);
+      await release();
+      expect((await sweep).results).toEqual(expect.arrayContaining([expect.objectContaining({ id: "pm-update", outcome: "skipped", skip_reason: "unfinished_transaction", transaction_ids: ["batch"] })]));
+      expect(await readFile(getHistoryPath(pmPath, "pm-update"), "utf8")).toBe(before);
+      expect((await client.itemTransactions.status("batch"))?.journal.status).toBe("applying");
+    });
+  });
+
+  it.each<[string, BulkItemMutation]>([
+    ["an update row", { ...rows.update!, options: { title: "Written", force: true } } as BulkItemMutation],
+    ["a finalize row", { ...rows.finalize!, force: true } as BulkItemMutation],
+  ])("%s with force passes an expired lock that only force may replace", async (_name, row) => {
+    await withTracker(async (context) => {
+      const { client, pmPath } = context;
+      await seed(context, [row.op]);
+      const settings = await readSettings(pmPath);
+      await writeSettings(pmPath, { ...settings, governance: { ...settings.governance, preset: "custom", force_required_for_stale_lock: true } });
+      const lock = path.join(pmPath, "locks", `${storageId(row)}.lock`);
+      await writeFile(lock, JSON.stringify({ id: storageId(row), pid: 4_194_305, owner: "other", token: "other", host_identity: "0".repeat(64), process_start_identity: "1", created_at: "2026-12-01T00:00:00.000Z", ttl_seconds: 60 }));
+      await expect(client.commitItemMutations({ transactionId: "batch", mutations: [row] })).resolves.toMatchObject({ status: "committed" });
+    });
+  });
+
+  it("waits for an item that others write in turns, as its own write does", async () => {
+    await withTracker(async (context) => {
+      const { client, pmPath } = context;
+      await seed(context, ["update"]);
+      const settings = await readSettings(pmPath);
+      await writeSettings(pmPath, { ...settings, locks: { ...settings.locks, wait_ms: 400 } });
+      const hold = () => acquireLock(pmPath, "pm-update", 1800, "peer", false, false, 5_000);
+      let release = await hold();
+      const turns = (async () => {
+        for (let turn = 0; turn < 4; turn += 1) {
+          await new Promise((resolve) => { setTimeout(resolve, 250); });
+          // The lock changes hands within one write, so nobody gets in between.
+          await writeFile(path.join(pmPath, "locks", "pm-update.lock"), (await readFile(path.join(pmPath, "locks", "pm-update.lock"), "utf8")).replace(/"token":\s*"[^"]*"/u, `"token": "turn-${turn}"`));
+        }
+        await rm(path.join(pmPath, "locks", "pm-update.lock"));
+        release = async () => {};
+      })();
+      await expect(client.commitItemMutations({ transactionId: "batch", mutations: [rows.update!] })).resolves.toMatchObject({ status: "committed" });
+      await turns;
+      await release();
     });
   });
 

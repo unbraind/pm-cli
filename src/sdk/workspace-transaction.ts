@@ -14,7 +14,7 @@ import { nowIso } from "../core/shared/time.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { bindOptionalToReceiver } from "../core/shared/primitives.js";
-import { acquireCoordinatorLease, DEFAULT_LOCK_TTL_SECONDS, DEFAULT_LOCK_WAIT_MS, journalPath, type JournalStepRecord, readStoredJournal, recordJournalStep, type StoredJournal, WORKSPACE_TRANSACTION_LOCK_ID, writeJournal } from "./transactions/journal-store.js";
+import { acquireCoordinatorLease, DEFAULT_LOCK_TTL_SECONDS, DEFAULT_LOCK_WAIT_MS, journalPath, type JournalStepRecord, readStoredJournal, recordJournalStep, type StoredJournal, writeJournal } from "./transactions/journal-store.js";
 import { runAsCoordinatorCompensation } from "../core/store/transaction-coordinator-scope.js";
 
 /** Durable state reported by a transaction step inspection. */
@@ -448,27 +448,28 @@ function storeStep(run: Pick<CoordinatorRun, "lease">, journal: WorkspaceTransac
  * Write to a journal only as the holder of the coordinator lock. A run whose
  * lease ended may find that another one continues the same journal, so it stops
  * here: it writes nothing more, and compensates nothing the other relies on
- * (pm-wisa26).
+ * (pm-wisa26). The error is kept with its lease, because a step can run a
+ * transaction of its own, whose lost lock is an ordinary failure of the step.
  */
 async function writeAsHolder(lease: LockLease, { transactionId }: WorkspaceTransactionJournal, write: () => Promise<void>): Promise<void> {
   try {
     await lease.fence(write);
   } catch (error: unknown) {
-    if (!isLostCoordinatorLock(error)) throw error;
+    if (!(error instanceof PmCliError) || error.code !== "lock_lost") throw error;
     const reread = `Read the transaction with readWorkspaceTransaction(pmRoot, ${JSON.stringify(transactionId)}), or for an item batch client.itemTransactions.status(${JSON.stringify(transactionId)}).`;
-    throw new PmCliError(`Workspace transaction ${transactionId} stopped, because it no longer holds the coordinator lock. ${error.message}`, error.exitCode, {
+    const stopped = new PmCliError(`Workspace transaction ${transactionId} stopped, because it no longer holds the coordinator lock. ${error.message}`, error.exitCode, {
       ...error.context,
       required: "Commit the same plan again under the same transaction id once the lock is free: it continues where the journal stands. Pass a lockTtlSeconds above the longest expected attempt.",
       why: "The lease of this run ended before its work did, so another coordinator may have taken the journal over. Writing on would mix the progress of both.",
       nextSteps: [reread],
     });
+    lostLeases.set(stopped, lease);
+    throw stopped;
   }
 }
 
-/** Whether a run stopped because it lost the coordinator lock. No item can have that lock's id while a coordinator runs. */
-function isLostCoordinatorLock(error: unknown): error is PmCliError {
-  return error instanceof PmCliError && error.code === "lock_lost" && error.context.item_id === WORKSPACE_TRANSACTION_LOCK_ID;
-}
+/** The lease that ended, by the error that stopped its run. */
+const lostLeases = new WeakMap<object, LockLease>();
 
 /** Status reads omit a plan; retired ids reach their dedicated refusal and compensated attempts can be replanned. */
 function matchesJournalSteps(journal: Partial<WorkspaceTransactionJournal>, recorded: readonly string[], requested: readonly string[] | undefined): boolean {
@@ -570,7 +571,9 @@ async function applyPreparedTransaction(
           await compensateStep(options, journal, step);
         }
         // Until its start is stored the step owns nothing, so a failed record never leads to its compensation.
-        if (inspection.unfinished !== true) await captureForStep(options, journal, step, await step.prepareCompensation?.(capturedData(journal, step)));
+        // An unfinished step keeps what its start captured. That is stored again, because only a holder of the lock can.
+        const captured = capturedData(journal, step);
+        await captureForStep(options, journal, step, inspection.unfinished === true ? captured : await step.prepareCompensation?.(captured));
         started.add(step.id);
         journal.startedStepIds = options.steps
           .map((candidate) => candidate.id)
@@ -608,7 +611,7 @@ async function applyPreparedTransaction(
   } catch (error) {
     if (
       error instanceof WorkspaceTransactionInterruptedError ||
-      isLostCoordinatorLock(error) ||
+      lostLeases.get(Object(error)) === options.lease ||
       journal.status === "committed"
     )
       throw error;

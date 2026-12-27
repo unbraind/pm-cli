@@ -469,12 +469,14 @@ describe("history mutation event index", () => {
           }
           return originalReadFile(...args);
         });
+      const procSelfSpy = vi.spyOn(fs, "readlink").mockResolvedValue(String(process.pid));
       try {
         await expect(rebuildHistoryEventIndex(context.pmPath)).resolves.toBe(
           true,
         );
       } finally {
         processIdentitySpy.mockRestore();
+        procSelfSpy.mockRestore();
       }
       await expect(fs.access(reusedPidPending)).rejects.toThrow();
 

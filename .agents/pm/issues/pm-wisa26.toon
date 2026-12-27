@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: concurrency,locking,sdk,transactions
 created_at: "2026-12-25T19:27:12.442Z"
-updated_at: "2026-12-27T02:01:51.608Z"
+updated_at: "2026-12-27T03:04:09.205Z"
 closed_at: "2026-12-27T02:01:51.474Z"
 completed_at: "2026-12-27T02:01:51.474Z"
 author: "harness:claude-code"
@@ -24,16 +24,25 @@ affected_version: 2026.12.25
 component: sdk
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-j8fwia,discovered_from,"2026-12-25T19:27:12.442Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-27T02:00:42.325Z","harness:claude-code","A coordinator now waits for the lock time its holder asked for, also when it asks for less itself. AcquireLockOptions.respectOwner takes \"lease\" for that; commit, abandon and the snapshot restore take the lock through one function, acquireCoordinatorLease. A holder on the same host that is proven dead is still replaced at once.\n\nEvery journal write runs inside the fence of the lease. A run that took longer than its lease and lost the lock stops with lock_lost before its next journal write. It compensates nothing, because another coordinator may continue the same journal, and the error says to commit the same plan again with a longer lockTtlSeconds.\n\nTests: tests/unit/sdk/transactions/coordinator-lease.spec.ts. A batch of 60 rows costs the same as in the released version.\n"
+  "2026-12-27T03:04:07.505Z","harness:claude-code","Review of PR #1912 found two cases, both reproduced, fixed and covered in tests/unit/sdk/transactions/coordinator-lease.spec.ts and closing-dependents.spec.ts:\n\n- An interrupted step was finished twice when another coordinator had taken the lock over. The coordinator now stores the start of an unfinished step again before it applies it, which only the holder of the lock can do.\n- A step that ran a transaction on another tracker and lost the lock there stopped the outer transaction without undoing it. A lost lock is now recognised by the lease it belongs to, so for the outer transaction it is an ordinary failure of the step.\n"
 notes[1]{created_at,author,text}:
   "2026-12-25T23:56:01.157Z","harness:claude-code","The lock sweep of pm gc has the same gap: it removes an expired lock without a check whether the process still runs, and the default sweep runs it before the sweep of the journals. The lock option is now called respectOwner. It also leaves the lock of a process alone that is known to run, whatever its age."
-files[5]{path,scope}:
-  src/core/lock/lock.ts,project
-  src/sdk/transactions/journal-store.ts,project
-  src/sdk/workspace-snapshot.ts,project
-  src/sdk/workspace-transaction.ts,project
-  tests/unit/sdk/transactions/coordinator-lease.spec.ts,project
+files[6]:
+  - path: src/core/lock/lock.ts
+    scope: project
+  - path: src/sdk/transactions/journal-store.ts
+    scope: project
+  - path: src/sdk/workspace-snapshot.ts
+    scope: project
+  - path: src/sdk/workspace-transaction.ts
+    scope: project
+  - path: tests/unit/sdk/transactions/closing-dependents.spec.ts
+    scope: project
+    note: lock taken over before the dependents are named
+  - path: tests/unit/sdk/transactions/coordinator-lease.spec.ts
+    scope: project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/sdk/transactions/coordinator-lease.spec.ts,project,"harness:claude-code","2026-12-27T00:41:00.706Z",local_mutation,feat/sdk-process-identity-transaction-integrity
 docs[1]{path,scope}:

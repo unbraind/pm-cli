@@ -3,7 +3,6 @@
  *
  * Implements the pm history compact command surface and its agent-facing runtime behavior.
  */
-import { unfinishedTransactionsOf } from "./transactions/unfinished.js";
 import { itemRevisionConflictRowFields, type ItemRevisionConflictRowFields } from "./lifecycle/item-revision.js";
 import fs from "node:fs/promises";
 import { resolveHistoryHashAlgorithm } from "../core/history/digest.js";
@@ -460,10 +459,20 @@ function buildHistoryCompactEntries(params: {
 }
 
 /** Implements run history compact for the public runtime surface of this module. */
-export async function runHistoryCompact(
+export function runHistoryCompact(
   id: string,
   options: HistoryCompactCommandOptions,
   global: GlobalOptions,
+): Promise<HistoryCompactResult> {
+  return compactHistory(id, options, global);
+}
+
+/** Compact one stream. A sweep spares the ones that an unfinished transaction needs, forced or not. */
+async function compactHistory(
+  id: string,
+  options: HistoryCompactCommandOptions,
+  global: GlobalOptions,
+  sparesTransactions = false,
 ): Promise<HistoryCompactResult> {
   const { pmRoot, settings, typeRegistry } = await resolveHistoryWorkspace(
     global.path,
@@ -481,6 +490,7 @@ export async function runHistoryCompact(
     typeRegistry,
     operation: "history-compact",
     options,
+    sparesTransactions,
     /** Derive the checkpoint plan from the transaction's single input snapshot. */
     transform: (snapshot) =>
       buildHistoryCompactPlan(subject, options, snapshot),
@@ -790,7 +800,6 @@ async function collectHistoryCompactBulkCandidates(params: {
 /** Apply a selected stream independently while retaining skips and failures in the bulk receipt. */
 async function runHistoryCompactBulkRow(params: {
   pmRoot: string;
-  idPrefix: string;
   row: ReturnType<typeof selectHistoryCompactBulkTargets>[number];
   options: HistoryCompactBulkCommandOptions;
   dryRun: boolean;
@@ -801,26 +810,23 @@ async function runHistoryCompactBulkRow(params: {
   compacted: boolean;
   errored: boolean;
 }> {
-  // A sweep never forces one of these: whoever settles the transaction can name the item on its own.
-  const transactions = params.row.selected ? await unfinishedTransactionsOf(params.pmRoot, params.row.id, params.idPrefix) : [];
-  if (!params.row.selected || transactions.length > 0) {
-    return {
-      selected: false,
-      compacted: false,
-      errored: false,
-      result: {
-        id: params.row.id,
-        outcome: "skipped",
-        entries_before: params.row.entries,
-        entries_after: null,
-        ...(transactions.length > 0 ? { skip_reason: "unfinished_transaction", transaction_ids: transactions } : { skip_reason: params.row.skip_reason }),
-        changed: false,
-        error: null,
-      },
-    };
-  }
+  const skipped = (why: Pick<HistoryCompactBulkItemResult, "skip_reason" | "transaction_ids">) => ({
+    selected: false,
+    compacted: false,
+    errored: false,
+    result: {
+      id: params.row.id,
+      outcome: "skipped" as const,
+      entries_before: params.row.entries,
+      entries_after: null,
+      ...why,
+      changed: false,
+      error: null,
+    },
+  });
+  if (!params.row.selected) return skipped({ skip_reason: params.row.skip_reason });
   try {
-    const result = await runHistoryCompact(
+    const result = await compactHistory(
       params.row.id,
       {
         dryRun: params.dryRun,
@@ -829,6 +835,7 @@ async function runHistoryCompactBulkRow(params: {
         force: params.options.force,
       },
       params.global,
+      true,
     );
     return {
       selected: true,
@@ -845,6 +852,11 @@ async function runHistoryCompactBulkRow(params: {
       },
     };
   } catch (error) {
+    // Refused also under the item lock, so a transaction that starts during the sweep keeps its history. Whoever settles
+    // it can name the item on its own.
+    if (error instanceof PmCliError && error.code === "history_transaction_unfinished") {
+      return skipped({ skip_reason: "unfinished_transaction", transaction_ids: error.context.transaction_ids as string[] });
+    }
     return {
       selected: true,
       compacted: false,
@@ -923,7 +935,6 @@ export async function runHistoryCompactBulk(
   for (const row of selection) {
     const outcome = await runHistoryCompactBulkRow({
       pmRoot,
-      idPrefix: settings.id_prefix,
       row,
       options: normalizedOptions,
       dryRun,

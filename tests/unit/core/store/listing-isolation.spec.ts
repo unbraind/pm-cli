@@ -105,6 +105,16 @@ describe("the results of a listing belong to its caller (pm-wh7k9x)", () => {
     });
   });
 
+  it("list returns the bodies for every true value of includeBody, as an MCP client may send text", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      await new PmClient({ pmRoot: pmPath, author: "agent" }).create({ id: "tagged", title: "Tagged", type: "Task", body: "Text" });
+      const bodies = async (includeBody: unknown) => (await runList(undefined, { includeBody } as never, { path: pmPath })).items.map((item) => (item as { body?: string }).body);
+      expect(await bodies("true")).toEqual(["Text"]);
+      expect(await bodies(true)).toEqual(["Text"]);
+      expect(await bodies(false)).toEqual([undefined]);
+    });
+  });
+
   it.each(queries)("$name: neither the result nor what an extension is given holds a value of the cache", async ({ run, extended }) => {
     await withTempPmPath(async ({ pmPath }) => {
       await new PmClient({ pmRoot: pmPath, author: "agent" }).create({ id: "tagged", title: "Tagged", type: "Task", tags: "one,two", body: "Text", comment: ["text=A comment"], reminder: [`at=${new Date(Date.now() + 3_600_000).toISOString()},text=Look`] });

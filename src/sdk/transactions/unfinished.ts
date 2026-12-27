@@ -38,8 +38,8 @@ function namedItems(journal: Record<string, unknown>, idPrefix: string): Set<str
   const rows = (plan?.mutations ?? []).map((row) => recordOf(row).id);
   const results = Object.values(recordOf(journal.results)).map((result) => recordOf(result).id);
   const receipts = Object.values(recordOf(journal.compensationData)).flatMap((receipt) => {
-    const { target_id: target, dependent_ids: dependents } = recordOf(receipt);
-    return [target, ...(Array.isArray(dependents) ? dependents : [])];
+    const { target_id: target, dependents } = recordOf(receipt);
+    return [target, ...(Array.isArray(dependents) ? dependents : []).map((dependent) => recordOf(dependent).target_id)];
   });
   const spellings = (id: string): string[] => [id, normalizeRawItemId(id), normalizeItemId(id, plan?.idPrefix ?? idPrefix), normalizeItemId(id, idPrefix)];
   return new Set([...rows, ...results, ...receipts].filter((id) => typeof id === "string").flatMap(spellings));

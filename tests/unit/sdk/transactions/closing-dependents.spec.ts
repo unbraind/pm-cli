@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { withTransactionStepMutation } from "../../../../src/core/checkpoint/mutation-context.js";
@@ -16,8 +17,8 @@ import { readHistoryEntries } from "../../../../src/sdk/history-read.js";
 import { readJournalFile, writeJournalFile } from "../../../helpers/transactionJournal.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
-/** What happens right after an item's history was read, or a step's start was recorded. */
-const peer: { read?: (id: string) => Promise<void>; entriesRead?: (id: string) => Promise<void>; started?: () => Promise<void> } = vi.hoisted(() => ({}));
+/** What happens right after an item's history was read or a step's start was recorded, or before its undo is recorded. */
+const peer: { read?: (id: string) => Promise<void>; entriesRead?: (id: string) => Promise<void>; started?: () => Promise<void>; undone?: () => Promise<void> } = vi.hoisted(() => ({}));
 /** Run what a peer does outside the scopes of the transaction, as another process would. */
 const asPeer = AsyncLocalStorage.snapshot();
 vi.mock("../../../../src/core/history/read.js", async (importOriginal) => {
@@ -35,11 +36,12 @@ vi.mock("../../../../src/core/history/read.js", async (importOriginal) => {
 vi.mock("../../../../src/sdk/transactions/journal-store.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../../../src/sdk/transactions/journal-store.js")>();
   return { ...original, recordJournalStep: async (...args: Parameters<typeof original.recordJournalStep>) => {
+    if (args[1].state === "compensated") await peer.undone?.();
     await original.recordJournalStep(...args);
     if (args[1].state === "started") await peer.started?.();
   } };
 });
-afterEach(() => { delete peer.read; delete peer.entriesRead; delete peer.started; });
+afterEach(() => { delete peer.read; delete peer.entriesRead; delete peer.started; delete peer.undone; });
 
 type Listener = (event: WorkspaceTransactionTransitionContext) => void | Promise<void>;
 type Context = { client: PmClient; pmPath: string };
@@ -80,6 +82,33 @@ const once = (transition: string, stepId: string | undefined, act: () => Promise
   };
 };
 const crash = () => Promise.reject(new WorkspaceTransactionInterruptedError("Crash"));
+const historyFile = ({ pmPath }: Context, id: string): string => path.join(pmPath, "history", `${id}.jsonl`);
+
+/** A peer deletes an item and stores another one at its id. */
+async function replaceItem({ client, pmPath }: Context, id: string, status: string): Promise<void> {
+  await client.delete(id, { author: "peer", force: true });
+  await commitImportedItem({
+    pmRoot: pmPath, id: `pm-${id}`, itemPath: getItemPath(pmPath, "Task", `pm-${id}`, "toon"), author: "peer", message: "Import", settings: await readSettings(pmPath), conflictWarningPrefix: "spec_import_lock_conflict",
+    document: { metadata: { id: `pm-${id}`, title: "Other", description: "", type: "Task", status, priority: 2, tags: [], created_at: "2026-11-16T00:00:00.000Z", updated_at: "2026-11-16T00:00:00.000Z" }, body: "" } as never,
+  });
+}
+
+/** Run something as a peer when the undo has judged Beta and is on its way to its lock. */
+function beforeLockOfBeta(act: () => Promise<unknown>): Listener {
+  return once("step_compensating", undefined, async () => {
+    peer.entriesRead = async (id) => {
+      if (id !== "pm-beta") return;
+      delete peer.entriesRead;
+      await act();
+    };
+  });
+}
+
+/** The recorded entries of a history without the last one, as a kill between the item and its history leaves them. */
+async function dropLastEntry(context: Context, id: string): Promise<void> {
+  const recorded = (await readFile(historyFile(context, id), "utf8")).trimEnd().split("\n");
+  await writeFile(historyFile(context, id), `${recorded.slice(0, -1).join("\n")}\n`);
+}
 
 describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
   it.each(closings)("%s that is undone returns them to what they were", async (_name, closing) => {
@@ -89,8 +118,11 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
       expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toEqual(before);
       expect((await history(context, "pm-beta")).slice(1).map(({ op, message, context: where }) => [op, message, where])).toEqual([
         ["update", "Auto-unblocked after blocker pm-alpha closed", expect.objectContaining({ item_transaction_step: expect.stringMatching(/^bulk-item-transaction batch .* apply$/u) })],
-        ["restore", expect.stringMatching(/^bulk-item-transaction batch .* compensate$/u), expect.objectContaining({ transaction_compensation: expect.objectContaining({ transaction_id: "batch" }) })],
+        ["update", expect.stringMatching(/^bulk-item-transaction batch .* compensate$/u), expect.objectContaining({ transaction_compensation: expect.objectContaining({ transaction_id: "batch" }) })],
       ]);
+      // The item has its earlier activity time again, and the entry says when it was written.
+      const times = (await history(context, "pm-beta")).map(({ ts }) => ts);
+      expect(times).toEqual([...times].sort());
     });
   });
 
@@ -154,11 +186,7 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
   it.each([["deleted", false], ["replaced by another item", true]])("leaves a dependent alone that a peer has %s", async (_name, isReplaced) => {
     await withBlocked(async (context) => {
       await expect(commit(context, [closings[0]![1], refused], once("step_recorded", undefined, async () => {
-        await context.client.delete("beta", { author: "peer", force: true });
-        if (isReplaced) await commitImportedItem({
-          pmRoot: context.pmPath, id: "pm-beta", itemPath: getItemPath(context.pmPath, "Task", "pm-beta", "toon"), author: "peer", message: "Import", settings: await readSettings(context.pmPath), conflictWarningPrefix: "spec_import_lock_conflict",
-          document: { metadata: { id: "pm-beta", title: "Other", description: "", type: "Task", status: "open", priority: 2, tags: [], created_at: "2026-11-16T00:00:00.000Z", updated_at: "2026-11-16T00:00:00.000Z" }, body: "" } as never,
-        });
+        await (isReplaced ? replaceItem(context, "beta", "open") : context.client.delete("beta", { author: "peer", force: true }));
       }))).rejects.toThrow("missing");
       expect(await readItem(context, "alpha")).toMatchObject({ status: "open" });
       if (isReplaced) expect(await readItem(context, "beta")).toMatchObject({ title: "Other", status: "open" });
@@ -166,34 +194,302 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
     });
   });
 
+  it.each([["that nobody else changed", false], ["that a peer had changed before", true]])("blocks no item that replaces a dependent %s while the undo is on its way to the lock", async (_name, isChanged) => {
+    await withBlocked(async (context) => {
+      const replace = beforeLockOfBeta(() => replaceItem(context, "beta", "open"));
+      await expect(commit(context, [closings[0]![1], refused], async (event) => {
+        if (isChanged && event.transition === "step_recorded") await context.client.update("beta", { title: "Peer title", author: "peer", force: true });
+        await replace(event);
+      })).rejects.toThrow("missing");
+      expect(await readItem(context, "beta")).toMatchObject({ title: "Other", status: "open" });
+      expect((await readItem(context, "beta")).dependencies).toBeUndefined();
+      expect(await readItem(context, "alpha")).toMatchObject({ status: "open" });
+    });
+  });
+
+  it("undoes the rest when a peer deletes a dependent while the undo is on its way to the lock", async () => {
+    await withBlocked(async (context) => {
+      await expect(commit(context, [closings[0]![1], refused], beforeLockOfBeta(() => context.client.delete("beta", { author: "peer", force: true })))).rejects.toThrow("missing");
+      expect(await readItem(context, "alpha")).toMatchObject({ status: "open" });
+      await expect(readItem(context, "beta")).rejects.toThrow("was deleted");
+    });
+  });
+
+  it("keeps an edit of the file of a dependent that its history does not record", async () => {
+    await withBlocked(async (context) => {
+      const file = getItemPath(context.pmPath, "Task", "pm-beta", "toon");
+      await expect(commit(context, [closings[0]![1], refused], once("step_recorded", undefined, async () => {
+        await writeFile(file, (await readFile(file, "utf8")).replace("title: Beta", "title: Edited"));
+      }))).rejects.toThrow("missing");
+      expect(await readItem(context, "beta")).toMatchObject({ title: "Edited", status: "blocked", blocked_by: "pm-alpha" });
+    });
+  });
+
+  it("returns a dependent whose history was rewritten by force and names the row no more", async () => {
+    await withBlocked(async (context) => {
+      const before = [await readItem(context, "alpha"), await readItem(context, "beta")];
+      await expect(commit(context, [closings[0]![1], refused], once("step_recorded", undefined, crash))).rejects.toThrow("Crash");
+      await context.client.historyCompact("beta", { force: true });
+      expect(JSON.stringify(await history(context, "pm-beta"))).not.toContain("bulk-item-transaction");
+      await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
+      expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toEqual(before);
+    });
+  });
+
   it("keeps a change that lands while the undo is on its way to the lock", async () => {
     await withBlocked(async (context) => {
-      const commentOnce = async (id: string): Promise<void> => {
-        if (id !== "pm-beta") return;
-        delete peer.read;
-        await context.client.comments("beta", { add: "Peer comment", author: "peer", force: true });
-      };
-      await expect(commit(context, [closings[0]![1], refused], once("compensating", undefined, async () => { peer.read = commentOnce; }))).rejects.toThrow("missing");
-      expect(peer.read).toBeUndefined();
+      const comment = beforeLockOfBeta(() => context.client.comments("beta", { add: "Peer comment", author: "peer", force: true }));
+      await expect(commit(context, [closings[0]![1], refused], comment)).rejects.toThrow("missing");
       expect(await readItem(context, "beta")).toMatchObject({ status: "blocked", blocked_by: "pm-alpha", comments: [{ text: "Peer comment" }] });
       expect(await readItem(context, "alpha")).toMatchObject({ status: "open" });
     });
   });
 
-  it("finishes an undo that stopped between the dependent and the closed item", async () => {
+  it("returns what a peer changed after the row had named the dependent and before it held its lock", async () => {
+    await withBlocked(async (context) => {
+      let starts = 0;
+      peer.started = async () => {
+        if ((starts += 1) === 2) await asPeer(() => context.client.update("beta", { blockedReason: "Waits for a review of Alpha", author: "peer", force: true }));
+      };
+      await expect(commit(context, [closings[0]![1], refused])).rejects.toThrow("missing");
+      expect(starts).toBe(3);
+      expect(await readItem(context, "beta")).toMatchObject({ status: "blocked", blocked_by: "pm-alpha", blocked_reason: "Waits for a review of Alpha" });
+    });
+  });
+
+  it("commits without a dependent that a peer deletes before the row names it", async () => {
+    await withBlocked(async (context) => {
+      await context.client.create({ id: "gamma", title: "Gamma", type: "Task", status: "blocked", blockedBy: "pm-alpha" });
+      peer.entriesRead = async (id) => {
+        if (id !== "pm-beta") return;
+        delete peer.entriesRead;
+        await context.client.delete("gamma", { author: "peer", force: true });
+      };
+      const { results } = await commit(context, [closings[0]![1]]);
+      expect(Object.values(results)).toMatchObject([{ warnings: ["auto_unblocked:pm-beta:resolved_blockers=pm-alpha", expect.stringMatching(/^auto_unblock_failed:pm-gamma:.*was deleted/u)] }]);
+      const { compensationData } = await readJournalFile<{ compensationData: Record<string, { dependents: object[] }> }>(journalPath(context));
+      expect(Object.values(compensationData)[0]!.dependents).toMatchObject([{ target_id: "pm-beta" }]);
+    });
+  });
+
+  it("returns no fields of an item to another one that took its id before the row held its lock", async () => {
+    await withBlocked(async (context) => {
+      await context.client.create({ id: "gamma", title: "Gamma", type: "Task", status: "blocked", blockedBy: "pm-alpha" });
+      let starts = 0;
+      peer.started = async () => {
+        if ((starts += 1) === 2) await asPeer(async () => { await context.client.delete("gamma", { author: "peer", force: true }); await replaceItem(context, "beta", "open"); });
+      };
+      await expect(commit(context, [closings[0]![1], refused])).rejects.toThrow("missing");
+      expect(await readItem(context, "beta")).toMatchObject({ title: "Other", status: "open" });
+      await expect(readItem(context, "gamma")).rejects.toThrow("was deleted");
+    });
+  });
+
+  it.each([["one", 1], ["several", 3]])("unblocks a dependent again when a peer closes the item while the undo returns %s", async (_name, count) => {
+    await withBlocked(async (context) => {
+      const ids = ["beta", ...["gamma", "delta"].slice(0, Number(count) - 1)];
+      for (const id of ids.slice(1)) await context.client.create({ id, title: id, type: "Task", status: "blocked", blockedBy: "pm-alpha" });
+      const close = beforeLockOfBeta(() => asPeer(() => context.client.close("alpha", "Done by a peer", { ...evidence, author: "peer", force: true })));
+      await expect(commit(context, [closings[0]![1], refused], close)).rejects.toThrow("missing");
+      expect(await readItem(context, "alpha")).toMatchObject({ status: "closed", close_reason: "Done by a peer" });
+      for (const id of ids) expect(await readItem(context, id), id).toMatchObject({ status: "open" });
+    });
+  });
+
+  it("leaves a dependent blocked that a peer blocked for another reason before it closed the item again", async () => {
+    await withBlocked(async (context) => {
+      await context.client.create({ id: "gamma", title: "Gamma", type: "Task", status: "blocked", blockedBy: "pm-alpha" });
+      const act = beforeLockOfBeta(() => asPeer(async () => {
+        await context.client.close("alpha", "Done by a peer", { ...evidence, author: "peer", force: true });
+        await context.client.delete("gamma", { author: "peer", force: true });
+        await context.client.update("beta", { status: "blocked", blockedBy: "pm-alpha", blockedReason: "Waits for a review of Alpha", author: "peer", force: true });
+      }));
+      await expect(commit(context, [closings[0]![1], refused], act)).rejects.toThrow("missing");
+      expect(await readItem(context, "beta")).toMatchObject({ status: "blocked", blocked_reason: "Waits for a review of Alpha" });
+    });
+  });
+
+  it("blocks no dependent while the item stays closed, and finishes the undo later", async () => {
     await withBlocked(async (context) => {
       const before = [await readItem(context, "alpha"), await readItem(context, "beta")];
       const releaseAlpha: (() => Promise<void>)[] = [];
-      // Alpha is locked by a peer while the undo runs, so the undo stops after Beta.
       await expect(commit(context, [closings[0]![1], refused], once("step_compensating", undefined, async () => {
         releaseAlpha.push(await acquireLock(context.pmPath, "pm-alpha", 1800, "peer", false, false, 0));
-      }))).rejects.toThrow();
-      expect(await readItem(context, "beta")).toEqual(before[1]);
-      expect(await readItem(context, "alpha")).toMatchObject({ status: "closed" });
+      }))).rejects.toMatchObject({ errors: [expect.anything(), { code: "lock_conflict" }] });
+      expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toMatchObject([{ status: "closed" }, { status: "open" }]);
       for (const release of releaseAlpha) await release();
       await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
       expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toEqual(before);
-      expect((await history(context, "pm-beta")).map(({ op }) => op)).toEqual(["create", "update", "restore"]);
+      expect((await history(context, "pm-beta")).map(({ op }) => op)).toEqual(["create", "update", "update"]);
+    });
+  });
+
+  it("leaves the dependents open when a comment of a peer keeps the item closed", async () => {
+    await withBlocked(async (context) => {
+      const comment = once("step_compensating", undefined, async () => {
+        peer.read = async (id) => {
+          if (id !== "pm-alpha") return;
+          delete peer.read;
+          await context.client.comments("alpha", { add: "Peer comment", author: "peer", force: true });
+        };
+      });
+      await expect(commit(context, [closings[0]![1], refused], comment)).rejects.toThrow("compensation failed");
+      await expect(context.client.itemTransactions.abandon("batch", { reason: "Re-plan" })).rejects.toMatchObject({ code: "transaction_partial_mutation", context: { item_id: "pm-alpha" } });
+      expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toMatchObject([{ status: "closed" }, { status: "open" }]);
+    });
+  });
+
+  it.each(closings)("%s: an undo that stopped at the dependent leaves it open when a peer has closed the item since", async (_name, closing) => {
+    await withBlocked(async (context) => {
+      const releaseBeta: (() => Promise<void>)[] = [];
+      await expect(commit(context, [closing, refused], once("step_compensating", undefined, async () => {
+        releaseBeta.push(await acquireLock(context.pmPath, "pm-beta", 1800, "peer", false, false, 0));
+      }))).rejects.toMatchObject({ errors: [expect.anything(), { code: "lock_conflict" }] });
+      for (const release of releaseBeta) await release();
+      await context.client.close("alpha", "Done by a peer", { ...evidence, author: "peer", force: true });
+      await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
+      expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toMatchObject([{ status: "closed", close_reason: "Done by a peer" }, { status: "open" }]);
+    });
+  });
+
+  it.each(["abandon", "resume"])("returns a dependent whose unblocking was stored but not recorded, as after a kill between both writes: %s", async (outcome) => {
+    await withBlocked(async (context) => {
+      const before = await readItem(context, "beta");
+      await expect(commit(context, [closings[0]![1], refused], once("step_applied", undefined, crash))).rejects.toThrow("Crash");
+      await dropLastEntry(context, "pm-beta");
+      if (outcome === "abandon") await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
+      else await expect(commit(context, [closings[0]![1], refused])).rejects.toThrow("missing");
+      expect(await readItem(context, "alpha")).toMatchObject({ status: "open" });
+      expect(await readItem(context, "beta")).toEqual(before);
+    });
+  });
+
+  it("returns a dependent that a peer changed after its unblocking was stored but not recorded", async () => {
+    await withBlocked(async (context) => {
+      await expect(commit(context, [closings[0]![1], refused], once("step_applied", undefined, crash))).rejects.toThrow("Crash");
+      await dropLastEntry(context, "pm-beta");
+      await context.client.update("beta", { title: "Peer title", author: "peer", force: true });
+      await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
+      expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toMatchObject([{ status: "open" }, { title: "Peer title", status: "blocked", blocked_by: "pm-alpha" }]);
+    });
+  });
+
+  it("undoes a row on a dependent with an earlier change that its history lacks", async () => {
+    await withBlocked(async (context) => {
+      await context.client.update("beta", { blockedReason: "Waits longer" });
+      await dropLastEntry(context, "pm-beta");
+      const before = [await readItem(context, "alpha"), await readItem(context, "beta")];
+      await expect(commit(context, [closings[0]![1], refused])).rejects.toThrow("missing");
+      expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toEqual(before);
+    });
+  });
+
+  it("does not take the note of an earlier unblocking for the one of the row", async () => {
+    await withBlocked(async (context) => {
+      await context.client.update("beta", { unblockNote: "Auto-unblocked after blocker pm-alpha closed; all blockers resolved (pm-alpha)." });
+      const before = await readItem(context, "beta");
+      const release = await acquireLock(context.pmPath, "pm-beta", 1800, "other", false, false, 0);
+      await expect(commit(context, [closings[0]![1], refused])).rejects.toThrow("missing");
+      await release();
+      expect(await readItem(context, "beta")).toEqual(before);
+      expect((await history(context, "pm-beta")).map(({ op }) => op)).toEqual(["create", "update"]);
+    });
+  });
+
+  /** Beta waits for Alpha a second time and still shows the note of the first unblocking. */
+  async function blockAgain({ client }: Context): Promise<void> {
+    await client.close("alpha", "Done", evidence);
+    await client.update("alpha", { status: "open" });
+    await client.update("beta", { status: "blocked", blockedBy: "pm-alpha", blockedReason: "Waits for Alpha" });
+  }
+  const openByHand = ({ client }: Context) => client.update("beta", { status: "open", unset: ["blocked_by", "blocked_reason"], title: "Peer title", author: "peer", force: true });
+
+  it("leaves a dependent open that a peer opened while the row could not write it, whatever note it shows", async () => {
+    await withBlocked(async (context) => {
+      await blockAgain(context);
+      expect(await readItem(context, "beta")).toMatchObject({ status: "blocked", unblock_note: expect.stringContaining("pm-alpha closed") });
+      const release = await acquireLock(context.pmPath, "pm-beta", 1800, "peer", false, false, 0);
+      await expect(commit(context, [closings[0]![1], refused], once("step_recorded", undefined, async () => {
+        await release();
+        await openByHand(context);
+      }))).rejects.toThrow("missing");
+      expect(await readItem(context, "alpha")).toMatchObject({ status: "open" });
+      expect(await readItem(context, "beta")).toMatchObject({ status: "open", title: "Peer title" });
+      expect((await history(context, "pm-beta")).at(-1)).toMatchObject({ author: "peer" });
+    });
+  });
+
+  it("leaves a dependent open that a peer opened after its return was stored but not recorded", async () => {
+    await withBlocked(async (context) => {
+      peer.undone = crash;
+      await expect(commit(context, [closings[0]![1], refused])).rejects.toThrow("Crash");
+      delete peer.undone;
+      await dropLastEntry(context, "pm-beta");
+      expect(await readItem(context, "beta")).toMatchObject({ status: "blocked" });
+      await openByHand(context);
+      await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
+      expect(await readItem(context, "beta")).toMatchObject({ status: "open", title: "Peer title" });
+    });
+  });
+
+  it("stays compensating while a missing history forbids the return, and finishes it afterwards", async () => {
+    await withBlocked(async (context) => {
+      const settings = await readSettings(context.pmPath);
+      await writeSettings(context.pmPath, { ...settings, history: { ...settings.history, missing_stream: "strict_error" } });
+      const before = [await readItem(context, "alpha"), await readItem(context, "beta")];
+      let recorded = "";
+      await expect(commit(context, [closings[0]![1], refused], once("step_recorded", undefined, async () => {
+        recorded = await readFile(historyFile(context, "pm-beta"), "utf8");
+        await rm(historyFile(context, "pm-beta"));
+      }))).rejects.toMatchObject({ errors: [expect.anything(), { message: expect.stringContaining("Missing history stream for pm-beta") }] });
+      expect((await context.client.itemTransactions.status("batch"))?.journal.status).toBe("compensating");
+      await writeFile(historyFile(context, "pm-beta"), recorded);
+      await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
+      expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toEqual(before);
+    });
+  });
+
+  it("undoes nothing once another coordinator took the lock before the dependents are named", async () => {
+    await withBlocked(async (context) => {
+      const lock = path.join(context.pmPath, "locks", "sdk-workspace-transaction.lock");
+      let starts = 0;
+      peer.started = async () => {
+        if ((starts += 1) === 1) await writeFile(lock, JSON.stringify({ ...JSON.parse(await readFile(lock, "utf8")) as object, token: "other", owner: "other-coordinator" }));
+      };
+      await expect(commit(context, [closings[0]![1]])).rejects.toMatchObject({ code: "lock_lost" });
+      expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toMatchObject([{ status: "closed" }, { status: "blocked" }]);
+      expect((await readJournalFile<{ status: string }>(journalPath(context))).status).toBe("applying");
+    });
+  });
+
+  it("finishes an undo that stopped before it was recorded", async () => {
+    await withBlocked(async (context) => {
+      const before = [await readItem(context, "alpha"), await readItem(context, "beta")];
+      peer.undone = crash;
+      await expect(commit(context, [closings[0]![1], refused])).rejects.toThrow("Crash");
+      delete peer.undone;
+      expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toEqual(before);
+      await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
+      expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toEqual(before);
+      expect((await history(context, "pm-beta")).map(({ op }) => op)).toEqual(["create", "update", "update"]);
+    });
+  });
+
+  it("refuses the undo of dependents when the item was reopened over a rewritten history", async () => {
+    await withBlocked(async (context) => {
+      await expect(commit(context, [closings[0]![1], refused], once("step_recorded", undefined, crash))).rejects.toThrow("Crash");
+      await context.client.historyCompact("alpha", { force: true });
+      await context.client.update("alpha", { status: "open", author: "peer", force: true });
+      await expect(context.client.itemTransactions.abandon("batch", { reason: "Re-plan" })).rejects.toMatchObject({ code: "transaction_partial_mutation", context: { item_id: "pm-alpha" } });
+    });
+  });
+
+  it("leaves the dependents open when a peer has deleted the item", async () => {
+    await withBlocked(async (context) => {
+      await expect(commit(context, [closings[0]![1], refused], once("step_recorded", undefined, crash))).rejects.toThrow("Crash");
+      await context.client.delete("alpha", { author: "peer", force: true });
+      await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
+      expect(await readItem(context, "beta")).toMatchObject({ status: "open" });
     });
   });
 
@@ -204,18 +500,24 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
       await expect(commit(context, [closings[0]![1], refused], once("step_compensating", undefined, async () => {
         releaseBeta.push(await acquireLock(context.pmPath, "pm-beta", 1800, "peer", false, false, 0));
       }))).rejects.toMatchObject({ errors: [expect.anything(), { code: "lock_conflict" }] });
-      expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toMatchObject([{ status: "closed" }, { status: "open" }]);
+      expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toMatchObject([{ status: "open" }, { status: "open" }]);
       for (const release of releaseBeta) await release();
       await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
       expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toEqual(before);
     });
   });
 
-  it.each([["no list", "pm-beta"], ["an unsafe id", ["../beta"]], ["no text", [1]]])("refuses a damaged receipt with %s and changes nothing", async (_name, dependents) => {
+  const record = { target_id: "pm-beta", created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z", item_hash: "a", history_length: 1, blocked: { status: "blocked" } };
+  it.each([
+    ["no list", "pm-beta"], ["no records", ["pm-beta", null]], ["an unsafe id", [{ ...record, target_id: "../beta" }]], ["no id", [{ ...record, target_id: 1 }]], ["no length", [{ ...record, history_length: "1" }]],
+    ["no blocked fields", [{ ...record, blocked: null }]], ["no status", [{ ...record, blocked: {} }]], ["no text", [{ ...record, blocked: { status: "blocked", blocked_by: 1 } }]],
+    ["no links", [{ ...record, blocked: { status: "blocked", dependencies: "pm-alpha" } }]], ["no link", [{ ...record, blocked: { status: "blocked", dependencies: ["pm-alpha"] } }]],
+    ["a link without an id", [{ ...record, blocked: { status: "blocked", dependencies: [{ kind: "blocked_by" }] } }]], ["a link without a kind", [{ ...record, blocked: { status: "blocked", dependencies: [{ id: "pm-alpha" }] } }]],
+  ])("refuses a damaged receipt with %s and changes nothing", async (_name, dependents) => {
     await withBlocked(async (context) => {
       await expect(commit(context, [closings[0]![1], refused], once("step_recorded", undefined, crash))).rejects.toThrow("Crash");
       const journal = await readJournalFile<{ compensationData: Record<string, Record<string, unknown>> }>(journalPath(context));
-      for (const receipt of Object.values(journal.compensationData)) receipt.dependent_ids = dependents;
+      for (const receipt of Object.values(journal.compensationData)) receipt.dependents = dependents;
       await writeJournalFile(journalPath(context), journal);
       await expect(context.client.itemTransactions.abandon("batch", { reason: "Re-plan" })).rejects.toMatchObject({ code: "transaction_journal_invalid" });
       expect(await readItem(context, "beta")).toMatchObject({ status: "open" });
@@ -305,6 +607,109 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
       });
     });
 
+    it("leaves them blocked when a peer has closed the item that the row only changed", async () => {
+      await withBlocked(async (context) => {
+        const titled: BulkItemMutation = { op: "update", id: "alpha", options: { title: "New title" } };
+        await expect(commit(context, [titled], once("step_applied", undefined, crash))).rejects.toThrow("Crash");
+        // Beta is locked while the peer closes Alpha, so its closure leaves Beta blocked.
+        const release = await acquireLock(context.pmPath, "pm-beta", 1800, "other", false, false, 0);
+        await context.client.close("alpha", "Done by a peer", { ...evidence, author: "peer", force: true });
+        await release();
+        await expect(commit(context, [titled])).resolves.toMatchObject({ status: "committed" });
+        expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toMatchObject([{ status: "closed" }, { status: "blocked" }]);
+      });
+    });
+
+    it("leaves them blocked when a peer has replaced the item by a closed one", async () => {
+      await withBlocked(async (context) => {
+        await stopBeforeUnblocking(context, [closings[0]![1]]);
+        await replaceItem(context, "alpha", "closed");
+        await commit(context, [closings[0]![1]]).catch(() => undefined);
+        expect(await readItem(context, "beta")).toMatchObject({ status: "blocked" });
+      });
+    });
+
+    it("finishes the ones it has not written, and leaves one that somebody blocked again", async () => {
+      await withBlocked(async (context) => {
+        await context.client.create({ id: "gamma", title: "Gamma", type: "Task", status: "blocked", blockedBy: "pm-alpha" });
+        const release = await acquireLock(context.pmPath, "pm-gamma", 1800, "peer", false, false, 0);
+        await expect(commit(context, [closings[0]![1]], once("step_applied", undefined, crash))).rejects.toThrow("Crash");
+        await release();
+        const block = (id: string) => context.client.update(id, { status: "blocked", blockedBy: "pm-alpha", blockedReason: "Waits for a review of Alpha", author: "peer", force: true });
+        await block("beta");
+        await context.client.create({ id: "delta", title: "Delta", type: "Task" });
+        await block("delta");
+        await expect(commit(context, [closings[0]![1]])).resolves.toMatchObject({ status: "committed" });
+        expect(await readItem(context, "gamma")).toMatchObject({ status: "open" });
+        for (const id of ["beta", "delta"]) expect(await readItem(context, id), id).toMatchObject({ status: "blocked", blocked_reason: "Waits for a review of Alpha" });
+      });
+    });
+
+    it.each(closings)("%s that had none leaves an item blocked that a peer creates later", async (_name, closing) => {
+      await withBlocked(async (context) => {
+        await context.client.update("beta", { status: "open", blockedBy: "none", force: true });
+        await expect(commit(context, [closing], once("step_applied", undefined, crash))).rejects.toThrow("Crash");
+        await context.client.create({ id: "late", title: "Late", type: "Task", status: "blocked", blockedBy: "pm-alpha", author: "peer" });
+        await expect(commit(context, [closing])).resolves.toMatchObject({ status: "committed" });
+        expect(await readItem(context, "late")).toMatchObject({ status: "blocked", blocked_by: "pm-alpha" });
+      });
+    });
+
+    it("leaves one that somebody blocked again, also after a forced rewrite dropped what the row wrote", async () => {
+      await withBlocked(async (context) => {
+        await expect(commit(context, [closings[0]![1]], once("step_applied", undefined, crash))).rejects.toThrow("Crash");
+        await context.client.update("beta", { status: "blocked", blockedBy: "pm-alpha", author: "peer", force: true });
+        await context.client.historyCompact("beta", { force: true });
+        await expect(commit(context, [closings[0]![1]])).resolves.toMatchObject({ status: "committed" });
+        expect(await readItem(context, "beta")).toMatchObject({ status: "blocked" });
+      });
+    });
+
+    it("unblocks one that a peer deletes no more, and the others", async () => {
+      await withBlocked(async (context) => {
+        await context.client.create({ id: "gamma", title: "Gamma", type: "Task", status: "blocked", blockedBy: "pm-alpha" });
+        const releases = [await acquireLock(context.pmPath, "pm-beta", 1800, "peer", false, false, 0), await acquireLock(context.pmPath, "pm-gamma", 1800, "peer", false, false, 0)];
+        await expect(commit(context, [closings[0]![1]], once("step_applied", undefined, crash))).rejects.toThrow("Crash");
+        for (const release of releases) await release();
+        peer.entriesRead = async (id) => {
+          if (id !== "pm-beta") return;
+          delete peer.entriesRead;
+          await context.client.delete("gamma", { author: "peer", force: true });
+        };
+        await expect(commit(context, [closings[0]![1]])).resolves.toMatchObject({ status: "committed" });
+        expect(await readItem(context, "beta")).toMatchObject({ status: "open" });
+        await expect(readItem(context, "gamma")).rejects.toThrow("was deleted");
+      });
+    });
+
+    describe("in a second attempt of the same batch", () => {
+      /** The first attempt is undone completely, then the plan runs again until `act` ends it. */
+      async function secondAttempt(context: Context, act: () => Promise<void>): Promise<void> {
+        const [, closing] = closings[0]!;
+        await expect(commit(context, [closing], once("step_recorded", undefined, () => Promise.reject(new Error("Observer failed"))))).rejects.toThrow("Observer failed");
+        expect(await readItem(context, "beta")).toMatchObject({ status: "blocked" });
+        await act();
+      }
+
+      it("finishes them when the batch resumes", async () => {
+        await withBlocked(async (context) => {
+          await secondAttempt(context, () => stopBeforeUnblocking(context, [closings[0]![1]]));
+          await commit(context, [closings[0]![1]]);
+          expect(await readItem(context, "beta")).toMatchObject({ status: "open" });
+        });
+      });
+
+      it("returns one whose unblocking was stored but not recorded", async () => {
+        await withBlocked(async (context) => {
+          const before = await readItem(context, "beta");
+          await secondAttempt(context, () => expect(commit(context, [closings[0]![1]], once("step_applied", undefined, crash))).rejects.toThrow("Crash"));
+          await dropLastEntry(context, "pm-beta");
+          await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
+          expect(await readItem(context, "beta")).toEqual(before);
+        });
+      });
+    });
+
     it("leaves them blocked when a peer has reopened the item since", async () => {
       await withBlocked(async (context) => {
         await stopBeforeUnblocking(context, [closings[0]![1]]);
@@ -319,7 +724,26 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
     await withBlocked(async (context) => {
       await commit(context, [closings[0]![1]]);
       const { compensationData } = await readJournalFile<{ compensationData: Record<string, unknown> }>(journalPath(context));
-      expect(Object.values(compensationData)).toMatchObject([{ target_id: "pm-alpha", dependent_ids: ["pm-beta"] }]);
+      expect(Object.values(compensationData)).toMatchObject([{ target_id: "pm-alpha", dependents: [{ target_id: "pm-beta", history_length: 1, item_hash: expect.stringMatching(/^[0-9a-f]{64}$/u), blocked: { status: "blocked", blocked_by: "pm-alpha", blocked_reason: "Waits for Alpha", dependencies: [{ id: "pm-alpha", kind: "blocked_by" }] } }] }]);
+    });
+  });
+
+  it.each([
+    ["no history", undefined],
+    ["an empty history", ""],
+    ["a history that cannot be read", "no record\n"],
+  ])("returns a dependent with %s as well", async (_name, content) => {
+    await withBlocked(async (context) => {
+      const alpha = await readItem(context, "alpha");
+      // Read as a file, because no command reads an item whose history it cannot read.
+      const readBeta = () => readFile(getItemPath(context.pmPath, "Task", "pm-beta", "toon"), "utf8");
+      const beta = await readBeta();
+      await (content === undefined ? rm(historyFile(context, "pm-beta")) : writeFile(historyFile(context, "pm-beta"), content));
+      await expect(commit(context, [closings[0]![1], refused], once("step_recorded", undefined, async () => {
+        expect(await readBeta()).toContain("status: open");
+      }))).rejects.toThrow("missing");
+      expect(await readItem(context, "alpha")).toEqual(alpha);
+      expect(await readBeta()).toBe(beta);
     });
   });
 });

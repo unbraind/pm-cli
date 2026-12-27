@@ -898,7 +898,7 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       const { client, id } = await seedRenamedPrefix(pmPath);
       const file = path.join(pmPath, "tasks", `${id}.toon`);
       const stored = await readFile(file);
-      peer.started = async () => { await rm(file); };
+      peer.started = async () => { peer.started = undefined; await rm(file); };
       peer.writing = async () => { await writeFile(file, stored); };
       const batch = { pmRoot: pmPath, author, transactionId: "restored", mutations: [{ op: "update", id, options: { status: "closed", comment: ["Once"] } }] satisfies BulkItemMutation[] };
       await expect(commitItemMutations({ ...batch, onTransition: ({ transition }) => { if (transition === "step_applied") throw new WorkspaceTransactionInterruptedError("Crash"); } })).rejects.toThrow("Crash");

@@ -1453,6 +1453,36 @@ describe("core/lock/lock additional branch coverage", () => {
     });
   });
 
+  it("reclaims the gate of an ended owner whose start this host could not read", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const id = "pm-lock-stale-cleanup-start-unreadable";
+      const lockPath = getLockPath(pmPath, id);
+      const gatePath = `${lockPath}.stale-cleanup`;
+      await fs.mkdir(path.dirname(lockPath), { recursive: true });
+      const realReadFile = fs.readFile.bind(fs);
+      const readFileSpy = vi.spyOn(fs, "readFile").mockImplementation(async (targetPath, options) => {
+        if (String(targetPath) === `/proc/${process.pid}/stat`) throw Object.assign(new Error("proc unavailable"), { code: "ENOENT" });
+        return await realReadFile(targetPath, options);
+      });
+      // Its owner crashes here: the gate is never released.
+      expect(await lockInternals.acquireStaleCleanupGate(lockPath, id)).not.toBeNull();
+      readFileSpy.mockRestore();
+      expect(JSON.parse(await fs.readFile(`${gatePath}/owner.json`, "utf8"))).toEqual({ pid: process.pid, token: expect.any(String) });
+      const orphanedAt = new Date(Date.now() - 2 * 60 * 60_000);
+      await fs.utimes(gatePath, orphanedAt, orphanedAt);
+      const killSpy = vi.spyOn(process, "kill").mockImplementation(() => {
+        throw Object.assign(new Error("gone"), { code: "ESRCH" });
+      });
+      try {
+        const release = await lockInternals.acquireStaleCleanupGate(lockPath, id);
+        expect(release).not.toBeNull();
+        await release?.();
+      } finally {
+        killSpy.mockRestore();
+      }
+    });
+  });
+
   it("retains old live legacy owners without process identity", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const id = "pm-lock-stale-cleanup-legacy-max-age";
