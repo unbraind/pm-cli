@@ -22,7 +22,7 @@ import { resolveItemTypeRegistry } from "../core/item/type-registry.js";
 import { listAllItemStorageLight, locateExactItem, locateItem, mutateItem, readLocatedItem, runWithExactItemLookup, storedFileIdentity, type LocatedItem } from "../core/store/item-store.js";
 import { assertInitializedTracker } from "../core/store/tracker-preflight.js";
 import { runWithItemMutationPrecondition, type OwnedTransactionCompensation } from "../core/store/item-mutation-precondition.js";
-import { attributedHistoryContext, withTransactionStepMutation, type DependentRecorder } from "../core/checkpoint/mutation-context.js";
+import { attributedHistoryContext, withTransactionStepMutation, type DependentChange, type DependentRecorder } from "../core/checkpoint/mutation-context.js";
 import { activeCoordinatorStep } from "../core/store/transaction-coordinator-scope.js";
 import { hashDocument, hashHistoryStream } from "../core/history/history.js";
 import { replayHistoryToTarget } from "../core/history/projection.js";
@@ -50,7 +50,7 @@ import { stableUpsertValue, type ItemMutationUpsertCandidate } from "./structure
 import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-validation.js";
 import { readHistoryEntries, verifyHistoryEntries } from "./history-read.js";
 import { readHistorySnapshot } from "../core/history/read.js";
-import { closesItem, describeDependent, isBlockedAsRecorded, isBlockedSince, isRecordedDependent, judgeDependentProgress, returnBlockedFields, waitsByReturn, type Closure, type DependentMark, type DependentProgress, type RecordedDependent } from "./transactions/dependent-record.js";
+import { closesItem, currentIncarnation, describeDependent, isBlockedAsRecorded, isBlockedSince, isRecordedDependent, isRecordedItem, judgeDependentProgress, returnBlockedFields, waitsByReturn, type Closure, type DependentMark, type DependentProgress, type RecordedDependent } from "./transactions/dependent-record.js";
 import { applyItemFinalization, assertValidItemFinalization, isJournalValue } from "./transactions/item-finalization.js";
 import { assertPlannedCloseReasons } from "./transactions/planned-close-reasons.js";
 import { deriveOutcomeKey, deriveStepId, matchPlanRows, parseItemTransactionPlan, readItemRecoveryData, type ItemTransactionPlan, type ItemTransactionPlanMatch } from "./transactions/item-plan.js";
@@ -69,6 +69,7 @@ import {
   type PmClientFullMutationOptions,
 } from "./runtime.js";
 import {
+  WorkspaceTransactionInterruptedError,
   commitWorkspaceTransaction,
   abandonWorkspaceTransaction,
   readWorkspaceTransaction,
@@ -635,9 +636,18 @@ type Recapture = Parameters<WorkspaceTransactionStep["apply"]>[1];
 /** Fingerprint a history, so that a later reader can tell whether it still begins with these entries. */
 const startOf = (history: readonly HistoryEntry[]) => ({ target_history_hash: hashHistoryStream(history), target_history_length: history.length });
 
-/** The history of a dependent, with the paths of the older layout as the current one spells them. One that cannot be read names no step, so the state of the item decides alone. */
+/**
+ * The history of a dependent, with the paths of the older layout as the current
+ * one spells them. A damaged one names no step, so the state of the item decides
+ * alone. A read that fails can succeed later, so it interrupts the transaction:
+ * its closure is stored, and an undo could not take that back over a later change.
+ */
 async function readDependentHistory(pmRoot: string, id: string): Promise<HistoryEntry[]> {
-  const history = await readHistoryEntries(getHistoryPath(pmRoot, id), id).catch(() => []);
+  const history = await readHistoryEntries(getHistoryPath(pmRoot, id), id).catch((error: unknown) => {
+    if (error instanceof PmCliError) return [];
+    const { message } = error as Error;
+    throw Object.assign(new WorkspaceTransactionInterruptedError(`Workspace transaction interrupted: the history of ${id} could not be read (${message}). Run the same operation again to finish it.`), { cause: error });
+  });
   return history.map((entry) => ({ ...entry, patch: normalizeReplayPatchOps(entry.patch) }));
 }
 
@@ -656,34 +666,34 @@ function dependentRecorder(config: { pmRoot: string; transactionId: string }, st
   const recordOf = (itemId: string): RecordedDependent | undefined => [...records.values()].find((record) => record.item_id === itemId);
   const store = () => recapture!({ ...receipt, dependents: [...records.values()] as unknown as WorkspaceTransactionJsonValue });
   const readStatuses = async () => resolveRuntimeStatusRegistry((await readSettings(config.pmRoot)).schema);
-  const describe = async (id: string, document: ItemDocument, history: HistoryEntry[], openStatus: string): Promise<RecordedDependent> => {
+  const describe = async (id: string, document: ItemDocument, history: HistoryEntry[], change: DependentChange): Promise<RecordedDependent> => {
     // Read now, because the undo opens the closed item first, which can take a link off that the row had added.
     const closed = await readExactItemSnapshot(config.pmRoot, String(receipt.target_id));
     const isLinked = indexBlockedByIds(closed === undefined ? [] : [closed.document.metadata]).has(document.metadata.id.trim().toLowerCase());
-    return describeDependent(id, document, history, { openStatus, isLinked });
+    return describeDependent(id, document, history, { ...change, isLinked });
   };
   return {
-    async announce(ids, status) {
-      for (const itemId of ids.filter((candidate) => recordOf(candidate) === undefined)) {
-        const id = await storageIdOf(config.pmRoot, itemId);
+    async announce(changes) {
+      for (const change of changes.filter((candidate) => recordOf(candidate.id) === undefined)) {
+        const id = await storageIdOf(config.pmRoot, change.id);
         // Read before the item, so that a change in between counts among the later entries.
         const history = await readDependentHistory(config.pmRoot, id);
         const snapshot = await readExactItemSnapshot(config.pmRoot, id);
         if (snapshot === undefined || (closedAt !== undefined && isBlockedSince(history, closedAt, await readStatuses()))) continue;
-        records.set(id, await describe(id, snapshot.document, history, status));
+        records.set(id, await describe(id, snapshot.document, history, change));
       }
       await store();
     },
-    async confirm(itemId, document, status) {
+    async confirm(change, document) {
       // The caller holds the lock of the item it found under this id.
-      const id = (await locateStorageId(config.pmRoot, itemId))!;
+      const id = (await locateStorageId(config.pmRoot, change.id))!;
       const earlier = records.get(id);
-      if (earlier?.created_at !== document.metadata.created_at) return "another_item";
       const history = await readDependentHistory(config.pmRoot, id);
-      if (isBlockedSince(history, earlier!, await readStatuses())) return "blocked_later";
+      if (earlier === undefined || !isRecordedItem(earlier, document.metadata, history)) return "another_item";
+      if (isBlockedSince(history, earlier, await readStatuses())) return "blocked_later";
       // The history is counted again as well: maintenance can have shortened it before the journal
       // named the item, and a wrong count would hide the entry of the step.
-      const current = await describe(id, document, history, status);
+      const current = await describe(id, document, history, change);
       if (!isDeepStrictEqual(current, earlier)) {
         records.set(id, current);
         await store();
@@ -714,8 +724,9 @@ async function readClosure(pmRoot: string, closedId: string): Promise<Closure> {
 
 /** How far a step got on a dependent whose item holds this metadata now, or nothing where a peer created another item at its id. */
 async function dependentProgress(config: { pmRoot: string; transactionId: string }, stepId: string, closedId: string, record: RecordedDependent, metadata: ItemMetadata): Promise<DependentProgress | undefined> {
-  if (metadata.created_at !== record.created_at) return undefined;
-  return judgeDependentProgress(record, metadata, await readClosure(config.pmRoot, closedId), await readDependentHistory(config.pmRoot, record.target_id), dependentMarks(config, stepId));
+  const history = await readDependentHistory(config.pmRoot, record.target_id);
+  if (!isRecordedItem(record, metadata, history)) return undefined;
+  return judgeDependentProgress(record, metadata, await readClosure(config.pmRoot, closedId), history, dependentMarks(config, stepId));
 }
 
 /**
@@ -1296,26 +1307,6 @@ function isRecordedItemState(snapshot: CreateTargetSnapshot, history: readonly H
 function isOwnGenesis(history: readonly HistoryEntry[], applyMarker: string): boolean {
   const genesis = currentIncarnation(history)[0];
   return genesis?.op === "create" && namesStep(genesis, applyMarker);
-}
-
-/**
- * The entries of the item an id holds now. A create or import that brings a
- * deleted item's tombstone back to life starts a new item at the same id
- * (another writer's replacement); a restore continues the item it restores,
- * and an import into a live item stays in its item. The tombstone is judged by
- * the latest entry that changed the item: one whose before and after hashes
- * are equal, such as a history_redact audit, changes nothing and cannot hide a
- * delete. Ownership, markers and closure are judged on this item, while the
- * canonical verifier still judges the whole stream.
- */
-function currentIncarnation(history: readonly HistoryEntry[]): readonly HistoryEntry[] {
-  let start = 0;
-  let latestChange: HistoryEntry | undefined;
-  for (const [index, entry] of history.entries()) {
-    if ((entry.op === "create" || entry.op === "import") && latestChange?.op === "delete") start = index;
-    if (entry.before_hash !== entry.after_hash) latestChange = entry;
-  }
-  return history.slice(start);
 }
 
 /**
@@ -2199,6 +2190,8 @@ function withLastRelease(config: BulkMutationStepConfig, mutation: BulkItemClose
           return finishRelease(config, mutation, step.id, id, warnings);
         });
       } catch (error: unknown) {
+        // The dependents are not finished, whoever holds the item now.
+        if (error instanceof WorkspaceTransactionInterruptedError) throw error;
         const after = await inspect(captured);
         if (after.progress === "applied" || (after.progress === "partial" && await guard.isTakenOver())) return done(after.snapshot);
         throw error;

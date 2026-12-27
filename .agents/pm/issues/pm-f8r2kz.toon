@@ -1,0 +1,44 @@
+id: pm-f8r2kz
+title: Undoing or resuming a batch overrides what another writer did to an unblocked item in six rare cases
+description: "Where a batch stops after a closing row, its undo or resume can remove an addition to the note, block an item that replaced the dependent, or open one that somebody blocked after the closure."
+type: Issue
+status: closed
+priority: 1
+tags[3]: "area:sdk",data-integrity,transactions
+created_at: "2026-12-27T20:51:28.115Z"
+updated_at: "2026-12-27T21:41:43.018Z"
+closed_at: "2026-12-27T21:27:15.542Z"
+completed_at: "2026-12-27T21:27:15.542Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "An undo keeps whatever another writer added to the note of the unblocking.; An undo leaves an item alone that began at the id of a dependent after the receipt named it, also with the same creation time.; A resume whose receipt names no dependent leaves an item blocked whose history shows a block since the closure or in the same moment, or no longer shows that it was blocked before.; An undo judges a wait by every blocker that the unblocking resolved, whichever side holds the link.; An undo stops where the history of a dependent cannot be read, and finishes when it is repeated.; A spec covers each case and fails on the build of 2026-12-27."
+parent: pm-doxj
+risk: medium
+confidence: 95
+resolution: "The receipt holds the exact note and the blockers of the locked dependent, another item at its id is told by its history, a resume without named dependents needs a history that shows the earlier block, and a read that fails interrupts the batch instead of counting as an empty history."
+expected_result: "A change that another writer made to a dependent stays, whether the batch is undone or resumed"
+actual_result: "Each of the six sequences keeps the change, and a spec covers each"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-22pvb2,discovered_from,"2026-12-27T20:51:28.115Z","harness:claude-code","cli:create:dep",detected
+  pm-eqlsg9,related,"2026-12-27T20:51:28.115Z","harness:claude-code","cli:create:dep",detected
+files[6]{path,scope,note}:
+  src/core/checkpoint/mutation-context.ts,project,hands the note and the blockers to the receipt
+  src/sdk/item-transaction.ts,project,"records, resumes and undoes dependents"
+  src/sdk/lifecycle/close.ts,project,makes the note and knows the blockers
+  src/sdk/transactions/dependent-record.ts,project,judges a dependent by the recorded facts
+  tests/unit/sdk/transactions/closing-dependents.spec.ts,project,one spec for each sequence
+  tests/unit/sdk/transactions/dependent-record.spec.ts,project,the rules on their own
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/transactions,project,600,"harness:claude-code","2026-12-27T21:27:14.275Z",local_mutation,fix/dependent-undo-peer-edits
+docs[1]{path,scope,note}:
+  docs/SDK.md,project,rules for the dependents of an interrupted batch
+close_reason: Undo and resume keep what another writer did to a dependent
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-f8r2kz
+  gate_id: closing-dependents
+  negative_control: "Each spec of the six sequences fails on the code of 762e1812c; with the interruption left out of the unblocking or of the release row, a failed read commits the batch and their specs fail"
+  local_checks[2]: tests/unit/sdk/transactions/closing-dependents.spec.ts passed,tests/unit/sdk/transactions/dependent-record.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: "Found by a review of the merged change of pm-22pvb2, on the build of 2026-12-27. Each case was reproduced against that build and against the release 2026.12.27, which does not touch the dependent in any of them.\n\nA closing row of a batch closes A, which unblocks B. The batch stops there.\n\n| # | What another writer does | Wrong result |\n| --- | --- | --- |\n| 1 | adds a sentence to the note that the unblocking wrote on B | an undo removes the sentence with the note |\n| 2 | deletes B and imports another item at its id with the same creation time | an undo blocks the new item and gives it the old reason |\n| 3 | blocks B on A after the closure, and compacts the history of B before the receipt names it | the resume opens B and removes the reason |\n| 4 | blocks B on C, which only its own link had made a blocker of B, and opens B again | an undo blocks B on A again |\n| 5 | blocks B on A in the same millisecond as the closure, or with a clock that is behind | the resume opens B |\n| 6 | blocks B and opens it again, and the disk fails while the undo reads the history of B | the undo blocks B and counts as finished |\n\n## Rule per cause\n\n- 1 and 4: the receipt holds the exact note and all the blockers that the unblocking resolved.\n- 2: an item that began after the last recorded entry is another one, whatever its creation time says.\n- 3 and 5: where the receipt names no dependent, one stays blocked whose history shows a block since the closure or in the same moment, or no longer shows that it was blocked before. An item without any history is unblocked, because nobody has written it since.\n- 6: a read that fails interrupts the batch, on an undo and on a resume, and the same call finishes it later. Only a history that is damaged leaves the decision to the item. An undo instead of the interruption would be refused where somebody commented on the closed item meanwhile, and nothing could settle the batch then.\n\nA clock that is behind by more than the time between both writes stays a limit where the receipt names no dependent. The guide says that the clocks have to agree there."

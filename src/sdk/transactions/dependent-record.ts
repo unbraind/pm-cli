@@ -8,9 +8,10 @@
  */
 import { hashDocument } from "../../core/history/history.js";
 import { lenientApplyReplayPatch, type ReplayDocument } from "../../core/history/replay.js";
+import { isExternalDependencySourceKind } from "../../core/item/dependency-reference.js";
 import { normalizeItemId } from "../../core/item/id.js";
-import { compareTimestampStrings } from "../../core/shared/time.js";
 import { isCloseStatus, normalizeStatusForRegistry, normalizeStatusInput } from "../../core/item/status.js";
+import type { DependentChange } from "../../core/checkpoint/mutation-context.js";
 import type { RuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
 import { isSingleFileItemId } from "../../core/store/paths.js";
 import type { ItemMutationOutcome } from "../../core/store/item-store.js";
@@ -39,6 +40,10 @@ export interface RecordedDependent {
   is_linked: boolean;
   /** The open status that the unblocking gives it, which the workspace can rename before an undo. */
   open_status: string;
+  /** The note that the unblocking leaves on it. One that somebody changed is theirs. */
+  open_note: string;
+  /** Every item it waited for. A link that only the other side holds is in no field of its own. */
+  blocker_ids: string[];
   /** The fields that unblocking changes. */
   blocked: Pick<ItemMetadata, (typeof FIELDS)[number]>;
 }
@@ -47,7 +52,7 @@ export interface RecordedDependent {
 export interface Closure {
   /** The item it closed. */
   id: string;
-  /** How the note of the unblocking begins. */
+  /** How the note of the unblocking begins, also where somebody changed the rest of it. */
   note: string;
   /** The statuses, which can have other names than when the step ran. */
   statuses: RuntimeStatusRegistry;
@@ -55,13 +60,17 @@ export interface Closure {
   idPrefix: string;
 }
 
-/** Describe a dependent for the receipt of the step that is about to unblock it. */
-export function describeDependent(id: string, document: ItemDocument, history: readonly HistoryEntry[], { openStatus, isLinked }: { openStatus: string; isLinked: boolean }): RecordedDependent {
+/**
+ * Describe a dependent for the receipt of the step that is about to unblock it.
+ *
+ * @param id - The id its file is stored under, which the item itself can spell differently.
+ */
+export function describeDependent(id: string, document: ItemDocument, history: readonly HistoryEntry[], { status, note, blockers, isLinked }: Omit<DependentChange, "id"> & { isLinked: boolean }): RecordedDependent {
   const { metadata } = document;
   // As the journal stores it: a link of an earlier version has an author that is undefined.
   const blocked = JSON.parse(JSON.stringify(Object.fromEntries(FIELDS.map((field) => [field, metadata[field]])))) as RecordedDependent["blocked"];
   const last = history.at(-1);
-  return { target_id: id, item_id: metadata.id, created_at: metadata.created_at, updated_at: metadata.updated_at, item_hash: hashDocument(document), history_length: history.length, ...(last === undefined ? {} : { history_end: last.ts }), is_linked: isLinked, open_status: openStatus, blocked };
+  return { target_id: id, item_id: metadata.id, created_at: metadata.created_at, updated_at: metadata.updated_at, item_hash: hashDocument(document), history_length: history.length, ...(last === undefined ? {} : { history_end: last.ts }), is_linked: isLinked, open_status: status, open_note: note, blocker_ids: [...blockers], blocked };
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -69,10 +78,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> => value !==
 /** Whether a value of a journal is a record as {@link describeDependent} makes it. */
 export function isRecordedDependent(value: unknown): value is RecordedDependent {
   if (!isRecord(value) || !isRecord(value.blocked)) return false;
-  const { target_id: id, item_id: itemId, created_at: created, updated_at: updated, item_hash: hash, history_length: length, history_end: end = "", is_linked: isLinked, open_status: open, blocked: { status, dependencies, ...scalars } } = value;
+  const { target_id: id, item_id: itemId, created_at: created, updated_at: updated, item_hash: hash, history_length: length, history_end: end = "", is_linked: isLinked, open_status: open, open_note: note, blocker_ids: blockers, blocked: { status, dependencies, ...scalars } } = value;
   return typeof id === "string" && isSingleFileItemId(id) && typeof length === "number" && Number.isSafeInteger(length) && length >= 0 && typeof isLinked === "boolean" &&
-    [itemId, created, updated, hash, end, open, status].every((text) => typeof text === "string") &&
-    Object.values(scalars).every((text) => typeof text === "string") &&
+    Array.isArray(blockers) && [itemId, created, updated, hash, end, open, note, status, ...blockers, ...Object.values(scalars)].every((text) => typeof text === "string") &&
     (dependencies === undefined || (Array.isArray(dependencies) && dependencies.every((link) => isRecord(link) && typeof link.id === "string" && typeof link.kind === "string")));
 }
 
@@ -91,15 +99,53 @@ function isOpenedStatus(status: ItemStatus, { open_status: open }: RecordedDepen
   return normalizeStatusForRegistry(status, statuses) === normalizeStatusForRegistry(open, statuses);
 }
 
-/** The items that these fields make an item wait for, by the scalar and by links. */
+const isExternal = ({ source_kind: sourceKind }: Dependency): boolean => isExternalDependencySourceKind(sourceKind);
+
+/** The items of this workspace that these fields make an item wait for, by the scalar and by links. A link into another workspace can name one of the same id. */
 function blockersOf({ blocked_by: scalar, dependencies = [] }: Partial<ItemMetadata>, { idPrefix }: Closure): string[] {
-  const linked = dependencies.filter((link) => link.kind === "blocked_by").map((link) => link.id);
+  const linked = dependencies.filter((link) => link.kind === "blocked_by" && !isExternal(link)).map((link) => link.id);
   return [...linked, ...(scalar === undefined ? [] : [scalar])].map((id) => normalizeItemId(id, idPrefix));
+}
+
+/** Whether these fields name anything that an item waits for, in this workspace or outside. */
+function namesBlocker({ blocked_by: scalar, dependencies = [] }: Partial<ItemMetadata>): boolean {
+  return scalar !== undefined || dependencies.some((link) => link.kind === "blocked_by");
 }
 
 /** Where the entry is that was the last one when the receipt named the item, or -1 where none was or it is gone. */
 function lastRecordedIndex(history: readonly HistoryEntry[], { history_length: length, history_end: end }: RecordedDependent): number {
   return history[length - 1]?.ts === end ? length - 1 : history.map(({ ts }) => ts).lastIndexOf(end!);
+}
+
+/**
+ * The entries of the item an id holds now. A create or import that brings a
+ * deleted item's tombstone back to life starts a new item at the same id
+ * (another writer's replacement); a restore continues the item it restores,
+ * and an import into a live item stays in its item. The tombstone is judged by
+ * the latest entry that changed the item: one whose before and after hashes
+ * are equal, such as a history_redact audit, changes nothing and cannot hide a
+ * delete. Ownership, markers and closure are judged on this item, while the
+ * canonical verifier still judges the whole stream.
+ */
+export function currentIncarnation(history: readonly HistoryEntry[]): readonly HistoryEntry[] {
+  let start = 0;
+  let latestChange: HistoryEntry | undefined;
+  for (const [index, entry] of history.entries()) {
+    if ((entry.op === "create" || entry.op === "import") && latestChange?.op === "delete") start = index;
+    if (entry.before_hash !== entry.after_hash) latestChange = entry;
+  }
+  return history.slice(start);
+}
+
+/**
+ * Whether an item is still the recorded one. Another one that a peer created at
+ * its id can carry its creation time, but began after the last recorded entry.
+ * Where the receipt could read no entry, a repair can bring earlier ones back, so
+ * only the creation time tells.
+ */
+export function isRecordedItem(record: RecordedDependent, { created_at: created }: ItemMetadata, history: readonly HistoryEntry[]): boolean {
+  const start = history.length - currentIncarnation(history).length;
+  return created === record.created_at && (record.history_end === undefined || start <= Math.max(lastRecordedIndex(history, record), 0));
 }
 
 /** What an entry of a dependent's history is to a step: its unblocking, the return of that, or another write of its transaction. */
@@ -119,15 +165,15 @@ const WAIT_PATH = /^(?:\/metadata(?:\/(?:status|blocked_by|dependencies)(?:\/.*)
  * unless only the item itself held the link: nobody then blocked it for the closed
  * one. That wait goes on when the item names another blocker next.
  */
-function endedWait(entries: readonly HistoryEntry[], { blocked, is_linked: isLinked }: RecordedDependent, closure: Closure, markOf: (entry: HistoryEntry) => DependentMark): boolean {
+function endedWait(entries: readonly HistoryEntry[], { blocked, blocker_ids: blockerIds, is_linked: isLinked }: RecordedDependent, closure: Closure, markOf: (entry: HistoryEntry) => DependentMark): boolean {
   const closed = normalizeItemId(closure.id, closure.idPrefix);
-  const recorded = [...blockersOf(blocked, closure), closed];
+  const own = [...blockersOf(blocked, closure), closed];
+  const recorded = [...own, ...blockerIds.map((id) => normalizeItemId(id, closure.idPrefix))];
   const unnamed = isLinked ? [closed] : [];
   const waitOf = (metadata: Partial<ItemMetadata>) => {
     const isBlocked = metadata.status !== undefined && isBlockedStatus(metadata.status, closure.statuses);
-    const blockers = blockersOf(metadata, closure);
-    const named = blockers.filter((id) => recorded.includes(id));
-    return { isBlocked, named, all: isBlocked && blockers.length === 0 ? unnamed : named };
+    const named = blockersOf(metadata, closure).filter((id) => recorded.includes(id));
+    return { isBlocked, named, all: isBlocked && !namesBlocker(metadata) ? unnamed : named };
   };
   // The step left the item waiting for nothing.
   let current: ReplayDocument = { metadata: { dependencies: (blocked.dependencies ?? []).filter((link) => link.kind !== "blocked_by") }, body: "" };
@@ -139,7 +185,7 @@ function endedWait(entries: readonly HistoryEntry[], { blocked, is_linked: isLin
     current = lenientApplyReplayPatch(current, patch, entry.op).document;
     wait = waitOf(current.metadata);
     if (markOf(entry) !== undefined || patch.length === 0) return false;
-    const isLinkedOnly = !wait.isBlocked && recorded.every((id) => wait.named.includes(id));
+    const isLinkedOnly = !wait.isBlocked && own.every((id) => wait.named.includes(id));
     const isUnblocked = earlier.isBlocked && !wait.isBlocked && earlier.all.length > 0;
     return isUnexplained || isLinkedOnly || isUnblocked || earlier.named.some((id) => !wait.all.includes(id));
   });
@@ -198,7 +244,7 @@ export function closesItem({ patch }: HistoryEntry, statuses: RuntimeStatusRegis
   return patch.some(({ path, value }) => path === "/metadata/status" && isCloseStatus(value, statuses));
 }
 
-/** Operations that record what an item's file held already. */
+/** Operations that record what an item's file held already, which tells nothing about when it got that. */
 const MAINTENANCE = /^(?:history_|merge_reconcile$)/u;
 
 const STATUS_PATH = /^(?:\/metadata(?:\/status)?)?$/u;
@@ -232,28 +278,35 @@ function givenStatuses(history: readonly HistoryEntry[], isGone: boolean): Given
 }
 
 /**
- * Whether the history of an item shows that somebody blocked it since a closure,
- * or since a receipt named it: an entry gave it a status that blocks where the
- * last one it had does not, or began another item at its id with such a status.
- * The status alone decides, so an item that was blocked before stays one the
- * closure unblocks, whatever it names since. A status that is missing or unknown,
- * as after the loss of a history or a change of the workspace, shows nothing, and
- * neither does the maintenance of a history, which records what the file held.
+ * Whether somebody can have blocked an item since a closure, or since a receipt
+ * named it: an entry gave it a status that blocks where the last one it had does
+ * not, or began another item at its id with such a status. The status alone
+ * decides, so an item that was blocked before stays one the closure unblocks,
+ * whatever it names since.
  *
- * @param since - The time of the closure, or what the receipt recorded, which needs no clock. It names only items that were blocked then, whatever the entries before say.
+ * The receipt names only items that were blocked then. Where an entry after that
+ * follows a status that is missing or unknown, or records what the file held, it
+ * shows nothing new. A closure alone proves nothing about an item. There an entry
+ * since, or of the same moment, has to follow a status that blocks: otherwise the
+ * wait can be younger, as after a compaction, and the item is left alone.
+ *
+ * @param since - The time of the closure, or what the receipt recorded, which needs no clock.
  */
 export function isBlockedSince(history: readonly HistoryEntry[], since: string | RecordedDependent, statuses: RuntimeStatusRegistry): boolean {
   const blocks = (value: unknown): boolean | undefined => {
     const status = normalizeStatusInput(value, statuses);
     return status === undefined ? undefined : statuses.blocked_statuses.has(status);
   };
-  const last = typeof since === "string" ? -1 : lastRecordedIndex(history, since);
-  const given = givenStatuses(history.slice(last + 1), typeof since === "string" || history[last]?.op === "delete");
-  const later = typeof since === "string" ? given.filter(({ ts }) => compareTimestampStrings(ts, since) > 0) : given;
+  if (typeof since === "string") {
+    // The moment counts, however it is spelled, and an entry without a readable one can be younger.
+    return givenStatuses(history, true).some(({ ts, status, earlier, isNew }) => !(Date.parse(ts) < Date.parse(since)) && blocks(status) === true && (isNew || blocks(earlier) !== true));
+  }
+  const last = lastRecordedIndex(history, since);
+  const later = givenStatuses(history.slice(last + 1), history[last]?.op === "delete");
   return later.some(({ op, status, earlier, isNew }) => !MAINTENANCE.test(op) && blocks(status) === true && (isNew || blocks(earlier) === false));
 }
 
-const isLinked = (links: readonly Dependency[], { id, kind }: Dependency): boolean => links.some((link) => link.id === id && link.kind === kind);
+const isLinked = (links: readonly Dependency[], wanted: Dependency): boolean => links.some((link) => link.id === wanted.id && link.kind === wanted.kind && isExternal(link) === isExternal(wanted));
 
 /**
  * Give each field that unblocking changed its recorded value, unless someone
@@ -261,12 +314,12 @@ const isLinked = (links: readonly Dependency[], { id, kind }: Dependency): boole
  * its last activity too, so an earlier row of the batch can be undone on it.
  */
 export function returnBlockedFields({ metadata, body }: ItemDocument, record: RecordedDependent, closure: Closure): ItemMutationOutcome {
-  const { blocked, updated_at: updatedAt, item_hash: hash } = record;
+  const { blocked, updated_at: updatedAt, item_hash: hash, open_note: openNote } = record;
   const isAsUnblocked = {
     status: isOpenedStatus(metadata.status, record, closure),
     blocked_by: metadata.blocked_by === undefined,
     blocked_reason: metadata.blocked_reason === undefined,
-    unblock_note: metadata.unblock_note?.startsWith(closure.note) === true,
+    unblock_note: metadata.unblock_note === openNote,
   };
   const changedFields: string[] = SCALARS.filter((field) => isAsUnblocked[field] && metadata[field] !== blocked[field]);
   for (const field of changedFields) Reflect.set(metadata, field, Reflect.get(blocked, field));

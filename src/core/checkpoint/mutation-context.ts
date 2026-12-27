@@ -15,12 +15,24 @@ interface MutationTarget {
   itemId: string;
 }
 
+/** What an operation is about to do to another item as a consequence. A rollback recognises it by these values. */
+export interface DependentChange {
+  /** The id the item itself has. */
+  id: string;
+  /** The status that the write gives it. */
+  status: string;
+  /** The note that the write leaves on it. */
+  note: string;
+  /** Every item it waited for, whichever side holds the link. */
+  blockers: readonly string[];
+}
+
 /** Records which other items an operation changes as a consequence, so that they can be undone with it. */
 export interface DependentRecorder {
-  /** Record them durably before the first one is written, with the status that the writes give them. */
-  announce: (itemIds: readonly string[], status: string) => Promise<void>;
+  /** Record them durably before the first one is written. */
+  announce: (changes: readonly DependentChange[]) => Promise<void>;
   /** Record one again under its lock, where it is no longer what was recorded, or answer why it stays as it is. */
-  confirm: (itemId: string, document: ItemDocument, status: string) => Promise<DependentRefusal | undefined>;
+  confirm: (change: DependentChange, document: ItemDocument) => Promise<DependentRefusal | undefined>;
 }
 
 /** Why a step leaves a dependent alone: another item took its id, or somebody blocked it since the step named it. */
@@ -90,7 +102,7 @@ export interface DependentWriter {
   /** Run the write to one of them. */
   write: <T>(dependentId: string, write: () => Promise<T>) => Promise<T>;
   /** Called by that write once it holds the lock, before it changes the document, which it leaves alone where this answers a reason. */
-  confirm: (dependentId: string, document: ItemDocument) => Promise<DependentRefusal | undefined>;
+  confirm: DependentRecorder["confirm"];
 }
 
 /**
@@ -99,16 +111,15 @@ export interface DependentWriter {
  * answer how to run those writes. Within a transaction step they become a part
  * of the step: its journal names them before the first one is written, and
  * their history names the step, so a rollback finds and undoes them
- * (pm-22pvb2). Anywhere else the writes stay without an attribution. The status
- * is the one that these writes give, so that a rollback recognises it.
+ * (pm-22pvb2). Anywhere else the writes stay without an attribution.
  */
-export async function announceDependentWrites(pmRoot: string, itemIds: readonly string[], dependentIds: readonly string[], status: string): Promise<DependentWriter> {
+export async function announceDependentWrites(pmRoot: string, itemIds: readonly string[], changes: readonly DependentChange[]): Promise<DependentWriter> {
   const context = matchingContext(pmRoot, itemIds);
   if (context?.dependents === undefined) return { write: (_dependentId, write) => write(), confirm: async () => undefined };
   const { historyContext, dependents } = context;
   // Also where there is none: a step that names none has none to finish, whoever blocks an item on the closed one later.
-  await dependents.announce(dependentIds, status);
-  return { write: (itemId, write) => withAttribution({ pmRoot, itemId, historyContext }, write), confirm: (itemId, document) => dependents.confirm(itemId, document, status) };
+  await dependents.announce(changes);
+  return { write: (itemId, write) => withAttribution({ pmRoot, itemId, historyContext }, write), confirm: dependents.confirm };
 }
 
 /** Read the attribution at commit time. */
