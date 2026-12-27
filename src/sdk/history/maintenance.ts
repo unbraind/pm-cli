@@ -186,7 +186,7 @@ export async function runHistoryMaintenance<Result>(
   }
   const judge = () => judgeUnfinishedTransactions(params, planSnapshot.entries, plan.rewrittenEntries);
   // A preview refuses what the write would refuse. The write asks again under the item lock.
-  const forced = plan.changed ? await judge() : [];
+  let forced = plan.changed ? await judge() : [];
   const warnings =
     plan.changed && !options.dryRun
       ? await executeHistoryRewrite({
@@ -202,7 +202,7 @@ export async function runHistoryMaintenance<Result>(
           itemDocument: loadedItem?.document ?? null,
           /** Run the guarded plan or default rollback-safe stream replacement. */
           applyRewrite: async (verified) => {
-            await judge();
+            forced = await judge();
             await plan.beforeWrite?.();
             if (plan.applyRewrite) {
               await plan.applyRewrite(verified);

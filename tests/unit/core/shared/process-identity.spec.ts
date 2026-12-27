@@ -104,14 +104,25 @@ describe("process identity (GH-1908)", () => {
     expect(await captureProcessIdentity()).not.toHaveProperty("host_identity");
   });
 
-  onLinux("trusts no /proc that numbers the processes of another namespace", async () => {
+  onLinux.each<[string, string]>([
+    ["another number", `Pid:\t${process.pid + 1}\nNSpid:\t${process.pid + 1}\t${process.pid}\n`],
+    ["the same number by chance", `Pid:\t${process.pid}\nNSpid:\t${process.pid}\t${process.pid}\n`],
+    ["another number, on a kernel without the list of numbers", `Pid:\t${process.pid + 1}\n`],
+    ["no number", "Name:\tnode\n"],
+  ])("trusts no /proc of an outer namespace, where this process has %s", async (_name, status) => {
     const own = await captureProcessIdentity();
-    withLink("/proc/self", String(process.pid + 1));
+    withFile("/proc/self/status", status);
     expect(await captureProcessIdentity()).toEqual({ pid: process.pid });
     expect(await inspectProcessOwner({ ...own, process_start_identity: "0" })).toBe("unknown");
     // Without a start to compare, only the age of the record decides.
     expect(await isProcessIdentityAlive({ pid: process.pid, process_start_identity: "0" }, 1, 2)).toBe(true);
     expect(await isProcessIdentityAlive({ pid: process.pid, process_start_identity: "0" }, 3, 2)).toBe(false);
+  });
+
+  onLinux("trusts its own /proc also on a kernel without the list of numbers", async () => {
+    const own = await captureProcessIdentity();
+    withFile("/proc/self/status", `Pid:\t${process.pid}\n`);
+    expect(await captureProcessIdentity()).toEqual(own);
   });
 
   onLinux("names no host where the start is unknown, because no reader could verify the owner", async () => {

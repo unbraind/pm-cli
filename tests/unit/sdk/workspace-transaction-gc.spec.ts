@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceTransactionInterruptedError, commitWorkspaceTransaction, readWorkspaceTransaction, runWorkspaceTransactionGc } from "../../../src/sdk/index.js";
 import { resetActiveExtensionRuntimeState, setActiveExtensionServices } from "../../../src/core/extensions/index.js";
 import { acquireLock } from "../../../src/core/lock/lock.js";
-import { readHostIdentity } from "../../../src/core/shared/process-identity.js";
+import { captureProcessIdentity, inspectProcessOwner } from "../../../src/core/shared/process-identity.js";
 
 const JOURNAL_LOCK = "sdk-workspace-transaction";
 
@@ -99,7 +99,7 @@ describe("workspace transaction journal GC", () => {
     };
     const sweep = () => runWorkspaceTransactionGc(pmRoot, { dryRun: false, retentionDays: 1, lockWaitMs: 50 });
     // A process that is known to run on this host keeps its lease, however old that is. Only Linux tells.
-    if (await readHostIdentity() !== null) {
+    if (await inspectProcessOwner(await captureProcessIdentity()) === "alive") {
       await age(3_000);
       expect((await sweep()).entries.map(({ reason }) => reason)).toEqual(["locked", "locked"]);
     }

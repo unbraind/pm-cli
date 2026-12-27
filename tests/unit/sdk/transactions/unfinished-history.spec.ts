@@ -17,16 +17,19 @@ import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 type Context = { client: PmClient; pmPath: string };
 const author = "agent";
-/** What happens right after the start of a step was recorded. */
-const journal: { started?: () => Promise<void> } = vi.hoisted(() => ({}));
+/** What happens right after the start of a step was recorded, and around each read of a journal. */
+const journal: { started?: () => Promise<void>; reading?: <T>(read: () => Promise<T>) => Promise<T> } = vi.hoisted(() => ({}));
 vi.mock("../../../../src/sdk/transactions/journal-store.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../../../src/sdk/transactions/journal-store.js")>();
   return { ...original, recordJournalStep: async (...args: Parameters<typeof original.recordJournalStep>) => {
     await original.recordJournalStep(...args);
     if (args[1].state === "started") await journal.started?.();
+  }, readStoredJournal: (file: string) => {
+    const read = () => original.readStoredJournal(file);
+    return journal.reading === undefined ? read() : journal.reading(read);
   } };
 });
-afterEach(() => { delete journal.started; });
+afterEach(() => { delete journal.started; delete journal.reading; });
 
 const evidence = { resolution: "Done", expectedResult: "Works", actualResult: "Works" };
 
@@ -60,11 +63,15 @@ const rewrites: ReadonlyArray<[string, (context: Context, id: string, options?: 
     const file = getHistoryPath(pmPath, id);
     const stored = await readFile(file, "utf8");
     const [first, ...rest] = stored.split("\n");
-    await writeFile(file, [unsealed(first!, { after_hash: "0".repeat(64) }), ...rest].join("\n"));
+    const damaged = [unsealed(first!, { after_hash: "0".repeat(64) }), ...rest].join("\n");
+    await writeFile(file, damaged);
     try {
       return await client.historyRepair(id, options);
     } catch (error: unknown) {
+      const left = await readFile(file, "utf8");
       await writeFile(file, stored);
+      // A refusal must not have written anything.
+      expect(left).toBe(damaged);
       throw error;
     }
   }],
@@ -172,7 +179,7 @@ describe("histories that an unfinished transaction needs (pm-1o19vg)", () => {
   it.each<[string, (raw: string) => string]>([
     ["as pm writes it", (raw) => raw],
     ["with the line ends of Windows", (raw) => raw.replaceAll("\n", "\r\n")],
-    ["with other spaces and an empty line", (raw) => raw.replaceAll('{"', '{ "').replace("\n", "\n\n")],
+    ["with other spaces and empty lines", (raw) => raw.replaceAll('{"', '{ "').replaceAll("\n", "\n\n")],
   ])("still appends a repair to such a history %s, which keeps every record", async (_name, write) => {
     await withTracker(async (context) => {
       await seed(context, ["update"]);
@@ -276,6 +283,44 @@ describe("histories that an unfinished transaction needs (pm-1o19vg)", () => {
         expect((await context.client.itemTransactions.status("batch"))?.journal.status).toBe("compensated");
         expect(await title(context)).toBe("Secret");
       });
+    });
+  });
+
+  it("names a transaction in the warnings of a forced rewrite also when it starts while the rewrite waits for the item", async () => {
+    await withTracker(async (context) => {
+      const { client, pmPath } = context;
+      await seed(context, ["update"]);
+      await stopAfter(context, "batch", [rows.update!]);
+      const settings = await readSettings(pmPath);
+      await writeSettings(pmPath, { ...settings, locks: { ...settings.locks, wait_ms: 5_000 } });
+      const journals = path.join(pmPath, "transactions");
+      await rename(journals, `${journals}-later`);
+      const release = await acquireLock(pmPath, "pm-update", 1800, author, false, false, 0);
+      const compacted = client.historyCompact("update", { force: true });
+      await new Promise((resolve) => { setTimeout(resolve, 400); });
+      await rename(`${journals}-later`, journals);
+      await release();
+      await expect(compacted).resolves.toMatchObject({ changed: true, warnings: ["history_transaction_unfinished:pm-update:batch"] });
+    });
+  });
+
+  it("reads many journals a few at a time", async () => {
+    await withTracker(async (context) => {
+      await seed(context, ["update"]);
+      await stopAfter(context, "batch", [rows.update!]);
+      const folder = path.join(context.pmPath, "transactions", "sdk");
+      const stored = await readFile(path.join(folder, "batch.json"), "utf8");
+      const copies = Array.from({ length: 60 }, (_value, index) => `copy-${String(index).padStart(2, "0")}`);
+      for (const name of copies) await writeFile(path.join(folder, `${name}.json`), stored);
+      const reads = { now: 0, most: 0, all: 0 };
+      journal.reading = async (read) => {
+        reads.now += 1;
+        reads.all += 1;
+        reads.most = Math.max(reads.most, reads.now);
+        try { return await read(); } finally { reads.now -= 1; }
+      };
+      expect(await unfinishedTransactionsOf(context.pmPath, "pm-update", "pm-")).toEqual(["batch", ...copies]);
+      expect(reads).toEqual({ now: 0, most: 16, all: 61 });
     });
   });
 

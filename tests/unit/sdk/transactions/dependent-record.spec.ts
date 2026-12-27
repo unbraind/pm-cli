@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createHistoryEntry } from "../../../../src/core/history/history.js";
-import { describeDependent, judgeDependentProgress, type DependentMark, type DependentProgress } from "../../../../src/sdk/transactions/dependent-record.js";
+import { describeDependent, judgeDependentProgress, waitsByReturn, type DependentMark, type DependentProgress } from "../../../../src/sdk/transactions/dependent-record.js";
 import type { HistoryEntry, ItemDocument, ItemMetadata } from "../../../../src/types/index.js";
 
 const [alpha, omega] = ["pm-alpha", "pm-omega"];
@@ -40,8 +40,8 @@ const deletes: Write = { change: () => undefined };
 const own = (write: Write): Write => ({ ...write, mark: "own" });
 const lost = (write: Write): Write => ({ ...write, isLost: true });
 
-/** Judge a dependent after these writes, from the entries that they leave. */
-function judge(writes: readonly Write[], extra: Fields = {}): DependentProgress {
+/** What these writes leave of a dependent: the record of it, the item, and the entries with their marks. */
+function leave(writes: readonly Write[], extra: Fields = {}) {
   const recorded: Fields = { id: "pm-beta", title: "Beta", description: "", type: "Task", status: "blocked", priority: 2, tags: [], created_at: times(0), updated_at: times(0), blocked_by: alpha, blocked_reason: "Waits", ...extra, dependencies: [...(extra.dependencies ?? []), link(alpha, "blocked_by")] };
   const marks = new Map<HistoryEntry, DependentMark>();
   const asDocument = (item: Fields | undefined): ItemDocument => ({ metadata: (item ?? {}) as ItemMetadata, body: "" });
@@ -53,7 +53,11 @@ function judge(writes: readonly Write[], extra: Fields = {}): DependentProgress 
     if (isLost !== true) marks.set(createHistoryEntry({ nowIso: times(index), author: "agent", op: next === undefined ? "delete" : "update", before: asDocument(item), after: asDocument(next) }), mark);
     item = next;
   }
-  return judgeDependentProgress(describeDependent("pm-beta", asDocument(recorded), 1), (item ?? {}) as ItemMetadata, unblocked, [...marks.keys()], (entry) => marks.get(entry));
+  return { record: describeDependent("pm-beta", asDocument(recorded), 1), metadata: (item ?? {}) as ItemMetadata, history: [...marks.keys()], markOf: (entry: HistoryEntry) => marks.get(entry) };
+}
+function judge(writes: readonly Write[], extra?: Fields): DependentProgress {
+  const { record, metadata, history, markOf } = leave(writes, extra);
+  return judgeDependentProgress(record, metadata, unblocked, history, markOf);
 }
 
 const related = (...ids: string[]): Fields => ({ dependencies: ids.map((id) => link(id, "related")) });
@@ -72,18 +76,30 @@ describe("how far a step got on a dependent (pm-22pvb2)", () => {
     ["and it was deleted and restored since", "written", [unblocks, deletes, { change: (_item, recorded) => ({ ...open(recorded), unblock_note: note }) }]],
     ["and it waited for another item and was opened since", "written", [unblocks, blocks(omega), opens]],
     ["and it was related to the closed item since", "written", [unblocks, links(alpha, "related")]],
+    ["and it was edited and related to another item since", "written", [unblocks, edits, links(omega, "related")]],
     ["and it lost a link beside one to the closed item since", "written", [unblocks, unlinks(omega)], related(omega, alpha)],
-    ["and it waits for the closed item again", "returned", [unblocks, blocks(alpha)]],
+    ["and it waits for the closed item again", "written", [unblocks, blocks(alpha)]],
+    ["and it waits for one of its two earlier blockers again", "written", [unblocks, blocks(omega)], both],
+    ["and it no longer waits for the closed item again, but for another earlier blocker", "returned", [unblocks, blocks(alpha), opens, blocks(omega)], both],
+    ["and it waited for the closed item again and was deleted since", "returned", [unblocks, blocks(alpha), deletes]],
     ["and it waited for the closed item again and was opened since", "returned", [unblocks, blocks(alpha), opens]],
     ["and it waited for the closed item again by a link alone", "returned", [unblocks, links(alpha, "blocked_by"), unlinks(alpha)]],
     ["and its link to the closed item became a blocker, and it was opened since", "returned", [unblocks, turnsLinks, opens], related(alpha)],
     ["and it waited for another one of its earlier blockers and was opened since", "returned", [unblocks, blocks(omega), opens], both],
+    ["and it waited for the closed item and another one again and was opened since", "returned", [unblocks, blocks(alpha), blocks(omega), opens]],
+    ["and it waited for the closed item again and was started since, with the link left", "returned", [unblocks, blocks(alpha), starts]],
+    ["and it was linked to the closed item again, but not blocked", "returned", [unblocks, links(alpha, "blocked_by")]],
+    ["and it was linked to one of its two earlier blockers again, but not blocked", "written", [unblocks, links(omega, "blocked_by"), starts, pauses], both],
+    ["and it waited for one of its two earlier blockers again and was started since, with the link left", "returned", [unblocks, blocks(omega), starts], both],
+    ["and it was linked to one of its two earlier blockers again and unlinked since", "returned", [unblocks, links(omega, "blocked_by"), unlinks(omega)], both],
+    ["a later row of the batch linked it to the closed item, and it was edited meanwhile", "written", [unblocks, own(links(alpha, "blocked_by")), edits, own(unlinks(alpha))]],
     ["and it was restored to the recorded version and opened since", "returned", [unblocks, restores, opens]],
     ["the step returned it", "returned", [unblocks, returns]],
     ["the step returned it, and it was opened since", "returned", [unblocks, returns, opens]],
     ["the step unblocked it once more after the return", "written", [unblocks, returns, unblocks]],
     ["a later row of the batch made it wait again, and was undone", "written", [unblocks, own(blocks(alpha)), own(opens)]],
     ["a later row of the batch restored it, and was undone", "written", [unblocks, own(restores), own(opens)]],
+    ["a later row of the batch made it wait again, and another writer opened it", "returned", [unblocks, own(blocks(alpha)), opens]],
     ["it was edited while a later row of the batch made it wait", "written", [unblocks, own(blocks(alpha)), edits, own(opens)]],
   ])("%s: %s", (_name, expected, writes, extra) => {
     expect(judge(writes, extra)).toBe(expected);
@@ -94,7 +110,8 @@ describe("how far a step got on a dependent (pm-22pvb2)", () => {
   it.each<[string, DependentProgress, Write[], Fields?]>([
     ["the unblocking", "written", [lost(unblocks)]],
     ["the unblocking, and it was edited since", "written", [lost(unblocks), edits]],
-    ["the unblocking, and it waits for the closed item again", "returned", [lost(unblocks), blocks(alpha)]],
+    ["the unblocking, and it waits for the closed item again", "written", [lost(unblocks), blocks(alpha)]],
+    ["the unblocking, and it waited for the closed item again and was started since", "returned", [lost(unblocks), blocks(alpha), { change: (item) => ({ ...open(item), status: "in_progress" }) }]],
     ["the unblocking, and it waited for another item and was opened since", "written", [lost(unblocks), blocks(omega), opens]],
     ["the unblocking, after it was deleted and restored", "written", [deletes, restores, lost(unblocks)]],
     ["the unblocking, after it was restored to its version", "written", [restores, lost(unblocks)]],
@@ -109,5 +126,18 @@ describe("how far a step got on a dependent (pm-22pvb2)", () => {
     ["nothing, but it was restored to a version with a note", "unwritten", [setsNote(note)]],
   ])("a kill lost the entry of %s: %s", (_name, expected, writes, extra) => {
     expect(judge(writes, extra)).toBe(expected);
+  });
+
+  it.each<[string, boolean, Write[]]>([
+    ["the step never wrote it", false, []],
+    ["the step returned it", true, [unblocks, returns]],
+    ["the step returned it, and it was edited since", true, [unblocks, returns, edits]],
+    ["the step returned it, and it was opened and blocked again since", false, [unblocks, returns, opens, restores]],
+    ["a kill lost the entry of the return", true, [unblocks, lost(returns)]],
+    ["somebody blocked it again before the undo", false, [unblocks, restores]],
+    ["somebody blocked it again before the undo, which took off the note alone", false, [unblocks, restores, { ...setsNote(), mark: "returned" }]],
+  ])("a dependent waits because of the return when %s: %s", (_name, expected, writes) => {
+    const { record, history, markOf } = leave(writes);
+    expect(waitsByReturn(record, history, markOf)).toBe(expected);
   });
 });

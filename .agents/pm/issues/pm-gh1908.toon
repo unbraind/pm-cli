@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[4]: "area:sdk",extension-api,"gh:1908",process-identity
 created_at: "2026-12-26T06:18:22.934Z"
-updated_at: "2026-12-27T03:04:09.895Z"
+updated_at: "2026-12-27T06:52:51.656Z"
 closed_at: "2026-12-27T02:01:49.686Z"
 completed_at: "2026-12-27T02:01:49.686Z"
 author: "harness:claude-code"
@@ -24,7 +24,7 @@ component: sdk
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-02z97f,related,"2026-12-26T06:18:22.934Z","harness:claude-code","cli:create:dep",detected
   pm-gh1609,related,"2026-12-26T06:18:22.934Z","harness:claude-code","cli:create:dep",detected
-comments[2]:
+comments[3]:
   - created_at: "2026-12-27T02:00:41.654Z"
     author: "harness:claude-code"
     text: "The SDK exports captureProcessIdentity, inspectProcessOwner and the types ProcessIdentity and ProcessOwnerState from the root and the runtime entry. The code moved from src/core/lock/lock-owner.ts to src/core/shared/process-identity.ts; the lock, its garbage collection and the history event index call the same functions, so there is one implementation.\n\nWhat a package gets: capture of its own process or of a child by PID as plain JSON, and alive, dead or unknown for any stored record. Dead needs proof (same boot and PID namespace, and a PID that is free or has another start). Another host, another boot, a missing coordinate or a denied probe is unknown. Neither function reads the clock, so a stepped system time changes nothing.\n\nmacOS and Windows expose the PID alone, so the answer there is unknown and the record needs an expiry; docs/SDK.md states this in a table per host.\n\nTests: tests/unit/core/shared/process-identity.spec.ts and tests/unit/core/lock/lock-owner.spec.ts (own process, child, reused PID, other boot, stepped clock, foreign host, PID-only host, malformed records)."
@@ -32,6 +32,9 @@ comments[2]:
   - created_at: "2026-12-27T03:04:06.923Z"
     author: "harness:claude-code"
     text: "Review of PR #1912 found four cases, all reproduced, fixed and covered in tests/unit/core/shared/process-identity.spec.ts and tests/unit/core/item/core-item-lock-coverage.spec.ts:\n\n- `captureProcessIdentity(child.pid)` with the undefined PID of a child that failed to start answered the identity of the caller. It now throws a TypeError. Only a call without an argument means the own process.\n- An identity with a host but no start looked verifiable to a reader, so a crashed gate holder was never reclaimed. The host is now recorded only together with a start.\n- Processes in different time namespaces read different start ticks for the same process, which could answer dead for a living one. The time namespace is now a part of the host identity. The initial one adds nothing, so identities of earlier versions keep matching.\n- A sandbox with its own PID namespace that shows the outer `/proc` compared unrelated processes. The start is trusted only where `/proc/self` names the own PID.\n"
+  - created_at: "2026-12-27T06:52:51.655Z"
+    author: "harness:claude-code"
+    text: "Two corrections from the review of process identities. A /proc of an outer PID namespace is now told by the NSpid line of the process status, also where both numbers are equal by chance. The cleanup gate of a lock names its host again where the start of its owner is unknown; without it, a reader in another namespace could have retired the gate of a running process.\n"
 files[5]:
   - path: sdk/public-surface.json
     scope: project

@@ -22,6 +22,7 @@ it("preserves a replacement when an aged unverifiable owner releases its gate", 
     // Without host or start identity the owner is unverifiable on every platform,
     // so recovery reaches the age-based liveness check this race depends on.
     vi.spyOn(lockOwner, "captureProcessIdentity").mockResolvedValue({ pid: process.pid });
+    vi.spyOn(lockOwner, "readHostIdentity").mockResolvedValue(null);
     const releaseOriginal = await acquireStaleCleanupGate(lockPath, "shared");
     expect(releaseOriginal).not.toBeNull();
     const old = new Date(Date.now() - 2 * 60 * 60_000);
@@ -350,3 +351,22 @@ it.each(["EACCES", "EBUSY"])(
     });
   },
 );
+
+it.skipIf(process.platform !== "linux")("keeps the gate of a process in another PID namespace whose start is unknown", async () => {
+  await withTempDir("pm-gate-namespace-", async (root) => {
+    const lockPath = getLockPath(root, "shared");
+    const gatePath = `${lockPath}.stale-cleanup`;
+    await fs.mkdir(path.dirname(lockPath), { recursive: true });
+    // It sees the /proc of an outer namespace, so it cannot name its start, and its number is free here.
+    vi.spyOn(lockOwner, "captureProcessIdentity").mockResolvedValueOnce({ pid: 2 ** 22 + 1 });
+    vi.spyOn(lockOwner, "readHostIdentity").mockResolvedValueOnce("0".repeat(64));
+    const release = await acquireStaleCleanupGate(lockPath, "shared");
+    const old = new Date(Date.now() - 60_000);
+    await fs.utimes(gatePath, old, old);
+    expect(await acquireStaleCleanupGate(lockPath, "shared")).toBeNull();
+    await release!();
+    const next = await acquireStaleCleanupGate(lockPath, "shared");
+    expect(next).not.toBeNull();
+    await next!();
+  });
+});

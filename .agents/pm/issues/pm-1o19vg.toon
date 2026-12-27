@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: "area:sdk",history,integrity,transactions
 created_at: "2026-12-26T16:17:41.020Z"
-updated_at: "2026-12-27T03:04:06.340Z"
+updated_at: "2026-12-27T06:52:52.250Z"
 closed_at: "2026-12-27T02:01:54.613Z"
 completed_at: "2026-12-27T02:01:54.613Z"
 author: "harness:claude-code"
@@ -25,9 +25,10 @@ component: sdk
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-hwqp51,discovered_from,"2026-12-26T16:17:41.020Z","harness:claude-code","cli:create:dep",detected
   pm-hs54pa,related,"2026-12-27T02:01:18.421Z","harness:claude-code","cli:update:dep",detected
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-12-27T02:00:43.647Z","harness:claude-code","history-compact, history-redact and history-repair refuse with history_transaction_unfinished while an unfinished transaction names the item. The check runs before the plan is reported, previews included, and again under the item lock. Bulk compaction skips such streams with skip_reason unfinished_transaction and the transaction ids. A repair that only appends passes, because it keeps the history a transaction relies on.\n\nThe refusal names the transaction and how to settle it: commit the same document again under its id (pm item mutate --transaction-id <id> --from <document>), or abandon it with client.itemTransactions.abandon. With --force the rewrite runs and warns; the transaction then refuses the row with transaction_partial_mutation instead of writing it again, also after a rewrite by an earlier version.\n\nA row reads the history it starts from under the item lock, so a rewrite either finds the journal or ends before the row reads. pm health no longer calls such a stream unrepairable. history-repair --salvage-tail is not refused: a transaction whose history cannot be read could not be settled without it.\n\nThe CLI and MCP still have no command to list, resume or abandon such a transaction; that is pm-hs54pa.\n\nTests: tests/unit/sdk/transactions/unfinished-history.spec.ts (every row kind against each of the three rewrites, races, forced rewrites, bulk) and tests/unit/sdk/governance/history-drift-remedies.spec.ts.\n"
   "2026-12-27T03:04:06.340Z","harness:claude-code","Review of PR #1912 found four cases, all reproduced, fixed and covered in tests/unit/sdk/transactions/unfinished-history.spec.ts:\n\n- An append-only repair was refused when the stream held CRLF line ends or extra spaces. The check now compares records, not bytes.\n- `history-compact --all-streams --force` could rewrite a stream of a transaction that started while the sweep waited for the item. The sweep now asks under the item lock and skips the stream even when forced.\n- A batch of 2026.12.26 whose close or release row had been compacted could be neither resumed nor abandoned. Such a row now counts as done when the item is in the state the row leaves, can be abandoned when it never wrote, and is refused only where it would run again.\n- The read of a row's starting history waited for the lock less patiently than the write of the same row, and ignored its `force`. Both now use the same rules.\n"
+  "2026-12-27T06:52:52.250Z","harness:claude-code","Three corrections from the review: a forced rewrite names the transactions it finds under the item lock, also one that began while the rewrite waited; the journals are read 16 at a time, so a tracker with hundreds of them does not run out of file descriptors; and the documents say what --force risks instead of calling the transaction lost, because a close or release row can still settle after a forced compaction.\n"
 notes[1]{created_at,author,text}:
   "2026-12-26T17:07:34.761Z","harness:claude-code","Reported in the review of PR #1907: a handoff row that started and never wrote is refused as well when its history was compacted before the batch is abandoned, and the journal stays in compensating. When compaction refuses or skips an item that an unfinished batch names, this case is gone too."
 files[5]:

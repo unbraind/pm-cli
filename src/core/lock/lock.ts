@@ -36,6 +36,7 @@ import {
   captureProcessIdentity,
   inspectProcessOwner,
   isProcessIdentityAlive,
+  readHostIdentity,
   parseLinuxProcessStartIdentity,
   readProcessStartIdentity,
   type ProcessIdentity,
@@ -1147,6 +1148,16 @@ async function releaseStaleCleanupGate(
 /** File errors of a gate this process made, which no peer explains, whatever a later look at the lock finds. */
 const ownGateFailures = new WeakSet<object>();
 
+/**
+ * Name this process as the owner of a gate, with its host also where its start
+ * is unknown: a reader in another PID namespace must not take the PID for one of
+ * its own and retire the gate.
+ */
+async function describeGateOwner(): Promise<StaleCleanupGateOwner> {
+  const [identity, host] = await Promise.all([captureProcessIdentity(), readHostIdentity()]);
+  return { ...identity, ...(host === null ? {} : { host_identity: host }), token: randomUUID() };
+}
+
 async function tryCreateStaleCleanupGate(
   gatePath: string,
   guard: LockStepGuard,
@@ -1170,7 +1181,7 @@ async function tryCreateStaleCleanupGate(
     // ownerless gate expires and is reclaimed after the stale age.
     return contendedGate(error, gatePath);
   }
-  const owner: StaleCleanupGateOwner = { ...(await captureProcessIdentity()), token: randomUUID() };
+  const owner = await describeGateOwner();
   // A gate reclaimed and replaced while this attempt initialized belongs to
   // its new owner: contention, and nothing of it is touched.
   if (!(await isRealSubdirectory(gatePath, guard, made))) return null;

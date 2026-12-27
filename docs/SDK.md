@@ -2107,22 +2107,26 @@ blocker. The dependents that a closing row unblocked are a part of that row
 blocks them again once the item itself is open. Where another writer changed
 such a dependent meanwhile, only the fields that unblocking changed and nobody
 changed since return, and where another writer closed the item again, the
-dependents are unblocked again too. A batch that
+dependents that this undo had blocked are unblocked again too. A batch that
 stopped after a closure but before the unblocking finishes it when it resumes;
 a dependent that the row had unblocked and somebody blocked again stays blocked.
-Once another writer makes a dependent wait again for an item it had waited for,
-that wait is theirs, and an undo no longer changes it, also after they opened it.
+Once another writer ends a wait that a dependent had again, for an item it had
+waited for before, an undo no longer changes it.
 The receipt holds the blocked fields themselves, so an undo rebuilds nothing from
 the history of the dependent. It reads the history to tell which writes happened,
 so a kill between an item and its history, followed by another writer's change,
 can still mislead it ([pm-eqlsg9](../.agents/pm/issues/pm-eqlsg9.toon)).
 While a batch is unfinished, history maintenance leaves the items it names as
 they are ([pm-1o19vg](../.agents/pm/issues/pm-1o19vg.toon)): `historyCompact`,
-`historyRedact` and `historyRepair` refuse with `history_transaction_unfinished`
-and list the batches in `context.transaction_ids`, and bulk compaction skips
-these streams. A retry refuses a started row with `transaction_partial_mutation`
-when a forced rewrite left no proof whether the row wrote; a close or release
-row counts as done where its item is closed or released. Inspection decides
+`historyRedact` and `historyRepair` refuse a rewrite of recorded entries with
+`history_transaction_unfinished` and list the batches in
+`context.transaction_ids`, and bulk compaction skips these streams. A repair that
+only appends runs, as does one with `salvageTail`, which removes only a damaged
+end that no reader accepts. With `force` the rewrite runs and names the batches
+in its warnings; it can remove what they need to be finished or undone. A retry
+refuses a started row with `transaction_partial_mutation` when a forced rewrite
+left no proof whether the row wrote; a close or release row counts as done where
+its item is closed or released. Inspection decides
 ownership from immutable history: an existing item counts as the row's own create only when
 its history opens with a create carrying that transaction step's marker (a
 marker match, which a create copying the marker can imitate until

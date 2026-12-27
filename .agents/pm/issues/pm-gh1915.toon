@@ -1,0 +1,26 @@
+id: pm-gh1915
+title: "GH-1915: pm close passes over a recorded failing run of a linked test, even with --validate-close strict"
+description: "With test-result-tracking enabled an item records the runs of its linked tests. A close does not read them, so an item whose newest run failed closes without a warning, also under --validate-close strict. The record then contradicts itself: the run says failed and the close reason says passed."
+type: Issue
+status: open
+priority: 2
+tags[5]: agent-ux,"gh:1915",governance,lifecycle,linked-tests
+created_at: "2026-12-27T06:52:48.763Z"
+updated_at: "2026-12-27T06:52:50.331Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "Where the newest recorded run of a linked test failed, --validate-close warn reports it with the command that runs the test again, and strict refuses and names both ways out: a passing run, or a stated reason for the exception. Without a recorded run nothing changes, and a close starts no test. The CLI, PmClient, item transactions and MCP agree."
+parent: pm-33cw
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "1) pm init, then pm config set test-result-tracking enabled. 2) Create an item, link node missing.mjs as its test and run it: exit 5. 3) pm close with --validate-close strict."
+expected_result: The close refuses and names the failed run.
+actual_result: The close exits 0 with status closed and no warning.
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1469,related,"2026-12-27T06:52:48.763Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-27T06:52:50.331Z","harness:claude-code","Reproduced on the current build in an empty folder: the linked test run exits 5 and is recorded, and the close with --validate-close strict exits 0 without a warning. No module under src/sdk/lifecycle reads test_runs for a close. pm-gh1469 asks for more, a proof of what a test shows; this item only stops a close from passing over a failure that is stored already.\n"
+files[1]{path,scope}:
+  src/sdk/lifecycle/close.ts,project
+body: ""

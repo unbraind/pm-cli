@@ -16,6 +16,7 @@ import { normalizeItemId, normalizeRawItemId } from "../../core/item/id.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { renderPmCommand } from "../command-line.js";
+import { mapWithFixedConcurrency } from "../extension/concurrency.js";
 import { readItemRecoveryData } from "./item-plan.js";
 import { journalPath, readStoredJournal } from "./journal-store.js";
 
@@ -26,6 +27,9 @@ interface KnownJournal {
   /** Ids an unfinished journal names; undefined for a finished one, or one that no recovery can read. */
   named: ReadonlySet<string> | undefined;
 }
+
+/** How many journals are read at once, so that a tracker with many of them never runs out of file descriptors. */
+const JOURNAL_READS = 16;
 
 /** The journals of the tracker asked for last, so that a sweep over many items reads each of them once. */
 let known: { directory: string; journals: ReadonlyMap<string, KnownJournal> } = { directory: "", journals: new Map() };
@@ -72,7 +76,7 @@ export async function unfinishedTransactionsOf(pmRoot: string, itemId: string, i
     throw error;
   });
   const before = known.directory === directory ? known.journals : new Map<string, KnownJournal>();
-  const read = await Promise.all(files.filter((name) => name.endsWith(".json")).map(async (name) => [name, await readKnownJournal(path.join(directory, name), before.get(name), idPrefix)] as const));
+  const read = await mapWithFixedConcurrency(files.filter((name) => name.endsWith(".json")), JOURNAL_READS, async (name) => [name, await readKnownJournal(path.join(directory, name), before.get(name), idPrefix)] as const);
   const journals = new Map(read.filter((entry): entry is [string, KnownJournal] => entry[1] !== undefined));
   known = { directory, journals };
   return [...journals].filter(([, { named }]) => named?.has(itemId)).map(([name]) => name.slice(0, -".json".length)).sort();
@@ -93,7 +97,7 @@ export async function assertNoUnfinishedTransaction(pmRoot: string, itemId: stri
     nextSteps: [
       `Commit the same document again to finish it: ${renderPmCommand(["--pm-path", pmRoot, "item", "mutate", "--transaction-id", first, "--from", "<document>"])}. For a batch of the SDK, call it again with the same transactionId.`,
       `Or undo it with the SDK: client.itemTransactions.abandon(${JSON.stringify(first)}, { reason }).`,
-      "Where neither can succeed, repeat this command with --force. The transaction can then no longer be finished or undone on this item.",
+      "Where neither can succeed, repeat this command with --force. That can remove what the transaction needs to be finished or undone on this item.",
     ],
   });
 }

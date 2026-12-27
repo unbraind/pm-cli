@@ -57,11 +57,15 @@ export function parseLinuxProcessStartIdentity(raw: string): string | null {
 
 /**
  * Whether `/proc` numbers processes as this process does. A sandbox can have a
- * PID namespace of its own and still show the `/proc` of the outer one, where
- * the same number names another process.
+ * PID namespace of its own and still show the `/proc` of an outer one, where
+ * the same number names another process. There the kernel lists a number of this
+ * process for each namespace from that one down, so it must list just one. A
+ * kernel that keeps no such list is taken by the number alone.
  */
 async function procNumbersThisNamespace(): Promise<boolean> {
-  return (await fs.readlink("/proc/self")) === String(process.pid);
+  const status = await fs.readFile("/proc/self/status", "utf8");
+  const numbers = (/^NSpid:(.+)$/mu.exec(status) ?? /^Pid:(.+)$/mu.exec(status))?.[1]?.trim();
+  return numbers === String(process.pid);
 }
 
 /** Read the host process-start coordinate used to distinguish PID reuse. */
