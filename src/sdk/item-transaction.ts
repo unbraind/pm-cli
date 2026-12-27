@@ -27,6 +27,7 @@ import { activeCoordinatorStep } from "../core/store/transaction-coordinator-sco
 import { hashDocument, hashHistoryStream } from "../core/history/history.js";
 import { replayHistoryToTarget } from "../core/history/projection.js";
 import { historyVersionOffset } from "../core/history/version-address.js";
+import { indexBlockedByIds } from "../core/item/actionability.js";
 import { EXPLICIT_ITEM_ID_PATTERN, normalizeItemId, normalizePrefix, normalizeRawItemId } from "../core/item/id.js";
 import { isPlaceholderReferenceToken } from "../core/item/parent-reference-policy.js";
 import { isConfigurationOnlySettingsRead, readSettings } from "../core/store/settings.js";
@@ -48,7 +49,7 @@ import { stableUpsertValue, type ItemMutationUpsertCandidate } from "./structure
 import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-validation.js";
 import { readHistoryEntries, verifyHistoryEntries } from "./history-read.js";
 import { readHistorySnapshot } from "../core/history/read.js";
-import { closesItem, describeDependent, isBlockedAfter, isBlockedAsRecorded, isRecordedDependent, judgeDependentProgress, returnBlockedFields, waitsByReturn, type Closure, type DependentMark, type DependentProgress, type RecordedDependent } from "./transactions/dependent-record.js";
+import { closesItem, describeDependent, isBlockedAsRecorded, isBlockedSince, isRecordedDependent, judgeDependentProgress, returnBlockedFields, waitsByReturn, type Closure, type DependentMark, type DependentProgress, type RecordedDependent } from "./transactions/dependent-record.js";
 import { applyItemFinalization, assertValidItemFinalization, isJournalValue } from "./transactions/item-finalization.js";
 import { assertPlannedCloseReasons } from "./transactions/planned-close-reasons.js";
 import { deriveOutcomeKey, deriveStepId, matchPlanRows, parseItemTransactionPlan, readItemRecoveryData, type ItemTransactionPlan, type ItemTransactionPlanMatch } from "./transactions/item-plan.js";
@@ -690,7 +691,9 @@ function dependentMarks({ transactionId }: { transactionId: string }, stepId: st
 /** The closure that a step unblocked its dependents for, as the workspace reads items now. */
 async function readClosure(pmRoot: string, closedId: string): Promise<Closure> {
   const { schema, id_prefix: idPrefix } = await readSettings(pmRoot);
-  return { id: closedId, note: autoUnblockMessage(closedId), statuses: resolveRuntimeStatusRegistry(schema), idPrefix };
+  const closed = await readExactItemSnapshot(pmRoot, closedId);
+  const linked = [...indexBlockedByIds(closed === undefined ? [] : [closed.document.metadata]).keys()];
+  return { id: closedId, note: autoUnblockMessage(closedId), statuses: resolveRuntimeStatusRegistry(schema), idPrefix, linked };
 }
 
 /** How far a step got on a dependent whose item holds this metadata now, or nothing where a peer created another item at its id. */
@@ -2068,21 +2071,21 @@ async function findWrittenRow(config: BulkMutationStepConfig, stepId: string, ca
   // Only a row whose own write closed the item unblocks its dependents, and only while the item stays closed.
   if (closure === undefined || !isCloseStatus(snapshot.status, statuses)) return row;
   const waiting = await runInActiveExtensionScope(config.pmRoot, () => listWaitingDependents(config.pmRoot, snapshot.storageId));
-  const earlier = await keepEarlierWaits(config.pmRoot, waiting, closure.ts, statuses);
   const recorded = readRecordedDependents(config, stepId, read.receipt.dependents);
-  return { ...row, dependentIds: recorded === undefined ? earlier : await keepUnwrittenDependents(config, stepId, snapshot.storageId, earlier, recorded) };
+  const dependentIds = recorded === undefined ? await keepEarlierWaits(config.pmRoot, waiting, closure.ts, statuses) : await keepUnwrittenDependents(config, stepId, snapshot.storageId, waiting, recorded, statuses);
+  return { ...row, dependentIds };
 }
 
 /**
  * Of the items that wait now, those that nobody blocked after the closure. It
- * alone decides where the receipt names no dependents, because the row stopped
- * before or a version up to 2026.12.27 wrote it, which can have unblocked some.
+ * decides where the receipt names no dependents, because the row stopped before
+ * or a version up to 2026.12.27 wrote it, which can have unblocked some.
  */
 async function keepEarlierWaits(pmRoot: string, waiting: string[], closedAt: string, statuses: RuntimeStatusRegistry): Promise<string[]> {
   const earlier: string[] = [];
   for (const itemId of waiting) {
     const history = await readDependentHistory(pmRoot, await storageIdOf(pmRoot, itemId));
-    if (!isBlockedAfter(history, closedAt, statuses)) earlier.push(itemId);
+    if (!isBlockedSince(history, closedAt, statuses)) earlier.push(itemId);
   }
   return earlier;
 }
@@ -2090,13 +2093,15 @@ async function keepEarlierWaits(pmRoot: string, waiting: string[], closedAt: str
 /**
  * Of the dependents that wait now, those the step has still to write. Once the
  * receipt names dependents, only these belong to the step, and one that it
- * wrote waits again because someone blocked it since, which stays.
+ * wrote waits again because someone blocked it since, which stays. So does one
+ * that it has not written and someone blocked after the receipt named it.
  */
-async function keepUnwrittenDependents(config: { pmRoot: string; transactionId: string }, stepId: string, closedId: string, waiting: string[], recorded: RecordedDependent[]): Promise<string[]> {
+async function keepUnwrittenDependents(config: { pmRoot: string; transactionId: string }, stepId: string, closedId: string, waiting: string[], recorded: RecordedDependent[], statuses: RuntimeStatusRegistry): Promise<string[]> {
   const unwritten: string[] = [];
   for (const dependent of recorded.filter(({ item_id: id }) => waiting.includes(id))) {
     const snapshot = await readExactItemSnapshot(config.pmRoot, dependent.target_id);
-    if (snapshot !== undefined && await dependentProgress(config, stepId, closedId, dependent, snapshot.document.metadata) === "unwritten") unwritten.push(dependent.item_id);
+    if (snapshot === undefined || await dependentProgress(config, stepId, closedId, dependent, snapshot.document.metadata) !== "unwritten") continue;
+    if (!isBlockedSince(await readDependentHistory(config.pmRoot, dependent.target_id), dependent, statuses)) unwritten.push(dependent.item_id);
   }
   return unwritten;
 }

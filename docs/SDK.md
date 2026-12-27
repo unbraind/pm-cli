@@ -2116,7 +2116,8 @@ closure, or another one that a peer created at the id of a dependent. Where the
 receipt names no dependents yet, an item that was blocked before the closure is
 unblocked even if somebody made it wait for the closed one only afterwards.
 Once another writer ends a wait that a dependent had again, for an item it had
-waited for before, an undo no longer changes it.
+waited for before, an undo no longer changes it. A block that names no item is
+such a wait only where a link of the closed item had made the dependent wait.
 The receipt holds the blocked fields themselves and the open status that the row
 gave, so an undo rebuilds nothing from the history of the dependent, and a changed
 `workflow.open_status` does not mislead it. It reads the history to tell which writes happened,

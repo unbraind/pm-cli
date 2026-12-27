@@ -9,6 +9,7 @@
 import { hashDocument } from "../../core/history/history.js";
 import { lenientApplyReplayPatch, type ReplayDocument } from "../../core/history/replay.js";
 import { normalizeItemId } from "../../core/item/id.js";
+import { compareTimestampStrings } from "../../core/shared/time.js";
 import { isCloseStatus, normalizeStatusForRegistry, normalizeStatusInput } from "../../core/item/status.js";
 import type { RuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
 import { isSingleFileItemId } from "../../core/store/paths.js";
@@ -48,6 +49,8 @@ export interface Closure {
   statuses: RuntimeStatusRegistry;
   /** The prefix that an id can be written without. */
   idPrefix: string;
+  /** The items that links of the closed one make wait for it. */
+  linked: readonly string[];
 }
 
 /** Describe a dependent for the receipt of the step that is about to unblock it. */
@@ -96,6 +99,12 @@ export type DependentMark = "written" | "returned" | "own" | undefined;
 
 const WAIT_PATH = /^(?:\/metadata(?:\/(?:status|blocked_by|dependencies)(?:\/.*)?)?)?$/u;
 
+/** What a dependent waits for that is blocked and names nobody: the closed item, unless only the dependent itself held the link. */
+function unnamedWait({ item_id: id, blocked }: RecordedDependent, closure: Closure): string[] {
+  const closed = normalizeItemId(closure.id, closure.idPrefix);
+  return !blockersOf(blocked, closure).includes(closed) || closure.linked.includes(normalizeItemId(id, closure.idPrefix)) ? [closed] : [];
+}
+
 /**
  * Whether another writer ended a wait that a dependent had again, in the entries
  * since the step unblocked it. It follows the item through the entries. They
@@ -104,18 +113,19 @@ const WAIT_PATH = /^(?:\/metadata(?:\/(?:status|blocked_by|dependencies)(?:\/.*)
  * keeps their status as well, because no wait is missing. A blocker that is
  * taken off although no entry had put it on follows a write that a kill kept out
  * of the history, which was the return. The closed item is always one of its
- * blockers, and the one that an item waits for which is blocked and names none:
- * the link can be on that side alone. That wait goes on when the item names
- * another blocker next.
+ * blockers, and the one that an item waits for which is blocked and names none,
+ * unless only the item itself held the link: nobody then blocked it for the closed
+ * one. That wait goes on when the item names another blocker next.
  */
-function endedWait(entries: readonly HistoryEntry[], { blocked }: RecordedDependent, closure: Closure, markOf: (entry: HistoryEntry) => DependentMark): boolean {
-  const closed = normalizeItemId(closure.id, closure.idPrefix);
-  const recorded = [...blockersOf(blocked, closure), closed];
+function endedWait(entries: readonly HistoryEntry[], record: RecordedDependent, closure: Closure, markOf: (entry: HistoryEntry) => DependentMark): boolean {
+  const { blocked } = record;
+  const recorded = [...blockersOf(blocked, closure), normalizeItemId(closure.id, closure.idPrefix)];
+  const unnamed = unnamedWait(record, closure);
   const waitOf = (metadata: Partial<ItemMetadata>) => {
     const isBlocked = metadata.status !== undefined && isBlockedStatus(metadata.status, closure.statuses);
     const blockers = blockersOf(metadata, closure);
     const named = blockers.filter((id) => recorded.includes(id));
-    return { isBlocked, named, all: isBlocked && blockers.length === 0 ? [closed] : named };
+    return { isBlocked, named, all: isBlocked && blockers.length === 0 ? unnamed : named };
   };
   // The step left the item waiting for nothing.
   let current: ReplayDocument = { metadata: { dependencies: (blocked.dependencies ?? []).filter((link) => link.kind !== "blocked_by") }, body: "" };
@@ -186,28 +196,51 @@ export function closesItem({ patch }: HistoryEntry, statuses: RuntimeStatusRegis
   return patch.some(({ path, value }) => path === "/metadata/status" && isCloseStatus(value, statuses));
 }
 
+/** Operations that record what an item's file held already. */
+const MAINTENANCE = /^(?:history_|merge_reconcile$)/u;
+
+/** An entry that gave an item a status, with the one it had before where the entries tell. */
+interface GivenStatus { ts: string; op: string; status: unknown; earlier: unknown; isNew: boolean }
+
 /**
- * Whether the history shows that somebody blocked an item after a closure: an
- * entry gave it a status that blocks where the last one it had does not, or began
- * another item at its id with such a status. The status alone decides, so an item
- * that was blocked before stays one the closure unblocks, whatever it names since.
- * A status that is missing or unknown, as after the loss of a history or a change
- * of the workspace, shows nothing, and neither does the maintenance of a history,
- * which records what the file held already.
+ * The entries that gave an item a status. A deleted one keeps what it had, for
+ * the case that it returns; an entry can also begin another item at its id.
+ *
+ * @param isGone - Whether no item was there before the first entry.
  */
-export function isBlockedAfter(history: readonly HistoryEntry[], closedAt: string, statuses: RuntimeStatusRegistry): boolean {
-  let current: ReplayDocument = { metadata: {}, body: "" };
-  let last: ItemStatus | undefined;
-  return history.some(({ ts, op, patch }) => {
-    const isNew = current.metadata.status === undefined && (op === "create" || op === "import");
-    current = lenientApplyReplayPatch(current, patch, op).document;
-    // A deleted item keeps the status it had, for the case that it returns.
-    if (current.metadata.status === undefined) return false;
-    const [earlier, status] = [last, normalizeStatusInput(current.metadata.status, statuses)];
-    last = status;
-    if (ts <= closedAt || op.startsWith("history_") || status === undefined || !statuses.blocked_statuses.has(status)) return false;
-    return isNew || (earlier !== undefined && !statuses.blocked_statuses.has(earlier));
+function givenStatuses(history: readonly HistoryEntry[], isGone: boolean): GivenStatus[] {
+  let isMissing = isGone;
+  let earlier: unknown;
+  return history.flatMap(({ ts, op, patch }) => {
+    const given = patch.find(({ path }) => path === "/metadata/status");
+    if (given === undefined) return [];
+    const isNew = isMissing && (op === "create" || op === "import");
+    isMissing = given.op === "remove";
+    if (isMissing) return [];
+    const change = { ts, op, status: given.value, earlier, isNew };
+    earlier = given.value;
+    return [change];
   });
+}
+
+/**
+ * Whether the history of an item shows that somebody blocked it since a closure,
+ * or since a receipt named it: an entry gave it a status that blocks where the
+ * last one it had does not, or began another item at its id with such a status.
+ * The status alone decides, so an item that was blocked before stays one the
+ * closure unblocks, whatever it names since. A status that is missing or unknown,
+ * as after the loss of a history or a change of the workspace, shows nothing, and
+ * neither does the maintenance of a history, which records what the file held.
+ *
+ * @param since - The time of the closure, or what the receipt recorded, which needs no clock. It names only items that were blocked then, whatever the entries before say.
+ */
+export function isBlockedSince(history: readonly HistoryEntry[], since: string | RecordedDependent, statuses: RuntimeStatusRegistry): boolean {
+  const blocks = (value: unknown): boolean | undefined => {
+    const status = normalizeStatusInput(value, statuses);
+    return status === undefined ? undefined : statuses.blocked_statuses.has(status);
+  };
+  const later = typeof since === "string" ? givenStatuses(history, true).filter(({ ts }) => compareTimestampStrings(ts, since) > 0) : givenStatuses(history.slice(since.history_length), false);
+  return later.some(({ op, status, earlier, isNew }) => !MAINTENANCE.test(op) && blocks(status) === true && (isNew || blocks(earlier) === false));
 }
 
 const isLinked = (links: readonly Dependency[], { id, kind }: Dependency): boolean => links.some((link) => link.id === id && link.kind === kind);
