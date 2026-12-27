@@ -5,7 +5,6 @@ import type { HistoryEntry, ItemDocument, ItemMetadata } from "../../../../src/t
 
 const [alpha, omega] = ["pm-alpha", "pm-omega"];
 const note = "Auto-unblocked after blocker pm-alpha closed; all blockers resolved (pm-alpha).";
-const unblocked = { status: "open", note: "Auto-unblocked after blocker pm-alpha closed" };
 const times = (count: number): string => new Date(Date.UTC(2026, 11, 1) + count * 1000).toISOString();
 
 type Fields = Partial<ItemMetadata>;
@@ -53,11 +52,11 @@ function leave(writes: readonly Write[], extra: Fields = {}) {
     if (isLost !== true) marks.set(createHistoryEntry({ nowIso: times(index), author: "agent", op: next === undefined ? "delete" : "update", before: asDocument(item), after: asDocument(next) }), mark);
     item = next;
   }
-  return { record: describeDependent("pm-beta", asDocument(recorded), 1), metadata: (item ?? {}) as ItemMetadata, history: [...marks.keys()], markOf: (entry: HistoryEntry) => marks.get(entry) };
+  return { record: describeDependent("pm-beta", asDocument(recorded), 1, "open"), metadata: (item ?? {}) as ItemMetadata, history: [...marks.keys()], markOf: (entry: HistoryEntry) => marks.get(entry) };
 }
 function judge(writes: readonly Write[], extra?: Fields): DependentProgress {
   const { record, metadata, history, markOf } = leave(writes, extra);
-  return judgeDependentProgress(record, metadata, unblocked, history, markOf);
+  return judgeDependentProgress(record, metadata, "Auto-unblocked after blocker pm-alpha closed", history, markOf);
 }
 
 const related = (...ids: string[]): Fields => ({ dependencies: ids.map((id) => link(id, "related")) });

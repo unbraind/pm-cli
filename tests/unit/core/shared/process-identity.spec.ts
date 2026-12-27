@@ -6,9 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { isProcessIdentityAlive } from "../../../../src/core/shared/process-identity.js";
 import { captureProcessIdentity, inspectProcessOwner, type ProcessIdentity } from "../../../../src/sdk/index.js";
 import * as runtimeEntry from "../../../../src/sdk/runtime.js";
+import { seesOwnProc } from "../../../helpers/ownProc.js";
 
 const BOOT_ID = "/proc/sys/kernel/random/boot_id";
-const onLinux = it.skipIf(process.platform !== "linux");
+const onLinux = it.skipIf(!seesOwnProc);
 
 afterEach(() => {
   vi.restoreAllMocks();

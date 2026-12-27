@@ -13,6 +13,7 @@ import {
 } from "../../../../src/core/lock/lock-gc.js";
 import { targetsLockPath } from "../../../helpers/lockPaths.js";
 import { withTempDir } from "../../../helpers/temp.js";
+import { seesOwnProc } from "../../../helpers/ownProc.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -67,7 +68,7 @@ it("rejects malformed boot and namespace observations instead of inventing a hos
   expect(await readHostIdentity()).toBeNull();
 });
 
-it.skipIf(process.platform !== "linux")(
+it.skipIf(!seesOwnProc)(
   "distinguishes live owners, PID reuse, definite death and permission-denied probes",
   async () => {
     const identity = await captureProcessIdentity();
@@ -99,7 +100,7 @@ it.skipIf(process.platform !== "linux")(
   },
 );
 
-it.skipIf(process.platform !== "linux")(
+it.skipIf(!seesOwnProc)(
   "allows exactly one early-recovery owner and retains audit provenance",
   async () => {
     await withTempDir("pm-dead-lock-", async (root) => {
@@ -136,7 +137,7 @@ it.skipIf(process.platform !== "linux")(
   },
 );
 
-it.skipIf(process.platform !== "linux")(
+it.skipIf(!seesOwnProc)(
   "GC and health share dead-owner proof, and GC records the prior owner",
   async () => {
     await withTempDir("pm-dead-lock-gc-", async (root) => {
@@ -181,7 +182,7 @@ it.skipIf(process.platform !== "linux")(
   },
 );
 
-it.skipIf(process.platform !== "linux").each(["gc", "acquire"])(
+it.skipIf(!seesOwnProc).each(["gc", "acquire"])(
   "%s preserves its dead-owner audit obligation when later host probes become unavailable",
   async (operation) => {
     await withTempDir("pm-dead-lock-gc-audit-", async (root) => {
@@ -299,7 +300,7 @@ it.each(["ENOENT", "EACCES", "ENOTDIR"])(
   },
 );
 
-it.skipIf(process.platform !== "linux")(
+it.skipIf(!seesOwnProc)(
   "keeps malformed timestamps behind explicit stale-lock policy even with matching process coordinates",
   async () => {
     await withTempDir("pm-invalid-lock-time-", async (root) => {
@@ -327,7 +328,7 @@ it.skipIf(process.platform !== "linux")(
   },
 );
 
-it.skipIf(process.platform !== "linux")(
+it.skipIf(!seesOwnProc)(
   "caps dead-owner health samples while counting the complete lock population",
   async () => {
     await withTempDir("pm-lock-health-samples-", async (root) => {
@@ -356,7 +357,7 @@ it.skipIf(process.platform !== "linux")(
   },
 );
 
-it.skipIf(process.platform !== "linux").each(["EACCES", "ENOENT"])(
+it.skipIf(!seesOwnProc).each(["EACCES", "ENOENT"])(
   "retains the observed dead-owner lock when its recovery audit fails with %s",
   async (code) => {
     await withTempDir("pm-lock-audit-failure-", async (root) => {

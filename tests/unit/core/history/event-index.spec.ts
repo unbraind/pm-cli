@@ -467,16 +467,15 @@ describe("history mutation event index", () => {
           if (String(args[0]) === `/proc/${process.pid}/stat`) {
             return `123 (node worker) ${["S", ...Array(18).fill("0"), "4242"].join(" ")}`;
           }
+          if (String(args[0]) === "/proc/self/status") return `NSpid:\t${process.pid}\n`;
           return originalReadFile(...args);
         });
-      const procSelfSpy = vi.spyOn(fs, "readlink").mockResolvedValue(String(process.pid));
       try {
         await expect(rebuildHistoryEventIndex(context.pmPath)).resolves.toBe(
           true,
         );
       } finally {
         processIdentitySpy.mockRestore();
-        procSelfSpy.mockRestore();
       }
       await expect(fs.access(reusedPidPending)).rejects.toThrow();
 

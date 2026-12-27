@@ -47,7 +47,7 @@ import { stableUpsertValue, type ItemMutationUpsertCandidate } from "./structure
 import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-validation.js";
 import { readHistoryEntries, verifyHistoryEntries } from "./history-read.js";
 import { readHistorySnapshot } from "../core/history/read.js";
-import { describeDependent, isBlockedAsRecorded, isRecordedDependent, judgeDependentProgress, returnBlockedFields, waitsByReturn, type DependentMark, type DependentProgress, type RecordedDependent, type UnblockedState } from "./transactions/dependent-record.js";
+import { describeDependent, isBlockedAsRecorded, isRecordedDependent, judgeDependentProgress, returnBlockedFields, waitsByReturn, type DependentMark, type DependentProgress, type RecordedDependent } from "./transactions/dependent-record.js";
 import { applyItemFinalization, assertValidItemFinalization, isJournalValue } from "./transactions/item-finalization.js";
 import { assertPlannedCloseReasons } from "./transactions/planned-close-reasons.js";
 import { deriveOutcomeKey, deriveStepId, matchPlanRows, parseItemTransactionPlan, readItemRecoveryData, type ItemTransactionPlan, type ItemTransactionPlanMatch } from "./transactions/item-plan.js";
@@ -644,24 +644,28 @@ function dependentRecorder(config: { pmRoot: string; transactionId: string }, st
   const receipt = captured as Record<string, WorkspaceTransactionJsonValue>;
   const records = new Map((readRecordedDependents(config, stepId, receipt.dependents) ?? []).map((record) => [record.target_id, record]));
   const recordOf = (itemId: string): RecordedDependent | undefined => [...records.values()].find((record) => record.item_id === itemId);
-  const lengthOf = async (id: string): Promise<number> => records.get(id)?.history_length ?? (await readDependentHistory(config.pmRoot, id)).length;
+  const describe = async (id: string, document: ItemDocument, length: number): Promise<RecordedDependent> =>
+    describeDependent(id, document, length, resolveRuntimeStatusRegistry((await readSettings(config.pmRoot)).schema).open_status);
   const store = () => recapture!({ ...receipt, dependents: [...records.values()] as unknown as WorkspaceTransactionJsonValue });
   return {
     async announce(ids) {
       for (const itemId of ids.filter((candidate) => recordOf(candidate) === undefined)) {
         const id = (await locateStorageId(config.pmRoot, itemId)) ?? itemId;
         // Read before the item, so that a change in between counts among the later entries.
-        const length = await lengthOf(id);
+        const { length } = await readDependentHistory(config.pmRoot, id);
         const snapshot = await readExactItemSnapshot(config.pmRoot, id);
-        if (snapshot !== undefined) records.set(id, describeDependent(id, snapshot.document, length));
+        if (snapshot !== undefined) records.set(id, await describe(id, snapshot.document, length));
       }
       await store();
     },
     async confirm(itemId, document) {
-      if (recordOf(itemId)?.item_hash === hashDocument(document)) return;
-      // The caller holds the lock of the item it found under this id.
+      // The caller holds the lock of the item it found under this id. Its history is counted again as well: maintenance
+      // can have shortened it before the journal named the item, and a wrong count would hide the entry of the step.
       const id = (await locateStorageId(config.pmRoot, itemId))!;
-      records.set(id, describeDependent(id, document, await lengthOf(id)));
+      const { length } = await readDependentHistory(config.pmRoot, id);
+      const earlier = records.get(id);
+      if (earlier?.item_hash === hashDocument(document) && earlier.history_length === length) return;
+      records.set(id, await describe(id, document, length));
       await store();
     },
   };
@@ -674,20 +678,16 @@ function readRecordedDependents(config: { transactionId: string }, stepId: strin
   return recorded as unknown as RecordedDependent[];
 }
 
-/** What unblocking left on the dependents of an item. */
-async function unblockedStateOf(pmRoot: string, closedId: string): Promise<UnblockedState> {
-  return { status: resolveRuntimeStatusRegistry((await readSettings(pmRoot)).schema).open_status, note: autoUnblockMessage(closedId) };
-}
-
 /** Tells what an entry of a dependent's history is to a step. */
 function dependentMarks({ transactionId }: { transactionId: string }, stepId: string): (entry: HistoryEntry) => DependentMark {
   const [written, returned] = [bulkHistoryMarker(transactionId, stepId, "apply"), bulkHistoryMarker(transactionId, stepId, "compensate")];
   return (entry) => namesStep(entry, written) ? "written" : namesStep(entry, returned) ? "returned" : isTransactionHistoryEntry(entry, transactionId) ? "own" : undefined;
 }
 
-/** How far a step got on a dependent whose item holds this metadata now. */
-async function dependentProgress(config: { pmRoot: string; transactionId: string }, stepId: string, record: RecordedDependent, metadata: ItemMetadata, unblocked: UnblockedState): Promise<DependentProgress> {
-  return judgeDependentProgress(record, metadata, unblocked, await readDependentHistory(config.pmRoot, record.target_id), dependentMarks(config, stepId));
+/** How far a step got on a dependent whose item holds this metadata now, or nothing where a peer created another item at its id. */
+async function dependentProgress(config: { pmRoot: string; transactionId: string }, stepId: string, closedId: string, record: RecordedDependent, metadata: ItemMetadata): Promise<DependentProgress | undefined> {
+  if (metadata.created_at !== record.created_at) return undefined;
+  return judgeDependentProgress(record, metadata, autoUnblockMessage(closedId), await readDependentHistory(config.pmRoot, record.target_id), dependentMarks(config, stepId));
 }
 
 /**
@@ -1073,9 +1073,9 @@ async function returnDependent(config: { pmRoot: string; author: string; transac
   const { pmRoot, author, transactionId } = config;
   const id = record.target_id;
   await runInActiveExtensionScope(pmRoot, async () => {
-    const [settings, unblocked] = await Promise.all([readSettings(pmRoot), unblockedStateOf(pmRoot, closedId)]);
+    const settings = await readSettings(pmRoot);
     // Another item that a peer created at the id was never written by the step.
-    const isWritten = async (metadata: ItemMetadata): Promise<boolean> => metadata.created_at === record.created_at && await dependentProgress(config, stepId, record, metadata, unblocked) === "written";
+    const isWritten = async (metadata: ItemMetadata): Promise<boolean> => await dependentProgress(config, stepId, closedId, record, metadata) === "written";
     // Judged before the lock too: a peer that holds an item without anything to undo must not stop the rollback.
     const snapshot = await readExactItemSnapshot(pmRoot, id);
     if (snapshot === undefined || !(await isWritten(snapshot.document.metadata))) return;
@@ -1083,7 +1083,7 @@ async function returnDependent(config: { pmRoot: string; author: string; transac
     try {
       await runWithItemMutationPrecondition(condition, () => runWithExactItemLookup(pmRoot, id, () => mutateItem({
         pmRoot, settings, id, op: "update", author, message: bulkHistoryMarker(transactionId, stepId, "compensate"), force: true, skipNoop: true,
-        mutate: async (document) => (await isWritten(document.metadata)) ? returnBlockedFields(document, record, unblocked) : { changedFields: [] },
+        mutate: async (document) => (await isWritten(document.metadata)) ? returnBlockedFields(document, record, autoUnblockMessage(closedId)) : { changedFields: [] },
       })));
     } catch (error: unknown) {
       // Only where a peer deleted it meanwhile is there nothing left to block.
@@ -2064,11 +2064,10 @@ async function findWrittenRow(config: BulkMutationStepConfig, stepId: string, ca
  */
 async function keepUnwrittenDependents(config: { pmRoot: string; transactionId: string }, stepId: string, closedId: string, waiting: string[], recorded: RecordedDependent[] | undefined): Promise<string[]> {
   if (recorded === undefined) return waiting;
-  const unblocked = await unblockedStateOf(config.pmRoot, closedId);
   const unwritten: string[] = [];
   for (const dependent of recorded.filter(({ item_id: id }) => waiting.includes(id))) {
     const snapshot = await readExactItemSnapshot(config.pmRoot, dependent.target_id);
-    if (snapshot !== undefined && await dependentProgress(config, stepId, dependent, snapshot.document.metadata, unblocked) === "unwritten") unwritten.push(dependent.item_id);
+    if (snapshot !== undefined && await dependentProgress(config, stepId, closedId, dependent, snapshot.document.metadata) === "unwritten") unwritten.push(dependent.item_id);
   }
   return unwritten;
 }

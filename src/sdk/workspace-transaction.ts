@@ -459,7 +459,7 @@ async function writeAsHolder(lease: LockLease, { transactionId }: WorkspaceTrans
     const reread = `Read the transaction with readWorkspaceTransaction(pmRoot, ${JSON.stringify(transactionId)}), or for an item batch client.itemTransactions.status(${JSON.stringify(transactionId)}).`;
     const stopped = new PmCliError(`Workspace transaction ${transactionId} stopped, because it no longer holds the coordinator lock. ${error.message}`, error.exitCode, {
       ...error.context,
-      required: "Commit the same plan again under the same transaction id once the lock is free: it continues where the journal stands. Pass a lockTtlSeconds above the longest expected attempt.",
+      required: "Repeat the interrupted call under the same transaction id once the lock is free, a commit with the same plan and an abandonment with the same supersededBy: it continues where the journal stands. Pass a lockTtlSeconds above the longest expected attempt.",
       why: "The lease of this run ended before its work did, so another coordinator may have taken the journal over. Writing on would mix the progress of both.",
       nextSteps: [reread],
     });
@@ -677,8 +677,13 @@ function capturedData(journal: WorkspaceTransactionJournal, step: WorkspaceTrans
   return cloneOptionalJournalValue(journal.compensationData[step.id], `Step ${step.id} compensation data`);
 }
 
-/** Undo one step with the data captured for it. Only the coordinator's own compensation may claim a rollback exemption (pm-wb6ktl). */
-function compensateStep(options: CommitWorkspaceTransactionOptions, journal: WorkspaceTransactionJournal, step: WorkspaceTransactionStep): Promise<void> {
+/**
+ * Undo one step with the data captured for it, unless this run has lost its
+ * lock by now. Only the coordinator's own compensation may claim a rollback
+ * exemption (pm-wb6ktl).
+ */
+async function compensateStep(options: CoordinatorRun, journal: WorkspaceTransactionJournal, step: WorkspaceTransactionStep): Promise<void> {
+  await writeAsHolder(options.lease, journal, async () => {});
   return runAsCoordinatorCompensation(
     { pmRoot: options.pmRoot, transactionId: journal.transactionId, step },
     () => step.compensate(capturedData(journal, step)),

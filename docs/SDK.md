@@ -1713,10 +1713,11 @@ Another coordinator, or a snapshot restore, waits until the time the holder aske
 for has passed, also when it asks for less itself; only a holder that is proven
 dead is replaced sooner. Every journal write is fenced with that lease. An
 attempt that took longer and lost the lock stops with `lock_lost` before its next
-journal write and starts no undo, since another coordinator may continue the same
-journal by then. The write of a step is not fenced: one that was under way when
-the lease ended, an undo included, still lands. Choose `lockTtlSeconds` above the
-longest expected attempt. Commit the same plan again to continue it
+journal write or the undo of its next step, since another coordinator may continue
+the same journal by then. The write of a step is not fenced: one that was under
+way when the lease ended, an undo included, still lands. Choose `lockTtlSeconds`
+above the longest expected attempt. Repeat the interrupted commit or abandonment
+to continue it
 ([pm-wisa26](../.agents/pm/issues/pm-wisa26.toon)).
 
 If a process stops between the domain write and the journal update, rerunning
@@ -2109,11 +2110,13 @@ such a dependent meanwhile, only the fields that unblocking changed and nobody
 changed since return, and where another writer closed the item again, the
 dependents that this undo had blocked are unblocked again too. A batch that
 stopped after a closure but before the unblocking finishes it when it resumes;
-a dependent that the row had unblocked and somebody blocked again stays blocked.
+a dependent that the row had unblocked and somebody blocked again stays blocked,
+and so does another item that a peer created at the id of one.
 Once another writer ends a wait that a dependent had again, for an item it had
 waited for before, an undo no longer changes it.
-The receipt holds the blocked fields themselves, so an undo rebuilds nothing from
-the history of the dependent. It reads the history to tell which writes happened,
+The receipt holds the blocked fields themselves and the open status that the row
+gave, so an undo rebuilds nothing from the history of the dependent, and a changed
+`workflow.open_status` does not mislead it. It reads the history to tell which writes happened,
 so a kill between an item and its history, followed by another writer's change,
 can still mislead it ([pm-eqlsg9](../.agents/pm/issues/pm-eqlsg9.toon)).
 While a batch is unfinished, history maintenance leaves the items it names as

@@ -91,7 +91,7 @@ describe("the lease of a transaction coordinator (pm-wisa26)", () => {
     await expect(lost).rejects.toMatchObject({
       code: "lock_lost",
       message: expect.stringMatching(/^Workspace transaction batch stopped, because it no longer holds the coordinator lock\./u),
-      context: { item_id: LOCK, reason: "lease_taken_over", current_owner: { owner: "other-coordinator" }, required: expect.stringContaining("Commit the same plan again") },
+      context: { item_id: LOCK, reason: "lease_taken_over", current_owner: { owner: "other-coordinator" }, required: expect.stringContaining("Repeat the interrupted call under the same transaction id") },
     });
     expect(events).toEqual(["apply:one"]);
     expect(await readFile(journalFile(), "utf8")).toBe(before);
@@ -137,6 +137,8 @@ describe("the lease of a transaction coordinator (pm-wisa26)", () => {
     const steps = [step("one"), { ...step("two"), apply: () => Promise.reject(new Error("Refused")) }];
     const lost = commit({ steps, onTransition: async ({ transition }) => { if (transition === "step_compensating") await loseLock(); } });
     await expect(lost).rejects.toMatchObject({ errors: [{ message: "Refused" }, { code: "lock_lost" }] });
+    // The undo of the step had not begun when the lock was lost.
+    expect(events).toEqual(["apply:one"]);
     expect(await readWorkspaceTransaction(pmRoot, "batch")).toMatchObject({ status: "compensating", startedStepIds: ["one"] });
     await rm(lockFile());
     await expect(commit()).resolves.toMatchObject({ status: "committed", recovered: true });

@@ -8,6 +8,7 @@ import {
 import * as lockOwner from "../../../../src/core/shared/process-identity.js";
 import { getLockPath } from "../../../../src/core/store/paths.js";
 import { withTempDir } from "../../../helpers/temp.js";
+import { seesOwnProc } from "../../../helpers/ownProc.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -64,7 +65,7 @@ it("preserves a replacement when an aged unverifiable owner releases its gate", 
   });
 });
 
-it.skipIf(process.platform !== "linux")("retains an aged foreign gate despite a different local PID identity", async () => {
+it.skipIf(!seesOwnProc)("retains an aged foreign gate despite a different local PID identity", async () => {
   await withTempDir("pm-gate-foreign-aged-", async (root) => {
     const { lockPath, gatePath } = await deadGate(root);
     const receipt = JSON.stringify({
@@ -78,7 +79,7 @@ it.skipIf(process.platform !== "linux")("retains an aged foreign gate despite a 
   });
 });
 
-it.skipIf(process.platform !== "linux")(
+it.skipIf(!seesOwnProc)(
   "refuses an uncertain owner while a proven-dead recoverer waits to retire it",
   async () => {
     await withTempDir("pm-gate-mixed-recovery-", async (root) => {
@@ -138,7 +139,7 @@ async function deadGate(root: string) {
   return { lockPath, gatePath, receipt };
 }
 
-it.skipIf(process.platform !== "linux")(
+it.skipIf(!seesOwnProc)(
   "retires a proven dead gate once while two recoverers race a replacement owner",
   async () => {
     await withTempDir("pm-gate-race-", async (root) => {
@@ -192,7 +193,7 @@ it.skipIf(process.platform !== "linux")(
   },
 );
 
-it.skipIf(process.platform !== "linux")(
+it.skipIf(!seesOwnProc)(
   "leaves a dead gate untouched when its recovery evidence cannot be persisted",
   async () => {
     await withTempDir("pm-gate-evidence-", async (root) => {
@@ -254,7 +255,7 @@ it("bounds acquisition on a frozen wall clock and preserves the live holder", as
   });
 });
 
-it.skipIf(process.platform !== "linux").each(["replacement", "removed"])(
+it.skipIf(!seesOwnProc).each(["replacement", "removed"])(
   "does not retire a gate %s after the dead-owner observation",
   async (change) => {
     await withTempDir("pm-gate-replaced-", async (root) => {
@@ -352,7 +353,7 @@ it.each(["EACCES", "EBUSY"])(
   },
 );
 
-it.skipIf(process.platform !== "linux")("keeps the gate of a process in another PID namespace whose start is unknown", async () => {
+it.skipIf(!seesOwnProc)("keeps the gate of a process in another PID namespace whose start is unknown", async () => {
   await withTempDir("pm-gate-namespace-", async (root) => {
     const lockPath = getLockPath(root, "shared");
     const gatePath = `${lockPath}.stale-cleanup`;
