@@ -26,6 +26,7 @@ import { attributedHistoryContext, withTransactionStepMutation, type DependentRe
 import { activeCoordinatorStep } from "../core/store/transaction-coordinator-scope.js";
 import { hashDocument, hashHistoryStream } from "../core/history/history.js";
 import { replayHistoryToTarget } from "../core/history/projection.js";
+import { normalizeReplayPatchOps } from "../core/history/replay.js";
 import { historyVersionOffset } from "../core/history/version-address.js";
 import { indexBlockedByIds } from "../core/item/actionability.js";
 import { EXPLICIT_ITEM_ID_PATTERN, normalizeItemId, normalizePrefix, normalizeRawItemId } from "../core/item/id.js";
@@ -634,8 +635,11 @@ type Recapture = Parameters<WorkspaceTransactionStep["apply"]>[1];
 /** Fingerprint a history, so that a later reader can tell whether it still begins with these entries. */
 const startOf = (history: readonly HistoryEntry[]) => ({ target_history_hash: hashHistoryStream(history), target_history_length: history.length });
 
-/** The history of a dependent. One that cannot be read names no step, so the state of the item decides alone. */
-const readDependentHistory = (pmRoot: string, id: string): Promise<HistoryEntry[]> => readHistoryEntries(getHistoryPath(pmRoot, id), id).catch(() => []);
+/** The history of a dependent, with the paths of the older layout as the current one spells them. One that cannot be read names no step, so the state of the item decides alone. */
+async function readDependentHistory(pmRoot: string, id: string): Promise<HistoryEntry[]> {
+  const history = await readHistoryEntries(getHistoryPath(pmRoot, id), id).catch(() => []);
+  return history.map((entry) => ({ ...entry, patch: normalizeReplayPatchOps(entry.patch) }));
+}
 
 /**
  * Add the dependents that a closing row is about to unblock to its receipt, as
@@ -652,6 +656,12 @@ function dependentRecorder(config: { pmRoot: string; transactionId: string }, st
   const recordOf = (itemId: string): RecordedDependent | undefined => [...records.values()].find((record) => record.item_id === itemId);
   const store = () => recapture!({ ...receipt, dependents: [...records.values()] as unknown as WorkspaceTransactionJsonValue });
   const readStatuses = async () => resolveRuntimeStatusRegistry((await readSettings(config.pmRoot)).schema);
+  const describe = async (id: string, document: ItemDocument, history: HistoryEntry[], openStatus: string): Promise<RecordedDependent> => {
+    // Read now, because the undo opens the closed item first, which can take a link off that the row had added.
+    const closed = await readExactItemSnapshot(config.pmRoot, String(receipt.target_id));
+    const isLinked = indexBlockedByIds(closed === undefined ? [] : [closed.document.metadata]).has(document.metadata.id.trim().toLowerCase());
+    return describeDependent(id, document, history, { openStatus, isLinked });
+  };
   return {
     async announce(ids, status) {
       for (const itemId of ids.filter((candidate) => recordOf(candidate) === undefined)) {
@@ -660,7 +670,7 @@ function dependentRecorder(config: { pmRoot: string; transactionId: string }, st
         const history = await readDependentHistory(config.pmRoot, id);
         const snapshot = await readExactItemSnapshot(config.pmRoot, id);
         if (snapshot === undefined || (closedAt !== undefined && isBlockedSince(history, closedAt, await readStatuses()))) continue;
-        records.set(id, describeDependent(id, snapshot.document, history.length, status));
+        records.set(id, await describe(id, snapshot.document, history, status));
       }
       await store();
     },
@@ -673,7 +683,7 @@ function dependentRecorder(config: { pmRoot: string; transactionId: string }, st
       if (isBlockedSince(history, earlier!, await readStatuses())) return "blocked_later";
       // The history is counted again as well: maintenance can have shortened it before the journal
       // named the item, and a wrong count would hide the entry of the step.
-      const current = describeDependent(id, document, history.length, status);
+      const current = await describe(id, document, history, status);
       if (!isDeepStrictEqual(current, earlier)) {
         records.set(id, current);
         await store();
@@ -699,9 +709,7 @@ function dependentMarks({ transactionId }: { transactionId: string }, stepId: st
 /** The closure that a step unblocked its dependents for, as the workspace reads items now. */
 async function readClosure(pmRoot: string, closedId: string): Promise<Closure> {
   const { schema, id_prefix: idPrefix } = await readSettings(pmRoot);
-  const closed = await readExactItemSnapshot(pmRoot, closedId);
-  const linked = [...indexBlockedByIds(closed === undefined ? [] : [closed.document.metadata]).keys()];
-  return { id: closedId, note: autoUnblockMessage(closedId), statuses: resolveRuntimeStatusRegistry(schema), idPrefix, linked };
+  return { id: closedId, note: autoUnblockMessage(closedId), statuses: resolveRuntimeStatusRegistry(schema), idPrefix };
 }
 
 /** How far a step got on a dependent whose item holds this metadata now, or nothing where a peer created another item at its id. */
@@ -1037,7 +1045,10 @@ async function compensateByRestore(
     const blocker = await readExactItemSnapshot(config.pmRoot, recordedId);
     return blocker && isCloseStatus(blocker.status, resolveRuntimeStatusRegistry((await readSettings(config.pmRoot)).schema));
   };
-  if (await isClosed() === false) for (const dependent of [...dependents].reverse()) await returnDependent(config, itemId, stepId, recordedId, dependent);
+  // Nobody waited for another item that a peer created at its id after the row had started.
+  const history = await readHistoryEntries(getHistoryPath(config.pmRoot, recordedId), recordedId);
+  const isReplaced = history.length - currentIncarnation(history).length > Number(receipt.target_history_length);
+  if (!isReplaced && await isClosed() === false) for (const dependent of [...dependents].reverse()) await returnDependent(config, itemId, stepId, recordedId, dependent);
   // A peer can close the item again meanwhile. Its closure misses a dependent that returns after it, which this one unblocks.
   if (await isClosed() === true) await unblockReturnedDependents(config, stepId, recordedId, dependents);
 }

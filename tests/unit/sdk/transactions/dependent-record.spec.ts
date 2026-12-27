@@ -8,12 +8,12 @@ import type { HistoryEntry, ItemDocument, ItemMetadata } from "../../../../src/t
 const [alpha, omega] = ["pm-alpha", "pm-omega"];
 const note = "Auto-unblocked after blocker pm-alpha closed; all blockers resolved (pm-alpha).";
 /** A workspace with a second status of the blocked role, and with another name for the open one if asked. */
-function closureOf(openName: string, linked: string[] = []): Closure {
+function closureOf(openName: string): Closure {
   const { schema } = SETTINGS_DEFAULTS;
   const statuses = schema.statuses.map((status) => (status.id === "open" ? { ...status, id: openName, aliases: [...(status.aliases ?? []), "open"] } : status));
   const registry = resolveRuntimeStatusRegistry({ ...schema, statuses: [...statuses, { id: "waiting", roles: ["blocked"] }], workflow: { ...schema.workflow, open_status: openName } });
   expect([registry.open_status, registry.blocked_statuses.has("waiting")]).toEqual([openName, true]);
-  return { id: alpha, note: "Auto-unblocked after blocker pm-alpha closed", statuses: registry, idPrefix: "pm-", linked };
+  return { id: alpha, note: "Auto-unblocked after blocker pm-alpha closed", statuses: registry, idPrefix: "pm-" };
 }
 const times = (count: number): string => new Date(Date.UTC(2026, 11, 1) + count * 1000).toISOString();
 
@@ -53,7 +53,7 @@ const own = (write: Write): Write => ({ ...write, mark: "own" });
 const lost = (write: Write): Write => ({ ...write, isLost: true });
 
 /** What these writes leave of a dependent: the record of it, the item, and the entries with their marks. */
-function leave(writes: readonly Write[], extra: Fields = {}) {
+function leave(writes: readonly Write[], extra: Fields = {}, isLinked = false) {
   const recorded: Fields = { id: "pm-beta", title: "Beta", description: "", type: "Task", status: "blocked", priority: 2, tags: [], created_at: times(0), updated_at: times(0), blocked_by: alpha, blocked_reason: "Waits", ...extra, dependencies: [...(extra.dependencies ?? []), ...(isNamed(extra) ? [link(alpha, "blocked_by")] : [])] };
   const marks = new Map<HistoryEntry, DependentMark>();
   const asDocument = (item: Fields | undefined): ItemDocument => ({ metadata: (item ?? {}) as ItemMetadata, body: "" });
@@ -65,11 +65,12 @@ function leave(writes: readonly Write[], extra: Fields = {}) {
     if (isLost !== true) marks.set(createHistoryEntry({ nowIso: times(index), author: "agent", op: op ?? (next === undefined ? "delete" : "update"), before: asDocument(item), after: asDocument(next) }), mark);
     item = next;
   }
-  return { record: describeDependent("pm-beta", asDocument(recorded), 1, "open"), metadata: (item ?? {}) as ItemMetadata, history: [...marks.keys()], markOf: (entry: HistoryEntry) => marks.get(entry) };
+  const history = [...marks.keys()];
+  return { record: describeDependent("pm-beta", asDocument(recorded), history.slice(0, 1), { openStatus: "open", isLinked }), metadata: (item ?? {}) as ItemMetadata, history, markOf: (entry: HistoryEntry) => marks.get(entry) };
 }
-function judge(writes: readonly Write[], extra?: Fields, openName = "open", linked: string[] = []): DependentProgress {
-  const { record, metadata, history, markOf } = leave(writes, extra);
-  return judgeDependentProgress(record, metadata, closureOf(openName, linked), history, markOf);
+function judge(writes: readonly Write[], extra?: Fields, openName = "open", isLinked = false): DependentProgress {
+  const { record, metadata, history, markOf } = leave(writes, extra, isLinked);
+  return judgeDependentProgress(record, metadata, closureOf(openName), history, markOf);
 }
 
 const related = (...ids: string[]): Fields => ({ dependencies: ids.map((id) => link(id, "related")) });
@@ -133,19 +134,18 @@ describe("how far a step got on a dependent (pm-22pvb2)", () => {
     expect(judge(writes, { ...extra, ...noted })).toBe(expected);
   });
 
-  it.each<[string, DependentProgress, Fields, string[]]>([
-    ["only its own link", "written", {}, []],
-    ["a link on both sides", "returned", {}, ["pm-beta"]],
-    ["only a link of the closed item", "returned", unnamed, ["pm-beta"]],
-    ["only a link of the closed item, which is gone since", "returned", unnamed, []],
-  ])("judges an item that somebody blocked without naming another one, and opened, by what had made it wait, %s: %s", (_name, expected, extra, linked) => {
-    expect(judge([unblocks, blocksUnnamed, opens], extra, "open", linked)).toBe(expected);
-    expect(judge([unblocks, waits, opens], extra, "open", linked)).toBe(expected);
-    expect(judge([unblocks, blocksUnnamed], extra, "open", linked)).toBe("written");
+  it.each<[string, DependentProgress, Fields, boolean]>([
+    ["only its own link", "written", {}, false],
+    ["a link on both sides", "returned", {}, true],
+    ["only a link of the closed item", "returned", unnamed, true],
+  ])("judges an item that somebody blocked without naming another one, and opened, by what had made it wait, %s: %s", (_name, expected, extra, isLinked) => {
+    expect(judge([unblocks, blocksUnnamed, opens], extra, "open", isLinked)).toBe(expected);
+    expect(judge([unblocks, waits, opens], extra, "open", isLinked)).toBe(expected);
+    expect(judge([unblocks, blocksUnnamed], extra, "open", isLinked)).toBe("written");
     // The wait goes on when the item names another blocker next.
-    expect(judge([unblocks, blocksUnnamed, names(omega)], extra, "open", linked)).toBe("written");
+    expect(judge([unblocks, blocksUnnamed, names(omega)], extra, "open", isLinked)).toBe("written");
     // Without its name the item still waits for the closed one where that names it.
-    expect(judge([unblocks, blocks(alpha), { change: ({ blocked_by: _by, ...item }) => without(item, () => true) }], extra, "open", linked)).toBe(expected === "written" ? "returned" : "written");
+    expect(judge([unblocks, blocks(alpha), { change: ({ blocked_by: _by, ...item }) => without(item, () => true) }], extra, "open", isLinked)).toBe(expected === "written" ? "returned" : "written");
   });
 
   it.each<[string, DependentProgress, Write[], Fields?]>([
@@ -219,10 +219,39 @@ describe("how far a step got on a dependent (pm-22pvb2)", () => {
     ["only its file was blocked before, and it got another status that blocks since", false, [opens, lost(blocks(alpha))], [edits, waits]],
     ["only its file was blocked before, and it was opened and blocked again since", true, [opens, lost(blocks(alpha))], [opens, blocks(alpha)]],
   ])("somebody blocked an item since a receipt named it when %s: %s", (_name, expected, before, since) => {
+    const atOnce = (entries: HistoryEntry[]) => entries.map((entry) => ({ ...entry, ts: times(0) }));
     const named = leave(before);
-    const record = describeDependent("pm-beta", { metadata: named.metadata, body: "" }, named.history.length, "open");
-    const history = leave([...before, ...since]).history.map((entry) => ({ ...entry, ts: times(0) }));
-    expect(isBlockedSince(history, record, closureOf("open").statuses)).toBe(expected);
+    const record = describeDependent("pm-beta", { metadata: named.metadata, body: "" }, atOnce(named.history), { openStatus: "open", isLinked: false });
+    expect(isBlockedSince(atOnce(leave([...before, ...since]).history), record, closureOf("open").statuses)).toBe(expected);
+  });
+
+  it.each<[string, (history: HistoryEntry[]) => HistoryEntry[]]>([
+    ["nothing", (history) => history],
+    ["a merge that sorted older entries in before it", ([first, ...rest]) => [first!, ...leave([opens, starts, opens]).history.slice(1).map((entry) => ({ ...entry, ts: times(1) })), ...rest]],
+    ["a compaction that dropped entries before it", (history) => history.slice(2)],
+    ["a compaction that dropped it as well", ([, , , , baseline, ...rest]) => [{ ...baseline!, op: "history_compact_baseline", ts: times(90), patch: [{ op: "add", path: "/metadata/status", value: "blocked" }] }, ...rest]],
+  ])("finds what followed the entry that was last when the receipt named the item, after %s", (_name, change) => {
+    const before = [edits, edits, opens, blocks(alpha)];
+    // Several entries can have one time, as when one command wrote them.
+    const together = (history: HistoryEntry[]) => { for (const entry of history.slice(2, before.length)) entry.ts = times(before.length); return history; };
+    const named = leave(before);
+    const record = describeDependent("pm-beta", { metadata: named.metadata, body: "" }, together(named.history), { openStatus: "open", isLinked: false });
+    const since = (...writes: Write[]) => { const { history, ...left } = leave([...before, ...writes]); return { ...left, history: change(together(history)) }; };
+    const { statuses } = closureOf("open");
+    expect(isBlockedSince(since().history, record, statuses)).toBe(false);
+    expect(isBlockedSince(since(waits).history, record, statuses)).toBe(false);
+    expect(isBlockedSince(since(opens, blocks(alpha)).history, record, statuses)).toBe(true);
+    const [unblocked, returned] = [since(edits, unblocks), since(unblocks, returns)];
+    expect(judgeDependentProgress(record, unblocked.metadata, closureOf("open"), unblocked.history, unblocked.markOf)).toBe("written");
+    expect(judgeDependentProgress(record, returned.metadata, closureOf("open"), returned.history, returned.markOf)).toBe("returned");
+    expect(waitsByReturn(record, returned.history, returned.markOf)).toBe(true);
+  });
+
+  it("reads the status from an entry that replaces all fields of an item", () => {
+    const [created] = leave([]).history;
+    const replacing = (status: string, count: number): HistoryEntry => ({ ...created!, op: "update", ts: times(count), patch: [{ op: "replace", path: "/metadata", value: { status } }] });
+    expect(isBlockedSince([created!, replacing("open", 1), replacing("blocked", 2)], times(1), closureOf("open").statuses)).toBe(true);
+    expect(isBlockedSince([created!, replacing("open", 2)], times(1), closureOf("open").statuses)).toBe(false);
   });
 
   it.each<[string, HistoryEntry["patch"], boolean]>([
@@ -258,5 +287,7 @@ describe("how far a step got on a dependent (pm-22pvb2)", () => {
   ])("a dependent waits because of the return when %s: %s", (_name, expected, writes) => {
     const { record, history, markOf } = leave(writes);
     expect(waitsByReturn(record, history, markOf)).toBe(expected);
+    // What an earlier attempt of the transaction did is before the record of this one.
+    expect(waitsByReturn({ ...record, history_length: history.length, history_end: history.at(-1)!.ts }, history, markOf)).toBe(false);
   });
 });

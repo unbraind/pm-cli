@@ -1,0 +1,23 @@
+id: pm-gh1918
+title: "GH-1918: hits of client.search() have no usable type in the SDK, with or without full"
+description: "client.search() types its items as SearchHit or a record of unknown values whatever the options are, so TypeScript refuses every field of a hit, and package authors guess or cast."
+type: Issue
+status: open
+priority: 2
+tags[4]: "area:sdk",developer-experience,"gh:1918",types
+created_at: "2026-12-27T18:36:39.636Z"
+updated_at: "2026-12-27T18:37:00.220Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A search without full and without fields gives items of a named, exported type with id, title, status, type, priority, updated_at, score and matched_fields.; A search with full: true gives SearchHit items.; Only a search with fields gives records of unknown values.; Type tests cover the three forms and a call whose options are known only at run time.; The SDK guide shows the fields of both forms."
+parent: pm-doxj
+risk: low
+confidence: 95
+expected_result: The options of a search decide the type of its items
+actual_result: Every field of a hit is unknown to TypeScript
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1916,related,"2026-12-27T18:36:39.636Z","harness:claude-code","cli:create:dep",detected
+  pm-wh7k9x,related,"2026-12-27T18:36:39.636Z","harness:claude-code","cli:create:dep",detected
+files[1]{path,scope,note}:
+  src/sdk/query/search/types.ts,project,SearchResultItem is the union of both forms
+body: "Filed from GH-1918: https://github.com/unbraind/pm-cli/issues/1918\n\n## Observed\n\n`client.search()` types its items as `SearchHit | Record<string, unknown>` whatever the options are, so TypeScript refuses every field of a hit. Reproduced on the build of 2026-12-27 with `strict`: `short.items[0].score.toFixed(2)` and, with `full: true`, `full.items[0].item.title` are both refused with TS2571 (`Object is of type 'unknown'`). The rows of `client.list()` give each field its own type, with and without `full`, although every one can be `undefined` there. The answers themselves are regular: the short form is `{ id, title, status, type, priority, updated_at, score, matched_fields }`, and `full: true` gives `{ item, score, matched_fields }`.\n\n## Why it matters\n\nA package author who gets `unknown` tends to write `result.hits ?? result.results ?? result.items ?? []`. That compiles and hides a wrong name as an empty result. The template pm-starter did so.\n\n## Possible fix\n\nLet the options decide the type: `full: true` gives `SearchHit[]`, the default a named and exported type of the short form, and only `fields` gives `Record<string, unknown>`."

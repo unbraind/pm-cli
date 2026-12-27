@@ -112,6 +112,19 @@ async function openAndBlock({ client }: Context): Promise<void> {
   await client.update("beta", { status: "blocked", blockedBy: "pm-alpha", blockedReason: "Peer", author: "peer", force: true });
 }
 
+/** A peer blocks Beta without naming an item, and opens it again. */
+async function blockAndOpen({ client }: Context): Promise<void> {
+  await client.update("beta", { status: "blocked", blockedReason: "Peer", author: "peer", force: true });
+  await client.update("beta", { status: "open", unset: ["blocked_reason"], author: "peer", force: true });
+}
+
+/** Store a history as an earlier version did, which called the metadata front matter. */
+async function useOlderLayout(context: Context, id: string): Promise<void> {
+  const entries = (await history(context, id)).map(({ ts, author, op, patch, before_hash, after_hash }) => ({ ts, author, op, patch: patch.map((change) => ({ ...change, path: change.path.replace(/^\/metadata/u, "/front_matter") })), before_hash, after_hash }));
+  expect(JSON.stringify(entries)).toContain("/front_matter/status");
+  await writeFile(historyFile(context, id), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+}
+
 /** Let a peer act whose clock is an hour behind, or ahead by the given hours. */
 async function withClockBehind(act: () => Promise<unknown>, ahead = -1): Promise<void> {
   vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + ahead * 3_600_000 });
@@ -384,6 +397,20 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
       await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
       expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toEqual(before);
       expect((await history(context, "pm-beta")).map(({ op }) => op)).toEqual(["create", "update", "update"]);
+    });
+  });
+
+  it("returns no dependent to another item that a peer created at the id of the closed one while the undo was interrupted", async () => {
+    await withBlocked(async (context) => {
+      const releaseBeta: (() => Promise<void>)[] = [];
+      await expect(commit(context, [closings[0]![1], refused], once("step_compensating", undefined, async () => {
+        releaseBeta.push(await acquireLock(context.pmPath, "pm-beta", 1800, "peer", false, false, 0));
+      }))).rejects.toMatchObject({ errors: [expect.anything(), { code: "lock_conflict" }] });
+      expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toMatchObject([{ status: "open" }, { status: "open" }]);
+      for (const release of releaseBeta) await release();
+      await replaceItem(context, "alpha", "open");
+      await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
+      expect([await readItem(context, "alpha"), await readItem(context, "beta")]).toMatchObject([{ title: "Other" }, { status: "open" }]);
     });
   });
 
@@ -754,13 +781,13 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
     });
   });
 
-  const record = { target_id: "pm-beta", item_id: "pm-beta", created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z", item_hash: "a", history_length: 1, open_status: "open", blocked: { status: "blocked" } };
+  const record = { target_id: "pm-beta", item_id: "pm-beta", created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z", item_hash: "a", history_length: 1, is_linked: false, open_status: "open", blocked: { status: "blocked" } };
   it("accepts the receipt that the damaged ones below start from", () => {
     expect(isRecordedDependent(record)).toBe(true);
   });
 
   it.each([
-    ["no list", "pm-beta"], ["no records", ["pm-beta", null]], ["an unsafe id", [{ ...record, target_id: "../beta" }]], ["no id", [{ ...record, target_id: 1 }]], ["no length", [{ ...record, history_length: "1" }]], ["a length below zero", [{ ...record, history_length: -1 }]], ["a length that is no whole number", [{ ...record, history_length: 1.5 }]], ["no id of the item", [{ ...record, item_id: undefined }]], ["no open status", [{ ...record, open_status: 1 }]],
+    ["no list", "pm-beta"], ["no records", ["pm-beta", null]], ["an unsafe id", [{ ...record, target_id: "../beta" }]], ["no id", [{ ...record, target_id: 1 }]], ["no length", [{ ...record, history_length: "1" }]], ["a length below zero", [{ ...record, history_length: -1 }]], ["a length that is no whole number", [{ ...record, history_length: 1.5 }]], ["no id of the item", [{ ...record, item_id: undefined }]], ["no open status", [{ ...record, open_status: 1 }]], ["no text for the time of the last entry", [{ ...record, history_end: 1 }]], ["no answer whether a link names it", [{ ...record, is_linked: undefined }]],
     ["no blocked fields", [{ ...record, blocked: null }]], ["no status", [{ ...record, blocked: {} }]], ["no text", [{ ...record, blocked: { status: "blocked", blocked_by: 1 } }]],
     ["no links", [{ ...record, blocked: { status: "blocked", dependencies: "pm-alpha" } }]], ["no link", [{ ...record, blocked: { status: "blocked", dependencies: ["pm-alpha"] } }]],
     ["a link without an id", [{ ...record, blocked: { status: "blocked", dependencies: [{ kind: "blocked_by" }] } }]], ["a link without a kind", [{ ...record, blocked: { status: "blocked", dependencies: [{ id: "pm-alpha" }] } }]],
@@ -832,6 +859,37 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
       const delta = await readItem(context, "delta");
       expect(delta).toMatchObject({ status: "open" });
       expect(delta.blocked_reason).toBeUndefined();
+    });
+  });
+
+  it("leaves a dependent open that a peer blocked without a name and opened, where the closing row had linked the item to it", async () => {
+    await withBlocked(async (context) => {
+      const closing: BulkItemMutation = { op: "update", id: "alpha", options: { status: "closed", closeReason: "Done", ...evidence, dep: ["id=pm-beta,kind=blocks"] } };
+      await expect(commit(context, [closing, refused], once("step_recorded", undefined, () => blockAndOpen(context)))).rejects.toThrow("missing");
+      expect((await readItem(context, "alpha")).dependencies).toBeUndefined();
+      expect(await readItem(context, "beta")).toMatchObject({ status: "open" });
+    });
+  });
+
+  it("leaves a dependent open that a peer blocked without a name and opened, where the files spell its id without the prefix", async () => {
+    await withBlocked(async (context) => {
+      await replaceItem(context, "alpha", "open", { dependencies: [{ id: "beta", kind: "blocks", created_at: "2026-11-16T00:00:00.000Z" }] });
+      await replaceItem(context, "beta", "blocked", { id: "Beta", blocked_by: "pm-alpha" });
+      await expect(commit(context, [closings[0]![1], refused], once("step_recorded", undefined, () => blockAndOpen(context)))).rejects.toThrow("missing");
+      expect(await readItem(context, "beta")).toMatchObject({ status: "open" });
+    });
+  });
+
+  it("names a dependent also when a peer deletes the closed item right after the closure", async () => {
+    await withBlocked(async (context) => {
+      peer.entriesRead = async (id) => {
+        if (id !== "pm-beta") return;
+        delete peer.entriesRead;
+        await context.client.delete("alpha", { author: "peer", force: true });
+      };
+      await expect(commit(context, [closings[0]![1]])).resolves.toMatchObject({ status: "committed" });
+      const { compensationData } = await readJournalFile<{ compensationData: Record<string, { dependents: object[] }> }>(journalPath(context));
+      expect(Object.values(compensationData)[0]!.dependents).toMatchObject([{ target_id: "pm-beta", is_linked: false }]);
     });
   });
 
@@ -1190,6 +1248,18 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
         expect(blocking.ts < closure.ts).toBe(true);
         await expect(commit(context, [closings[0]![1]])).resolves.toMatchObject({ status: "committed" });
         expect(await readItem(context, "beta")).toMatchObject({ status: "blocked", blocked_reason: "Verify Alpha first" });
+      });
+    });
+
+    it.each([["beta", true], ["gamma", false]])("leaves %s, which somebody blocked after the closure and whose history has the older layout, named by the receipt: %s", async (id, isNamed) => {
+      await withBlocked(async (context) => {
+        await context.client.create({ id: "gamma", title: "Gamma", type: "Task" });
+        await useOlderLayout(context, `pm-${id}`);
+        await stopBeforeUnblocking(context, [closings[0]![1]]);
+        if (!isNamed) await forgetDependents(context);
+        await (isNamed ? openAndBlock(context) : context.client.update("gamma", { status: "blocked", blockedBy: "pm-alpha", blockedReason: "Peer", author: "peer" }));
+        await expect(commit(context, [closings[0]![1]])).resolves.toMatchObject({ status: "committed" });
+        expect(await readItem(context, id)).toMatchObject({ status: "blocked", ...byPeer });
       });
     });
 

@@ -33,6 +33,10 @@ export interface RecordedDependent {
   item_hash: string;
   /** Entries its history had. A marker before them belongs to an earlier attempt of the transaction. */
   history_length: number;
+  /** Time of the last of them, which finds it again where a merge sorted others in before it or a compaction dropped some. */
+  history_end?: string;
+  /** Whether a link of the closed item made it wait, whatever its own fields name. */
+  is_linked: boolean;
   /** The open status that the unblocking gives it, which the workspace can rename before an undo. */
   open_status: string;
   /** The fields that unblocking changes. */
@@ -49,16 +53,15 @@ export interface Closure {
   statuses: RuntimeStatusRegistry;
   /** The prefix that an id can be written without. */
   idPrefix: string;
-  /** The items that links of the closed one make wait for it. */
-  linked: readonly string[];
 }
 
 /** Describe a dependent for the receipt of the step that is about to unblock it. */
-export function describeDependent(id: string, document: ItemDocument, historyLength: number, openStatus: string): RecordedDependent {
+export function describeDependent(id: string, document: ItemDocument, history: readonly HistoryEntry[], { openStatus, isLinked }: { openStatus: string; isLinked: boolean }): RecordedDependent {
   const { metadata } = document;
   // As the journal stores it: a link of an earlier version has an author that is undefined.
   const blocked = JSON.parse(JSON.stringify(Object.fromEntries(FIELDS.map((field) => [field, metadata[field]])))) as RecordedDependent["blocked"];
-  return { target_id: id, item_id: metadata.id, created_at: metadata.created_at, updated_at: metadata.updated_at, item_hash: hashDocument(document), history_length: historyLength, open_status: openStatus, blocked };
+  const last = history.at(-1);
+  return { target_id: id, item_id: metadata.id, created_at: metadata.created_at, updated_at: metadata.updated_at, item_hash: hashDocument(document), history_length: history.length, ...(last === undefined ? {} : { history_end: last.ts }), is_linked: isLinked, open_status: openStatus, blocked };
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -66,9 +69,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> => value !==
 /** Whether a value of a journal is a record as {@link describeDependent} makes it. */
 export function isRecordedDependent(value: unknown): value is RecordedDependent {
   if (!isRecord(value) || !isRecord(value.blocked)) return false;
-  const { target_id: id, item_id: itemId, created_at: created, updated_at: updated, item_hash: hash, history_length: length, open_status: open, blocked: { status, dependencies, ...scalars } } = value;
-  return typeof id === "string" && isSingleFileItemId(id) && typeof length === "number" && Number.isSafeInteger(length) && length >= 0 &&
-    [itemId, created, updated, hash, open, status].every((text) => typeof text === "string") &&
+  const { target_id: id, item_id: itemId, created_at: created, updated_at: updated, item_hash: hash, history_length: length, history_end: end = "", is_linked: isLinked, open_status: open, blocked: { status, dependencies, ...scalars } } = value;
+  return typeof id === "string" && isSingleFileItemId(id) && typeof length === "number" && Number.isSafeInteger(length) && length >= 0 && typeof isLinked === "boolean" &&
+    [itemId, created, updated, hash, end, open, status].every((text) => typeof text === "string") &&
     Object.values(scalars).every((text) => typeof text === "string") &&
     (dependencies === undefined || (Array.isArray(dependencies) && dependencies.every((link) => isRecord(link) && typeof link.id === "string" && typeof link.kind === "string")));
 }
@@ -94,16 +97,15 @@ function blockersOf({ blocked_by: scalar, dependencies = [] }: Partial<ItemMetad
   return [...linked, ...(scalar === undefined ? [] : [scalar])].map((id) => normalizeItemId(id, idPrefix));
 }
 
+/** Where the entry is that was the last one when the receipt named the item, or -1 where none was or it is gone. */
+function lastRecordedIndex(history: readonly HistoryEntry[], { history_length: length, history_end: end }: RecordedDependent): number {
+  return history[length - 1]?.ts === end ? length - 1 : history.map(({ ts }) => ts).lastIndexOf(end!);
+}
+
 /** What an entry of a dependent's history is to a step: its unblocking, the return of that, or another write of its transaction. */
 export type DependentMark = "written" | "returned" | "own" | undefined;
 
 const WAIT_PATH = /^(?:\/metadata(?:\/(?:status|blocked_by|dependencies)(?:\/.*)?)?)?$/u;
-
-/** What a dependent waits for that is blocked and names nobody: the closed item, unless only the dependent itself held the link. */
-function unnamedWait({ item_id: id, blocked }: RecordedDependent, closure: Closure): string[] {
-  const closed = normalizeItemId(closure.id, closure.idPrefix);
-  return !blockersOf(blocked, closure).includes(closed) || closure.linked.includes(normalizeItemId(id, closure.idPrefix)) ? [closed] : [];
-}
 
 /**
  * Whether another writer ended a wait that a dependent had again, in the entries
@@ -117,10 +119,10 @@ function unnamedWait({ item_id: id, blocked }: RecordedDependent, closure: Closu
  * unless only the item itself held the link: nobody then blocked it for the closed
  * one. That wait goes on when the item names another blocker next.
  */
-function endedWait(entries: readonly HistoryEntry[], record: RecordedDependent, closure: Closure, markOf: (entry: HistoryEntry) => DependentMark): boolean {
-  const { blocked } = record;
-  const recorded = [...blockersOf(blocked, closure), normalizeItemId(closure.id, closure.idPrefix)];
-  const unnamed = unnamedWait(record, closure);
+function endedWait(entries: readonly HistoryEntry[], { blocked, is_linked: isLinked }: RecordedDependent, closure: Closure, markOf: (entry: HistoryEntry) => DependentMark): boolean {
+  const closed = normalizeItemId(closure.id, closure.idPrefix);
+  const recorded = [...blockersOf(blocked, closure), closed];
+  const unnamed = isLinked ? [closed] : [];
   const waitOf = (metadata: Partial<ItemMetadata>) => {
     const isBlocked = metadata.status !== undefined && isBlockedStatus(metadata.status, closure.statuses);
     const blockers = blockersOf(metadata, closure);
@@ -159,8 +161,8 @@ export type DependentProgress = "unwritten" | "written" | "returned";
  * history or a forced rewrite, the note of the unblocking on the item decides.
  */
 export function judgeDependentProgress(record: RecordedDependent, { status, unblock_note: note }: ItemMetadata, closure: Closure, history: readonly HistoryEntry[], markOf: (entry: HistoryEntry) => DependentMark): DependentProgress {
-  const { blocked, item_hash: recorded, history_length: length } = record;
-  const since = history.slice(length);
+  const { blocked, item_hash: recorded } = record;
+  const since = history.slice(lastRecordedIndex(history, record) + 1);
   const marks = since.map(markOf);
   const at = Math.max(marks.lastIndexOf("written"), marks.lastIndexOf("returned"));
   if (marks[at] === "returned") return "returned";
@@ -184,8 +186,8 @@ const setsStatus = ({ patch }: HistoryEntry): boolean => patch.some(({ path }) =
  * set the status, so that a kill lost the entry of the return. A wait that
  * somebody else began is no return.
  */
-export function waitsByReturn({ history_length: length }: RecordedDependent, history: readonly HistoryEntry[], markOf: (entry: HistoryEntry) => DependentMark): boolean {
-  const since = history.slice(length);
+export function waitsByReturn(record: RecordedDependent, history: readonly HistoryEntry[], markOf: (entry: HistoryEntry) => DependentMark): boolean {
+  const since = history.slice(lastRecordedIndex(history, record) + 1);
   const marks = since.map(markOf);
   const at = Math.max(marks.lastIndexOf("written"), marks.lastIndexOf("returned"));
   return at >= 0 && setsStatus(since[at]!) && !since.slice(at + 1).some(setsStatus);
@@ -199,6 +201,8 @@ export function closesItem({ patch }: HistoryEntry, statuses: RuntimeStatusRegis
 /** Operations that record what an item's file held already. */
 const MAINTENANCE = /^(?:history_|merge_reconcile$)/u;
 
+const STATUS_PATH = /^(?:\/metadata(?:\/status)?)?$/u;
+
 /** An entry that gave an item a status, with the one it had before where the entries tell. */
 interface GivenStatus { ts: string; op: string; status: unknown; earlier: unknown; isNew: boolean }
 
@@ -211,14 +215,18 @@ interface GivenStatus { ts: string; op: string; status: unknown; earlier: unknow
 function givenStatuses(history: readonly HistoryEntry[], isGone: boolean): GivenStatus[] {
   let isMissing = isGone;
   let earlier: unknown;
-  return history.flatMap(({ ts, op, patch }) => {
-    const given = patch.find(({ path }) => path === "/metadata/status");
-    if (given === undefined) return [];
+  let current: ReplayDocument = { metadata: {}, body: "" };
+  return history.flatMap((entry) => {
+    const { ts, op } = entry;
+    const patch = entry.patch.filter(({ path }) => STATUS_PATH.test(path));
+    if (patch.length === 0) return [];
     const isNew = isMissing && (op === "create" || op === "import");
-    isMissing = given.op === "remove";
+    current = lenientApplyReplayPatch(current, patch, op).document;
+    const { status } = current.metadata;
+    isMissing = status === undefined;
     if (isMissing) return [];
-    const change = { ts, op, status: given.value, earlier, isNew };
-    earlier = given.value;
+    const change = { ts, op, status, earlier, isNew };
+    earlier = status;
     return [change];
   });
 }
@@ -239,7 +247,9 @@ export function isBlockedSince(history: readonly HistoryEntry[], since: string |
     const status = normalizeStatusInput(value, statuses);
     return status === undefined ? undefined : statuses.blocked_statuses.has(status);
   };
-  const later = typeof since === "string" ? givenStatuses(history, true).filter(({ ts }) => compareTimestampStrings(ts, since) > 0) : givenStatuses(history.slice(since.history_length), history[since.history_length - 1]?.op === "delete");
+  const last = typeof since === "string" ? -1 : lastRecordedIndex(history, since);
+  const given = givenStatuses(history.slice(last + 1), typeof since === "string" || history[last]?.op === "delete");
+  const later = typeof since === "string" ? given.filter(({ ts }) => compareTimestampStrings(ts, since) > 0) : given;
   return later.some(({ op, status, earlier, isNew }) => !MAINTENANCE.test(op) && blocks(status) === true && (isNew || blocks(earlier) === false));
 }
 

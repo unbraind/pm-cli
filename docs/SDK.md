@@ -2115,11 +2115,14 @@ and so does an item whose history shows that somebody blocked it after the
 closure, or another one that a peer created at the id of a dependent. Where the
 receipt names no dependents yet, an item that was blocked before the closure is
 unblocked even if somebody made it wait for the closed one only afterwards.
+Where it names them, every entry it did not know counts as later, also one that a
+git merge or a salvaged history brings in during the pause, so an item that such an
+entry blocked stays blocked.
 Once another writer ends a wait that a dependent had again, for an item it had
 waited for before, an undo no longer changes it. A block that names no item is
 such a wait only where a link of the closed item had made the dependent wait.
-The receipt holds the blocked fields themselves and the open status that the row
-gave, so an undo rebuilds nothing from the history of the dependent, and a changed
+The receipt holds the blocked fields themselves, whether a link of the closed item
+made the dependent wait, and the open status that the row gave, so an undo rebuilds nothing from the history of the dependent, and a changed
 `workflow.open_status` does not mislead it. It reads the history to tell which writes happened,
 so a kill between an item file and its history entry can mislead it
 ([pm-eqlsg9](../.agents/pm/issues/pm-eqlsg9.toon)). On a dependent that takes
@@ -2620,7 +2623,7 @@ dependents it unblocked, which no row has to name. A committed journal keeps the
 also after a redaction of the item, until transaction GC removes it. `pm gc`
 takes only journals older than `checkpoints.retention_days`, 14 days unless you
 lower it; a direct call of `runWorkspaceTransactionGc` uses the `retentionDays` it
-is given, so 0 removes a committed journal at once.
+is given, so a shorter one makes a committed journal eligible earlier.
 The status receipt contains the validated journal and a SHA-256 `planDigest`
 over its ordered payload-bound step identifiers. Started/completed lists report
 persisted coordinator progress: a crash after apply but before recording can
