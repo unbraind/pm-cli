@@ -2110,8 +2110,12 @@ changed since return, and where another writer closed the item again, the
 dependents are unblocked again too. A batch that
 stopped after a closure but before the unblocking finishes it when it resumes;
 a dependent that the row had unblocked and somebody blocked again stays blocked.
+Once another writer makes a dependent wait again for an item it had waited for,
+that wait is theirs, and an undo no longer changes it, also after they opened it.
 The receipt holds the blocked fields themselves, so an undo rebuilds nothing from
-the history of the dependent.
+the history of the dependent. It reads the history to tell which writes happened,
+so a kill between an item and its history, followed by another writer's change,
+can still mislead it ([pm-eqlsg9](../.agents/pm/issues/pm-eqlsg9.toon)).
 While a batch is unfinished, history maintenance leaves the items it names as
 they are ([pm-1o19vg](../.agents/pm/issues/pm-1o19vg.toon)): `historyCompact`,
 `historyRedact` and `historyRepair` refuse with `history_transaction_unfinished`

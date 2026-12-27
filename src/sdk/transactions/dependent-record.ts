@@ -7,9 +7,10 @@
  * a kill between the two files of a write may have changed.
  */
 import { hashDocument } from "../../core/history/history.js";
+import { EMPTY_REPLAY_DOCUMENT, lenientApplyReplayPatch, type ReplayDocument } from "../../core/history/replay.js";
 import { isSingleFileItemId } from "../../core/store/paths.js";
 import type { ItemMutationOutcome } from "../../core/store/item-store.js";
-import type { Dependency, ItemDocument, ItemMetadata } from "../../types/index.js";
+import type { Dependency, HistoryEntry, ItemDocument, ItemMetadata } from "../../types/index.js";
 
 const SCALARS = ["status", "blocked_by", "blocked_reason", "unblock_note"] as const;
 const FIELDS = [...SCALARS, "dependencies"] as const;
@@ -62,9 +63,71 @@ export function isBlockedAsRecorded(metadata: ItemMetadata, { created_at: create
   return metadata.created_at === created && metadata.status === blocked.status && metadata.blocked_by === blocked.blocked_by && metadata.blocked_reason === blocked.blocked_reason;
 }
 
-/** Whether an item shows the note of the unblocking without having had it before. It tells a write that a kill kept out of the history. */
-export function showsUnblocking({ status, unblock_note: note }: ItemMetadata, { blocked }: RecordedDependent, unblocked: UnblockedState): boolean {
-  return note?.startsWith(unblocked.note) === true && (note !== blocked.unblock_note || status !== blocked.status);
+const normalizeId = (id: string): string => id.trim().toLowerCase();
+
+/** The items that these fields make an item wait for, by the scalar and by links. */
+function blockersOf({ blocked_by: scalar, dependencies = [] }: Partial<ItemMetadata>): string[] {
+  const linked = dependencies.filter((link) => link.kind === "blocked_by").map((link) => link.id);
+  return [...linked, ...(scalar === undefined ? [] : [scalar])].map(normalizeId);
+}
+
+/** What an entry of a dependent's history is to a step: its unblocking, the return of that, or another write of its transaction. */
+export type DependentMark = "written" | "returned" | "own" | undefined;
+
+/**
+ * Whether another writer made a dependent wait again for something it had
+ * waited for, in the entries from this index on. It follows what the item was
+ * after each entry. A blocker that is taken off although no entry had put it on
+ * follows a write that a kill kept out of the history, which was the return.
+ */
+function waitedAgain(history: readonly HistoryEntry[], from: number, record: RecordedDependent, markOf: (entry: HistoryEntry) => DependentMark): boolean {
+  const recorded = blockersOf(record.blocked);
+  const read = (document: ReplayDocument, { patch, op }: HistoryEntry): ReplayDocument => lenientApplyReplayPatch(document, patch, op).document;
+  let current = history.slice(0, from).reduce(read, EMPTY_REPLAY_DOCUMENT);
+  // The step left it waiting for nothing, also where its entry is missing.
+  const { blocked_by: _scalar, dependencies = [], ...others } = current.metadata as Partial<ItemMetadata>;
+  current = { ...current, metadata: { ...others, dependencies: dependencies.filter((link) => link.kind !== "blocked_by") } };
+  let isWaiting = false;
+  return history.slice(from).some((entry) => {
+    const isUnexplained = current.metadata.blocked_by === undefined && entry.patch.some(({ op, path }) => path === "/metadata/blocked_by" && op !== "add");
+    current = read(current, entry);
+    const wasWaiting = isWaiting;
+    isWaiting = blockersOf(current.metadata).some((id) => recorded.includes(id));
+    return markOf(entry) === undefined && (isUnexplained || (isWaiting && !wasWaiting));
+  });
+}
+
+/**
+ * How far a step got on a dependent. A returned one has nothing left to undo:
+ * the step returned it, or another writer made it wait again since, so that the
+ * end of this wait is up to them.
+ */
+export type DependentProgress = "unwritten" | "written" | "returned";
+
+/**
+ * Judge how far a step got on a dependent, from its history and from the item.
+ * The last entry of the step itself decides, unless another writer took the
+ * wait over since, or started from the recorded item, which had returned then.
+ *
+ * Without an entry of the step, because of a kill between the item and its
+ * history or a forced rewrite, the note of the unblocking on the item decides.
+ */
+export function judgeDependentProgress(record: RecordedDependent, { status, unblock_note: note }: ItemMetadata, unblocked: UnblockedState, history: readonly HistoryEntry[], markOf: (entry: HistoryEntry) => DependentMark): DependentProgress {
+  const { blocked, item_hash: recorded, history_length: length } = record;
+  const since = history.slice(length);
+  const marks = since.map(markOf);
+  const at = Math.max(marks.lastIndexOf("written"), marks.lastIndexOf("returned"));
+  if (marks[at] === "returned") return "returned";
+  if (at >= 0) {
+    const isReturned = since.some((entry, index) => index > at && marks[index] === undefined && entry.before_hash === recorded);
+    return isReturned || waitedAgain(history, length + at + 1, record, markOf) ? "returned" : "written";
+  }
+  // An item that came back to the recorded state starts over from there.
+  const later = since.slice(since.map((entry) => entry.after_hash).lastIndexOf(recorded) + 1);
+  if (note?.startsWith(unblocked.note) !== true || later.some((entry) => entry.before_hash === recorded)) return "unwritten";
+  if (note !== blocked.unblock_note) return waitedAgain(history, history.length - later.length, record, markOf) ? "returned" : "written";
+  const isOpenedSince = later.some(({ patch }) => patch.some(({ path, value }) => path === "/metadata/status" && value === unblocked.status));
+  return status !== blocked.status && !isOpenedSince ? "written" : "unwritten";
 }
 
 const isLinked = (links: readonly Dependency[], { id, kind }: Dependency): boolean => links.some((link) => link.id === id && link.kind === kind);

@@ -47,7 +47,7 @@ import { stableUpsertValue, type ItemMutationUpsertCandidate } from "./structure
 import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-validation.js";
 import { readHistoryEntries, verifyHistoryEntries } from "./history-read.js";
 import { readHistorySnapshot } from "../core/history/read.js";
-import { describeDependent, isBlockedAsRecorded, isRecordedDependent, returnBlockedFields, showsUnblocking, type RecordedDependent, type UnblockedState } from "./transactions/dependent-record.js";
+import { describeDependent, isBlockedAsRecorded, isRecordedDependent, judgeDependentProgress, returnBlockedFields, type DependentMark, type DependentProgress, type RecordedDependent, type UnblockedState } from "./transactions/dependent-record.js";
 import { applyItemFinalization, assertValidItemFinalization, isJournalValue } from "./transactions/item-finalization.js";
 import { assertPlannedCloseReasons } from "./transactions/planned-close-reasons.js";
 import { deriveOutcomeKey, deriveStepId, matchPlanRows, parseItemTransactionPlan, readItemRecoveryData, type ItemTransactionPlan, type ItemTransactionPlanMatch } from "./transactions/item-plan.js";
@@ -643,22 +643,21 @@ const readDependentHistory = (pmRoot: string, id: string): Promise<HistoryEntry[
 function dependentRecorder(config: { pmRoot: string; transactionId: string }, stepId: string, captured: WorkspaceTransactionJsonValue | undefined, recapture: Recapture): DependentRecorder {
   const receipt = captured as Record<string, WorkspaceTransactionJsonValue>;
   const records = new Map((readRecordedDependents(config, stepId, receipt.dependents) ?? []).map((record) => [record.target_id, record]));
-  const describe = async (id: string, document: ItemDocument): Promise<void> => {
-    const length = records.get(id)?.history_length ?? (await readDependentHistory(config.pmRoot, id)).length;
-    records.set(id, describeDependent(id, document, length));
-  };
+  const lengthOf = async (id: string): Promise<number> => records.get(id)?.history_length ?? (await readDependentHistory(config.pmRoot, id)).length;
   const store = () => recapture!({ ...receipt, dependents: [...records.values()] as unknown as WorkspaceTransactionJsonValue });
   return {
     async announce(ids) {
       for (const id of ids.filter((candidate) => !records.has(candidate))) {
+        // Read before the item, so that a change in between counts among the later entries.
+        const length = await lengthOf(id);
         const snapshot = await readExactItemSnapshot(config.pmRoot, id);
-        if (snapshot !== undefined) await describe(id, snapshot.document);
+        if (snapshot !== undefined) records.set(id, describeDependent(id, snapshot.document, length));
       }
       await store();
     },
     async confirm(id, document) {
       if (records.get(id)?.item_hash === hashDocument(document)) return;
-      await describe(id, document);
+      records.set(id, describeDependent(id, document, await lengthOf(id)));
       await store();
     },
   };
@@ -676,20 +675,11 @@ async function unblockedStateOf(pmRoot: string, closedId: string): Promise<Unblo
   return { status: resolveRuntimeStatusRegistry((await readSettings(pmRoot)).schema).open_status, note: autoUnblockMessage(closedId) };
 }
 
-/**
- * How far a step got on a dependent. The last marker since the step recorded it
- * decides, unless a later entry starts from the recorded item: then the step had
- * not written yet, or had returned it, whatever the item shows by now. With
- * neither, as after a kill between the item and its history or a forced
- * rewrite, the note of the unblocking on the item decides.
- */
-async function dependentProgress(config: { pmRoot: string; transactionId: string }, stepId: string, record: RecordedDependent, metadata: ItemMetadata, unblocked: UnblockedState): Promise<"unwritten" | "written" | "returned"> {
+/** How far a step got on a dependent whose item holds this metadata now. */
+async function dependentProgress(config: { pmRoot: string; transactionId: string }, stepId: string, record: RecordedDependent, metadata: ItemMetadata, unblocked: UnblockedState): Promise<DependentProgress> {
   const [written, returned] = [bulkHistoryMarker(config.transactionId, stepId, "apply"), bulkHistoryMarker(config.transactionId, stepId, "compensate")];
-  const since = (await readDependentHistory(config.pmRoot, record.target_id)).slice(record.history_length);
-  const at = since.map((entry) => namesStep(entry, written) || namesStep(entry, returned)).lastIndexOf(true);
-  const isAsRecorded = since.slice(at + 1).some((entry) => entry.before_hash === record.item_hash);
-  if (at >= 0) return namesStep(since[at]!, written) && !isAsRecorded ? "written" : "returned";
-  return !isAsRecorded && showsUnblocking(metadata, record, unblocked) ? "written" : "unwritten";
+  const markOf = (entry: HistoryEntry): DependentMark => namesStep(entry, written) ? "written" : namesStep(entry, returned) ? "returned" : isTransactionHistoryEntry(entry, config.transactionId) ? "own" : undefined;
+  return judgeDependentProgress(record, metadata, unblocked, await readDependentHistory(config.pmRoot, record.target_id), markOf);
 }
 
 /**
