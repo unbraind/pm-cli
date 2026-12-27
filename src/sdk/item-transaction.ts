@@ -50,7 +50,7 @@ import { stableUpsertValue, type ItemMutationUpsertCandidate } from "./structure
 import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-validation.js";
 import { readHistoryEntries, verifyHistoryEntries } from "./history-read.js";
 import { readHistorySnapshot } from "../core/history/read.js";
-import { closesItem, currentIncarnation, describeDependent, isBlockedAsRecorded, isBlockedSince, isBlockedStatus, isRecordedDependent, isReplacedSince, judgeDependentProgress, returnBlockedFields, waitsByReturn, type Closure, type DependentMark, type DependentProgress, type RecordedDependent } from "./transactions/dependent-record.js";
+import { closesItem, currentIncarnation, describeDependent, isBlockedAsRecorded, isBlockedSince, isBlockedStatus, isRecordedDependent, isReplacedSince, judgeDependentProgress, returnBlockedFields, waitsByReturn, wasClosed, type Closure, type DependentMark, type DependentProgress, type RecordedDependent } from "./transactions/dependent-record.js";
 import { applyItemFinalization, assertValidItemFinalization, isJournalValue } from "./transactions/item-finalization.js";
 import { assertPlannedCloseReasons } from "./transactions/planned-close-reasons.js";
 import { deriveOutcomeKey, deriveStepId, matchPlanRows, parseItemTransactionPlan, readItemRecoveryData, type ItemTransactionPlan, type ItemTransactionPlanMatch } from "./transactions/item-plan.js";
@@ -1046,8 +1046,8 @@ function readRestoreReceipt(data: WorkspaceTransactionJsonValue | undefined, tra
 /**
  * Idempotently restore an item to its captured pre-mutation version, and then
  * the dependents that its closure unblocked. A dependent waits again only for
- * an item that is open again: blocked first, it would stay so for good where
- * another writer's change keeps the item closed.
+ * an item that is as the row found it, open or closed: blocked first, it would
+ * stay so for good where another writer's closure keeps the item closed.
  */
 async function compensateByRestore(
   config: { pmRoot: string; author: string; transactionId: string },
@@ -1061,16 +1061,22 @@ async function compensateByRestore(
   const dependents = readRecordedDependents(config, stepId, receipt.dependents) ?? [];
   await restoreRowItem(config, itemId, stepId, data, read);
   if (recordedId === undefined || dependents.length === 0) return;
-  const isClosed = async (): Promise<boolean | undefined> => {
+  const start = Number(receipt.target_history_length);
+  const readHistory = () => readHistoryEntries(getHistoryPath(config.pmRoot, recordedId), recordedId);
+  const markOf = dependentMarks(config, stepId);
+  const isAsFound = async (): Promise<boolean | undefined> => {
     const blocker = await readExactItemSnapshot(config.pmRoot, recordedId);
-    return blocker && isCloseStatus(blocker.status, resolveRuntimeStatusRegistry((await readSettings(config.pmRoot)).schema));
+    const statuses = resolveRuntimeStatusRegistry((await readSettings(config.pmRoot)).schema);
+    if (blocker === undefined || !isCloseStatus(blocker.status, statuses)) return blocker && true;
+    const history = await readHistory();
+    return wasClosed(history.slice(0, start), statuses) && !history.slice(start).some((entry) => markOf(entry) === undefined && closesItem(entry, statuses));
   };
   // Nobody waited for another item that a peer created at its id after the row had started.
-  const history = await readHistoryEntries(getHistoryPath(config.pmRoot, recordedId), recordedId);
-  const isReplaced = history.length - currentIncarnation(history).length > Number(receipt.target_history_length);
-  if (!isReplaced && await isClosed() === false) for (const dependent of [...dependents].reverse()) await returnDependent(config, itemId, stepId, recordedId, dependent);
+  const history = await readHistory();
+  const isReplaced = history.length - currentIncarnation(history).length > start;
+  if (!isReplaced && await isAsFound() === true) for (const dependent of [...dependents].reverse()) await returnDependent(config, itemId, stepId, recordedId, dependent);
   // A peer can close the item again meanwhile. Its closure misses a dependent that returns after it, which this one unblocks.
-  if (await isClosed() === true) await unblockReturnedDependents(config, stepId, recordedId, dependents);
+  if (await isAsFound() === false) await unblockReturnedDependents(config, stepId, recordedId, dependents);
 }
 
 /** Restore the item of a row, unless nothing of the row is left on it. */

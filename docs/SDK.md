@@ -2105,7 +2105,7 @@ item blocks: those may be other writers' items, and keep it as a closed
 blocker. The dependents that a closing row unblocked are a part of that row
 ([pm-22pvb2](../.agents/pm/issues/pm-22pvb2.toon)): its receipt names them in
 `dependents`, the history entry of each names the step, and undoing the row
-blocks them again once the item itself is open. Where another writer changed
+blocks them again once the item itself is as it was before the row. Where another writer changed
 such a dependent meanwhile, only the fields that unblocking changed and nobody
 changed since return, and where another writer closed the item again, the
 dependents that this undo had blocked are unblocked again too. A batch that

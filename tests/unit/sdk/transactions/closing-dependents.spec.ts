@@ -386,6 +386,18 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
     });
   });
 
+  it("unblocks a dependent again when a kill kept the closure of a peer out of the history of the item (pm-f8r2kz)", async () => {
+    await withBlocked(async (context) => {
+      const close = beforeLockOfBeta(() => asPeer(async () => {
+        await context.client.close("alpha", "Done by a peer", { ...evidence, author: "peer", force: true });
+        await dropLastEntry(context, "pm-alpha");
+      }));
+      await expect(commit(context, [closings[0]![1], refused], close)).rejects.toThrow("missing");
+      expect(await readItem(context, "alpha")).toMatchObject({ status: "closed", close_reason: "Done by a peer" });
+      expect(await readItem(context, "beta")).toMatchObject({ status: "open" });
+    });
+  });
+
   it("leaves a dependent blocked that a peer blocked for another reason before it closed the item again", async () => {
     await withBlocked(async (context) => {
       await context.client.create({ id: "gamma", title: "Gamma", type: "Task", status: "blocked", blockedBy: "pm-alpha" });
@@ -733,18 +745,68 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
     });
   });
 
+  /** Closes Alpha once more, which it was already. */
+  const closesAgain: BulkItemMutation = { op: "update", id: "alpha", options: { status: "closed", closeReason: "Done again", force: true, ...evidence } };
+  const waitsForAlpha = { status: "blocked", blockedBy: "pm-alpha", blockedReason: "Waits for a review", force: true };
+
   it("finishes the dependents of an item that a row closed once more (pm-f8r2kz)", async () => {
     await withBlocked(async (context) => {
       await context.client.close("alpha", "Done", evidence);
       await context.client.update("beta", { status: "blocked", blockedBy: "pm-alpha", author: "peer", force: true });
-      const again: BulkItemMutation = { op: "update", id: "alpha", options: { status: "closed", closeReason: "Done again", force: true, ...evidence } };
       peer.entriesReading = async (id) => { if (id === "pm-beta") throw failedRead(); };
-      await expect(commit(context, [again])).rejects.toMatchObject({ name: "WorkspaceTransactionInterruptedError" });
+      await expect(commit(context, [closesAgain])).rejects.toMatchObject({ name: "WorkspaceTransactionInterruptedError" });
       delete peer.entriesReading;
       expect(await readItem(context, "beta")).toMatchObject({ status: "blocked" });
-      await commit(context, [again]);
+      await commit(context, [closesAgain]);
       expect(await readItem(context, "alpha")).toMatchObject({ status: "closed", close_reason: "Done again" });
       expect(await readItem(context, "beta")).toMatchObject({ status: "open" });
+    });
+  });
+
+  it.each([["at once", false], ["after a resume", true]])("undoes a row that closed a closed item once more together with an earlier one that blocked a dependent: %s (pm-f8r2kz)", async (_name, isResumed) => {
+    await withBlocked(async (context) => {
+      await context.client.create({ id: "gamma", title: "Gamma", type: "Task" });
+      await context.client.close("alpha", "Done", evidence);
+      await context.client.update("beta", { ...waitsForAlpha, author: "peer" });
+      const before = [await readItem(context, "alpha"), await readItem(context, "beta"), await readItem(context, "gamma")];
+      const rows: BulkItemMutation[] = [{ op: "update", id: "gamma", options: waitsForAlpha }, closesAgain, refused];
+      if (isResumed) {
+        peer.entriesReading = async (id) => { if (id === "pm-gamma" && (await readItem(context, "alpha")).close_reason === "Done again") throw failedRead(); };
+        await expect(commit(context, rows)).rejects.toMatchObject({ name: "WorkspaceTransactionInterruptedError" });
+        delete peer.entriesReading;
+      }
+      await expect(commit(context, rows)).rejects.toThrow("missing");
+      expect(await readJournalFile(journalPath(context))).toMatchObject({ status: "compensated" });
+      expect([await readItem(context, "alpha"), await readItem(context, "beta"), await readItem(context, "gamma")]).toEqual(before);
+    });
+  });
+
+  it("unblocks a dependent again when a peer closes a closed item once more while the undo returns it (pm-f8r2kz)", async () => {
+    await withBlocked(async (context) => {
+      await context.client.close("alpha", "Done", evidence);
+      await context.client.update("beta", { ...waitsForAlpha, author: "peer" });
+      const close = beforeLockOfBeta(() => asPeer(() => context.client.update("alpha", { status: "closed", closeReason: "Done by a peer", ...evidence, author: "peer", force: true })));
+      await expect(commit(context, [closesAgain, refused], close)).rejects.toThrow("missing");
+      expect(await readItem(context, "alpha")).toMatchObject({ status: "closed", close_reason: "Done by a peer" });
+      expect(await readItem(context, "beta")).toMatchObject({ status: "open" });
+    });
+  });
+
+  it("leaves a dependent alone that a peer opened and blocked again while the receipt was made (pm-f8r2kz)", async () => {
+    await withBlocked(async (context) => {
+      peer.entriesReading = async (id) => {
+        if (id !== "pm-beta") return;
+        delete peer.entriesReading;
+        await context.client.update("beta", { status: "open", author: "peer", force: true });
+      };
+      peer.entriesRead = async (id) => {
+        if (id !== "pm-beta") return;
+        delete peer.entriesRead;
+        await context.client.update("beta", { status: "blocked", blockedReason: "Peer", author: "peer", force: true });
+      };
+      const { results } = await commit(context, [closings[0]![1]]);
+      expect(Object.values(results)).toMatchObject([{ warnings: ["auto_unblock_skipped:pm-beta:blocked_later"] }]);
+      expect(await readItem(context, "beta")).toMatchObject({ status: "blocked", blocked_reason: "Peer" });
     });
   });
 

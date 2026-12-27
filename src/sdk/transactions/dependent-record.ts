@@ -266,7 +266,7 @@ const MAINTENANCE = /^(?:history_|merge_reconcile$)/u;
 const STATUS_PATH = /^(?:\/metadata(?:\/status)?)?$/u;
 
 /** An entry that gave an item a status, with the one it had before where the entries tell. */
-interface GivenStatus { ts: string; op: string; status: unknown; earlier: unknown; isNew: boolean }
+interface GivenStatus { index: number; ts: string; op: string; status: unknown; earlier: unknown; isNew: boolean }
 
 /**
  * The entries that gave an item a status. A deleted one keeps what it had, for
@@ -278,7 +278,7 @@ function givenStatuses(history: readonly HistoryEntry[], isGone: boolean): Given
   let isMissing = isGone;
   let earlier: unknown;
   let current: ReplayDocument = { metadata: {}, body: "" };
-  return history.flatMap((entry) => {
+  return history.flatMap((entry, index) => {
     const { ts, op } = entry;
     const patch = entry.patch.filter(({ path }) => STATUS_PATH.test(path));
     if (patch.length === 0) return [];
@@ -287,7 +287,7 @@ function givenStatuses(history: readonly HistoryEntry[], isGone: boolean): Given
     const { status } = current.metadata;
     isMissing = status === undefined;
     if (isMissing) return [];
-    const change = { ts, op, status, earlier, isNew };
+    const change = { index, ts, op, status, earlier, isNew };
     earlier = status;
     return [change];
   });
@@ -302,7 +302,8 @@ function givenStatuses(history: readonly HistoryEntry[], isGone: boolean): Given
  *
  * The receipt names only items that were blocked then. Where an entry after that
  * follows a status that is missing or unknown, or records what the file held, it
- * shows nothing new. A closure alone proves nothing about an item. There an entry
+ * shows nothing new. The first one follows what the last recorded entry left, unless
+ * its hash shows that the file had changed without an entry. A closure alone proves nothing about an item. There an entry
  * since, or of the same moment, has to follow a status that blocks: otherwise the
  * wait can be younger, as after a compaction, and the item is left alone.
  *
@@ -318,8 +319,15 @@ export function isBlockedSince(history: readonly HistoryEntry[], since: string |
     return givenStatuses(history, true).some(({ ts, status, earlier, isNew }) => !(Date.parse(ts) < Date.parse(since)) && blocks(status) === true && (isNew || blocks(earlier) !== true));
   }
   const last = lastRecordedIndex(history, since);
-  const later = givenStatuses(history.slice(last + 1), history[last]?.op === "delete");
-  return later.some(({ op, status, earlier, isNew }) => !MAINTENANCE.test(op) && blocks(status) === true && (isNew || blocks(earlier) === false));
+  const isContinued = history[last + 1]?.before_hash === history[last]?.after_hash;
+  const start = isContinued ? 0 : last + 1;
+  return givenStatuses(history.slice(start), history[start - 1]?.op === "delete").some(({ index, op, status, earlier, isNew }) => start + index > last && !MAINTENANCE.test(op) && blocks(status) === true && (isNew || blocks(earlier) === false));
+}
+
+/** Whether an item was closed after these entries, as far as they tell. */
+export function wasClosed(history: readonly HistoryEntry[], statuses: RuntimeStatusRegistry): boolean {
+  const last = givenStatuses(history, false).at(-1);
+  return last !== undefined && isCloseStatus(last.status, statuses);
 }
 
 const isLinked = (links: readonly Dependency[], wanted: Dependency): boolean => links.some((link) => link.id === wanted.id && link.kind === wanted.kind && isExternal(link) === isExternal(wanted));

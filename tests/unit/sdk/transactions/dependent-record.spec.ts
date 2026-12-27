@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createHistoryEntry } from "../../../../src/core/history/history.js";
 import { resolveRuntimeStatusRegistry } from "../../../../src/core/schema/runtime-schema.js";
 import { SETTINGS_DEFAULTS } from "../../../../src/core/shared/constants.js";
-import { closesItem, describeDependent, isBlockedSince, isReplacedSince, judgeDependentProgress, waitsByReturn, type Closure, type DependentMark, type DependentProgress } from "../../../../src/sdk/transactions/dependent-record.js";
+import { closesItem, describeDependent, isBlockedSince, isReplacedSince, judgeDependentProgress, waitsByReturn, wasClosed, type Closure, type DependentMark, type DependentProgress } from "../../../../src/sdk/transactions/dependent-record.js";
 import type { HistoryEntry, ItemDocument, ItemMetadata } from "../../../../src/types/index.js";
 
 const [alpha, omega] = ["pm-alpha", "pm-omega"];
@@ -40,6 +40,7 @@ const returns: Write = { change: (_item, recorded) => recorded, mark: "returned"
 const edits: Write = { change: (item) => ({ ...item, title: `${item.title}!` }) };
 const opens: Write = { change: open };
 const blocksUnnamed: Write = { change: (item) => ({ ...item, status: "blocked" }) };
+const closes: Write = { change: (item) => ({ ...item, status: "closed" }) };
 const waits: Write = { change: (item) => ({ ...item, status: "waiting" }) };
 const names = (id: string): Write => ({ change: (item) => ({ ...item, blocked_by: id }) });
 const starts: Write = { change: (item) => ({ ...item, status: "in_progress" }) };
@@ -289,6 +290,22 @@ describe("how far a step got on a dependent (pm-22pvb2)", () => {
     const named = leave(before);
     const record = describeDependent("pm-beta", { metadata: named.metadata, body: "" }, atOnce(named.history), { ...unblocking, isLinked: false });
     expect(isBlockedSince(atOnce(leave([...before, ...since]).history), record, closureOf("open").statuses)).toBe(expected);
+  });
+
+  it("counts a block as later that a peer wrote between the history and the item a receipt was made from (pm-f8r2kz)", () => {
+    const { metadata, history } = leave([opens, blocks(alpha)]);
+    const record = describeDependent("pm-beta", { metadata, body: "" }, history.slice(0, -1), { ...unblocking, isLinked: false });
+    expect(isBlockedSince(history, record, closureOf("open").statuses)).toBe(true);
+  });
+
+  it.each<[string, boolean, Write[]]>([
+    ["never closed", false, [opens]],
+    ["closed", true, [closes, edits]],
+    ["closed and opened again", false, [closes, opens]],
+  ])("tells by the entries that an item was %s: %s", (_name, expected, writes) => {
+    const { statuses } = closureOf("open");
+    expect(wasClosed(leave(writes).history, statuses)).toBe(expected);
+    expect(wasClosed([], statuses)).toBe(false);
   });
 
   it.each<[string, (history: HistoryEntry[]) => HistoryEntry[]]>([
