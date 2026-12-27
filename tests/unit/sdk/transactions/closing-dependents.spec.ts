@@ -763,11 +763,12 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
     });
   });
 
-  it.each([["at once", false], ["after a resume", true]])("undoes a row that closed a closed item once more together with an earlier one that blocked a dependent: %s (pm-f8r2kz)", async (_name, isResumed) => {
+  it.each([["at once", false, false], ["after a resume", true, false], ["with a history in the older layout", false, true]])("undoes a row that closed a closed item once more together with an earlier one that blocked a dependent: %s (pm-f8r2kz)", async (_name, isResumed, isOlder) => {
     await withBlocked(async (context) => {
       await context.client.create({ id: "gamma", title: "Gamma", type: "Task" });
       await context.client.close("alpha", "Done", evidence);
       await context.client.update("beta", { ...waitsForAlpha, author: "peer" });
+      if (isOlder) await useOlderLayout(context, "pm-alpha");
       const before = [await readItem(context, "alpha"), await readItem(context, "beta"), await readItem(context, "gamma")];
       const rows: BulkItemMutation[] = [{ op: "update", id: "gamma", options: waitsForAlpha }, closesAgain, refused];
       if (isResumed) {
