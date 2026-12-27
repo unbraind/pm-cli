@@ -42,6 +42,7 @@ import {
 import type { ItemDeferredField, ItemDocument, ItemMetadata } from "../../types/index.js";
 import { isCloseStatus } from "../../core/item/status.js";
 import { deferrableItemFieldByKey, outstandingDeferredFields } from "../../core/item/deferred-fields.js";
+import { announceDependentWrites } from "../../core/checkpoint/mutation-context.js";
 import { hashDocument } from "../../core/history/history.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
 import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, type ClaimOwnership } from "./released-claim.js";
@@ -377,14 +378,17 @@ async function autoUnblockResolvedDependents(
   pmRoot: string,
   settings: Awaited<ReturnType<typeof readSettings>>,
   items: ItemMetadata[],
-  closedId: string,
+  /** The id the closure was planned for, and the one the stored item records, which can differ. */
+  closedIds: readonly [string, string],
   author: string,
   statusRegistry: RuntimeStatusRegistry,
   typeToFolder: Record<string, string>,
   commandScope: readonly string[],
   releasedClaim: ReleasedClaimReceipt | undefined,
 ): Promise<string[]> {
+  const [closedId] = closedIds;
   const candidates = findAutoUnblockCandidates(items, closedId, statusRegistry);
+  const writeDependent = await announceDependentWrites(pmRoot, closedIds, candidates.map(({ id }) => id));
   /** The blockers of the dependent as locked and their state now, whichever side names the link, by the rule every read surface uses. */
   const currentBlockers = async (metadata: ItemMetadata): Promise<ReturnType<typeof resolveItemBlockers>> => {
     const current = await listAllItemMetadataLight(pmRoot, settings.item_format, typeToFolder, undefined, settings.schema);
@@ -403,7 +407,7 @@ async function autoUnblockResolvedDependents(
     let blockerIds = candidate.blocker_ids;
     let skipped: string | undefined;
     try {
-      const unblocked = await mutateItem({
+      const unblocked = await writeDependent(candidate.id, () => mutateItem({
         pmRoot,
         settings,
         id: candidate.id,
@@ -451,7 +455,7 @@ async function autoUnblockResolvedDependents(
             changedFields,
           };
         },
-      });
+      }));
       if (skipped !== undefined) {
         warnings.push(`auto_unblock_skipped:${unblocked.item.id}:${skipped}`);
         continue;
@@ -1280,6 +1284,26 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
   return { result, completion, releasedClaim, transitionWarnings };
 }
 
+/** What a tracker holds now, as far as unblocking dependents depends on it. */
+async function readDependentScope(pmRoot: string) {
+  const settings = await readSettings(pmRoot);
+  const typeToFolder = resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).type_to_folder;
+  const items = await listAllItemMetadataLight(pmRoot, settings.item_format, typeToFolder, undefined, settings.schema);
+  return { settings, typeToFolder, items, statusRegistry: resolveRuntimeStatusRegistry(settings.schema) };
+}
+
+/** Whether a closed item still blocks a dependent it resolves, as after a stop between its closure and the unblocking. */
+export async function hasWaitingDependents(pmRoot: string, closedId: string): Promise<boolean> {
+  const { items, statusRegistry } = await readDependentScope(pmRoot);
+  return findAutoUnblockCandidates(items, closedId, statusRegistry).length > 0;
+}
+
+/** Unblock the dependents that a stored closure left waiting, and return the warnings its close would have reported. */
+export async function unblockWaitingDependents(pmRoot: string, closedId: string, author: string): Promise<string[]> {
+  const { settings, items, typeToFolder, statusRegistry } = await readDependentScope(pmRoot);
+  return autoUnblockResolvedDependents(pmRoot, settings, items, [closedId, closedId], resolveAuthor(author, settings.author_default), statusRegistry, typeToFolder, resolvePmCommandScopeArgs({ path: pmRoot }), undefined);
+}
+
 /** Unblock what the committed closure resolves and build its result. */
 export async function finishClose(plan: ClosePlan, { result, completion, releasedClaim }: WrittenClose): Promise<CloseOperationResult> {
   const { pmRoot, commandScope, settings } = plan;
@@ -1304,7 +1328,7 @@ export async function finishClose(plan: ClosePlan, { result, completion, release
         settings,
         // The dependents are the ones the stored item names, also where its closing update changed its links.
         plan.trackerItems.map((item) => (item.id === result.item.id ? result.item : item)),
-        plan.id,
+        [plan.id, result.item.id],
         author,
         plan.statusRegistry,
         plan.typeToFolder,

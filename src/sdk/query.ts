@@ -3,7 +3,37 @@
  *
  * Provides focused read, search, pagination, and context-ranking primitives.
  */
-export * from "./query/list.js";
+export {
+  BRIEF_LIST_FIELDS,
+  DEFAULT_COMPACT_LIST_FIELDS,
+  LIST_COMMAND_DEFAULT_PROJECTIONS,
+  LIST_SORT_FIELDS,
+  LIST_SORT_ORDER_VALUES,
+  _testOnly,
+  applyFilterValueEcho,
+  buildContentFilterEcho,
+  buildGovernanceMissingFilterEcho,
+  listListProjectionFields,
+  resolveContentFieldFilters,
+  resolveMissingMetadataFilters,
+  runList,
+  type FilterValueEchoEntry,
+  type ListCommandName,
+  type ListCompactResult,
+  type ListFullResult,
+  type ListOptions,
+  type ListProjectedItem,
+  type ListProjectedItemCore,
+  type ListProjectionMode,
+  type ListResult,
+  type ListResultItem,
+  type ListSortField,
+  type ListSortOrder,
+  type ListTreeItem,
+  type ListTreeMetadata,
+  type ListVerboseResult,
+  type ListedItem,
+} from "./query/list.js";
 export type { PmReadOutputMetadata } from "./read-output-contracts.js";
 export * from "./query/complete-list.js";
 export * from "./query/search.js";
@@ -102,7 +132,6 @@ export type { ContextDepth, ContextSectionName, ContextSettings, HistoryEntry, I
 export type { ContentFieldFilters } from "../core/governance/content-fields.js";
 export type { MissingMetadataFilters } from "../core/governance/metadata-coverage.js";
 export type { CliFlagContract } from "./cli-contracts/flag-contracts.js";
-export type { FilterValueEchoEntry } from "./query/list.js";
 export type { SearchRenderingQueryExpansion, SearchRenderingRerank } from "./query/search-rendering.js";
 export type { ImplicitSemanticFallbackReason, VectorIndexRecovery, VectorIndexRecoveryRegistrations } from "./query/search/semantic.js";
 export type { FindDuplicateClustersOptions } from "./similarity.js";

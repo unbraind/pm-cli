@@ -365,6 +365,9 @@ refuses after the budget. Without an explicit `maxWaitMs` such a wait is capped
 at 120 seconds (or the budget, when larger). Item mutations, restore and the
 hierarchy lock use the progress policy. Force does not bypass an unexpired lock whose owner is
 alive or unverifiable. TTL expiry permits removal regardless of owner liveness.
+The TTL that counts is the one the caller passes. With `{ respectOwner: "lease" }`
+a caller also waits for the TTL the owner recorded, where that is longer, and with
+`{ respectOwner: true }` for as long as the owner is known to run.
 
 An expired holder can keep running, so fence the protected write with
 `acquireLockLease`. With the built-in lock provider, `fence(commit)` runs
@@ -491,6 +494,49 @@ See
 [Configuration](CONFIGURATION.md#common-settings) for host identity, local
 recovery audit receipts and `PM_LOCK_WAIT_MS` precedence. Extension lock
 providers retain responsibility for their own ownership and recovery policy.
+
+### Process identity and owner liveness
+
+A package that records which process owns something, such as a lease, a worker
+or a training run, can later ask whether that process still runs. A PID alone
+does not answer that, because the system gives it to another process after the
+first one ended ([pm-gh1908](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1908.toon);
+tracker record excluded from npm).
+
+```ts
+import { captureProcessIdentity, inspectProcessOwner } from "@unbrained/pm-cli/sdk/runtime";
+
+const owner = await captureProcessIdentity();            // this process
+const worker = await captureProcessIdentity(child.pid);  // a child, right after its start
+await saveRecord({ owner, worker });                      // plain JSON
+
+const state = await inspectProcessOwner((await readRecord()).owner);
+// "alive": keep out. "dead": the resource is free. "unknown": apply your own expiry.
+```
+
+| Host    | What an identity holds                                                       | What `inspectProcessOwner` answers |
+| ------- | ---------------------------------------------------------------------------- | ---------------------------------- |
+| Linux   | PID, `host_identity` (boot and PID namespace) and `process_start_identity`    | `alive`, `dead` or `unknown`       |
+| macOS   | PID alone                                                                    | `unknown`                          |
+| Windows | PID alone                                                                    | `unknown`                          |
+
+- `dead` needs proof: the boot and PID namespace of the capture, and a PID that
+  is free or belongs to a process with another start. `alive` needs the same
+  PID and start. A process that ended counts as alive until its parent has
+  collected its exit status.
+- `unknown` covers another host, another boot of the same host, another PID
+  namespace, a missing or malformed coordinate and a probe the system denied.
+  Do not take a resource over at once because of it: that can start a second
+  owner. Give the record an expiry its owner renews, as the locks of the tracker
+  do with their TTL.
+- Neither function reads the clock, so a stepped or corrected system time
+  changes no answer.
+- `inspectProcessOwner` accepts any value from a stored record and sends no
+  signal. `captureProcessIdentity` refuses a PID that is no positive integer
+  with a `TypeError`.
+
+The locks above use the same two functions, so a package and the tracker agree
+on whether an owner lives.
 
 ### Portable merge settlement
 
@@ -1649,9 +1695,22 @@ argument, `inspect(recorded, captured)` receive it too. A step that looks its
 target up by a name should record the target there and read it back, so that all
 of its calls act on one record when another writer deletes or replaces it. Every
 call receives a copy: changing it does not change what a rollback restores.
+A mutation that finds out only on its way what else it changes awaits the second
+argument of `apply(captured, recapture)` before it does: `recapture(data)`
+durably replaces what the start captured. An `inspect()` that finds the mutation
+stored, but not yet all that follows from it, answers
+`{ state: "pending", unfinished: true }`: the coordinator then applies the step
+again to finish it, keeps its receipt, and compensates it like an applied one.
 `lockTtlSeconds` (default `30`) and `lockWaitMs` (default `3000`) let callers
 size the writer lease above their longest expected attempt and choose their
 contention budget; both must be positive integers.
+Another coordinator, or a snapshot restore, waits until the time the holder asked
+for has passed, also when it asks for less itself; only a holder that is proven
+dead is replaced sooner. Every journal write is fenced with that lease. An
+attempt that took longer and lost the lock stops with `lock_lost` before its next
+journal write and undoes nothing, since another coordinator may continue the same
+journal by then. Commit the same plan again to continue it
+([pm-wisa26](../.agents/pm/issues/pm-wisa26.toon)).
 
 If a process stops between the domain write and the journal update, rerunning
 the same plan discovers the already-applied step and continues. An ordinary
@@ -2035,7 +2094,18 @@ the idempotency key and are compensated by closing the item (or deleting it
 with `createCompensation: "delete"`). A rollback close completes no work, so it
 skips close validation and does not auto-unblock the items the compensated
 item blocks: those may be other writers' items, and keep it as a closed
-blocker. Inspection decides ownership from
+blocker. The dependents that a closing row unblocked are a part of that row
+([pm-22pvb2](../.agents/pm/issues/pm-22pvb2.toon)): its receipt names them in
+`dependent_ids`, the history entry of each names the step, and undoing the row
+blocks them again. Where another writer changed such a dependent meanwhile, only
+the fields that unblocking changed and nobody changed since return. A batch that
+stopped after a closure but before the unblocking finishes it when it resumes.
+While a batch is unfinished, history maintenance leaves the items it names as
+they are ([pm-1o19vg](../.agents/pm/issues/pm-1o19vg.toon)): `historyCompact`,
+`historyRedact` and `historyRepair` refuse with `history_transaction_unfinished`
+and list the batches in `context.transaction_ids`, and bulk compaction skips
+these streams. A retry refuses a started row with `transaction_partial_mutation`
+when a forced rewrite left no proof whether the row wrote. Inspection decides ownership from
 immutable history: an existing item counts as the row's own create only when
 its history opens with a create carrying that transaction step's marker (a
 marker match, which a create copying the marker can imitate until

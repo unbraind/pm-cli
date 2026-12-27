@@ -2,11 +2,13 @@ id: pm-22pvb2
 title: "Undoing a transaction leaves the dependents its closing row unblocked, and can fail over them"
 description: "A close row, or an update row that closes, unblocks the dependents of its item in writes of their own. These carry no step and no undo receipt."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: dependencies,lifecycle,sdk,transactions
 created_at: "2026-12-25T19:27:11.511Z"
-updated_at: "2026-12-26T02:56:07.680Z"
+updated_at: "2026-12-27T02:01:53.160Z"
+closed_at: "2026-12-27T02:01:53.022Z"
+completed_at: "2026-12-27T02:01:53.022Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: Undoing a batch returns every dependent its closing rows unblocked to its state before; A row of the same batch that changed such a dependent is undone as well; A change another writer made to the dependent meanwhile is kept
@@ -15,14 +17,36 @@ risk: medium
 confidence: high
 severity: medium
 repro_steps: "Create A and a blocked B that A blocks. Commit a batch with an update of the title of B, an update that closes A with a reason, and a row that fails. Compare B with its state before the batch."
+resolution: "The receipt of a closing row names the dependents before they are written, and their history names the step. The rollback returns their earlier version, or only the fields nobody changed since. A resumed batch finishes an interrupted unblocking."
 expected_result: Both items are as before the batch
-actual_result: Without the title row B stays open; with it the undo stops with transaction_partial_mutation
+actual_result: "Both items are as before the batch, also with a row of the same batch on the dependent; a change of another writer stays"
 affected_version: 2026.12.25
 component: sdk
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-9u18ud,discovered_from,"2026-12-25T19:27:11.511Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-27T02:00:42.963Z","harness:claude-code","The dependents that a closing row unblocks are now a part of that row. The receipt in the journal names them (dependent_ids) before the first one is written, and the history entry of each names the step. Undoing the row returns each dependent to its version before; an earlier row of the same batch on such a dependent is then undone as well.\n\nWhere another writer changed a dependent meanwhile, only the fields that unblocking changed and nobody changed since return, and removed links return beside new ones. A batch that stopped between the closure and the unblocking finishes the unblocking when it resumes: the inspection answers pending with unfinished, and the closure is not written twice.\n\nThe step contract of the workspace transaction gained two optional parts for this: a second argument of apply, recapture(data), and the field unfinished of an inspection.\n\nTests: tests/unit/sdk/transactions/closing-dependents.spec.ts (33 cases: close, close-task and update rows, resume, abandon, peers, deleted and recreated dependents, damaged receipts).\n"
 notes[3]{created_at,author,text}:
   "2026-12-25T21:23:54.712Z","harness:claude-code","The gap also applies to a row that closes a canceled item, which a batch can do since GH-1904: a dependent that the closure unblocked stays unblocked when a later row fails."
   "2026-12-26T02:01:42.781Z","harness:claude-code","Two more cases to cover: a batch that stops after the closure of its row but before the dependents were unblocked never unblocks them when it resumes, and a dependent that was deleted and created again under the same id must not be changed by an undo."
   "2026-12-26T02:56:07.680Z","harness:claude-code","Checked again during the review of PR #1907: with a dependent blocked by the item of a closing row and a later row that fails, both 2026.12.25 and the change return the item to open and leave the dependent unblocked. The remaining work is unchanged."
+files[5]{path,scope}:
+  src/core/checkpoint/mutation-context.ts,project
+  src/sdk/item-transaction.ts,project
+  src/sdk/lifecycle/close.ts,project
+  src/sdk/workspace-transaction.ts,project
+  tests/unit/sdk/transactions/closing-dependents.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/transactions/closing-dependents.spec.ts,project,"harness:claude-code","2026-12-27T00:49:13.079Z",local_mutation,feat/sdk-process-identity-transaction-integrity
+docs[1]{path,scope}:
+  docs/SDK.md,project
+close_reason: Undoing a transaction returns the dependents that its closing rows unblocked
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-22pvb2
+  gate_id: closing-dependents
+  negative_control: "With the undo of the dependents left out, the undo cases of closing-dependents.spec.ts fail; with an interrupted closure inspected as applied, two resume cases do"
+  local_checks[2]: tests/unit/sdk/transactions/closing-dependents.spec.ts passed,tests/unit/sdk/transactions/coordinator-lease.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: "Found by a review of pull request 1906; the same on main for a closing update of an open item. When a later row fails, the closed item is restored, but its dependents stay open. When an earlier row of the batch changed such a dependent, its own undo then meets an entry nobody claims and stops with transaction_partial_mutation. Possible direction: attribute the unblocking writes to the step and record their targets in its receipt, or unblock only after the batch commits."

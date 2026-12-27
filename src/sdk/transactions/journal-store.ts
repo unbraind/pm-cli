@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import { constants, open, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { isFileMissingError, writeFileAtomic } from "../../core/fs/fs-utils.js";
+import { acquireLockLease, type LockLease } from "../../core/lock/lock.js";
 import { nowIso } from "../../core/shared/time.js";
 import type { WorkspaceTransactionJournal, WorkspaceTransactionJsonValue } from "../workspace-transaction.js";
 
@@ -29,6 +30,16 @@ export const WORKSPACE_TRANSACTION_LOCK_ID = "sdk-workspace-transaction";
 export const DEFAULT_LOCK_TTL_SECONDS = 30;
 /** How long a caller waits for the coordinator lock unless it chooses otherwise. */
 export const DEFAULT_LOCK_WAIT_MS = 3_000;
+
+/**
+ * Take the coordinator lock for work that writes to the tracker as a whole. A
+ * holder keeps it for the time it asked for itself, so a caller that needs
+ * less cannot take it from a longer one that still runs (pm-wisa26). A holder
+ * on this host that is proven dead is replaced at once.
+ */
+export function acquireCoordinatorLease(pmRoot: string, ttlSeconds: number, author: string, waitMs: number): Promise<LockLease> {
+  return acquireLockLease(pmRoot, WORKSPACE_TRANSACTION_LOCK_ID, ttlSeconds, author, false, false, waitMs, { respectOwner: "lease" });
+}
 
 /** The end of a snapshot: indented JSON closes at the first column once, and escapes the line breaks in its texts. */
 const SNAPSHOT_END = "\n}\n";

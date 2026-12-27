@@ -24806,6 +24806,23 @@
     },
     {
       "aliases": [],
+      "canonical_code": "history_transaction_unfinished",
+      "class": "conflict",
+      "code": "history_transaction_unfinished",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 4,
+      "meaning": "History transaction unfinished condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/transactions/unfinished.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "history_union_rebase_conflict",
       "class": "conflict",
       "code": "history_union_rebase_conflict",

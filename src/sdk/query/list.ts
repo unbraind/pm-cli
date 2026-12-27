@@ -55,17 +55,14 @@ import {
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import type { GlobalOptions } from "../../core/shared/command-types.js";
 import { PmCliError } from "../../core/shared/errors.js";
+import { ownCopy } from "../../core/shared/own-copy.js";
 import {
   compareTimestampStrings,
   matchesTimestampFilters,
   nowIso,
   resolveIsoOrRelative,
 } from "../../core/shared/time.js";
-import {
-  listAllItemMetadata,
-  listAllItemMetadataLight,
-  listAllItemMetadataWithBody,
-} from "../../core/store/item-store.js";
+import { listSharedItemMetadata } from "../../core/store/item-store.js";
 import {
   HEAVY_METADATA_KEYS,
   readItemMetadataDerivedIndexStateUnder,
@@ -1739,30 +1736,14 @@ async function loadListItems(
   const contentNeedsCollections =
     contentFiltersNeedCollections(contentFieldFilters);
   const contentNeedsBody = contentFiltersNeedBody(contentFieldFilters);
-  if (options.includeBody || projectionNeedsBody || contentNeedsBody) {
-    return await listAllItemMetadataWithBody(
-      runtime.pmRoot,
-      runtime.settings.item_format,
-      runtime.typeRegistry.type_to_folder,
-      listWarnings,
-      runtime.settings.schema,
-    );
-  }
-  if (projectionNeedsCollections || contentNeedsCollections) {
-    return await listAllItemMetadata(
-      runtime.pmRoot,
-      runtime.settings.item_format,
-      runtime.typeRegistry.type_to_folder,
-      listWarnings,
-      runtime.settings.schema,
-    );
-  }
-  return await listAllItemMetadataLight(
+  const { item_format: preferredFormat, schema } = runtime.settings;
+  const includeBody = options.includeBody === true || projectionNeedsBody || contentNeedsBody;
+  // The query goes through every item and returns a page, which its caller copies.
+  return await listSharedItemMetadata(
     runtime.pmRoot,
-    runtime.settings.item_format,
-    runtime.typeRegistry.type_to_folder,
+    { preferredFormat, typeToFolder: runtime.typeRegistry.type_to_folder, schema },
     listWarnings,
-    runtime.settings.schema,
+    { includeBody, includeCollections: includeBody || projectionNeedsCollections || contentNeedsCollections },
   );
 }
 
@@ -2079,6 +2060,20 @@ export function runList(
 ): Promise<ListResult>;
 /** Execute a list query with projection-aware public result typing. */
 export async function runList(
+  status: ItemStatus | undefined,
+  options: ListOptions,
+  global: GlobalOptions,
+): Promise<ListResult> {
+  const result = await runSharedList(status, options, global);
+  return { ...result, items: ownCopy(result.items) };
+}
+
+/**
+ * Run a list query without copying its rows, for a query of pm that reads whole
+ * trackers through it: it edits no value of a row, and copies each one that it
+ * puts into its own result or gives to an extension.
+ */
+export async function runSharedList(
   status: ItemStatus | undefined,
   options: ListOptions,
   global: GlobalOptions,

@@ -51,6 +51,7 @@ import { normalizeItemId, normalizeRawItemId } from "../item/id.js";
 import {
   acquireItemMetadataDerivedIndexLock,
   listAllDocumentCandidatesCached,
+  listSharedDocumentCandidates,
   listAllDocumentsCached,
   listAllDocumentsCachedLight,
   publishItemMetadataDerivedIndex,
@@ -322,7 +323,9 @@ export async function readLocatedItemSnapshot(
  * List the metadata of every item of a tracker. An omitted format, folder map
  * or schema is the one of the tracker's settings, so a call with only the path
  * returns the items of custom types as well. A given folder map is kept: only
- * the folders it names are read.
+ * the folders it names are read. The result is the caller's own: editing a
+ * returned item, or a list or object in it, stores nothing and never changes
+ * what a later read returns.
  */
 export async function listAllItemMetadata(
   pmRoot: string,
@@ -345,11 +348,29 @@ export async function listAllItemMetadata(
 }
 
 /**
+ * Read the metadata of every item without copying it, for a read of pm that
+ * goes through all items and returns few of them. The values belong to the
+ * cache of the process: such a read edits none, and copies those it returns or
+ * gives to an extension.
+ */
+export async function listSharedItemMetadata(
+  pmRoot: string,
+  scope: { preferredFormat: ItemFormat | undefined; typeToFolder: Record<string, string>; schema: RuntimeSchemaSettings | undefined },
+  warnings: string[] | undefined,
+  tiers: { includeBody: boolean; includeCollections: boolean },
+): Promise<Array<ItemMetadata & { body?: string }>> {
+  await assertReadableTrackerRoot(pmRoot);
+  const candidates = await listSharedDocumentCandidates(pmRoot, scope.preferredFormat, scope.typeToFolder, warnings, scope.schema, tiers);
+  recordItemMetadataEnumeration(candidates.length);
+  return candidates.map(({ metadata, body }) => (tiers.includeBody ? { ...metadata, body: body! } : metadata));
+}
+
+/**
  * Light variant of {@link listAllItemMetadata}: returns item-metadata WITHOUT the heavy
  * collection fields (comments/notes/learnings/files/tests/test_runs/docs). Skips the
  * large collections cache so the hot list path stays cheap. Only use for callers that
  * read just the light scalar/small fields — see {@link listAllDocumentsCachedLight}.
- * Omitted arguments default as they do there.
+ * Omitted arguments default as they do there, and the result is the caller's own as well.
  */
 export async function listAllItemMetadataLight(
   pmRoot: string,
@@ -391,7 +412,8 @@ export async function listAllItemStorageLight(
 
 /**
  * List item metadata with bodies, optionally bypassing the derived-index fast path when an integrity workflow must
- * re-read authoritative files. Omitted arguments default as in {@link listAllItemMetadata}.
+ * re-read authoritative files. Omitted arguments default as in {@link listAllItemMetadata}, and the result is the
+ * caller's own as well.
  */
 export async function listAllItemMetadataWithBody(
   pmRoot: string,

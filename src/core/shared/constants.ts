@@ -429,14 +429,30 @@ export const TELEMETRY_ERROR_CATEGORY_BY_CODE: Readonly<
   unknown_error: "runtime",
 });
 
-/** Implements resolve telemetry error category for the public runtime surface of this module. */
+/** The category an exit code stands for. A generic failure or a partial effect names no kind of error. */
+const TELEMETRY_ERROR_CATEGORY_BY_EXIT_CODE: ReadonlyMap<number, TelemetryErrorCategory> = new Map([
+  [EXIT_CODE.USAGE, "usage"],
+  [EXIT_CODE.NOT_FOUND, "validation"],
+  [EXIT_CODE.CONFLICT, "conflict"],
+  [EXIT_CODE.DEPENDENCY_FAILED, "runtime"],
+]);
+
+/**
+ * Group an error for telemetry by its code. Where the code says nothing about
+ * the kind of error, as the codes of packages often do, the exit code decides
+ * (pm-gh1911). The answer is `unknown` where neither does.
+ */
 export function resolveTelemetryErrorCategory(
   errorCode: string | undefined,
+  exitCode?: number,
 ): TelemetryErrorCategory {
-  const normalized = (errorCode ?? "").trim().toLowerCase();
-  if (normalized.length === 0) {
-    return "unknown";
-  }
+  const category = categoryOfErrorCode((errorCode ?? "").trim().toLowerCase());
+  if (category !== "unknown" || exitCode === undefined) return category;
+  return TELEMETRY_ERROR_CATEGORY_BY_EXIT_CODE.get(exitCode) ?? "unknown";
+}
+
+/** Read the category from a normalized code alone: its explicit one, or the one that its name tells. */
+function categoryOfErrorCode(normalized: string): TelemetryErrorCategory {
   const explicit = TELEMETRY_ERROR_CATEGORY_BY_CODE[normalized];
   if (typeof explicit === "string") {
     return explicit;

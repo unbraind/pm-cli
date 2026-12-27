@@ -9,8 +9,8 @@ import {
 import {
   _testOnly as lockInternals,
   acquireLock,
-  isProcessIdentityAlive,
 } from "../../../../src/core/lock/lock.js";
+import { isProcessIdentityAlive } from "../../../../src/core/shared/process-identity.js";
 import {
   clearActiveExtensionHooks,
   setActiveExtensionHooks,

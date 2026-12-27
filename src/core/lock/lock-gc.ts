@@ -24,7 +24,7 @@ import {
   inspectConfinedLockDirectory,
   type ConfinedLockDirectory,
 } from "./lock-confinement.js";
-import { inspectLockOwner, type LockOwnerIdentity } from "./lock-owner.js";
+import { inspectProcessOwner, type RecordedProcessIdentity } from "../shared/process-identity.js";
 import { acquireStaleCleanupGate, recordDeadLockRecovery } from "./lock.js";
 import { isFileMissingError } from "../fs/fs-utils.js";
 import { PmCliError } from "../shared/errors.js";
@@ -87,7 +87,7 @@ export interface LockGcResult {
   entries: StaleLockScanEntry[];
 }
 
-interface ParsedLock extends LockOwnerIdentity {
+interface ParsedLock extends RecordedProcessIdentity {
   id: string;
   owner: string;
   created_at: string;
@@ -207,7 +207,7 @@ async function classifyObservedLock(
   const classified = classifyLockContent(file, raw, nowMs);
   if (classified.detail !== "active") return classified;
   const lock = parseLock(raw)!;
-  const state = await inspectLockOwner(lock);
+  const state = await inspectProcessOwner(lock);
   if (state === "unknown") return classified;
   return {
     detail: state === "dead" ? "owner_dead" : "active",

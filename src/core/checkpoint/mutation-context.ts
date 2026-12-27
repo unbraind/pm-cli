@@ -2,8 +2,9 @@
  * @module core/checkpoint/mutation-context
  *
  * Binds committed item effects to their bulk checkpoint or transaction step
- * without changing user-provided history messages or attributing another
- * item's side effects.
+ * without changing user-provided history messages. Writes to another item are
+ * attributed only where the command itself makes them as a consequence of its
+ * change, and a transaction step records those items first.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import path from "node:path";
@@ -18,6 +19,8 @@ interface MutationAttribution extends MutationTarget {
   historyMessage?: string;
   /** What the history entry says about the operation, whatever message it has. */
   historyContext: Record<string, unknown>;
+  /** Record durably, before they are written, which other items the operation changes as a consequence. */
+  recordDependents?: (itemIds: readonly string[]) => Promise<void>;
 }
 
 const mutationAttribution = new AsyncLocalStorage<MutationAttribution | undefined>();
@@ -61,7 +64,7 @@ export function withCheckpointMutation<T>({ checkpointId, ...target }: MutationT
 }
 
 /** Attribute the writes to one item to a transaction step. Its marker is the history message only where the row gives none (pm-nvzuj9). */
-export function withTransactionStepMutation<T>({ marker, ...target }: MutationTarget & { marker: string }, operation: () => Promise<T>): Promise<T> {
+export function withTransactionStepMutation<T>({ marker, ...target }: MutationTarget & Pick<MutationAttribution, "recordDependents"> & { marker: string }, operation: () => Promise<T>): Promise<T> {
   return withAttribution({ ...target, historyMessage: marker, historyContext: { item_transaction_step: marker } }, operation);
 }
 
@@ -69,6 +72,25 @@ export function withTransactionStepMutation<T>({ marker, ...target }: MutationTa
 function matchingContext(pmRoot: string, itemIds: readonly string[]): MutationAttribution | undefined {
   const context = mutationAttribution.getStore();
   return context?.pmRoot === path.resolve(pmRoot) && itemIds.includes(context.itemId) ? context : undefined;
+}
+
+/** Runs the write to one dependent of an attributed change. */
+export type DependentWriter = <T>(dependentId: string, write: () => Promise<T>) => Promise<T>;
+
+/**
+ * Announce the other items that a committed change of `itemIds` is about to
+ * change as a consequence, such as the dependents a closure unblocks, and
+ * answer how to run those writes. Within a transaction step they become a part
+ * of the step: its journal names them before the first one is written, and
+ * their history names the step, so a rollback finds and undoes them
+ * (pm-22pvb2). Anywhere else the writes stay without an attribution.
+ */
+export async function announceDependentWrites(pmRoot: string, itemIds: readonly string[], dependentIds: readonly string[]): Promise<DependentWriter> {
+  const context = matchingContext(pmRoot, itemIds);
+  if (context?.recordDependents === undefined || dependentIds.length === 0) return (_dependentId, write) => write();
+  await context.recordDependents(dependentIds);
+  const { historyContext } = context;
+  return (itemId, write) => withAttribution({ pmRoot, itemId, historyContext }, write);
 }
 
 /** Read the attribution at commit time. */

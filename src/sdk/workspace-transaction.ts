@@ -8,13 +8,13 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { appendWorkspaceAuditEvent, getWorkspaceHistoryPath, WORKSPACE_HISTORY_ID } from "../core/history/workspace-history.js";
 import { readHistoryEntries } from "./history-read.js";
-import { acquireLock } from "../core/lock/lock.js";
+import type { LockLease } from "../core/lock/lock.js";
 import { resolvePmRoot } from "../core/store/paths.js";
 import { nowIso } from "../core/shared/time.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { bindOptionalToReceiver } from "../core/shared/primitives.js";
-import { DEFAULT_LOCK_TTL_SECONDS, DEFAULT_LOCK_WAIT_MS, journalPath, readStoredJournal, recordJournalStep, type StoredJournal, WORKSPACE_TRANSACTION_LOCK_ID, writeJournal } from "./transactions/journal-store.js";
+import { acquireCoordinatorLease, DEFAULT_LOCK_TTL_SECONDS, DEFAULT_LOCK_WAIT_MS, journalPath, type JournalStepRecord, readStoredJournal, recordJournalStep, type StoredJournal, WORKSPACE_TRANSACTION_LOCK_ID, writeJournal } from "./transactions/journal-store.js";
 import { runAsCoordinatorCompensation } from "../core/store/transaction-coordinator-scope.js";
 
 /** Durable state reported by a transaction step inspection. */
@@ -44,6 +44,13 @@ export interface WorkspaceTransactionStepInspection {
    * the step again, so nothing of it is applied twice.
    */
   partial?: boolean;
+  /**
+   * For a pending step, that its mutation is stored but not yet all that
+   * follows from it. Applying the step again finishes it: the coordinator
+   * undoes nothing first and keeps what the start captured. A rollback
+   * compensates the step like an applied one.
+   */
+  unfinished?: boolean;
 }
 
 /** One idempotent forward mutation with an append-only compensation. */
@@ -62,8 +69,13 @@ export interface WorkspaceTransactionStep {
   prepareCompensation?(captured?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionJsonValue | undefined>;
   /** Opt in when compensation can reconcile partial apply effects still inspected as pending. */
   compensatePending?: boolean;
-  /** Apply the forward mutation, given what this start captured, and return a journal-safe result, or store nothing. */
-  apply(captured?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionJsonValue | undefined>;
+  /**
+   * Apply the forward mutation, given what this start captured, and return a
+   * journal-safe result, or store nothing. A mutation that finds out only on
+   * its way what else it changes awaits `recapture(data)` before it does: the
+   * data replaces durably what the start captured, so that a rollback knows it.
+   */
+  apply(captured?: WorkspaceTransactionJsonValue, recapture?: (data: WorkspaceTransactionJsonValue) => Promise<void>): Promise<WorkspaceTransactionJsonValue | undefined>;
   /** Idempotently reconcile this step's effects; opt-in adapters also handle pending partial apply failures. */
   compensate(data?: WorkspaceTransactionJsonValue): Promise<void>;
 }
@@ -116,7 +128,12 @@ export interface CommitWorkspaceTransactionOptions {
    * recorded ones, which leaves the journal unchanged.
    */
   assertRecordedRecoveryData?(recorded: WorkspaceTransactionJsonValue | undefined, journal: { status: WorkspaceTransactionJournalStatus }): void | Promise<void>;
-  /** Lock lifetime in seconds; size this above the longest expected attempt. */
+  /**
+   * Lock lifetime in seconds; size this above the longest expected attempt. No
+   * other coordinator takes the lock before it has passed, unless this process
+   * is proven dead. An attempt that takes longer may lose the lock, and then
+   * stops with `lock_lost` before its next journal write.
+   */
   lockTtlSeconds?: number;
   /** Maximum time to wait for the transaction coordinator lock. */
   lockWaitMs?: number;
@@ -412,6 +429,47 @@ function journalPlanMismatch(transactionId: string): PmCliError {
   );
 }
 
+/** One run of a coordinator: what its caller asked for, and the lease of the lock it runs under. */
+interface CoordinatorRun extends CommitWorkspaceTransactionOptions {
+  lease: LockLease;
+}
+
+/** Store the whole journal, only while this run still holds its lock. */
+function storeJournal(run: Pick<CoordinatorRun, "pmRoot" | "lease">, journal: WorkspaceTransactionJournal): Promise<void> {
+  return writeAsHolder(run.lease, journal, () => writeJournal(run.pmRoot, journal));
+}
+
+/** Record one step transition, only while this run still holds its lock. */
+function storeStep(run: Pick<CoordinatorRun, "lease">, journal: WorkspaceTransactionJournal, record: JournalStepRecord): Promise<void> {
+  return writeAsHolder(run.lease, journal, () => recordJournalStep(journal, record));
+}
+
+/**
+ * Write to a journal only as the holder of the coordinator lock. A run whose
+ * lease ended may find that another one continues the same journal, so it stops
+ * here: it writes nothing more, and compensates nothing the other relies on
+ * (pm-wisa26).
+ */
+async function writeAsHolder(lease: LockLease, { transactionId }: WorkspaceTransactionJournal, write: () => Promise<void>): Promise<void> {
+  try {
+    await lease.fence(write);
+  } catch (error: unknown) {
+    if (!isLostCoordinatorLock(error)) throw error;
+    const reread = `Read the transaction with readWorkspaceTransaction(pmRoot, ${JSON.stringify(transactionId)}), or for an item batch client.itemTransactions.status(${JSON.stringify(transactionId)}).`;
+    throw new PmCliError(`Workspace transaction ${transactionId} stopped, because it no longer holds the coordinator lock. ${error.message}`, error.exitCode, {
+      ...error.context,
+      required: "Commit the same plan again under the same transaction id once the lock is free: it continues where the journal stands. Pass a lockTtlSeconds above the longest expected attempt.",
+      why: "The lease of this run ended before its work did, so another coordinator may have taken the journal over. Writing on would mix the progress of both.",
+      nextSteps: [reread],
+    });
+  }
+}
+
+/** Whether a run stopped because it lost the coordinator lock. No item can have that lock's id while a coordinator runs. */
+function isLostCoordinatorLock(error: unknown): error is PmCliError {
+  return error instanceof PmCliError && error.code === "lock_lost" && error.context.item_id === WORKSPACE_TRANSACTION_LOCK_ID;
+}
+
 /** Status reads omit a plan; retired ids reach their dedicated refusal and compensated attempts can be replanned. */
 function matchesJournalSteps(journal: Partial<WorkspaceTransactionJournal>, recorded: readonly string[], requested: readonly string[] | undefined): boolean {
   return requested === undefined || journal.abandonment !== undefined || journal.status === "compensated" ||
@@ -453,7 +511,7 @@ function parseJournal(
 
 /** Resume matching progress or start a fresh compensated attempt with a copied recovery plan. */
 async function prepareJournalForApply(
-  options: CommitWorkspaceTransactionOptions,
+  options: CoordinatorRun,
   transactionId: string,
   author: string,
   stepIds: string[],
@@ -483,20 +541,20 @@ async function prepareJournalForApply(
       compensationData: createResultMap(),
       ...(options.recoveryData === undefined ? {} : { recoveryData: cloneJournalValue(options.recoveryData, "Transaction recovery data") }),
     };
-    await writeJournal(options.pmRoot, journal);
+    await storeJournal(options, journal);
     await emitTransition(options, journal, "prepared");
   }
   return { journal, recovered };
 }
 
 async function applyPreparedTransaction(
-  options: CommitWorkspaceTransactionOptions,
+  options: CoordinatorRun,
   journal: WorkspaceTransactionJournal,
   recovered: boolean,
 ): Promise<WorkspaceTransactionCommitResult> {
   try {
     await discoverAppliedSteps(journal, options.steps);
-    await writeJournal(options.pmRoot, journal);
+    await storeJournal(options, journal);
     const completed = new Set(journal.completedStepIds);
     const started = new Set(journal.startedStepIds);
     for (const step of options.steps) {
@@ -511,23 +569,13 @@ async function applyPreparedTransaction(
           await emitTransition(options, journal, "step_compensating", step.id);
           await compensateStep(options, journal, step);
         }
-        const compensationData = cloneOptionalJournalValue(
-          await step.prepareCompensation?.(capturedData(journal, step)),
-          `Step ${step.id} compensation data`,
-        );
         // Until its start is stored the step owns nothing, so a failed record never leads to its compensation.
-        await recordJournalStep(journal, { step: step.id, state: "started", value: compensationData });
-        setJournalEntry(
-          journal.compensationData,
-          step.id,
-          compensationData,
-          `Step ${step.id} compensation data`,
-        );
+        if (inspection.unfinished !== true) await captureForStep(options, journal, step, await step.prepareCompensation?.(capturedData(journal, step)));
         started.add(step.id);
         journal.startedStepIds = options.steps
           .map((candidate) => candidate.id)
           .filter((stepId) => started.has(stepId));
-        const appliedResult = await step.apply(capturedData(journal, step));
+        const appliedResult = await applyStep(options, journal, step);
         result = cloneOptionalJournalValue(
           appliedResult,
           `Step ${step.id} result`,
@@ -544,12 +592,12 @@ async function applyPreparedTransaction(
         result,
         `Step ${step.id} result`,
       );
-      await recordJournalStep(journal, { step: step.id, state: "completed", value: journal.results[step.id] });
+      await storeStep(options, journal, { step: step.id, state: "completed", value: journal.results[step.id] });
       await emitTransition(options, journal, "step_recorded", step.id);
     }
     await emitTransition(options, journal, "committing");
     journal.status = "committed";
-    await writeJournal(options.pmRoot, journal);
+    await storeJournal(options, journal);
     await emitTransition(options, journal, "committed");
     return {
       transactionId: journal.transactionId,
@@ -560,6 +608,7 @@ async function applyPreparedTransaction(
   } catch (error) {
     if (
       error instanceof WorkspaceTransactionInterruptedError ||
+      isLostCoordinatorLock(error) ||
       journal.status === "committed"
     )
       throw error;
@@ -573,6 +622,27 @@ async function applyPreparedTransaction(
       );
     }
     throw error;
+  }
+}
+
+/** Record that a step started, with what its compensation needs. Repeated while the step applies, it replaces that data. */
+async function captureForStep(options: CoordinatorRun, journal: WorkspaceTransactionJournal, step: WorkspaceTransactionStep, data: unknown): Promise<void> {
+  const label = `Step ${step.id} compensation data`;
+  const value = cloneOptionalJournalValue(data, label);
+  await storeStep(options, journal, { step: step.id, state: "started", value });
+  setJournalEntry(journal.compensationData, step.id, value, label);
+}
+
+/** Apply a started step, which may capture more for its compensation until its mutation ends. */
+async function applyStep(options: CoordinatorRun, journal: WorkspaceTransactionJournal, step: WorkspaceTransactionStep): Promise<WorkspaceTransactionJsonValue | undefined> {
+  let isApplying = true;
+  try {
+    return await step.apply(capturedData(journal, step), async (data) => {
+      if (!isApplying) throw new Error(`Step ${step.id} captured compensation data after its mutation ended`);
+      await captureForStep(options, journal, step, data);
+    });
+  } finally {
+    isApplying = false;
   }
 }
 
@@ -645,11 +715,11 @@ async function discoverAppliedSteps(
 }
 
 async function compensateAppliedSteps(
-  options: CommitWorkspaceTransactionOptions,
+  options: CoordinatorRun,
   journal: WorkspaceTransactionJournal,
 ): Promise<void> {
   journal.status = "compensating";
-  await writeJournal(options.pmRoot, journal);
+  await storeJournal(options, journal);
   await emitTransition(options, journal, "compensating");
   const completed = new Set(journal.completedStepIds);
   const started = new Set(journal.startedStepIds);
@@ -657,8 +727,8 @@ async function compensateAppliedSteps(
     if (!started.has(step.id) && !completed.has(step.id)) continue;
     let shouldCompensate: boolean;
     try {
-      const state = (await step.inspect(undefined, capturedData(journal, step))).state;
-      shouldCompensate = started.has(step.id) && (state === "applied" || (state === "pending" && step.compensatePending === true));
+      const { state, unfinished } = await step.inspect(undefined, capturedData(journal, step));
+      shouldCompensate = started.has(step.id) && (state === "applied" || (state === "pending" && (step.compensatePending === true || unfinished === true)));
     } catch {
       shouldCompensate = started.has(step.id);
     }
@@ -676,11 +746,11 @@ async function compensateAppliedSteps(
       .filter((stepId) => started.has(stepId));
     delete journal.results[step.id];
     delete journal.compensationData[step.id];
-    await recordJournalStep(journal, { step: step.id, state: "compensated" });
+    await storeStep(options, journal, { step: step.id, state: "compensated" });
     await emitTransition(options, journal, "step_compensated", step.id);
   }
   journal.status = "compensated";
-  await writeJournal(options.pmRoot, journal);
+  await storeJournal(options, journal);
   await emitTransition(options, journal, "compensated");
 }
 
@@ -733,7 +803,7 @@ export async function commitWorkspaceTransaction(
   const { assertRecordedRecoveryData: recordedCheck, onTransition, recoveryData } = options;
   const assertRecordedRecoveryData = bindOptionalToReceiver(recordedCheck, options);
   const observer = bindOptionalToReceiver(onTransition, options);
-  const stableOptions: CommitWorkspaceTransactionOptions = {
+  const stableOptions: Omit<CoordinatorRun, "lease"> = {
     pmRoot,
     transactionId,
     author,
@@ -744,16 +814,9 @@ export async function commitWorkspaceTransaction(
     ...(observer === undefined ? {} : { onTransition: observer }),
   };
 
-  const release = await acquireLock(
-    pmRoot,
-    WORKSPACE_TRANSACTION_LOCK_ID,
-    lockTtlSeconds,
-    author,
-    false,
-    false,
-    lockWaitMs,
-  );
+  const lease = await acquireCoordinatorLease(pmRoot, lockTtlSeconds, author, lockWaitMs);
   try {
+    const run: CoordinatorRun = { ...stableOptions, lease };
     const existing = await loadJournal(pmRoot, transactionId, stepIds);
     if (existing?.status === "abandoned" || existing?.abandonment !== undefined) throw retiredTransaction(existing);
     // The adapter judges a detached copy, so a check cannot rewrite the plan the journal persists, and an async check is awaited.
@@ -768,19 +831,19 @@ export async function commitWorkspaceTransaction(
         results: createResultMap(existing.results),
       };
     const prepared = await prepareJournalForApply(
-      stableOptions,
+      run,
       transactionId,
       author,
       stepIds,
       existing,
     );
     return await applyPreparedTransaction(
-      stableOptions,
+      run,
       prepared.journal,
       recovered || prepared.recovered,
     );
   } finally {
-    await release();
+    await lease.release();
   }
 }
 
@@ -827,7 +890,7 @@ export async function abandonWorkspaceTransaction(options: AbandonWorkspaceTrans
   if (supersededBy === identity.transactionId) throw new TypeError("Replacement transaction id must differ from the abandoned id");
   const lockTtlSeconds = positiveInteger(options.lockTtlSeconds, DEFAULT_LOCK_TTL_SECONDS, "Transaction lock TTL");
   const lockWaitMs = positiveInteger(options.lockWaitMs, DEFAULT_LOCK_WAIT_MS, "Transaction lock wait");
-  const release = await acquireLock(identity.pmRoot, WORKSPACE_TRANSACTION_LOCK_ID, lockTtlSeconds, identity.author, false, false, lockWaitMs);
+  const lease = await acquireCoordinatorLease(identity.pmRoot, lockTtlSeconds, identity.author, lockWaitMs);
   try {
     const journal = await loadJournal(identity.pmRoot, identity.transactionId);
     if (journal === undefined) throw new PmCliError(`Transaction ${identity.transactionId} was not found`, EXIT_CODE.NOT_FOUND);
@@ -840,15 +903,15 @@ export async function abandonWorkspaceTransaction(options: AbandonWorkspaceTrans
       if (supersededBy !== undefined && await loadJournal(identity.pmRoot, supersededBy) !== undefined) throw new PmCliError(`Replacement transaction ${supersededBy} already exists`, EXIT_CODE.CONFLICT);
       journal.schemaVersion = 2;
       journal.abandonment = { reason, author: identity.author, ...(supersededBy === undefined ? {} : { supersededBy }) };
-      await writeJournal(identity.pmRoot, journal);
+      await storeJournal({ ...identity, lease }, journal);
     }
-    if (journal.status !== "compensated") await compensateAppliedSteps({ ...options, ...identity, steps }, journal);
+    if (journal.status !== "compensated") await compensateAppliedSteps({ ...options, ...identity, steps, lease }, journal);
     await auditTransactionAbandonment(journal, identity.pmRoot, lockTtlSeconds, lockWaitMs);
     journal.status = "abandoned";
-    await writeJournal(identity.pmRoot, journal);
+    await storeJournal({ ...identity, lease }, journal);
     return journal;
   } finally {
-    await release();
+    await lease.release();
   }
 }
 

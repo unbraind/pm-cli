@@ -22,6 +22,7 @@ import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { readLocatedItem } from "../../core/store/item-store.js";
 import type { HistoryEntry, PmSettings } from "../../types/index.js";
+import { assertNoUnfinishedTransaction, unfinishedTransactionsOf } from "../transactions/unfinished.js";
 import type { HistorySubject } from "./subject.js";
 
 /** Built-in maintenance policies; each keeps its established diagnostics and hook names. */
@@ -131,6 +132,17 @@ function assertTransformableStream(
   }
 }
 
+/**
+ * Judge a planned rewrite against the unfinished transactions that name the
+ * item: refuse it, or, where the caller forces it, warn about each of them. A
+ * plan that only appends keeps every record they rely on.
+ */
+async function judgeUnfinishedTransactions<Result>({ pmRoot, subject, settings, operation, options }: HistoryMaintenanceParams<Result>, raw: string, rewrittenEntries: HistoryEntry[]): Promise<string[]> {
+  if (historyEntriesToRaw(rewrittenEntries).startsWith(raw)) return [];
+  if (options.force !== true) await assertNoUnfinishedTransaction(pmRoot, subject.id, settings.id_prefix, operation);
+  return (await unfinishedTransactionsOf(pmRoot, subject.id, settings.id_prefix)).map((transaction) => `history_transaction_unfinished:${subject.id}:${transaction}`);
+}
+
 /** Verify every transform before writing and reject concurrent item or stream changes under the lock. */
 export async function runHistoryMaintenance<Result>(
   params: HistoryMaintenanceParams<Result>,
@@ -169,6 +181,9 @@ export async function runHistoryMaintenance<Result>(
       EXIT_CODE.GENERIC_FAILURE,
     );
   }
+  const judge = () => judgeUnfinishedTransactions(params, planSnapshot.raw, plan.rewrittenEntries);
+  // A preview refuses what the write would refuse. The write asks again under the item lock.
+  const forced = plan.changed ? await judge() : [];
   const warnings =
     plan.changed && !options.dryRun
       ? await executeHistoryRewrite({
@@ -184,6 +199,7 @@ export async function runHistoryMaintenance<Result>(
           itemDocument: loadedItem?.document ?? null,
           /** Run the guarded plan or default rollback-safe stream replacement. */
           applyRewrite: async (verified) => {
+            await judge();
             await plan.beforeWrite?.();
             if (plan.applyRewrite) {
               await plan.applyRewrite(verified);
@@ -205,5 +221,5 @@ export async function runHistoryMaintenance<Result>(
               })),
         })
       : [];
-  return plan.report({ verification, warnings });
+  return plan.report({ verification, warnings: [...forced, ...warnings] });
 }

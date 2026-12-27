@@ -54,7 +54,7 @@ import {
   type ContextRankingSummary,
   type ContextPackingSummary,
 } from "./context.js";
-import { runList, type ListOptions } from "./list.js";
+import { runSharedList, type ListOptions } from "./list.js";
 import { scoreContextCandidatesWithActiveExtensions } from "../context-relevance.js";
 import {
   attachContextUsageServingReceipt,
@@ -882,12 +882,12 @@ export async function runNext(
   // resolution still sees items outside the caller's filters or --parent subtree —
   // otherwise a real blocker assigned to someone else (or a parent of a different
   // type) would be missing and the blocked item misread as ready.
-  const candidatesList = await runList(
+  const candidatesList = await runSharedList(
     undefined,
     nextListOptions(options, { excludeTerminal: true }),
     global,
   );
-  const corpusList = await runList(
+  const corpusList = await runSharedList(
     undefined,
     { excludeTerminal: false, noTruncate: true },
     global,

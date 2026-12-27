@@ -559,7 +559,7 @@ describe("messages and close reasons of transaction rows (pm-nvzuj9)", () => {
       await client.claim(id!, { author } as never);
       const batch = { pmRoot: pmPath, author, transactionId: "compacted", mutations: [{ op: "release", id: id!, options: { handoff: "blocked", message: "Review" } }] satisfies BulkItemMutation[] };
       await expect(commitItemMutations({ ...batch, onTransition: ({ transition }) => { if (transition === "step_recorded") throw new WorkspaceTransactionInterruptedError("Crash"); } })).rejects.toThrow("Crash");
-      await client.historyCompact(id!);
+      await client.historyCompact(id!, { force: true });
       await expect(client.itemTransactions.abandon(batch.transactionId, { reason: "Cancel" })).rejects.toMatchObject({ context: { code: "transaction_partial_mutation" } });
       expect((await client.get(id!)).item).toMatchObject({ status: "blocked" });
     });

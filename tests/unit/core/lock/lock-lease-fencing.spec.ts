@@ -10,8 +10,8 @@ import {
 import {
   _testOnly as lockTestOnly,
   acquireLockLease,
-  captureProcessIdentity,
 } from "../../../../src/core/lock/lock.js";
+import { captureProcessIdentity } from "../../../../src/core/shared/process-identity.js";
 import { writeFileAtomic } from "../../../../src/core/fs/fs-utils.js";
 import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 import { getHistoryPath, getLockPath } from "../../../../src/core/store/paths.js";

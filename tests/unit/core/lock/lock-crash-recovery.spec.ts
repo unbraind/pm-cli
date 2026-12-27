@@ -5,7 +5,7 @@ import {
   acquireLockLease,
   acquireStaleCleanupGate,
 } from "../../../../src/core/lock/lock.js";
-import * as lockOwner from "../../../../src/core/lock/lock-owner.js";
+import * as lockOwner from "../../../../src/core/shared/process-identity.js";
 import { getLockPath } from "../../../../src/core/store/paths.js";
 import { withTempDir } from "../../../helpers/temp.js";
 
@@ -22,7 +22,6 @@ it("preserves a replacement when an aged unverifiable owner releases its gate", 
     // Without host or start identity the owner is unverifiable on every platform,
     // so recovery reaches the age-based liveness check this race depends on.
     vi.spyOn(lockOwner, "captureProcessIdentity").mockResolvedValue({ pid: process.pid });
-    vi.spyOn(lockOwner, "captureLockOwnerIdentity").mockResolvedValue({});
     const releaseOriginal = await acquireStaleCleanupGate(lockPath, "shared");
     expect(releaseOriginal).not.toBeNull();
     const old = new Date(Date.now() - 2 * 60 * 60_000);
@@ -85,7 +84,7 @@ it.skipIf(process.platform !== "linux")(
       const { lockPath, gatePath, receipt } = await deadGate(root);
       const old = new Date(Date.now() - 120_000);
       await fs.utimes(gatePath, old, old);
-      vi.spyOn(lockOwner, "inspectLockOwner")
+      vi.spyOn(lockOwner, "inspectProcessOwner")
         .mockResolvedValueOnce("dead")
         .mockResolvedValue("unknown");
       const rename = fs.rename.bind(fs);
@@ -129,7 +128,7 @@ async function deadGate(root: string) {
   const gatePath = `${lockPath}.stale-cleanup`;
   await fs.mkdir(gatePath, { recursive: true });
   const receipt = JSON.stringify({
-    ...(await lockOwner.captureLockOwnerIdentity()),
+    ...(await lockOwner.captureProcessIdentity()),
     pid: process.pid,
     process_start_identity: "0",
     token: "dead-generation",
@@ -211,7 +210,7 @@ it.each(["live", "foreign", "legacy"])(
   async (kind) => {
     await withTempDir("pm-gate-retain-", async (root) => {
       const { lockPath, gatePath } = await deadGate(root);
-      const identity = await lockOwner.captureLockOwnerIdentity();
+      const identity = await lockOwner.captureProcessIdentity();
       const receipt = JSON.stringify({
         ...(kind === "legacy" ? {} : identity),
         pid: process.pid,
@@ -261,7 +260,7 @@ it.skipIf(process.platform !== "linux").each(["replacement", "removed"])(
       const { lockPath, gatePath } = await deadGate(root);
       const mkdir = fs.mkdir.bind(fs);
       const replacement = JSON.stringify({
-        ...(await lockOwner.captureLockOwnerIdentity()),
+        ...(await lockOwner.captureProcessIdentity()),
         pid: process.pid,
         token: "live-replacement",
       });

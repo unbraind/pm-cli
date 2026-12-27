@@ -45,6 +45,7 @@ import {
   type VectorStoreResolution
 } from "../../core/search/vector-stores.js";
 import type { GlobalOptions } from "../../core/shared/command-types.js";
+import { ownCopy } from "../../core/shared/own-copy.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import {
@@ -455,7 +456,7 @@ async function executeExtensionSearchProvider(
         tokens: prepared.tokens,
         options: prepared.options,
         settings: runtime.settings,
-        documents: filteredDocuments,
+        documents: ownCopy(filteredDocuments),
       }),
     );
     return normalizeExtensionProviderHits(
@@ -611,7 +612,12 @@ function validateEmptySearchCursor(options: Parameters<typeof createSearchCursor
 }
 
 /** Implements run search for the public runtime surface of this module. */
-export async function runSearch(
+export async function runSearch(rawQuery: string, rawOptions: SearchOptions, global: GlobalOptions): Promise<SearchResult> {
+  return ownCopy(await buildSearch(rawQuery, rawOptions, global));
+}
+
+/** Build the result, whose rows can still share values with the item index of the process. */
+async function buildSearch(
   rawQuery: string,
   rawOptions: SearchOptions,
   global: GlobalOptions,

@@ -189,7 +189,7 @@ function buildPostActionTelemetryOutcome(): TelemetryCommandOutcome {
   const ok = isPmSuccessfulExitCode(exitCode);
   const errorCode = readRecordString(result, "error_code", "errorCode") ?? inferPostActionErrorCode(ok, exitCode);
   const errorCategory =
-    normalizeTelemetryErrorCategory(readRecordString(result, "error_category", "errorCategory")) ?? (!ok ? resolveTelemetryErrorCategory(errorCode) : undefined);
+    normalizeTelemetryErrorCategory(readRecordString(result, "error_category", "errorCategory")) ?? (!ok ? resolveTelemetryErrorCategory(errorCode, exitCode) : undefined);
   const errorMessage = !ok ? (inferPostActionFailureMessage(result) ?? `command_exit_${exitCode}`) : undefined;
   const commandResolution =
     normalizeTelemetryCommandResolution(readRecordString(result, "command_resolution", "commandResolution")) ??

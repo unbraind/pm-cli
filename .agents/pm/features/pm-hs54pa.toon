@@ -1,0 +1,20 @@
+id: pm-hs54pa
+title: The CLI and MCP can neither list an unfinished item transaction nor resume or abandon it
+description: "A stopped item batch blocks history maintenance on its items, but only an SDK script can show or abandon it, and resuming it needs the original document."
+type: Feature
+status: open
+priority: 2
+tags[4]: "area:sdk",cli,transactions,ux
+created_at: "2026-12-27T01:07:38.106Z"
+updated_at: "2026-12-27T01:40:20.375Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "A command and an MCP action list the unfinished item transactions with status, age, progress and the items they name; one is shown with its retained rows; it can be resumed from the retained plan without the original document, and abandoned with a reason; the refusal of history maintenance names that command; the SDK offers the same list"
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: "pm transactions list names each unfinished item transaction with its operation, its rows and the rows already written; resume finishes it and abandon undoes the rows it wrote; the MCP server offers the same three actions"
+actual_result: "An unfinished item transaction is visible only as history_transaction_unfinished on one of its items, and only a program that still has the plan can resume it through the SDK"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-1o19vg,discovered_from,"2026-12-27T01:07:38.106Z","harness:claude-code","cli:create:dep",detected
+body: "Found while making history maintenance respect unfinished transactions (pm-1o19vg).\n\nAn item batch that stopped midway keeps a journal, and `history-compact`, `history-redact` and `history-repair` now refuse the items it names until the batch is settled. The refusal can only name two ways out: commit the same document again with `pm item mutate --transaction-id <id>`, which needs the original document, or call `client.itemTransactions.abandon(<id>, { reason })` from a script. Neither the CLI nor MCP can show which batches are unfinished, what rows they recorded, or abandon one.\n\nThe SDK has everything needed: `readItemTransaction`, `client.itemTransactions.status`, `.abandon`, and the retained plan with its rows and their progress. Only `list` is missing: `unfinishedTransactionsOf` answers for one item.\n\nPossible shape, to be decided against the target grammar of the command epic: `pm item transactions` (list with status, age, rows done and items named), `pm item transactions <id>` (one journal with its plan), `pm item transactions <id> --resume` from the retained plan, and `pm item transactions <id> --abandon --reason <text>`."

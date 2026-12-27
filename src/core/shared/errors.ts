@@ -156,6 +156,8 @@ export interface PmCliErrorContext {
   path?: string;
   /** Item whose document could not be decoded or parsed. */
   item_id?: string;
+  /** Unfinished transactions that a refused operation would have cut off from what they still need. */
+  transaction_ids?: string[];
   /** Ordered mutation that failed semantic preview validation. */
   transaction_operation?: {
     /** Zero-based position in the resolved batch. */

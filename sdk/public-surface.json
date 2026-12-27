@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2229,
+    "covered_symbols": 2233,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2230
+    "required_symbols": 2234
   },
   "breaking_acknowledgements": [
     {
@@ -3889,6 +3889,19 @@
       ],
       "package_version": "2026.12.26",
       "reason": "pm-dnmyau and pm-hwqp51 widen two types: a workspace-transaction step callback may read the data the step captured as an added last argument, and the options type of a release row also names the options it supports, such as pause and handoff, beside the open options it took before. setActiveExtensionRegistrations takes the tracker the extensions were activated for as an optional second argument. A callback without a parameter of its own runs unchanged. The first parameter of apply and prepareCompensation and the second one of inspect receive the captured data, so a callback that declares one must accept a WorkspaceTransactionJsonValue there. Code that hands such a callback on receives what its new caller passes there: Promise.resolve().then(step.apply) no longer compiles, because the captured data is never void."
+    },
+    {
+      "changes": [
+        "signature ./sdk:AcquireLockOptions",
+        "signature ./sdk:HistoryCompactBulkItemResult",
+        "signature ./sdk:PmCliErrorContext",
+        "signature ./sdk:resolveTelemetryErrorCategory",
+        "signature ./sdk:WorkspaceTransactionStep",
+        "signature ./sdk:WorkspaceTransactionStepInspection",
+        "signature ./sdk/runtime:AcquireLockOptions"
+      ],
+      "package_version": "2026.12.26",
+      "reason": "Additive only: AcquireLockOptions.respectOwner also takes \"lease\", a workspace transaction step's apply is given a second argument it may ignore, an inspection may answer unfinished, bulk compaction rows and errors may carry transaction_ids, bulk compaction has one more skip reason, and resolveTelemetryErrorCategory takes an optional exit code; no member is removed and every existing call keeps its type."
     }
   ],
   "entrypoints": {
@@ -4079,7 +4092,7 @@
           "classification": "advanced_export",
           "kind": "type",
           "name": "AcquireLockOptions",
-          "signature": "export type AcquireLockOptions = { createParentDirectories?: boolean; maxWaitMs?: number; waitPolicy?: \"total\" | \"progress\"; respectOwner?: boolean; };"
+          "signature": "export type AcquireLockOptions = { createParentDirectories?: boolean; maxWaitMs?: number; waitPolicy?: \"total\" | \"progress\"; respectOwner?: boolean | \"lease\"; };"
         },
         {
           "classification": "supported",
@@ -6156,6 +6169,12 @@
           "kind": "interface",
           "name": "CapturedBoundaryRecord",
           "signature": "export interface CapturedBoundaryRecord { id: string; producer: string; consumer: string; format: string; fixture_path: string; }"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "captureProcessIdentity",
+          "signature": "(pid?: number) => Promise<ProcessIdentity> | calls: (pid?: number) => Promise<ProcessIdentity>"
         },
         {
           "classification": "advanced_export",
@@ -11435,7 +11454,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "HistoryCompactBulkItemResult",
-          "signature": "export interface HistoryCompactBulkItemResult extends ItemRevisionConflictRowFields { id: string; outcome: \"compacted\" | \"skipped\" | \"errored\"; entries_before: number; entries_after: number | null; skip_reason: HistoryCompactBulkSkipReason | null; changed: boolean; error: string | null; }"
+          "signature": "export interface HistoryCompactBulkItemResult extends ItemRevisionConflictRowFields { id: string; outcome: \"compacted\" | \"skipped\" | \"errored\"; entries_before: number; entries_after: number | null; skip_reason: HistoryCompactBulkSkipReason | null; transaction_ids?: string[]; changed: boolean; error: string | null; }"
         },
         {
           "classification": "advanced_export",
@@ -12048,6 +12067,12 @@
           "kind": "function",
           "name": "inspectMergeReceiptEvidence",
           "signature": "(cwd: string, options?: { includeReconciled?: boolean; includeLossless?: boolean; pmRoot?: string; }) => Promise<MergeReceiptEvidenceScan> | calls: (cwd: string, options?: { includeReconciled?: boolean; includeLossless?: boolean; pmRoot?: string; }) => Promise<MergeReceiptEvidenceScan>"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "inspectProcessOwner",
+          "signature": "(identity: unknown) => Promise<ProcessOwnerState> | calls: (identity: unknown) => Promise<ProcessOwnerState>"
         },
         {
           "classification": "advanced_export",
@@ -16277,7 +16302,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "PmCliErrorContext",
-          "signature": "export interface PmCliErrorContext { side_effects?: Array<{ path: string; op: string; record_hash?: string; }>; changed?: false; code?: string; original_code?: string; id?: string; path?: string; item_id?: string; transaction_operation?: { index: number; op: string; id: string; }; preview_storage?: { storage_area: string; relative_entry?: string; entry_redacted: boolean; }; tombstone?: { deleted: true; deleted_at: string; recoverable: boolean; last_materialized_version: number | null; }; policy_violations?: Array<{ policy_id: string; rule: string; description?: string; missing_fields: string[]; }>; policy_violation_count?: number; item_path?: string; paths?: string[]; byte_length?: number; empty?: boolean; reason?: string; field?: string; allowed?: string[]; history_merge?: { branch: \"ours\" | \"theirs\"; line: number; op: string; patch_index: number; patch_path: string; }; gate_id?: string; assertion_id?: string; measurement_id?: string; source_kind?: string; source_id?: string; source_created_at?: string; target_id?: string; target_created_at?: string; temporal_order?: string; relationship_cardinality?: { kind: string; direction: \"outgoing\" | \"incoming\"; node_id: string; endpoint_ids: string[]; }; check?: string; format?: string; flag?: string; value?: string; format_version?: number; type?: string; required?: string; why?: string; resolved_path?: string; requested_path?: string; suggested_path?: string; examples?: string[]; nextSteps?: string[]; url_credentials_rejected?: { source: string; }; unmatched?: string[]; unmatched_selectors?: Array<{ id: string; kind?: string; source_kind?: string; author?: string; created_at?: string; }>; available_dependencies?: Array<{ id: string; kind: string; source_kind?: string; author?: string; created_at?: string; }>; verification_errors?: string[]; unresolved_targets?: string[]; valid_range?: { first_version: number | null; last_version: number | null; first_timestamp: string | null; last_timestamp: string | null; }; claimed_by?: string; claimed_at?: string | null; claim_source?: \"claim\" | \"assignment\" | \"unknown\"; claim_activity?: { last_activity_at: string | null; history_unreadable?: true; unproven_activity?: \"claim_record_unavailable\" | \"discarded_history_tail\" | \"rewritten_history\" | \"workspace_restored\"; state?: \"active\" | \"stale\" | \"unknown\"; claim_age_hours: number | null; idle_hours: number | null; stale_policy: { setting: \"mutation_guard.stale_in_progress_hours\"; threshold_hours: number; stale: boolean; eligible_at: string | null; }; }; lease?: { owner: string; acquired_at: string; ttl_seconds: number; expires_at: string; }; current_owner?: { owner: string; pid: number; created_at: string; ttl_seconds: number; } | null; lock_component?: string; expected_revision?: string | null; current_revision?: string | null; recovery?: PmCliErrorRecoveryPayload; details?: PmCliErrorDetails; details_omitted?: PmCliErrorDetailsOmission; }"
+          "signature": "export interface PmCliErrorContext { side_effects?: Array<{ path: string; op: string; record_hash?: string; }>; changed?: false; code?: string; original_code?: string; id?: string; path?: string; item_id?: string; transaction_ids?: string[]; transaction_operation?: { index: number; op: string; id: string; }; preview_storage?: { storage_area: string; relative_entry?: string; entry_redacted: boolean; }; tombstone?: { deleted: true; deleted_at: string; recoverable: boolean; last_materialized_version: number | null; }; policy_violations?: Array<{ policy_id: string; rule: string; description?: string; missing_fields: string[]; }>; policy_violation_count?: number; item_path?: string; paths?: string[]; byte_length?: number; empty?: boolean; reason?: string; field?: string; allowed?: string[]; history_merge?: { branch: \"ours\" | \"theirs\"; line: number; op: string; patch_index: number; patch_path: string; }; gate_id?: string; assertion_id?: string; measurement_id?: string; source_kind?: string; source_id?: string; source_created_at?: string; target_id?: string; target_created_at?: string; temporal_order?: string; relationship_cardinality?: { kind: string; direction: \"outgoing\" | \"incoming\"; node_id: string; endpoint_ids: string[]; }; check?: string; format?: string; flag?: string; value?: string; format_version?: number; type?: string; required?: string; why?: string; resolved_path?: string; requested_path?: string; suggested_path?: string; examples?: string[]; nextSteps?: string[]; url_credentials_rejected?: { source: string; }; unmatched?: string[]; unmatched_selectors?: Array<{ id: string; kind?: string; source_kind?: string; author?: string; created_at?: string; }>; available_dependencies?: Array<{ id: string; kind: string; source_kind?: string; author?: string; created_at?: string; }>; verification_errors?: string[]; unresolved_targets?: string[]; valid_range?: { first_version: number | null; last_version: number | null; first_timestamp: string | null; last_timestamp: string | null; }; claimed_by?: string; claimed_at?: string | null; claim_source?: \"claim\" | \"assignment\" | \"unknown\"; claim_activity?: { last_activity_at: string | null; history_unreadable?: true; unproven_activity?: \"claim_record_unavailable\" | \"discarded_history_tail\" | \"rewritten_history\" | \"workspace_restored\"; state?: \"active\" | \"stale\" | \"unknown\"; claim_age_hours: number | null; idle_hours: number | null; stale_policy: { setting: \"mutation_guard.stale_in_progress_hours\"; threshold_hours: number; stale: boolean; eligible_at: string | null; }; }; lease?: { owner: string; acquired_at: string; ttl_seconds: number; expires_at: string; }; current_owner?: { owner: string; pid: number; created_at: string; ttl_seconds: number; } | null; lock_component?: string; expected_revision?: string | null; current_revision?: string | null; recovery?: PmCliErrorRecoveryPayload; details?: PmCliErrorDetails; details_omitted?: PmCliErrorDetailsOmission; }"
         },
         {
           "classification": "advanced_export",
@@ -17808,6 +17833,18 @@
           "kind": "type",
           "name": "Priority",
           "signature": "export type Priority = 0 | 1 | 2 | 3 | 4;"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "interface",
+          "name": "ProcessIdentity",
+          "signature": "export interface ProcessIdentity { pid: number; host_identity?: string; process_start_identity?: string; }"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "type",
+          "name": "ProcessOwnerState",
+          "signature": "export type ProcessOwnerState = \"alive\" | \"dead\" | \"unknown\";"
         },
         {
           "classification": "advanced_export",
@@ -20915,7 +20952,7 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "resolveTelemetryErrorCategory",
-          "signature": "(errorCode: string | undefined) => TelemetryErrorCategory | calls: (errorCode: string | undefined) => TelemetryErrorCategory"
+          "signature": "(errorCode: string | undefined, exitCode?: number) => TelemetryErrorCategory | calls: (errorCode: string | undefined, exitCode?: number) => TelemetryErrorCategory"
         },
         {
           "classification": "advanced_export",
@@ -25379,13 +25416,13 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "WorkspaceTransactionStep",
-          "signature": "export interface WorkspaceTransactionStep { id: string; inspect(recorded?: WorkspaceTransactionJsonValue, captured?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection>; prepareCompensation?(captured?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionJsonValue | undefined>; compensatePending?: boolean; apply(captured?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionJsonValue | undefined>; compensate(data?: WorkspaceTransactionJsonValue): Promise<void>; }"
+          "signature": "export interface WorkspaceTransactionStep { id: string; inspect(recorded?: WorkspaceTransactionJsonValue, captured?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionStepInspection>; prepareCompensation?(captured?: WorkspaceTransactionJsonValue): Promise<WorkspaceTransactionJsonValue | undefined>; compensatePending?: boolean; apply(captured?: WorkspaceTransactionJsonValue, recapture?: (data: WorkspaceTransactionJsonValue) => Promise<void>): Promise<WorkspaceTransactionJsonValue | undefined>; compensate(data?: WorkspaceTransactionJsonValue): Promise<void>; }"
         },
         {
           "classification": "advanced_export",
           "kind": "interface",
           "name": "WorkspaceTransactionStepInspection",
-          "signature": "export interface WorkspaceTransactionStepInspection { state: WorkspaceTransactionStepState; result?: WorkspaceTransactionJsonValue; partial?: boolean; }"
+          "signature": "export interface WorkspaceTransactionStepInspection { state: WorkspaceTransactionStepState; result?: WorkspaceTransactionJsonValue; partial?: boolean; unfinished?: boolean; }"
         },
         {
           "classification": "advanced_export",
@@ -37895,7 +37932,7 @@
           "classification": "advanced_export",
           "kind": "type",
           "name": "AcquireLockOptions",
-          "signature": "export type AcquireLockOptions = { createParentDirectories?: boolean; maxWaitMs?: number; waitPolicy?: \"total\" | \"progress\"; respectOwner?: boolean; };"
+          "signature": "export type AcquireLockOptions = { createParentDirectories?: boolean; maxWaitMs?: number; waitPolicy?: \"total\" | \"progress\"; respectOwner?: boolean | \"lease\"; };"
         },
         {
           "classification": "advanced_export",
@@ -38058,6 +38095,12 @@
           "kind": "function",
           "name": "canonicalDocument",
           "signature": "(document: ItemDocument, options?: Pick<ItemDocumentFormatOptions, \"extensionFieldNames\" | \"onWarning\" | \"schema\">) => ItemDocument | calls: (document: ItemDocument, options?: Pick<ItemDocumentFormatOptions, \"schema\" | \"extensionFieldNames\" | \"onWarning\">) => ItemDocument"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "captureProcessIdentity",
+          "signature": "(pid?: number) => Promise<ProcessIdentity> | calls: (pid?: number) => Promise<ProcessIdentity>"
         },
         {
           "classification": "supported",
@@ -38984,6 +39027,12 @@
           "signature": "(candidate: unknown) => PmCompleteListInspection | calls: (candidate: unknown) => PmCompleteListInspection"
         },
         {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "inspectProcessOwner",
+          "signature": "(identity: unknown) => Promise<ProcessOwnerState> | calls: (identity: unknown) => Promise<ProcessOwnerState>"
+        },
+        {
           "classification": "contract_data",
           "kind": "function",
           "name": "isGenericRefusalRequired",
@@ -39894,6 +39943,18 @@
           "kind": "interface",
           "name": "PreviousTerminalEvidence",
           "signature": "export interface PreviousTerminalEvidence { close_reason?: string; resolution?: string; expected_result?: string; actual_result?: string; fixed_version?: string; }"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "interface",
+          "name": "ProcessIdentity",
+          "signature": "export interface ProcessIdentity { pid: number; host_identity?: string; process_start_identity?: string; }"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "type",
+          "name": "ProcessOwnerState",
+          "signature": "export type ProcessOwnerState = \"alive\" | \"dead\" | \"unknown\";"
         },
         {
           "classification": "advanced_export",
@@ -42427,6 +42488,7 @@
     "history_stream_over_compact_threshold",
     "history_target_out_of_range",
     "history_timestamp_invalid",
+    "history_transaction_unfinished",
     "history_union_rebase_conflict",
     "history_unknown_author_events",
     "history_version_mapping_unavailable",
@@ -42795,10 +42857,10 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1389,
+      "checked_functions": 1391,
       "checked_values": 416,
       "exempt_test_seams": 15,
-      "referenced_types": 1083
+      "referenced_types": 1085
     },
     "./sdk/authoring": {
       "checked_functions": 54,
@@ -42843,10 +42905,10 @@
       "referenced_types": 115
     },
     "./sdk/runtime": {
-      "checked_functions": 237,
+      "checked_functions": 239,
       "checked_values": 34,
       "exempt_test_seams": 0,
-      "referenced_types": 226
+      "referenced_types": 228
     },
     "./sdk/testing": {
       "checked_functions": 48,

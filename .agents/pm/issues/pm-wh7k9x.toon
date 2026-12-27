@@ -2,11 +2,13 @@ id: pm-wh7k9x
 title: "SDK listings hand out the objects of the in-memory index, so a local edit of a result changes later reads"
 description: "listAllItemMetadata and its variants return metadata that shares its nested values with the cached index of the process. A caller that appends a tag to a returned item reads that unsaved tag again in the next listing, although nothing was stored."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[3]: "area:sdk",cache,integrity
 created_at: "2026-12-26T15:51:46.491Z"
-updated_at: "2026-12-26T15:51:46.491Z"
+updated_at: "2026-12-27T02:01:56.786Z"
+closed_at: "2026-12-27T02:01:56.646Z"
+completed_at: "2026-12-27T02:01:56.646Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: "An edit of a value that a listing returned never changes what a later read of the same process returns; a test covers every listing, with and without bodies, and PmClient; the benchmark of a complete listing stays within its budget; the declaration comments state the rule"
@@ -15,13 +17,45 @@ risk: medium
 confidence: high
 severity: medium
 repro_steps: "List a tracker with one tagged task through listAllItemMetadata, push a tag into the tags of the result, and call listAllItemMetadata again"
+resolution: "The listings copy at the one exit they share. Reads of pm that return few of many items share the cache internally and copy what they return or give to an extension. The scale benchmark at 10,000 items is level with main."
 expected_result: The second listing returns the stored tags
-actual_result: It returns the unsaved tag as well
+actual_result: "The second listing returns the stored tags, for every listing with and without bodies and for PmClient"
 affected_version: 2026.12.26
 component: sdk
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1905,discovered_from,"2026-12-26T15:51:46.491Z","harness:claude-code","cli:create:dep",detected
-files[2]{path,scope,note}:
-  src/core/store/item-metadata-cache.ts,project,Copies an item one level deep
-  src/core/store/item-store.ts,project,The listings that return the result
+comments[1]{created_at,author,text}:
+  "2026-12-27T02:00:44.304Z","harness:claude-code","Every listing of the SDK returns copies. listAllDocumentCandidatesCached copies the metadata at the single exit that all listings share, and the declaration comments state that the result is the caller's own.\n\nReads of pm that go through all items and return few use an internal function that shares the values with the cache: list, search, context and next. list and search copy the rows they return, and a search provider of an extension is given copies. context and next return no value of the cache. The internal functions are not exported.\n\nCost, measured with the scale benchmark of 10,000 items against main on the same machine (median, SDK transport): list 43 to 45 ms, next 218 to 221 ms, search 132 to 136 ms. A first version that copied inside those queries too cost list 43 to 79 ms and next 218 to 273 ms. No time budget is exceeded. The token budgets of next, context and search are exceeded by the same amounts on main.\n\nTests: tests/unit/core/store/listing-isolation.spec.ts edits the result of each of 15 listings and reads all of them again, and checks for list, search, context and next that neither the result nor what an extension is given holds an object of the cache.\n"
+files[8]:
+  - path: src/core/shared/own-copy.ts
+    scope: project
+  - path: src/core/store/item-metadata-cache.ts
+    scope: project
+    note: Copies an item one level deep
+  - path: src/core/store/item-store.ts
+    scope: project
+    note: The listings that return the result
+  - path: src/sdk/query.ts
+    scope: project
+  - path: src/sdk/query/list.ts
+    scope: project
+  - path: src/sdk/query/search.ts
+    scope: project
+  - path: src/sdk/query/search/corpus.ts
+    scope: project
+  - path: tests/unit/core/store/listing-isolation.spec.ts
+    scope: project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/core/store/listing-isolation.spec.ts,project,"harness:claude-code","2026-12-27T01:09:58.994Z",local_mutation,feat/sdk-process-identity-transaction-integrity
+docs[1]{path,scope}:
+  docs/SDK_CONTEXT_TRUTH_CONTRACTS.md,project
+close_reason: "Every listing returns copies, so an edit of a result changes no later read"
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-wh7k9x
+  gate_id: listing-isolation
+  negative_control: "Without the copy of the listings, nine tests of listing-isolation.spec.ts fail; without the copy of the rows of list or search, three each; without the copy for a search provider, one"
+  local_checks[1]: tests/unit/core/store/listing-isolation.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: "Found while reviewing the shared listing defaults of pm-gh1905. mergeHeavyMetadata copies an item only one level deep, so arrays and objects such as tags, dependencies and comments stay shared. Release 2026.12.26 does the same for two calls of one function, and since that change also between the function and PmClient. A fix has to keep the cost of a complete listing on large workspaces, so measure a structured copy, a copy on first access and frozen results before choosing. The declaration comments should say which of them callers get."

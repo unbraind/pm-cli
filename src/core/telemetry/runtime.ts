@@ -804,11 +804,12 @@ function normalizeTelemetryExitCode(
   return ok ? 0 : 1;
 }
 
-/** Omit categories for successful outcomes; preserve explicit failure categories or derive them from a stable error code. */
+/** Omit categories for successful outcomes; preserve explicit failure categories or derive them from the error code and the exit code. */
 function normalizeTelemetryErrorCategory(params: {
   ok: boolean;
   errorCode?: string;
   errorCategory?: TelemetryErrorCategory;
+  exitCode?: number;
 }): TelemetryErrorCategory | undefined {
   if (params.ok) {
     return undefined;
@@ -819,13 +820,7 @@ function normalizeTelemetryErrorCategory(params: {
   ) {
     return params.errorCategory;
   }
-  if (
-    typeof params.errorCode === "string" &&
-    params.errorCode.trim().length > 0
-  ) {
-    return resolveTelemetryErrorCategory(params.errorCode);
-  }
-  return "unknown";
+  return resolveTelemetryErrorCategory(params.errorCode, params.exitCode);
 }
 
 /** Resolve explicit attribution and explain rejected input without retaining its value. */
@@ -1101,6 +1096,7 @@ function buildOtelSpanRequest(
     ok: outcome.ok,
     errorCode: normalizedErrorCode,
     errorCategory: outcome.error_category,
+    exitCode: outcome.exit_code,
   });
   const attributes: Array<
     | ReturnType<typeof otlpStringAttribute>
@@ -2755,6 +2751,7 @@ export async function finishTelemetryCommand(
         ok: outcome.ok,
         errorCode: normalizedErrorCode,
         errorCategory: outcome.error_category,
+        exitCode: outcome.exit_code,
       });
       const normalizedExitCode = normalizeTelemetryExitCode(
         outcome.exit_code,
@@ -2863,7 +2860,7 @@ export async function emitTelemetryErrorEvent(
       ) as string;
       const normalizedErrorCategory =
         context.error_category ??
-        resolveTelemetryErrorCategory(normalizedErrorCode);
+        resolveTelemetryErrorCategory(normalizedErrorCode, context.exit_code);
       const normalizedExitCode = normalizeTelemetryExitCode(
         context.exit_code,
         false,

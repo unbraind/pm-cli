@@ -25,6 +25,7 @@ import {
   swapWorkspaceSnapshotRoot,
 } from "../../../src/sdk/workspace-snapshot.js";
 import * as lockModule from "../../../src/core/lock/lock.js";
+import { captureProcessIdentity } from "../../../src/core/shared/process-identity.js";
 import { acquireLock } from "../../../src/core/lock/lock.js";
 import { getLockPath } from "../../../src/core/store/paths.js";
 import { PmCliError } from "../../../src/core/shared/errors.js";
@@ -142,7 +143,7 @@ describe("workspace snapshots", () => {
       await mkdir(gatePath, { recursive: true });
       await writeFile(
         path.join(gatePath, "owner.json"),
-        `${JSON.stringify({ ...(await lockModule.captureProcessIdentity()), token: "held-gate" })}\n`,
+        `${JSON.stringify({ ...(await captureProcessIdentity()), token: "held-gate" })}\n`,
         "utf8",
       );
       const heartbeat = new _testOnlyWorkspaceSnapshot.WorkspaceLockHeartbeat(lockPath, "heartbeat-owner", 60);

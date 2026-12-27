@@ -13,10 +13,8 @@ import {
 } from "../../../../src/core/history/event-index.js";
 import type { HistoryEntry } from "../../../../src/types/index.js";
 import { appendHistoryEntry } from "../../../../src/core/history/history.js";
-import {
-  acquireLock,
-  readProcessStartIdentity,
-} from "../../../../src/core/lock/lock.js";
+import { acquireLock } from "../../../../src/core/lock/lock.js";
+import { readProcessStartIdentity } from "../../../../src/core/shared/process-identity.js";
 import * as historyRead from "../../../../src/core/history/read.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 

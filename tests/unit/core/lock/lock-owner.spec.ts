@@ -3,10 +3,10 @@ import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { acquireLock } from "../../../../src/core/lock/lock.js";
 import {
-  captureLockOwnerIdentity,
-  inspectLockOwner,
-  readLockHostIdentity,
-} from "../../../../src/core/lock/lock-owner.js";
+  captureProcessIdentity,
+  inspectProcessOwner,
+  readHostIdentity,
+} from "../../../../src/core/shared/process-identity.js";
 import {
   runLockGc,
   scanLockHealth,
@@ -35,15 +35,15 @@ it("cannot prove process death from legacy, foreign, malformed or unavailable ho
       process_start_identity: "invalid",
     },
   ]) {
-    expect(await inspectLockOwner(identity)).toBe("unknown");
+    expect(await inspectProcessOwner(identity)).toBe("unknown");
   }
   vi.spyOn(fs, "readlink").mockRejectedValue(
     new Error("Host identity unavailable"),
   );
-  expect(await readLockHostIdentity()).toBeNull();
-  expect(await captureLockOwnerIdentity()).toEqual({});
+  expect(await readHostIdentity()).toBeNull();
+  expect(await captureProcessIdentity()).not.toHaveProperty("host_identity");
   expect(
-    await inspectLockOwner({
+    await inspectProcessOwner({
       pid: process.pid,
       host_identity: "foreign",
       process_start_identity: "1",
@@ -54,37 +54,34 @@ it("cannot prove process death from legacy, foreign, malformed or unavailable ho
 it("rejects malformed boot and namespace observations instead of inventing a host identity", async () => {
   vi.spyOn(fs, "readFile").mockResolvedValue("invalid");
   vi.spyOn(fs, "readlink").mockResolvedValue("pid:[1]");
-  expect(await readLockHostIdentity()).toBeNull();
+  expect(await readHostIdentity()).toBeNull();
   vi.mocked(fs.readFile).mockResolvedValue(
     "00000000-0000-0000-0000-000000000000\n",
   );
   vi.mocked(fs.readlink).mockResolvedValue("invalid");
-  expect(await readLockHostIdentity()).toBeNull();
+  expect(await readHostIdentity()).toBeNull();
 });
 
 it.skipIf(process.platform !== "linux")(
   "distinguishes live owners, PID reuse, definite death and permission-denied probes",
   async () => {
-    const identity = {
-      pid: process.pid,
-      ...(await captureLockOwnerIdentity()),
-    };
-    expect(await inspectLockOwner(identity)).toBe("alive");
+    const identity = await captureProcessIdentity();
+    expect(await inspectProcessOwner(identity)).toBe("alive");
     expect(
-      await inspectLockOwner({ ...identity, process_start_identity: "0" }),
+      await inspectProcessOwner({ ...identity, process_start_identity: "0" }),
     ).toBe("dead");
     const kill = vi.spyOn(process, "kill").mockImplementation(() => {
       throw Object.assign(new Error("denied"), { code: "EPERM" });
     });
-    expect(await inspectLockOwner(identity)).toBe("unknown");
+    expect(await inspectProcessOwner(identity)).toBe("unknown");
     for (const failure of [null, "unavailable", new Error("Unavailable process probe")]) {
       kill.mockImplementation(() => { throw failure; });
-      expect(await inspectLockOwner(identity)).toBe("unknown");
+      expect(await inspectProcessOwner(identity)).toBe("unknown");
     }
     kill.mockImplementation(() => {
       throw Object.assign(new Error("gone"), { code: "ESRCH" });
     });
-    expect(await inspectLockOwner(identity)).toBe("dead");
+    expect(await inspectProcessOwner(identity)).toBe("dead");
     kill.mockRestore();
     const originalRead = fs.readFile.bind(fs);
     vi.spyOn(fs, "readFile").mockImplementation((...args) =>
@@ -92,8 +89,8 @@ it.skipIf(process.platform !== "linux")(
         ? Promise.reject(new Error("inaccessible"))
         : originalRead(...args),
     );
-    expect(await inspectLockOwner(identity)).toBe("unknown");
-    expect(await captureLockOwnerIdentity()).toEqual({});
+    expect(await inspectProcessOwner(identity)).toBe("unknown");
+    expect(await captureProcessIdentity()).toEqual({ pid: process.pid, host_identity: identity.host_identity });
   },
 );
 
@@ -331,7 +328,7 @@ it.skipIf(process.platform !== "linux")(
     await withTempDir("pm-lock-health-samples-", async (root) => {
       const locks = path.join(root, "locks");
       await fs.mkdir(locks);
-      const identity = await captureLockOwnerIdentity();
+      const identity = await captureProcessIdentity();
       for (let index = 0; index < 21; index += 1) {
         const id = `dead-${index}`;
         await fs.writeFile(

@@ -13,7 +13,9 @@ import { lstat } from "node:fs/promises";
 import type { GlobalOptions } from "../../../core/shared/command-types.js";
 import { PmCliError } from "../../../core/shared/errors.js";
 import { getHistoryPath } from "../../../core/store/paths.js";
+import { readSettings } from "../../../core/store/settings.js";
 import { runHistoryRepair } from "../../history-repair.js";
+import { unfinishedTransactionsOf } from "../../transactions/unfinished.js";
 import type { HealthCheck } from "../health.js";
 
 /** A drifted stream whose repair preview refused, with the refusal reasons. */
@@ -24,6 +26,8 @@ export interface HistoryRepairRefusal {
   reason: string;
   /** Present when the rewriting repair refuses too, so no pm repair applies. */
   rewrite_refusal?: string;
+  /** Unfinished transactions to settle first; the rewriting repair names how, and applies afterwards. */
+  unfinished_transactions?: string[];
 }
 
 /** Warning-code prefixes, by remedy. */
@@ -74,6 +78,14 @@ async function previewRefusal(
   }
 }
 
+/** Preview the rewriting repair, telling a stream it cannot keep from one that only waits for a transaction to be settled. */
+async function previewRewrite(id: string, global: GlobalOptions, pmRoot: string): Promise<Pick<HistoryRepairRefusal, "rewrite_refusal" | "unfinished_transactions">> {
+  const refusal = await previewRefusal(id, false, global);
+  if (refusal === undefined) return {};
+  if (refusal !== "history_transaction_unfinished") return { rewrite_refusal: refusal };
+  return { unfinished_transactions: await unfinishedTransactionsOf(pmRoot, id, (await readSettings(pmRoot)).id_prefix) };
+}
+
 /** Missing streams whose entry is a link: a rebuild appends, so both repairs refuse them. */
 async function findLinkedMissingStreams(
   historyDriftCheck: { check: HealthCheck },
@@ -107,12 +119,7 @@ export async function findHistoryRepairRefusals(
     if (skewed.has(id)) continue;
     const reason = await previewRefusal(id, true, global);
     if (reason === undefined) continue;
-    const rewriteRefusal = await previewRefusal(id, false, global);
-    refusals.push({
-      id,
-      reason,
-      ...(rewriteRefusal === undefined ? {} : { rewrite_refusal: rewriteRefusal }),
-    });
+    refusals.push({ id, reason, ...(await previewRewrite(id, global, pmRoot)) });
   }
   return [...refusals, ...(await findLinkedMissingStreams(historyDriftCheck, pmRoot))];
 }

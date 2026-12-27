@@ -1,0 +1,45 @@
+id: pm-gh1911
+title: "GH-1911: most error codes get the telemetry category unknown, although the exit code tells the kind of error"
+description: "The telemetry category of an error comes from its code alone, so most codes of pm and every code of a package are reported as unknown"
+type: Issue
+status: closed
+priority: 2
+tags[4]: "area:sdk",error-codes,"gh:1911",telemetry
+created_at: "2026-12-27T01:58:42.378Z"
+updated_at: "2026-12-27T02:01:58.442Z"
+closed_at: "2026-12-27T02:01:58.315Z"
+completed_at: "2026-12-27T02:01:58.315Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "An error code that names no category gets the one of its exit code: 2 usage, 3 validation, 4 conflict, 5 runtime; exit code 1 stays unknown; codes with an explicit category keep it; a test raises one error per exit code with a code pm does not know"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: medium
+repro_steps: "Call resolveTelemetryErrorCategory('workflow_policy_refused') from the SDK, or let such a refusal reach telemetry"
+resolution: "resolveTelemetryErrorCategory takes the exit code as a second argument, and every report of an error passes it. Codes with an explicit category keep it, and exit code 1 stays unknown."
+expected_result: workflow_policy_refused with exit code 4 is reported as conflict
+actual_result: "workflow_policy_refused with exit code 4 is reported as conflict, and the codes of packages by their exit code as well"
+affected_version: 2026.12.26
+component: telemetry
+comments[1]{created_at,author,text}:
+  "2026-12-27T02:00:44.963Z","harness:claude-code","resolveTelemetryErrorCategory takes the exit code as an optional second argument. A code with an explicit category, or one that its name tells, keeps it. Otherwise exit code 2 means usage, 3 validation, 4 conflict and 5 runtime. Exit code 1 stays unknown.\n\nAll places that derive a category pass the exit code: the error event of the CLI, the outcome after a command, the finish event and the trace span. command_resolution follows from the category, so these errors also get invalid_usage, validation_failed, conflict or runtime_failed instead of unknown_failed.\n\nTests: shared-constants-errors.spec.ts (every exit code), telemetry-runtime.spec.ts (queued error and finish events), command-exit-telemetry.spec.ts (outcome after a command) and cli.integration.spec.ts (a real refused command of the built CLI). docs/CONFIGURATION.md states the rule.\n"
+files[4]{path,scope,note}:
+  src/cli/main.ts,project,Passes the exit code
+  src/cli/runtime/telemetry-outcome.ts,project,Passes the exit code
+  src/core/shared/constants.ts,project,"Category by code, then by exit code"
+  src/core/telemetry/runtime.ts,project,Passes the exit code
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/core/shared/shared-constants-errors.spec.ts tests/unit/core/telemetry/telemetry-runtime.spec.ts tests/unit/cli/command-exit-telemetry.spec.ts,project,2400,"harness:claude-code","2026-12-27T02:00:46.562Z",local_mutation,feat/sdk-process-identity-transaction-integrity
+docs[1]{path,scope,note}:
+  docs/CONFIGURATION.md,project,How telemetry groups an error
+close_reason: Telemetry groups an error by its exit code where the error code names no kind
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1911
+  gate_id: telemetry-runtime
+  negative_control: "Without the category by exit code, six tests of shared-constants-errors.spec.ts, telemetry-runtime.spec.ts and command-exit-telemetry.spec.ts fail; with one caller not passing the exit code, its event test does"
+  local_checks[3]: tests/unit/core/shared/shared-constants-errors.spec.ts passed,tests/unit/core/telemetry/telemetry-runtime.spec.ts passed,tests/unit/cli/command-exit-telemetry.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: "resolveTelemetryErrorCategory answers unknown for most error codes that pm raises, so reports of telemetry cannot be grouped into usage, validation, conflict and runtime errors. The function sees the code alone. src/core/shared/constants.ts lists 23 codes; the others are guessed from parts of their name. The exit code, which already separates the kinds, was not used.\n\nDerive the category from the exit code where the code names none: 2 usage, 3 validation, 4 conflict, 5 runtime. Exit code 1 and the partial effect stay unknown. This covers the codes of packages as well, which pm cannot list. A code with an explicit category, or one its name tells, keeps it, so existing groups do not change."

@@ -34,21 +34,15 @@ import {
 } from "./lock-confinement.js";
 import {
   captureProcessIdentity,
-  captureLockOwnerIdentity,
-  inspectLockOwner,
+  inspectProcessOwner,
   isProcessIdentityAlive,
   parseLinuxProcessStartIdentity,
   readProcessStartIdentity,
   type ProcessIdentity,
-  type LockOwnerIdentity,
-} from "./lock-owner.js";
-export {
-  captureProcessIdentity,
-  isProcessIdentityAlive,
-  readProcessStartIdentity,
-} from "./lock-owner.js";
+  type RecordedProcessIdentity,
+} from "../shared/process-identity.js";
 
-interface LockInfo extends LockOwnerIdentity {
+interface LockInfo extends RecordedProcessIdentity {
   id: string;
   pid: number;
   owner: string;
@@ -70,7 +64,7 @@ interface StaleLockRemovalResult {
   staleRemovalCounted: boolean;
 }
 
-interface StaleCleanupGateOwner extends ProcessIdentity {
+interface StaleCleanupGateOwner extends Omit<ProcessIdentity, "host_identity"> {
   host_identity?: unknown;
   token: string;
 }
@@ -286,9 +280,8 @@ async function buildLockPayload(
   token: string = randomUUID(),
 ): Promise<LockInfo> {
   return {
-    ...(await captureLockOwnerIdentity()),
+    ...(await captureProcessIdentity()),
     id,
-    pid: process.pid,
     owner,
     token,
     created_at: nowIso(),
@@ -508,21 +501,22 @@ async function isConfirmedDeadLock(info: LockInfo | null): Promise<boolean> {
   return (
     info !== null &&
     Number.isFinite(Date.parse(info.created_at)) &&
-    (await inspectLockOwner(info)) === "dead"
+    (await inspectProcessOwner(info)) === "dead"
   );
 }
 
 /**
  * Whether a contender may replace this lease: once its own TTL has passed, or
  * the owner is proven dead. One that respects the owner also waits for the TTL
- * the owner recorded, and for as long as the owner is known to be alive.
+ * the owner recorded, and, unless it respects no more than that lease, for as
+ * long as the owner is known to be alive.
  */
 async function isReclaimableLock(
   info: LockInfo | null,
-  { ttlSeconds, respectOwner }: { ttlSeconds: number; respectOwner?: boolean },
+  { ttlSeconds, respectOwner }: { ttlSeconds: number; respectOwner?: AcquireLockOptions["respectOwner"] },
 ): Promise<boolean> {
-  if (respectOwner !== true || info === null) return isStaleLock(info, ttlSeconds) || (await isConfirmedDeadLock(info));
-  if ((await inspectLockOwner(info)) === "alive") return false;
+  if (!respectOwner || info === null) return isStaleLock(info, ttlSeconds) || (await isConfirmedDeadLock(info));
+  if (respectOwner !== "lease" && (await inspectProcessOwner(info)) === "alive") return false;
   return isStaleLock(info, Math.max(ttlSeconds, info.ttl_seconds)) || (await isConfirmedDeadLock(info));
 }
 
@@ -618,7 +612,7 @@ async function buildLockConflictError(
   ownerHandoffs = 0,
 ): Promise<PmCliError> {
   waitedMs = Math.floor(waitedMs);
-  const ownerState = await inspectLockOwner(info);
+  const ownerState = await inspectProcessOwner(info);
   const handoffSuffix =
     ownerHandoffs > 0 ? ` across ${ownerHandoffs} owner handoff(s)` : "";
   const waitedSuffix =
@@ -1176,11 +1170,7 @@ async function tryCreateStaleCleanupGate(
     // ownerless gate expires and is reclaimed after the stale age.
     return contendedGate(error, gatePath);
   }
-  const owner: StaleCleanupGateOwner = {
-    ...(await captureProcessIdentity()),
-    host_identity: (await captureLockOwnerIdentity()).host_identity,
-    token: randomUUID(),
-  };
+  const owner: StaleCleanupGateOwner = { ...(await captureProcessIdentity()), token: randomUUID() };
   // A gate reclaimed and replaced while this attempt initialized belongs to
   // its new owner: contention, and nothing of it is touched.
   if (!(await isRealSubdirectory(gatePath, guard, made))) return null;
@@ -1266,7 +1256,7 @@ async function removeExpiredStaleCleanupGate(
   const owner = await readStaleCleanupGateOwner(gatePath, guard);
   if (owner === undefined) return false;
   if (owner !== null) {
-    if ((await inspectLockOwner(owner)) === "dead") {
+    if ((await inspectProcessOwner(owner)) === "dead") {
       return retireCleanupGateGeneration(gatePath, owner.token, guard);
     }
     // A recorded host coordinate must be verified. Local PID probes cannot
@@ -1382,7 +1372,7 @@ async function removeConfirmedStaleLock(params: {
   lockPath: string;
   id: string;
   ttlSeconds: number;
-  respectOwner?: boolean;
+  respectOwner?: AcquireLockOptions["respectOwner"];
   force: boolean;
   forceRequiredForStaleLock: boolean;
   staleRemovals: number;
@@ -1553,12 +1543,13 @@ export type AcquireLockOptions = {
    */
   waitPolicy?: "total" | "progress";
   /**
-   * Leave another owner's lease alone while its process is known to run, and
-   * otherwise until the TTL that owner recorded has passed too, where it is
-   * longer than the one given here. For maintenance that can come back later.
-   * A proven dead owner is still replaced.
+   * Whose time another owner's lease runs on. Without it, the TTL given here
+   * decides, however long that owner asked for. "lease" also waits until the
+   * TTL the owner recorded has passed, where that is longer. `true` further
+   * leaves the lease alone while its process is known to run, for maintenance
+   * that can come back later. A proven dead owner is replaced at once by each.
    */
-  respectOwner?: boolean;
+  respectOwner?: boolean | "lease";
 };
 
 /**

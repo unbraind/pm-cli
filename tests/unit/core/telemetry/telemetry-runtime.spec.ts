@@ -982,6 +982,27 @@ describe("core/telemetry/runtime", () => {
     });
   });
 
+  it("reports an error code pm does not know under the category of its exit code (pm-gh1911)", async () => {
+    await withTempGlobalRoot(async (globalRoot) => {
+      await setTelemetryCaptureLevel(globalRoot, "redacted");
+      globalThis.fetch = vi.fn(async () => { throw new Error("network_down"); }) as unknown as typeof fetch;
+      const context = { args: [], options: {}, global: { json: true }, pm_version: "9.9.9-test", pm_root: "/tmp/project/.agents/pm" };
+      const failures = [[1, "unknown"], [2, "usage"], [3, "validation"], [4, "conflict"], [5, "runtime"]] as const;
+      for (const [exitCode] of failures) {
+        const command = `exit-${exitCode}`;
+        await emitTelemetryErrorEvent({ ...context, command, error_code: "package_refusal", error_message: "Refused", exit_code: exitCode });
+        await finishTelemetryCommand(await startTelemetryCommand({ ...context, command }), { ok: false, error: "Refused", error_code: "package_refusal", exit_code: exitCode });
+      }
+      await waitForPendingFlush();
+      const events = (await fs.readFile(telemetryQueuePath(globalRoot), "utf8")).trim().split("\n")
+        .map((line) => (JSON.parse(line) as { event: { event_type: string; command: string; payload: { error_category?: string } } }).event);
+      for (const type of ["command_error", "command_finish"]) {
+        expect(events.filter(({ event_type }) => event_type === type).map(({ command, payload }) => [command, payload.error_category]), type)
+          .toEqual(failures.map(([exitCode, category]) => [`exit-${exitCode}`, category]));
+      }
+    });
+  });
+
   it("honors PM_TELEMETRY_SOURCE_CONTEXT override in start and finish payloads", async () => {
     await withTempGlobalRoot(async () => {
       // Inside a test runner only the explicit test context labels as an override (GH-1735).
@@ -2547,6 +2568,10 @@ describe("core/telemetry/runtime", () => {
       expect(failAttrs.get("pm.error_code")?.stringValue).toBe("invalid_argument_value");
       expect(failAttrs.get("pm.error_category")?.stringValue).toBe("validation");
       expect(failAttrs.get("pm.error")?.stringValue).toBe("bad input value");
+
+      // A code that names no category takes the one of the exit code (pm-gh1911).
+      const grouped = _testOnly.buildOtelSpanRequest(baseActive, { ok: false, exit_code: 4, error_code: "package_refusal" }, "2026-01-01T00:00:02.000Z", 42);
+      expect(JSON.stringify(grouped?.payload)).toContain('{"key":"pm.error_category","value":{"stringValue":"conflict"}}');
     } finally {
       if (originalServiceName === undefined) {
         delete process.env.OTEL_SERVICE_NAME;

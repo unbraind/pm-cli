@@ -3,6 +3,7 @@
  *
  * Implements the pm history compact command surface and its agent-facing runtime behavior.
  */
+import { unfinishedTransactionsOf } from "./transactions/unfinished.js";
 import { itemRevisionConflictRowFields, type ItemRevisionConflictRowFields } from "./lifecycle/item-revision.js";
 import fs from "node:fs/promises";
 import { resolveHistoryHashAlgorithm } from "../core/history/digest.js";
@@ -647,6 +648,8 @@ export interface HistoryCompactBulkItemResult extends ItemRevisionConflictRowFie
   entries_after: number | null;
   /** Value that configures or reports skip reason for this contract. */
   skip_reason: HistoryCompactBulkSkipReason | null;
+  /** The unfinished transactions that keep the stream as it is, for a stream skipped as `unfinished_transaction`. */
+  transaction_ids?: string[];
   /** Value that configures or reports changed for this contract. */
   changed: boolean;
   /** Value that configures or reports error for this contract. */
@@ -787,6 +790,7 @@ async function collectHistoryCompactBulkCandidates(params: {
 /** Apply a selected stream independently while retaining skips and failures in the bulk receipt. */
 async function runHistoryCompactBulkRow(params: {
   pmRoot: string;
+  idPrefix: string;
   row: ReturnType<typeof selectHistoryCompactBulkTargets>[number];
   options: HistoryCompactBulkCommandOptions;
   dryRun: boolean;
@@ -797,7 +801,9 @@ async function runHistoryCompactBulkRow(params: {
   compacted: boolean;
   errored: boolean;
 }> {
-  if (!params.row.selected) {
+  // A sweep never forces one of these: whoever settles the transaction can name the item on its own.
+  const transactions = params.row.selected ? await unfinishedTransactionsOf(params.pmRoot, params.row.id, params.idPrefix) : [];
+  if (!params.row.selected || transactions.length > 0) {
     return {
       selected: false,
       compacted: false,
@@ -807,7 +813,7 @@ async function runHistoryCompactBulkRow(params: {
         outcome: "skipped",
         entries_before: params.row.entries,
         entries_after: null,
-        skip_reason: params.row.skip_reason,
+        ...(transactions.length > 0 ? { skip_reason: "unfinished_transaction", transaction_ids: transactions } : { skip_reason: params.row.skip_reason }),
         changed: false,
         error: null,
       },
@@ -917,6 +923,7 @@ export async function runHistoryCompactBulk(
   for (const row of selection) {
     const outcome = await runHistoryCompactBulkRow({
       pmRoot,
+      idPrefix: settings.id_prefix,
       row,
       options: normalizedOptions,
       dryRun,
