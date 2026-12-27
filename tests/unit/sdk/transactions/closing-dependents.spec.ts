@@ -782,6 +782,23 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
     });
   });
 
+  it("refuses the undo while the history of a closed item is damaged, and finishes it once that is repaired (pm-f8r2kz)", async () => {
+    await withBlocked(async (context) => {
+      await context.client.close("alpha", "Done", evidence);
+      await context.client.update("beta", { ...waitsForAlpha, author: "peer" });
+      const before = await readItem(context, "beta");
+      const file = historyFile(context, "pm-alpha");
+      let entries = "";
+      const damage = beforeLockOfBeta(async () => { entries = await readFile(file, "utf8"); await writeFile(file, `<<<<<<< ours\n${entries}`); });
+      await expect(commit(context, [closesAgain, refused], damage)).rejects.toMatchObject({ name: "AggregateError" });
+      expect(await readJournalFile(journalPath(context))).toMatchObject({ status: "compensating" });
+      expect(await readItem(context, "beta")).toEqual(before);
+      await writeFile(file, entries);
+      await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
+      expect(await readItem(context, "beta")).toEqual(before);
+    });
+  });
+
   it("unblocks a dependent again when a peer closes a closed item once more while the undo returns it (pm-f8r2kz)", async () => {
     await withBlocked(async (context) => {
       await context.client.close("alpha", "Done", evidence);

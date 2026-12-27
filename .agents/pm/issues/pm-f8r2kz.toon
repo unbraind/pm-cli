@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[3]: "area:sdk",data-integrity,transactions
 created_at: "2026-12-27T20:51:28.115Z"
-updated_at: "2026-12-27T23:25:26.734Z"
+updated_at: "2026-12-27T23:55:27.552Z"
 closed_at: "2026-12-27T21:27:15.542Z"
 completed_at: "2026-12-27T21:27:15.542Z"
 author: "harness:claude-code"
@@ -21,6 +21,8 @@ actual_result: "Each of the six sequences keeps the change, and a spec covers ea
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-22pvb2,discovered_from,"2026-12-27T20:51:28.115Z","harness:claude-code","cli:create:dep",detected
   pm-eqlsg9,related,"2026-12-27T20:51:28.115Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-27T23:55:27.552Z","harness:claude-code","Reviews of the pull request found four more sequences, which are fixed and in the table of the body. Codex reviewed seven versions. What it found last is older than this change and applies to every batch, so it has its own item."
 files[6]{path,scope,note}:
   src/core/checkpoint/mutation-context.ts,project,hands the note and the blockers to the receipt
   src/sdk/item-transaction.ts,project,"records, resumes and undoes dependents"

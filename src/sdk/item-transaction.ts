@@ -636,19 +636,21 @@ type Recapture = Parameters<WorkspaceTransactionStep["apply"]>[1];
 /** Fingerprint a history, so that a later reader can tell whether it still begins with these entries. */
 const startOf = (history: readonly HistoryEntry[]) => ({ target_history_hash: hashHistoryStream(history), target_history_length: history.length });
 
+/** Entries with the paths of the older layout as the current one spells them. */
+const inCurrentLayout = (history: readonly HistoryEntry[]): HistoryEntry[] => history.map((entry) => ({ ...entry, patch: normalizeReplayPatchOps(entry.patch) }));
+
 /**
- * The history of an item that a closing row judges, a dependent or its own, with
- * the paths of the older layout as the current one spells them. A damaged one names no step, so the state of the item decides
+ * The history of a dependent, in the current layout. A damaged one names no step, so the state of the item decides
  * alone. A read that fails can succeed later, so it interrupts the transaction:
  * its closure is stored, and an undo could not take that back over a later change.
  */
-async function readStepHistory(pmRoot: string, id: string): Promise<HistoryEntry[]> {
+async function readDependentHistory(pmRoot: string, id: string): Promise<HistoryEntry[]> {
   const history = await readHistoryEntries(getHistoryPath(pmRoot, id), id).catch((error: unknown) => {
     if (error instanceof PmCliError) return [];
     const { message } = error as Error;
     throw Object.assign(new WorkspaceTransactionInterruptedError(`Workspace transaction interrupted: the history of ${id} could not be read (${message}). Run the same operation again to finish it.`), { cause: error });
   });
-  return history.map((entry) => ({ ...entry, patch: normalizeReplayPatchOps(entry.patch) }));
+  return inCurrentLayout(history);
 }
 
 /**
@@ -680,7 +682,7 @@ function dependentRecorder(config: { pmRoot: string; transactionId: string }, st
       for (const change of changes.filter((candidate) => recordOf(candidate.id) === undefined)) {
         const id = await storageIdOf(config.pmRoot, change.id);
         // Read before the item, so that a change in between counts among the later entries.
-        const history = await readStepHistory(config.pmRoot, id);
+        const history = await readDependentHistory(config.pmRoot, id);
         const snapshot = await readExactItemSnapshot(config.pmRoot, id);
         if (snapshot === undefined) continue;
         // One that a peer has opened meanwhile waits for nothing, and a later block is that peer's own.
@@ -696,7 +698,7 @@ function dependentRecorder(config: { pmRoot: string; transactionId: string }, st
       if (earlier === undefined) return passedOver.has(id) ? "blocked_later" : "another_item";
       // Told first by the item, so a history that cannot be read stops nothing for another one.
       if (earlier.created_at !== document.metadata.created_at) return "another_item";
-      const history = await readStepHistory(config.pmRoot, id);
+      const history = await readDependentHistory(config.pmRoot, id);
       if (isReplacedSince(earlier, history)) return "another_item";
       if (isBlockedSince(history, earlier, await readStatuses())) return "blocked_later";
       // The history is counted again as well: maintenance can have shortened it before the journal
@@ -733,7 +735,7 @@ async function readClosure(pmRoot: string, closedId: string): Promise<Closure> {
 /** How far a step got on a dependent whose item holds this metadata now, or nothing where a peer created another item at its id. */
 async function dependentProgress(config: { pmRoot: string; transactionId: string }, stepId: string, closedId: string, record: RecordedDependent, metadata: ItemMetadata): Promise<DependentProgress | undefined> {
   if (metadata.created_at !== record.created_at) return undefined;
-  const history = await readStepHistory(config.pmRoot, record.target_id);
+  const history = await readDependentHistory(config.pmRoot, record.target_id);
   if (isReplacedSince(record, history)) return undefined;
   return judgeDependentProgress(record, metadata, await readClosure(config.pmRoot, closedId), history, dependentMarks(config, stepId));
 }
@@ -1062,16 +1064,18 @@ async function compensateByRestore(
   await restoreRowItem(config, itemId, stepId, data, read);
   if (recordedId === undefined || dependents.length === 0) return;
   const start = Number(receipt.target_history_length);
+  // A damaged history of the item itself refuses the undo, which goes on once it is repaired.
+  const readHistory = async () => inCurrentLayout(await readHistoryEntries(getHistoryPath(config.pmRoot, recordedId), recordedId));
   const markOf = dependentMarks(config, stepId);
   const isAsFound = async (): Promise<boolean | undefined> => {
     const blocker = await readExactItemSnapshot(config.pmRoot, recordedId);
     const statuses = resolveRuntimeStatusRegistry((await readSettings(config.pmRoot)).schema);
     if (blocker === undefined || !isCloseStatus(blocker.status, statuses)) return blocker && true;
-    const history = await readStepHistory(config.pmRoot, recordedId);
+    const history = await readHistory();
     return wasClosed(history.slice(0, start), statuses) && !history.slice(start).some((entry) => markOf(entry) === undefined && closesItem(entry, statuses));
   };
   // Nobody waited for another item that a peer created at its id after the row had started.
-  const history = await readStepHistory(config.pmRoot, recordedId);
+  const history = await readHistory();
   const isReplaced = history.length - currentIncarnation(history).length > start;
   if (!isReplaced && await isAsFound() === true) for (const dependent of [...dependents].reverse()) await returnDependent(config, itemId, stepId, recordedId, dependent);
   // A peer can close the item again meanwhile. Its closure misses a dependent that returns after it, which this one unblocks.
@@ -1159,7 +1163,7 @@ async function unblockReturnedDependents(config: { pmRoot: string; author: strin
     const id = dependent.target_id;
     const snapshot = await readExactItemSnapshot(pmRoot, id);
     if (snapshot === undefined || !isBlockedAsRecorded(snapshot.document.metadata, dependent)) continue;
-    if (!waitsByReturn(dependent, await readStepHistory(pmRoot, id), dependentMarks(config, stepId))) continue;
+    if (!waitsByReturn(dependent, await readDependentHistory(pmRoot, id), dependentMarks(config, stepId))) continue;
     const assertUnchanged = (document: ItemDocument): void => {
       if (hashDocument(document) !== snapshot.itemHash) throw new PmCliError("another writer changed the item meanwhile", EXIT_CODE.CONFLICT);
     };
@@ -2104,7 +2108,7 @@ async function findWrittenRow(config: BulkMutationStepConfig, stepId: string, ca
 async function keepEarlierWaits(pmRoot: string, waiting: string[], closedAt: string, statuses: RuntimeStatusRegistry): Promise<string[]> {
   const earlier: string[] = [];
   for (const itemId of waiting) {
-    const history = await readStepHistory(pmRoot, await storageIdOf(pmRoot, itemId));
+    const history = await readDependentHistory(pmRoot, await storageIdOf(pmRoot, itemId));
     if (!isBlockedSince(history, closedAt, statuses)) earlier.push(itemId);
   }
   return earlier;
@@ -2121,7 +2125,7 @@ async function keepUnwrittenDependents(config: { pmRoot: string; transactionId: 
   for (const dependent of recorded.filter(({ item_id: id }) => waiting.includes(id))) {
     const snapshot = await readExactItemSnapshot(config.pmRoot, dependent.target_id);
     if (snapshot === undefined || await dependentProgress(config, stepId, closedId, dependent, snapshot.document.metadata) !== "unwritten") continue;
-    if (!isBlockedSince(await readStepHistory(config.pmRoot, dependent.target_id), dependent, statuses)) unwritten.push(dependent.item_id);
+    if (!isBlockedSince(await readDependentHistory(config.pmRoot, dependent.target_id), dependent, statuses)) unwritten.push(dependent.item_id);
   }
   return unwritten;
 }
