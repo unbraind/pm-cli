@@ -17,10 +17,10 @@ interface MutationTarget {
 
 /** Records which other items an operation changes as a consequence, so that they can be undone with it. */
 export interface DependentRecorder {
-  /** Record them durably before the first one is written. */
-  announce: (itemIds: readonly string[]) => Promise<void>;
-  /** Record one again under its lock, where it is no longer what was recorded. */
-  confirm: (itemId: string, document: ItemDocument) => Promise<void>;
+  /** Record them durably before the first one is written, with the status that the writes give them. */
+  announce: (itemIds: readonly string[], status: string) => Promise<void>;
+  /** Record one again under its lock, where it is no longer what was recorded. False for another item that took its id. */
+  confirm: (itemId: string, document: ItemDocument, status: string) => Promise<boolean>;
 }
 
 interface MutationAttribution extends MutationTarget {
@@ -86,8 +86,8 @@ function matchingContext(pmRoot: string, itemIds: readonly string[]): MutationAt
 export interface DependentWriter {
   /** Run the write to one of them. */
   write: <T>(dependentId: string, write: () => Promise<T>) => Promise<T>;
-  /** Called by that write once it holds the lock, before it changes the document. */
-  confirm: DependentRecorder["confirm"];
+  /** Called by that write once it holds the lock, before it changes the document, which it leaves alone where this answers false. */
+  confirm: (dependentId: string, document: ItemDocument) => Promise<boolean>;
 }
 
 /**
@@ -96,15 +96,16 @@ export interface DependentWriter {
  * answer how to run those writes. Within a transaction step they become a part
  * of the step: its journal names them before the first one is written, and
  * their history names the step, so a rollback finds and undoes them
- * (pm-22pvb2). Anywhere else the writes stay without an attribution.
+ * (pm-22pvb2). Anywhere else the writes stay without an attribution. The status
+ * is the one that these writes give, so that a rollback recognises it.
  */
-export async function announceDependentWrites(pmRoot: string, itemIds: readonly string[], dependentIds: readonly string[]): Promise<DependentWriter> {
+export async function announceDependentWrites(pmRoot: string, itemIds: readonly string[], dependentIds: readonly string[], status: string): Promise<DependentWriter> {
   const context = matchingContext(pmRoot, itemIds);
-  if (context?.dependents === undefined) return { write: (_dependentId, write) => write(), confirm: async () => {} };
+  if (context?.dependents === undefined) return { write: (_dependentId, write) => write(), confirm: async () => true };
   const { historyContext, dependents } = context;
   // Also where there is none: a step that names none has none to finish, whoever blocks an item on the closed one later.
-  await dependents.announce(dependentIds);
-  return { write: (itemId, write) => withAttribution({ pmRoot, itemId, historyContext }, write), confirm: dependents.confirm };
+  await dependents.announce(dependentIds, status);
+  return { write: (itemId, write) => withAttribution({ pmRoot, itemId, historyContext }, write), confirm: (itemId, document) => dependents.confirm(itemId, document, status) };
 }
 
 /** Read the attribution at commit time. */

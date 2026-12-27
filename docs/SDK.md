@@ -2606,7 +2606,10 @@ the lock does not provide a general read-decide-write critical section.
 New item journals retain their original mutation plan and compensation policy.
 History redaction does not rewrite transaction journals: values removed from
 item history can remain in interrupted or abandoned journals. GC retains those
-recovery receipts. Do not include secrets in batch mutations.
+recovery receipts. Do not include secrets in batch mutations. The receipt of a
+closing row also copies the blocked reason, the unblock note and the links of the
+dependents it unblocked, which no row has to name. A committed journal keeps them
+until transaction GC removes it, so run that after a redaction of such an item.
 The status receipt contains the validated journal and a SHA-256 `planDigest`
 over its ordered payload-bound step identifiers. Started/completed lists report
 persisted coordinator progress: a crash after apply but before recording can

@@ -27,6 +27,7 @@ const returns: Write = { change: (_item, recorded) => recorded, mark: "returned"
 // What others do.
 const edits: Write = { change: (item) => ({ ...item, title: `${item.title}!` }) };
 const opens: Write = { change: open };
+const blocksUnnamed: Write = { change: (item) => ({ ...item, status: "blocked" }) };
 const starts: Write = { change: (item) => ({ ...item, status: "in_progress" }) };
 const pauses: Write = { change: (item) => ({ ...item, status: "open" }) };
 const blocks = (id: string): Write => ({ change: (item) => blockOn(item, id) });
@@ -56,7 +57,7 @@ function leave(writes: readonly Write[], extra: Fields = {}) {
 }
 function judge(writes: readonly Write[], extra?: Fields): DependentProgress {
   const { record, metadata, history, markOf } = leave(writes, extra);
-  return judgeDependentProgress(record, metadata, "Auto-unblocked after blocker pm-alpha closed", history, markOf);
+  return judgeDependentProgress(record, metadata, { id: alpha, note: "Auto-unblocked after blocker pm-alpha closed" }, history, markOf);
 }
 
 const related = (...ids: string[]): Fields => ({ dependencies: ids.map((id) => link(id, "related")) });
@@ -97,6 +98,8 @@ describe("how far a step got on a dependent (pm-22pvb2)", () => {
     ["the step returned it, and it was opened since", "returned", [unblocks, returns, opens]],
     ["the step unblocked it once more after the return", "written", [unblocks, returns, unblocks]],
     ["a later row of the batch made it wait again, and was undone", "written", [unblocks, own(blocks(alpha)), own(opens)]],
+    ["somebody blocked it without naming an item", "written", [unblocks, blocksUnnamed]],
+    ["somebody blocked it without naming an item, and opened it", "returned", [unblocks, blocksUnnamed, opens]],
     ["a later row of the batch restored it, and was undone", "written", [unblocks, own(restores), own(opens)]],
     ["a later row of the batch made it wait again, and another writer opened it", "returned", [unblocks, own(blocks(alpha)), opens]],
     ["it was edited while a later row of the batch made it wait", "written", [unblocks, own(blocks(alpha)), edits, own(opens)]],
@@ -133,6 +136,9 @@ describe("how far a step got on a dependent (pm-22pvb2)", () => {
     ["the step returned it, and it was edited since", true, [unblocks, returns, edits]],
     ["the step returned it, and it was opened and blocked again since", false, [unblocks, returns, opens, restores]],
     ["a kill lost the entry of the return", true, [unblocks, lost(returns)]],
+    ["a kill lost the entry of the return of an edited item", true, [unblocks, edits, lost({ change: (item) => blockOn(item, alpha) })]],
+    ["a kill lost the entry of the return, and it was edited since", true, [unblocks, lost(returns), edits]],
+    ["somebody deleted it before the undo and restored its wait", false, [unblocks, deletes, restores]],
     ["somebody blocked it again before the undo", false, [unblocks, restores]],
     ["somebody blocked it again before the undo, which took off the note alone", false, [unblocks, restores, { ...setsNote(), mark: "returned" }]],
   ])("a dependent waits because of the return when %s: %s", (_name, expected, writes) => {

@@ -35,6 +35,14 @@ export interface RecordedDependent {
   blocked: Pick<ItemMetadata, (typeof FIELDS)[number]>;
 }
 
+/** The closure that a step unblocked its dependents for. */
+export interface Closure {
+  /** The item it closed. */
+  id: string;
+  /** How the note of the unblocking begins. */
+  note: string;
+}
+
 /** Describe a dependent for the receipt of the step that is about to unblock it. */
 export function describeDependent(id: string, document: ItemDocument, historyLength: number, openStatus: string): RecordedDependent {
   const { metadata } = document;
@@ -49,7 +57,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => value !==
 export function isRecordedDependent(value: unknown): value is RecordedDependent {
   if (!isRecord(value) || !isRecord(value.blocked)) return false;
   const { target_id: id, item_id: itemId, created_at: created, updated_at: updated, item_hash: hash, history_length: length, open_status: open, blocked: { status, dependencies, ...scalars } } = value;
-  return typeof id === "string" && isSingleFileItemId(id) && typeof length === "number" &&
+  return typeof id === "string" && isSingleFileItemId(id) && typeof length === "number" && Number.isSafeInteger(length) && length >= 0 &&
     [itemId, created, updated, hash, open, status].every((text) => typeof text === "string") &&
     Object.values(scalars).every((text) => typeof text === "string") &&
     (dependencies === undefined || (Array.isArray(dependencies) && dependencies.every((link) => isRecord(link) && typeof link.id === "string" && typeof link.kind === "string")));
@@ -77,13 +85,20 @@ const WAIT_PATH = /^(?:\/metadata(?:\/(?:status|blocked_by|dependencies)(?:\/.*)
  * Whether another writer ended a wait that a dependent had again, in the entries
  * since the step unblocked it. It follows the item through the entries. They
  * took a blocker off, or gave the item another status and left the blocker
- * linked. An item they linked to all of its own blockers again without blocking it
+ * linked. An item they linked to all of its blockers again without blocking it
  * keeps their status as well, because no wait is missing. A blocker that is
  * taken off although no entry had put it on follows a write that a kill kept out
- * of the history, which was the return.
+ * of the history, which was the return. The closed item is always one of its
+ * blockers, and the one that an item waits for which is blocked and names none:
+ * the link can be on that side alone.
  */
-function endedWait(entries: readonly HistoryEntry[], { blocked }: RecordedDependent, markOf: (entry: HistoryEntry) => DependentMark): boolean {
-  const recorded = blockersOf(blocked);
+function endedWait(entries: readonly HistoryEntry[], { blocked }: RecordedDependent, closedId: string, markOf: (entry: HistoryEntry) => DependentMark): boolean {
+  const closed = normalizeId(closedId);
+  const recorded = [...blockersOf(blocked), closed];
+  const waitsOf = (metadata: Partial<ItemMetadata>): string[] => {
+    const named = blockersOf(metadata);
+    return named.length === 0 && metadata.status === blocked.status ? [closed] : named.filter((id) => recorded.includes(id));
+  };
   // The step left the item waiting for nothing.
   let current: ReplayDocument = { metadata: { dependencies: (blocked.dependencies ?? []).filter((link) => link.kind !== "blocked_by") }, body: "" };
   let waits: string[] = [];
@@ -93,9 +108,9 @@ function endedWait(entries: readonly HistoryEntry[], { blocked }: RecordedDepend
     const [earlier, wasBlocked] = [waits, current.metadata.status === blocked.status];
     current = lenientApplyReplayPatch(current, patch, entry.op).document;
     const isBlocked = current.metadata.status === blocked.status;
-    waits = blockersOf(current.metadata).filter((id) => recorded.includes(id));
+    waits = waitsOf(current.metadata);
     if (markOf(entry) !== undefined || patch.length === 0) return false;
-    const isLinkedOnly = !isBlocked && recorded.length > 0 && recorded.every((id) => waits.includes(id));
+    const isLinkedOnly = !isBlocked && recorded.every((id) => waits.includes(id));
     return isUnexplained || isLinkedOnly || earlier.some((id) => (wasBlocked && !isBlocked) || !waits.includes(id));
   });
 }
@@ -113,10 +128,9 @@ export type DependentProgress = "unwritten" | "written" | "returned";
  * since, or started from the recorded item, which had returned then.
  *
  * Without an entry of the step, because of a kill between the item and its
- * history or a forced rewrite, the note of the unblocking on the item decides,
- * which begins with the given text.
+ * history or a forced rewrite, the note of the unblocking on the item decides.
  */
-export function judgeDependentProgress(record: RecordedDependent, { status, unblock_note: note }: ItemMetadata, unblockedNote: string, history: readonly HistoryEntry[], markOf: (entry: HistoryEntry) => DependentMark): DependentProgress {
+export function judgeDependentProgress(record: RecordedDependent, { status, unblock_note: note }: ItemMetadata, closure: Closure, history: readonly HistoryEntry[], markOf: (entry: HistoryEntry) => DependentMark): DependentProgress {
   const { blocked, item_hash: recorded, history_length: length, open_status: open } = record;
   const since = history.slice(length);
   const marks = since.map(markOf);
@@ -124,12 +138,12 @@ export function judgeDependentProgress(record: RecordedDependent, { status, unbl
   if (marks[at] === "returned") return "returned";
   if (at >= 0) {
     const isReturned = since.some((entry, index) => index > at && marks[index] === undefined && entry.before_hash === recorded);
-    return isReturned || endedWait(since.slice(at + 1), record, markOf) ? "returned" : "written";
+    return isReturned || endedWait(since.slice(at + 1), record, closure.id, markOf) ? "returned" : "written";
   }
   // An item that came back to the recorded state starts over from there.
   const later = since.slice(since.map((entry) => entry.after_hash).lastIndexOf(recorded) + 1);
-  if (note?.startsWith(unblockedNote) !== true || later.some((entry) => entry.before_hash === recorded)) return "unwritten";
-  if (note !== blocked.unblock_note) return endedWait(later, record, markOf) ? "returned" : "written";
+  if (note?.startsWith(closure.note) !== true || later.some((entry) => entry.before_hash === recorded)) return "unwritten";
+  if (note !== blocked.unblock_note) return endedWait(later, record, closure.id, markOf) ? "returned" : "written";
   const isOpenedSince = later.some(({ patch }) => patch.some(({ path, value }) => path === "/metadata/status" && value === open));
   return status !== blocked.status && !isOpenedSince ? "written" : "unwritten";
 }
@@ -138,15 +152,15 @@ const setsStatus = ({ patch }: HistoryEntry): boolean => patch.some(({ path }) =
 
 /**
  * Whether a dependent that is blocked as recorded waits because the step
- * returned it: its entry blocked the item, or nothing followed the unblocking,
- * so that a kill lost it. A wait that somebody else began is no return.
+ * returned it: its entry blocked the item, or the unblocking is the last that
+ * set the status, so that a kill lost the entry of the return. A wait that
+ * somebody else began is no return.
  */
 export function waitsByReturn({ history_length: length }: RecordedDependent, history: readonly HistoryEntry[], markOf: (entry: HistoryEntry) => DependentMark): boolean {
   const since = history.slice(length);
   const marks = since.map(markOf);
   const at = Math.max(marks.lastIndexOf("written"), marks.lastIndexOf("returned"));
-  const later = since.slice(at + 1);
-  return at >= 0 && (marks[at] === "written" ? later.length === 0 : setsStatus(since[at]!) && !later.some(setsStatus));
+  return at >= 0 && setsStatus(since[at]!) && !since.slice(at + 1).some(setsStatus);
 }
 
 const isLinked = (links: readonly Dependency[], { id, kind }: Dependency): boolean => links.some((link) => link.id === id && link.kind === kind);

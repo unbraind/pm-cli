@@ -987,7 +987,7 @@ describe("core/telemetry/runtime", () => {
       await setTelemetryCaptureLevel(globalRoot, "redacted");
       globalThis.fetch = vi.fn(async () => { throw new Error("network_down"); }) as unknown as typeof fetch;
       const context = { args: [], options: {}, global: { json: true }, pm_version: "9.9.9-test", pm_root: "/tmp/project/.agents/pm" };
-      const failures = [[1, "unknown"], [2, "usage"], [3, "validation"], [4, "conflict"], [5, "runtime"]] as const;
+      const failures = [[1, "unknown"], [2, "usage"], [3, "validation"], [4, "conflict"], [4.9, "conflict"], [5, "runtime"]] as const;
       for (const [exitCode] of failures) {
         const command = `exit-${exitCode}`;
         await emitTelemetryErrorEvent({ ...context, command, error_code: "package_refusal", error_message: "Refused", exit_code: exitCode });

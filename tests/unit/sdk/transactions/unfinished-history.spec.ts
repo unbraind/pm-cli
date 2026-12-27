@@ -219,8 +219,8 @@ describe("histories that an unfinished transaction needs (pm-1o19vg)", () => {
       await stopAfter(context, "batch", [rows.update!]);
       const file = path.join(context.pmPath, "transactions", "sdk", "batch.json");
       const journal = await readJournalFile<Record<string, unknown>>(file);
-      await writeJournalFile(file, { ...journal, recoveryData: { kind: "custom" }, results: { a: { id: "pm-result" }, b: "text", c: null }, compensationData: { a: { target_id: "pm-target", dependents: [{ target_id: "pm-one" }, { target_id: 2 }, "text", null] }, b: 1 } });
-      for (const id of ["pm-result", "pm-target", "pm-one"]) expect(await unfinishedTransactionsOf(context.pmPath, id, "pm-"), id).toEqual(["batch"]);
+      await writeJournalFile(file, { ...journal, recoveryData: { kind: "custom" }, results: { a: { id: "pm-result" }, d: { id: " #PM-Upper" }, b: "text", c: null }, compensationData: { a: { target_id: "pm-target", dependents: [{ target_id: "pm-one" }, { target_id: 2 }, "text", null] }, b: 1 } });
+      for (const id of ["pm-result", "PM-Upper", "pm-target", "pm-one"]) expect(await unfinishedTransactionsOf(context.pmPath, id, "pm-"), id).toEqual(["batch"]);
       expect(await unfinishedTransactionsOf(context.pmPath, "pm-update", "pm-")).toEqual([]);
     });
   });

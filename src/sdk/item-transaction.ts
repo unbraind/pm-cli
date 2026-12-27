@@ -6,6 +6,7 @@
  * with correct-by-construction inspection and compensation wiring.
  */
 import crypto from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { runGet, type GetResult } from "./query/get.js";
 import { constants, readFileSync, type Stats } from "node:fs";
 import { isFileMissingError, readRegularFile, transactionPreviewNonRegularFileError } from "../core/fs/fs-utils.js";
@@ -644,29 +645,31 @@ function dependentRecorder(config: { pmRoot: string; transactionId: string }, st
   const receipt = captured as Record<string, WorkspaceTransactionJsonValue>;
   const records = new Map((readRecordedDependents(config, stepId, receipt.dependents) ?? []).map((record) => [record.target_id, record]));
   const recordOf = (itemId: string): RecordedDependent | undefined => [...records.values()].find((record) => record.item_id === itemId);
-  const describe = async (id: string, document: ItemDocument, length: number): Promise<RecordedDependent> =>
-    describeDependent(id, document, length, resolveRuntimeStatusRegistry((await readSettings(config.pmRoot)).schema).open_status);
   const store = () => recapture!({ ...receipt, dependents: [...records.values()] as unknown as WorkspaceTransactionJsonValue });
   return {
-    async announce(ids) {
+    async announce(ids, status) {
       for (const itemId of ids.filter((candidate) => recordOf(candidate) === undefined)) {
         const id = (await locateStorageId(config.pmRoot, itemId)) ?? itemId;
         // Read before the item, so that a change in between counts among the later entries.
         const { length } = await readDependentHistory(config.pmRoot, id);
         const snapshot = await readExactItemSnapshot(config.pmRoot, id);
-        if (snapshot !== undefined) records.set(id, await describe(id, snapshot.document, length));
+        if (snapshot !== undefined) records.set(id, describeDependent(id, snapshot.document, length, status));
       }
       await store();
     },
-    async confirm(itemId, document) {
-      // The caller holds the lock of the item it found under this id. Its history is counted again as well: maintenance
-      // can have shortened it before the journal named the item, and a wrong count would hide the entry of the step.
+    async confirm(itemId, document, status) {
+      // The caller holds the lock of the item it found under this id.
       const id = (await locateStorageId(config.pmRoot, itemId))!;
-      const { length } = await readDependentHistory(config.pmRoot, id);
       const earlier = records.get(id);
-      if (earlier?.item_hash === hashDocument(document) && earlier.history_length === length) return;
-      records.set(id, await describe(id, document, length));
-      await store();
+      if (earlier?.created_at !== document.metadata.created_at) return false;
+      // The history is counted again as well: maintenance can have shortened it before the journal
+      // named the item, and a wrong count would hide the entry of the step.
+      const current = describeDependent(id, document, (await readDependentHistory(config.pmRoot, id)).length, status);
+      if (!isDeepStrictEqual(current, earlier)) {
+        records.set(id, current);
+        await store();
+      }
+      return true;
     },
   };
 }
@@ -687,7 +690,7 @@ function dependentMarks({ transactionId }: { transactionId: string }, stepId: st
 /** How far a step got on a dependent whose item holds this metadata now, or nothing where a peer created another item at its id. */
 async function dependentProgress(config: { pmRoot: string; transactionId: string }, stepId: string, closedId: string, record: RecordedDependent, metadata: ItemMetadata): Promise<DependentProgress | undefined> {
   if (metadata.created_at !== record.created_at) return undefined;
-  return judgeDependentProgress(record, metadata, autoUnblockMessage(closedId), await readDependentHistory(config.pmRoot, record.target_id), dependentMarks(config, stepId));
+  return judgeDependentProgress(record, metadata, { id: closedId, note: autoUnblockMessage(closedId) }, await readDependentHistory(config.pmRoot, record.target_id), dependentMarks(config, stepId));
 }
 
 /**

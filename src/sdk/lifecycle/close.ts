@@ -390,7 +390,7 @@ async function autoUnblockResolvedDependents(
   releasedClaim: ReleasedClaimReceipt | undefined,
 ): Promise<string[]> {
   const [closedId] = closedIds;
-  const dependents = await announceDependentWrites(pmRoot, closedIds, candidates.map(({ id }) => id));
+  const dependents = await announceDependentWrites(pmRoot, closedIds, candidates.map(({ id }) => id), statusRegistry.open_status);
   /** The blockers of the dependent as locked and their state now, whichever side names the link, by the rule every read surface uses. */
   const currentBlockers = async (metadata: ItemMetadata): Promise<ReturnType<typeof resolveItemBlockers>> => {
     const current = await listAllItemMetadataLight(pmRoot, settings.item_format, typeToFolder, undefined, settings.schema);
@@ -423,8 +423,8 @@ async function autoUnblockResolvedDependents(
           const unresolved = blockers.filter((blocker) => !blocker.resolved).map((blocker) => blocker.id);
           if (!statusRegistry.blocked_statuses.has(document.metadata.status)) skipped = `status=${document.metadata.status}`;
           else if (unresolved.length > 0) skipped = `unresolved_blockers=${unresolved.join(",")}`;
+          else if (!(await dependents.confirm(candidate.id, document))) skipped = "another_item";
           if (skipped !== undefined) return { changedFields: [] };
-          await dependents.confirm(candidate.id, document);
           blockerIds = [...new Set([...candidate.blocker_ids, ...blockers.map((blocker) => blocker.id)])];
           /* c8 ignore start -- normal auto-unblock candidates carry dependency metadata; fallback preserves hand-edited scalar-only blockers. */
           const dependencies = document.metadata.dependencies ?? [];

@@ -1154,7 +1154,9 @@ const ownGateFailures = new WeakSet<object>();
  * its own and retire the gate, while one in the same namespace can.
  */
 async function describeGateOwner(): Promise<StaleCleanupGateOwner> {
-  const [identity, host] = await Promise.all([captureProcessIdentity(), readHostIdentity()]);
+  const identity = await captureProcessIdentity();
+  // Every write takes gates, so the host is read again only where the capture left it out.
+  const host = identity.host_identity ?? (await readHostIdentity());
   return { ...identity, ...(host === null ? {} : { host_identity: host }), token: randomUUID() };
 }
 

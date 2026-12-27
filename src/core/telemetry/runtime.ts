@@ -2747,16 +2747,16 @@ export async function finishTelemetryCommand(
           exitCode: outcome.exit_code,
         }),
       );
-      const normalizedErrorCategory = normalizeTelemetryErrorCategory({
-        ok: outcome.ok,
-        errorCode: normalizedErrorCode,
-        errorCategory: outcome.error_category,
-        exitCode: outcome.exit_code,
-      });
       const normalizedExitCode = normalizeTelemetryExitCode(
         outcome.exit_code,
         outcome.ok,
       );
+      const normalizedErrorCategory = normalizeTelemetryErrorCategory({
+        ok: outcome.ok,
+        errorCode: normalizedErrorCode,
+        errorCategory: outcome.error_category,
+        exitCode: normalizedExitCode,
+      });
       const commandResolution =
         outcome.command_resolution ??
         deriveTelemetryCommandResolution({
@@ -2858,13 +2858,13 @@ export async function emitTelemetryErrorEvent(
           exitCode: context.exit_code,
         }),
       ) as string;
-      const normalizedErrorCategory =
-        context.error_category ??
-        resolveTelemetryErrorCategory(normalizedErrorCode, context.exit_code);
       const normalizedExitCode = normalizeTelemetryExitCode(
         context.exit_code,
         false,
       );
+      const normalizedErrorCategory =
+        context.error_category ??
+        resolveTelemetryErrorCategory(normalizedErrorCode, normalizedExitCode);
       const normalizedCommand =
         context.command.trim().length > 0 ? context.command : "<unknown>";
       const commandTaxonomy = deriveTelemetryCommandTaxonomy(normalizedCommand);
