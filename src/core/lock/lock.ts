@@ -1151,7 +1151,7 @@ const ownGateFailures = new WeakSet<object>();
 /**
  * Name this process as the owner of a gate, with its host also where its start
  * is unknown: a reader in another PID namespace must not take the PID for one of
- * its own and retire the gate.
+ * its own and retire the gate, while one in the same namespace can.
  */
 async function describeGateOwner(): Promise<StaleCleanupGateOwner> {
   const [identity, host] = await Promise.all([captureProcessIdentity(), readHostIdentity()]);
@@ -1252,6 +1252,16 @@ async function retireCleanupGateGeneration(
   }
 }
 
+/**
+ * Whether a local PID probe may decide about an owner that nothing has proven
+ * dead. A recorded host must be verified: a probe cannot establish abandonment on
+ * a foreign host, in another PID namespace, or when that evidence is denied. Only
+ * an owner of this host that could not name its start leaves nothing else to ask.
+ */
+async function canProbeGateOwner({ host_identity: host, process_start_identity: start }: StaleCleanupGateOwner): Promise<boolean> {
+  return host === undefined || (start === undefined && host === (await readHostIdentity()));
+}
+
 async function removeExpiredStaleCleanupGate(
   gatePath: string,
   guard: LockStepGuard,
@@ -1270,9 +1280,7 @@ async function removeExpiredStaleCleanupGate(
     if ((await inspectProcessOwner(owner)) === "dead") {
       return retireCleanupGateGeneration(gatePath, owner.token, guard);
     }
-    // A recorded host coordinate must be verified. Local PID probes cannot
-    // establish abandonment on a foreign host or when that evidence is denied.
-    if (owner.host_identity !== undefined) return false;
+    if (!(await canProbeGateOwner(owner))) return false;
   }
   if (gateAgeMs <= STALE_CLEANUP_GATE_STALE_MS) return false;
   if (

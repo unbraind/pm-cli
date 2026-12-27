@@ -729,11 +729,12 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
       });
     });
 
-    it.each([["edited", "open"], ["opened and blocked again", "blocked"]])("judges one again that the peer has %s", async (name, status) => {
+    it.each([["edited", "open"], ["given another reason", "blocked"], ["opened and blocked again", "blocked"]])("judges one again that the peer has %s", async (name, status) => {
       await withBlocked(async (context) => {
         const update = (options: object) => context.client.update("beta", { ...options, author: "peer", force: true });
         await undoWhile(context, () => asPeer(async () => {
           if (name === "edited") return update({ title: "Peer" });
+          if (name === "given another reason") return update({ title: "Peer", blockedReason: "Waits for a review of Alpha" });
           await update({ status: "open" });
           return update({ title: "Peer", status: "blocked", blockedBy: "pm-alpha", blockedReason: "Waits for Alpha" });
         }));
@@ -936,6 +937,18 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
           await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
           expect(await readItem(context, "beta")).toEqual(before);
         });
+      });
+    });
+
+    it("keeps the result of a row that had finished, with the dependent it could not unblock", async () => {
+      await withBlocked(async (context) => {
+        const release = await acquireLock(context.pmPath, "pm-beta", 1800, "peer", false, false, 0);
+        const rows: BulkItemMutation[] = [closings[0]![1], { op: "create", id: "gamma", options: { title: "Gamma", type: "Task" } }];
+        await expect(commit(context, rows, once("step_recorded", undefined, crash))).rejects.toThrow("Crash");
+        await release();
+        const { results } = await commit(context, rows);
+        expect(Object.values(results)).toMatchObject([{ id: "pm-alpha", op: "close", warnings: [expect.stringMatching(/^auto_unblock_failed:pm-beta:/u)] }, { id: "pm-gamma" }]);
+        expect(await readItem(context, "beta")).toMatchObject({ status: "blocked" });
       });
     });
 

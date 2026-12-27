@@ -10,7 +10,7 @@ import {
   _testOnly as lockInternals,
   acquireLock,
 } from "../../../../src/core/lock/lock.js";
-import { isProcessIdentityAlive } from "../../../../src/core/shared/process-identity.js";
+import { isProcessIdentityAlive, readHostIdentity } from "../../../../src/core/shared/process-identity.js";
 import {
   clearActiveExtensionHooks,
   setActiveExtensionHooks,
@@ -1467,7 +1467,8 @@ describe("core/lock/lock additional branch coverage", () => {
       // Its owner crashes here: the gate is never released.
       expect(await lockInternals.acquireStaleCleanupGate(lockPath, id)).not.toBeNull();
       readFileSpy.mockRestore();
-      expect(JSON.parse(await fs.readFile(`${gatePath}/owner.json`, "utf8"))).toEqual({ pid: process.pid, token: expect.any(String) });
+      const host = await readHostIdentity();
+      expect(JSON.parse(await fs.readFile(`${gatePath}/owner.json`, "utf8"))).toEqual({ pid: process.pid, ...(host === null ? {} : { host_identity: host }), token: expect.any(String) });
       const orphanedAt = new Date(Date.now() - 2 * 60 * 60_000);
       await fs.utimes(gatePath, orphanedAt, orphanedAt);
       const killSpy = vi.spyOn(process, "kill").mockImplementation(() => {

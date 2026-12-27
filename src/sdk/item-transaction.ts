@@ -658,9 +658,9 @@ function dependentRecorder(config: { pmRoot: string; transactionId: string }, st
       await store();
     },
     async confirm(itemId, document) {
-      const earlier = recordOf(itemId);
-      if (earlier?.item_hash === hashDocument(document)) return;
-      const id = earlier?.target_id ?? (await locateStorageId(config.pmRoot, itemId)) ?? itemId;
+      if (recordOf(itemId)?.item_hash === hashDocument(document)) return;
+      // The caller holds the lock of the item it found under this id.
+      const id = (await locateStorageId(config.pmRoot, itemId))!;
       records.set(id, describeDependent(id, document, await lengthOf(id)));
       await store();
     },
@@ -2087,10 +2087,10 @@ async function finishDependents(config: BulkMutationStepConfig, stepId: string, 
 function withDependents(config: BulkMutationStepConfig, mutation: BulkItemCloseMutation | BulkItemUpdateMutation, step: WorkspaceTransactionStep): WorkspaceTransactionStep {
   return {
     ...step,
-    async inspect(recorded, captured): Promise<WorkspaceTransactionStepInspection> {
-      const inspection = await step.inspect(recorded, captured);
+    async inspect(_recorded, captured): Promise<WorkspaceTransactionStepInspection> {
+      const inspection = await step.inspect(undefined, captured);
       if (inspection.state === "applied") {
-        const row = recorded === undefined ? await findWrittenRow(config, step.id, captured) : undefined;
+        const row = await findWrittenRow(config, step.id, captured);
         return row === undefined || row.dependentIds.length === 0 ? inspection : { state: "pending", unfinished: true };
       }
       // A rollback can have stopped after it restored the item, so one that named dependents runs again and returns the rest.
