@@ -303,7 +303,8 @@ function givenStatuses(history: readonly HistoryEntry[], isGone: boolean): Given
  * The receipt names only items that were blocked then. Where an entry after that
  * follows a status that is missing or unknown, or records what the file held, it
  * shows nothing new. The first one follows what the last recorded entry left, unless
- * its hash shows that the file had changed without an entry. A closure alone proves nothing about an item. There an entry
+ * its hash shows that it found the blocked item itself, or a file that had changed
+ * without an entry. A closure alone proves nothing about an item. There an entry
  * since, or of the same moment, has to follow a status that blocks: otherwise the
  * wait can be younger, as after a compaction, and the item is left alone.
  *
@@ -319,7 +320,8 @@ export function isBlockedSince(history: readonly HistoryEntry[], since: string |
     return givenStatuses(history, true).some(({ ts, status, earlier, isNew }) => !(Date.parse(ts) < Date.parse(since)) && blocks(status) === true && (isNew || blocks(earlier) !== true));
   }
   const last = lastRecordedIndex(history, since);
-  const isContinued = history[last + 1]?.before_hash === history[last]?.after_hash;
+  const found = history[last + 1]?.before_hash;
+  const isContinued = found === history[last]?.after_hash && found !== since.item_hash;
   const start = isContinued ? 0 : last + 1;
   return givenStatuses(history.slice(start), history[start - 1]?.op === "delete").some(({ index, op, status, earlier, isNew }) => start + index > last && !MAINTENANCE.test(op) && blocks(status) === true && (isNew || blocks(earlier) === false));
 }

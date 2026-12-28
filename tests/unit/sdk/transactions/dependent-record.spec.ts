@@ -284,6 +284,8 @@ describe("how far a step got on a dependent (pm-22pvb2)", () => {
     ["another item was imported at its id since", true, [], [deletes, { ...restores, op: "import" }]],
     ["its history had ended with its deletion, and another item took its id since", true, [deletes], [{ ...restores, op: "import" }]],
     ["only its file was blocked before, and it got another status that blocks since", false, [opens, lost(blocks(alpha))], [edits, waits]],
+    ["only its file was blocked before an edit, and it got another status that blocks since", false, [opens, lost(blocks(alpha)), edits], [waits]],
+    ["only its file was blocked before and edited since, and it got another status that blocks", false, [opens, lost(blocks(alpha))], [lost(edits), waits]],
     ["only its file was blocked before, and it was opened and blocked again since", true, [opens, lost(blocks(alpha))], [opens, blocks(alpha)]],
   ])("somebody blocked an item since a receipt named it when %s: %s", (_name, expected, before, since) => {
     const atOnce = (entries: HistoryEntry[]) => entries.map((entry) => ({ ...entry, ts: times(0) }));
