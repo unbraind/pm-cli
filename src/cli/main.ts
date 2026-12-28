@@ -23,6 +23,7 @@ import { RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH, resolveRuntimeFieldOptionSpellin
 import { ANNOTATION_OPTION_REFUSAL_CODE, repairAnnotationOptionRecovery } from "./runtime/annotation-option-retry.js";
 import { STRICT_CREATE_CLEAR_REFUSAL_REASON, repairStrictCreateClearRecovery } from "./runtime/strict-create-clear-retry.js";
 import { CLOSE_FIELDS_REFUSAL_CODE, repairCloseFieldsRecovery } from "./runtime/close-fields-retry.js";
+import { assertCommandTargetCompatibility } from "./runtime/command-target-compatibility.js";
 import { MISSING_OPTIONS_REFUSAL_CODE, repairMissingOptionsRecovery } from "./runtime/missing-options-retry.js";
 import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { applyInvocationAuthorOverride } from "../sdk/invocation-author.js";
@@ -457,7 +458,7 @@ function repairInvocationRecovery(argv: string[], context: PmCliErrorContext | u
   );
   const closeRecovery = repairCloseFieldsRecovery(argv, context.code, outputControlRecovery, scopePrefix);
   const strictCreateRecovery = repairStrictCreateClearRecovery(argv, context.reason, closeRecovery, scopePrefix);
-  return repairMissingOptionsRecovery(argv, rawMessage, context.code, strictCreateRecovery, findInvokedExtensionCommand(argv, activeRuntimeExtensionCommandDescriptors));
+  return repairMissingOptionsRecovery(argv, rawMessage, context.code, strictCreateRecovery, findInvokedExtensionCommand(argv, activeRuntimeExtensionCommandDescriptors), program.options);
 }
 
 /** Stands in for an empty value so the bootstrap scanner keeps it; tracker resolution trims it back to empty. */
@@ -481,6 +482,20 @@ function closeRetryScopePrefix(argv: readonly string[]): readonly string[] | nul
   return finalTracker !== undefined && environmentScope.length > 0 ? null : environmentScope;
 }
 
+/**
+ * Replace every invocation that a history redaction reported with the one whose matcher is hidden. A retry that pm
+ * completed from the hidden form keeps the options it added; only one that the command wrote can hold the matcher.
+ */
+function withoutHistoryMatcher(recovery: PmCliErrorRecoveryPayload, reported: PmCliErrorRecoveryPayload | undefined, safeArgv: string[]): PmCliErrorRecoveryPayload {
+  return {
+    ...recovery,
+    ...(recovery.attempted_command ? { attempted_command: renderAttemptedCommand(safeArgv) } : {}),
+    ...(recovery.normalized_args ? { normalized_args: [...safeArgv] } : {}),
+    ...(reported?.suggested_retry ? { suggested_retry: renderAttemptedCommand(safeArgv) } : {}),
+    ...(recovery.suggested_retry_args ? { suggested_retry_args: [...safeArgv] } : {}),
+  };
+}
+
 /** Build replayable recovery guidance after removing sensitive matcher values from every invocation representation. */
 function buildPmCliRecoveryContext(context: PmCliErrorContext | undefined, invocationArgv: string[], rawMessage: string): PmCliErrorContext {
   const safeInvocationArgv = redactSensitiveCommandArgs(invocationArgv);
@@ -490,17 +505,9 @@ function buildPmCliRecoveryContext(context: PmCliErrorContext | undefined, invoc
   const explainRequested = safeInvocationArgv.includes("--explain");
   // A foreign error's context is read once, as plain data: no getter on it is ever run.
   context = context === undefined ? undefined : (snapshotPmCliErrorContext(context) as PmCliErrorContext);
-  const rawExistingRecovery = repairInvocationRecovery(safeInvocationArgv, context, rawMessage);
-  const existingRecovery =
-    rawExistingRecovery && (rootCommand === "history-redact" || (rootCommand === "history" && subcommand === "redact"))
-      ? {
-          ...rawExistingRecovery,
-          ...(rawExistingRecovery.attempted_command ? { attempted_command: renderAttemptedCommand(safeInvocationArgv) } : {}),
-          ...(rawExistingRecovery.normalized_args ? { normalized_args: [...safeInvocationArgv] } : {}),
-          ...(rawExistingRecovery.suggested_retry ? { suggested_retry: renderAttemptedCommand(safeInvocationArgv) } : {}),
-          ...(rawExistingRecovery.suggested_retry_args ? { suggested_retry_args: [...safeInvocationArgv] } : {}),
-        }
-      : rawExistingRecovery;
+  const repairedRecovery = repairInvocationRecovery(safeInvocationArgv, context, rawMessage);
+  const redactsHistory = rootCommand === "history-redact" || (rootCommand === "history" && subcommand === "redact");
+  const existingRecovery = redactsHistory && repairedRecovery ? withoutHistoryMatcher(repairedRecovery, context?.recovery, safeInvocationArgv) : repairedRecovery;
   if (existingRecovery?.recovery_mode === "compact" && !explainRequested) {
     return withContextRecovery(context, existingRecovery);
   }
@@ -1633,6 +1640,7 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     // The invocation as the user typed it, before any extension override rewrites it (pm-gh1576).
     const invocationStage = { args: [...commandArgs], path: bootstrapGlobalOptions.path };
     let commandOptions = extractCommandScopedOptions(actionCommand, commandArgs);
+    await assertCommandTargetCompatibility(CLI_VERSION, { commandPath, args: commandArgs, options: commandOptions, path: bootstrapGlobalOptions.path });
     let globalOptions = { ...bootstrapGlobalOptions };
     const fallbackPmRoot = resolvePmRoot(process.cwd(), bootstrapGlobalOptions.path);
     const runtimeExtensions = await loadRuntimeReadDeclarations(actionCommand);

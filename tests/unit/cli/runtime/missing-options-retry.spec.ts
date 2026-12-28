@@ -15,17 +15,20 @@ const descriptor: ExtensionCommandHelpDescriptor = {
     { long: "--labels", short: "-l", value_type: "string", list: true },
     { long: "--names <value...>", list: true },
     { long: "--jsonl" },
+    { long: "--version" },
+    { long: "--no-cache", visible: false },
   ],
 };
+const rootOptions = [{ short: "-V", long: "--version" }, { long: "--json" }];
 const code = "missing_required_option";
 const message = "Missing required options '--id', '--input' for extension command 'gloss add'.";
 const invoked = (end: number): InvokedExtensionCommand => ({ descriptor, end });
-const retry = (argv: string[], end: number, ...missing: string[]) => repairMissingOptionsRecovery(argv, message, code, { missing }, invoked(end))?.suggested_retry;
+const retry = (argv: string[], end: number, ...missing: string[]) => repairMissingOptionsRecovery(argv, message, code, { missing }, invoked(end), rootOptions)?.suggested_retry;
 
 describe("retry of a refusal for missing required options (GH-1927)", () => {
   it("adds every missing option, with a placeholder only where it takes a value", () => {
     const recovery = { missing: ["--id", "--really", "--input"] };
-    expect(repairMissingOptionsRecovery(["gloss", "add", "--json"], message, code, recovery, invoked(2))).toEqual({
+    expect(repairMissingOptionsRecovery(["gloss", "add", "--json"], message, code, recovery, invoked(2), rootOptions)).toEqual({
       ...recovery,
       suggested_retry: 'pm gloss add --id "<value>" --really --input "<value>" --json',
     });
@@ -47,19 +50,14 @@ describe("retry of a refusal for missing required options (GH-1927)", () => {
     expect(retry(["gloss", "add", ...typed], 2, "--id", "--labels")).toBeUndefined();
   });
 
-  it("offers none when an added option would read an operand as one more value", () => {
-    for (const operand of ["dest", "-", "-5"]) {
-      expect(retry(["gloss", "add", operand], 2, "--names")).toBeUndefined();
-      expect(retry(["gloss", "add", operand], 2, "--id", "--names")).toBeUndefined();
-    }
-    // Another option or the terminator behind it ends the values.
-    expect(retry(["gloss", "add", "dest"], 2, "--names", "--id")).toBe('pm gloss add --names "<value>" --id "<value>" dest');
-    expect(retry(["gloss", "add", "--", "dest"], 2, "--names")).toBe('pm gloss add --names "<value>" -- dest');
-    expect(retry(["gloss", "add"], 2, "--names")).toBe('pm gloss add --names "<value>"');
-  });
-
-  it("offers none with an option that pm takes for a misspelled global one", () => {
-    expect(retry(["gloss", "add"], 2, "--jsonl")).toBeUndefined();
+  it.each([
+    ["reads several values", "--names"],
+    ["is hidden", "--no-cache"],
+    ["has the name of a global one", "--version"],
+    ["is taken for a misspelled global one", "--jsonl"],
+  ])("offers none with an option that %s", (_case, spelling) => {
+    expect(retry(["gloss", "add"], 2, spelling)).toBeUndefined();
+    expect(retry(["gloss", "add"], 2, "--id", spelling)).toBeUndefined();
   });
 
   it.each([
@@ -70,12 +68,12 @@ describe("retry of a refusal for missing required options (GH-1927)", () => {
     ["a list with an option the invoked command does not declare", message, code, { missing: ["--id", "--other"] }],
     ["a refusal of a command that the handler ran itself", "Command failed in extension handler (gloss): missing", code, { missing: ["--id"] }],
   ])("leaves %s as it is", (_case, text, refusalCode, recovery) => {
-    expect(repairMissingOptionsRecovery(["gloss", "add"], text, refusalCode, recovery, invoked(2))).toBe(recovery);
+    expect(repairMissingOptionsRecovery(["gloss", "add"], text, refusalCode, recovery, invoked(2), rootOptions)).toBe(recovery);
   });
 
   it("has nothing to complete without recovery, or without an extension command", () => {
-    expect(repairMissingOptionsRecovery(["gloss", "add"], message, code, undefined, invoked(2))).toBeUndefined();
+    expect(repairMissingOptionsRecovery(["gloss", "add"], message, code, undefined, invoked(2), rootOptions)).toBeUndefined();
     const recovery = { missing: ["--id"] };
-    expect(repairMissingOptionsRecovery(["list"], message, code, recovery, undefined)).toBe(recovery);
+    expect(repairMissingOptionsRecovery(["list"], message, code, recovery, undefined, rootOptions)).toBe(recovery);
   });
 });

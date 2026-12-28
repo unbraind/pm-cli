@@ -94,6 +94,9 @@ same<SearchRowFor<Record<never, never>>, SearchCompactHit>(true);
 same<SearchRowFor<{ full: undefined; fields: undefined }>, SearchCompactHit>(true);
 same<SearchRowFor<{ full: boolean }>, SearchHit | SearchCompactHit>(true);
 same<SearchRowFor<{ full?: true }>, SearchHit | SearchCompactHit>(true);
+// An index signature permits an option without requiring it, so the short form stays possible.
+type FullByPattern = Record<`full${string}`, true>;
+same<SearchRowFor<FullByPattern>, SearchHit | SearchCompactHit>(true);
 same<SearchRowFor<{ compact: boolean }>, SearchHit | SearchCompactHit>(true);
 same<SearchRowFor<{ full: true } | { compact: true }>, SearchHit | SearchCompactHit>(true);
 same<SearchRowFor<{ full: true; fields?: string }>, SearchHit | Record<string, unknown>>(true);

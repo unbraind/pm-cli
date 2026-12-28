@@ -25,22 +25,28 @@ function canSpell(token: string, spelling: string): boolean {
   return foldOptionName(token) === name || (/^-[^-]/u.test(token) && name.length === 1 && token.toLowerCase().includes(name));
 }
 
-/** Whether an argument ends the values of an option that reads several: any option does, an operand or a negative number does not. */
-function endsOptionValues(token: string | undefined): boolean {
-  return token === undefined || /^-\D/u.test(token);
+/** One option of the root command, by its spellings. */
+interface RootOption {
+  /** Short spelling with its dash. */
+  short?: string;
+  /** Long spelling with its dashes. */
+  long?: string;
 }
 
-/** The arguments that supply the missing options, or undefined where the parser would not read them as such. */
-function supplyMissingOptions(argv: readonly string[], missing: readonly string[], invoked: InvokedExtensionCommand): string[] | undefined {
+/**
+ * The arguments that supply the missing options, or undefined when one of them
+ * is not certain to be read as such: an option that the caller typed already,
+ * that reads several values, that its package hides, or that pm reads itself.
+ */
+function supplyMissingOptions(argv: readonly string[], missing: readonly string[], invoked: InvokedExtensionCommand, rootOptions: readonly RootOption[]): string[] | undefined {
   const added: string[] = [];
-  let readsSeveral = false;
   for (const spelling of missing) {
     const flag = findDeclaredExtensionFlag(invoked.descriptor, spelling);
-    if (flag === undefined || argv.some((token) => flag.spellings.some((name) => canSpell(token, name)))) return undefined;
+    if (flag === undefined || !flag.isPlain || argv.some((token) => flag.spellings.some((name) => canSpell(token, name)))) return undefined;
+    if (rootOptions.some(({ short, long }) => spelling === short || spelling === long)) return undefined;
     added.push(...(flag.takesValue ? [spelling, "<value>"] : [spelling]));
-    readsSeveral = flag.variadic;
   }
-  return readsSeveral && !endsOptionValues(argv[invoked.end]) ? undefined : added;
+  return added;
 }
 
 /**
@@ -49,13 +55,12 @@ function supplyMissingOptions(argv: readonly string[], missing: readonly string[
  * name of the command directly, where the parser always reads an option: not the
  * value of an option the caller typed, and not an operand after `--`.
  *
- * There is no retry where one would be refused for its form: for a command or an
+ * There is no retry where one could be refused for its form: for a command or an
  * option that is not declared, because the refusal then speaks for another
  * command; when the caller typed a missing option already, which is a list
- * without an entry that only the caller can replace; when an added option would
- * read the caller's operands as more values; and when pm takes the name of an
- * option for a misspelled global one. The values the caller typed stay as they
- * are, and the command judges them.
+ * without an entry that only the caller can replace; for an option that reads
+ * several values, is hidden, or has the name of a global one or nearly so. The
+ * values the caller typed stay as they are, and the command judges them.
  */
 export function repairMissingOptionsRecovery(
   argv: readonly string[],
@@ -63,11 +68,12 @@ export function repairMissingOptionsRecovery(
   code: string | undefined,
   recovery: PmCliErrorRecoveryPayload | undefined,
   invoked: InvokedExtensionCommand | undefined,
+  rootOptions: readonly RootOption[],
 ): PmCliErrorRecoveryPayload | undefined {
   const missing = recovery?.missing ?? [];
   if (code !== MISSING_OPTIONS_REFUSAL_CODE || missing.length === 0 || recovery?.suggested_retry !== undefined) return recovery;
   if (invoked === undefined || message.includes("failed in extension handler (")) return recovery;
-  const added = supplyMissingOptions(argv, missing, invoked);
+  const added = supplyMissingOptions(argv, missing, invoked, rootOptions);
   if (added === undefined) return recovery;
   const retry = [...argv.slice(0, invoked.end), ...added, ...argv.slice(invoked.end)];
   if (normalizeBootstrapInvocation(retry).trace.some((event) => event.reason === "flag_typo")) return recovery;

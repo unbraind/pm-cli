@@ -3,7 +3,7 @@ import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { assertInitTargetCompatibility, resolveInvocationProject, runRuntimeCompatibleCli } from "../../../src/cli/runtime-compatibility-boundary.js";
+import { resolveInvocationProject, runRuntimeCompatibleCli } from "../../../src/cli/runtime-compatibility-boundary.js";
 import { PmCliError } from "../../../src/sdk/runtime-primitives.js";
 
 const newerPin = {
@@ -149,7 +149,6 @@ describe("CLI runtime compatibility boundary", () => {
     roots.push(pinned);
     await writeFile(path.join(pinned, "package.json"), JSON.stringify(newerPin));
     vi.stubEnv("PM_PATH", "");
-    vi.stubEnv("PM_ALLOW_STALE_CLI", "");
     try {
       for (const argv of [["init"], ["workspace", "init", "t-"], ["--author", "init", "init"], ["--json", "workspace", "--quiet", "init"]]) {
         expect(resolveInvocationProject(pinned, argv), argv.join(" ")).toEqual({ projectRoot: pinned, pins: [] });
@@ -161,17 +160,6 @@ describe("CLI runtime compatibility boundary", () => {
       // The last selection wins, also when it is empty.
       expect(resolveInvocationProject(tmpdir(), ["--path", pinned, "create", "--path="])).toMatchObject({ pins: [] });
       expect(resolveInvocationProject(tmpdir(), ["--path=", "create", "--path", pinned])).toMatchObject({ projectRoot: pinned });
-
-      const cwd = tmpdir();
-      const refusal = expect.objectContaining({ context: expect.objectContaining({ code: "project_runtime_stale_mutation" }) });
-      for (const target of [{ prefix: pinned }, { workspace: pinned }, { path: pinned }, { path: "", prefix: pinned }]) {
-        expect(() => assertInitTargetCompatibility("2026.8.7", { cwd, ...target }), JSON.stringify(target)).toThrow(refusal);
-      }
-      expect(() => assertInitTargetCompatibility("2026.8.7", { cwd: pinned })).toThrow(refusal);
-      expect(() => assertInitTargetCompatibility("2026.8.7", { cwd: pinned, workspace: path.join(cwd, "pm-elsewhere") })).not.toThrow();
-      expect(() => assertInitTargetCompatibility(undefined, { cwd: pinned })).not.toThrow();
-      vi.stubEnv("PM_ALLOW_STALE_CLI", "1");
-      expect(() => assertInitTargetCompatibility("2026.8.7", { cwd: pinned })).not.toThrow();
     } finally {
       vi.unstubAllEnvs();
     }

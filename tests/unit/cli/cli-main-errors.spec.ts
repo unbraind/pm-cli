@@ -575,7 +575,7 @@ describe("CLI main error helpers", () => {
     const { descriptor, end } = findInvokedExtensionCommand(["--author", "todos", "todos", "sync", "todos"], descriptors)!;
     expect(end).toBe(4);
     for (const spelling of ["--from", "-F"]) {
-      expect(findDeclaredExtensionFlag(descriptor, spelling)).toEqual({ takesValue: true, variadic: false, spellings: ["--from", "-F"] });
+      expect(findDeclaredExtensionFlag(descriptor, spelling)).toEqual({ takesValue: true, isPlain: true, spellings: ["--from", "-F"] });
     }
     expect(findDeclaredExtensionFlag(undefined, "--from")).toBeUndefined();
   });

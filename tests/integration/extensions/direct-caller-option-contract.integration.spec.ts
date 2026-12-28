@@ -48,6 +48,7 @@ const EXTENSION_SOURCE = [
   "  activate(api) {",
   `    api.registerCommand({ name: 'probe option', flags: ${JSON.stringify(FLAGS)}, run: (context) => ({ runs: ++runs, options: context.options }) });`,
   `    for (const name of ['probe edge', 'edges']) api.registerCommand({ name, flags: ${JSON.stringify(EDGE_FLAGS)}, run: (context) => ({ options: context.options, args: context.args }) });`,
+  "    api.registerFlags('history redact', ['--rationale', '--ticket'].map((long) => ({ long, value_type: 'string', required: true })));",
   "    api.registerCommand({",
   "      name: 'probe report',",
   "      read_output: { row_keys: ['rows'] },",
@@ -106,6 +107,19 @@ async function directRefusal(run: () => Promise<unknown>): Promise<Refusal & { m
 }
 
 describe("direct-caller extension option contract", () => {
+  it("keeps the added options when the matcher of a history redaction is hidden (GH-1927)", async () => {
+    await withTempPmPath(async (context) => {
+      await installProbeExtension(context);
+      const result = context.runCli(["history", "redact", "pm-a1", "--literal", "matcher-text", "--dry-run", "--json"]);
+      expect(result.code).toBe(2);
+      expect(result.stderr).not.toContain("matcher-text");
+      expect(JSON.parse(result.stderr)).toMatchObject({
+        code: "missing_required_option",
+        recovery: { missing: ["--rationale", "--ticket"], suggested_retry: 'pm history redact --rationale "<value>" --ticket "<value>" pm-a1 --literal "[redacted]" --dry-run --json' },
+      });
+    });
+  });
+
   it("offers a retry that works for every declared form, in one step (GH-1927)", async () => {
     await withTempPmPath(async (context) => {
       await installProbeExtension(context);

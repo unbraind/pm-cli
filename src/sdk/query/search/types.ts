@@ -93,7 +93,7 @@ interface Unset {
 type OptionValue<Options, Key extends PropertyKey> = Key extends keyof Options
   ? 0 extends 1 & Options[Key]
     ? unknown
-    : Options[Key] | (Record<never, never> extends Pick<Options, Key> ? Unset : never)
+    : Options[Key] | (Options extends Record<Key, unknown> ? never : Unset)
   : Unset;
 
 /** Whether an option is certainly left out. */

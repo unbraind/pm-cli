@@ -399,9 +399,9 @@ function dependencyDeclarations(packageJson: Record<string, unknown>): string[] 
   });
 }
 
-/** The pin of a range that names a year but no full version (`2026.9.x`, `^2026.9`): the lowest version it allows. */
+/** The pin of a range that starts with no full version (`2026.9.x`, `<2027 >=2026.9`): the lowest version it allows, if it has one. */
 function partialRangePin(specification: string): ReturnType<typeof dependencyPins> {
-  const range = /\d{4}/u.test(specification) && !/^[<!]/u.test(specification) ? analyzeSemverRange(specification) : null;
+  const range = /\d{4}/u.test(specification) ? analyzeSemverRange(specification) : null;
   if (range === null || parseDateVersion(range.lowest.version) === null) return [];
   return [{ version: range.lowest.version, constraint: range.bounded ? "range" : "minimum", declaration: specification, history_epoch_compatible: range.readsHistoryEpoch }];
 }

@@ -37,7 +37,8 @@ it runs in. The CLI finds that tracker as every command does (`--pm-path`, then
 tracker's workspace up to the root of its Git repository. Outside a repository
 only the workspace and the nearest folder with a `package.json` count. When the
 tracker is a link, the folder it leads to counts first, and then the one that
-holds the link. `pm init` is judged by the folder it is given. Packages get the
+holds the link. `pm init` and `pm merge install` are judged by the folder they
+work on. Packages get the
 same answer from `discoverTrackerProjectRuntime({ cwd, path })`, whose result
 fits the options of `inspectProjectRuntimeCompatibility` and
 `assertProjectRuntimeCompatibility`. A refusal names the file with the pin and

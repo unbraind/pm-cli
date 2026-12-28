@@ -13,7 +13,6 @@ import {
   PmCliError,
   defaultConfigScope,
   readSettings,
-  resolvePmCliVersion,
   resolvePmRoot,
 } from "../sdk/runtime-primitives.js";
 import {
@@ -40,7 +39,6 @@ import {
 import { runConfig } from "./commands/workspace/config.js";
 import { runInit, summarizeInitResult } from "./commands/workspace/init.js";
 import { runUpgrade } from "./commands/workspace/upgrade.js";
-import { assertInitTargetCompatibility } from "./runtime-compatibility-boundary.js";
 import { declareCliHandlerOptionView, declareCliHandlerOptionViewTree, readCliHandlerOptions } from "./runtime/invocation-options.js";
 import {
   INVENTORY_ROW_FIELDS,
@@ -1165,12 +1163,6 @@ async function runInitCommandAction(
 ): Promise<void> {
   const globalOptions = getGlobalOptions(command);
   const startedAt = Date.now();
-  assertInitTargetCompatibility(resolvePmCliVersion(import.meta.url, ["../.."]), {
-    cwd: process.cwd(),
-    path: globalOptions.path,
-    prefix,
-    workspace: typeof options.workspace === "string" ? options.workspace : undefined,
-  });
   const result = await runInit(prefix, globalOptions, {
     idPrefix:
       typeof options.idPrefix === "string" ? options.idPrefix : undefined,

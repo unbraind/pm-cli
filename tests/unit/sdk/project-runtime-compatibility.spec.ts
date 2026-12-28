@@ -581,6 +581,9 @@ describe("project runtime compatibility", () => {
     it.each([
       ["2099.1.x", "project_runtime_stale_mutation"],
       ["^2099", "project_runtime_stale_mutation"],
+      ["<2100 >=2099", "project_runtime_stale_mutation"],
+      ["<2099.9.9 >=2099.1.1", "project_runtime_stale_mutation"],
+      ["<2026.10.1", undefined],
       ["2026.7.x", "project_runtime_history_epoch_incompatible"],
       ["2026.x", undefined],
       [">=2026.9", undefined],
@@ -632,6 +635,14 @@ describe("project runtime compatibility", () => {
       }
       await expect(readdir(target)).rejects.toMatchObject({ code: "ENOENT" });
       expect(await files(pinned.pmRoot)).toEqual(before);
+      // The refusal comes before the pending migration of an extension, which would write to the tracker.
+      const extension = path.join(pinned.pmRoot, "extensions", "probe");
+      await mkdir(extension, { recursive: true });
+      await writeFile(path.join(extension, "manifest.json"), JSON.stringify({ name: "probe", version: "0.1.0", entry: "index.mjs", priority: 10, capabilities: ["schema"] }));
+      await writeFile(path.join(extension, "index.mjs"), "export default { activate(api) { api.registerMigration({ id: 'pending', description: 'Synthetic', run: () => ({}) }); } };");
+      const pending = await files(pinned.pmRoot);
+      expect(run(pinned.root, ["init"]).status).toBe(4);
+      expect(await files(pinned.pmRoot)).toEqual(pending);
       const created = run(pinned.root, ["init", "--defaults", "--workspace", path.join(free.root, "fresh")]);
       expect(created.stderr).not.toContain("project_runtime_stale");
       expect(created.status).toBe(0);
