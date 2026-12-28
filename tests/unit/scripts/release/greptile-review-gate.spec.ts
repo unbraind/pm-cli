@@ -297,6 +297,23 @@ describe("scripts/release/greptile-review-gate", () => {
     expect(refused.stderr).toContain("unknown option '--no-such-option'");
   });
 
+  it.each([
+    ["skips a review that had no file to look at", "Review tier: base\n\nGreptile Summary\nNo reviewable files found.\nNo review comments.\n", { ok: true, skipped: true, reason: "greptile found no reviewable files" }],
+    ["passes a finished review whose summary mentions such a sentence", "Review tier: base\n\nGreptile Summary\nThe gate prints this now:\nNo reviewable files found.\nNo review comments.\n", { ok: true, skipped: false, findings: 0 }],
+  ])("%s", async (_case, stdout, expected) => {
+    mockSpawn(
+      () => ({ status: 0, stdout: "signed in", stderr: "" }),
+      () => ({ status: 0, stdout, stderr: "" }),
+    );
+    const writeSpy = vi
+      .spyOn(process.stdout, "write")
+      .mockImplementation(() => true);
+    await runGate(["--json"], "greptileNothingReviewed");
+    const payload = JSON.parse(String(writeSpy.mock.calls.at(-1)?.[0] ?? "{}"));
+    expect(payload).toMatchObject(expected);
+    expect(process.exitCode).toBe(0);
+  });
+
   it("passes (human) on a clean review without a base", async () => {
     mockSpawn(
       () => ({ status: 0, stdout: "signed in", stderr: "" }),
