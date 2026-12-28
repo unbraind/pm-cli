@@ -1,0 +1,24 @@
+id: pm-uwxgc5
+title: A create that misses an option of a package and one of its own names them in two refusals
+description: "Required options that a package adds to a native command are checked before those of the command, so the suggested retry is refused once more."
+type: Issue
+status: open
+priority: 3
+tags[4]: "area:cli","area:sdk",developer-experience,error-guidance
+created_at: "2026-12-28T15:48:29.803Z"
+updated_at: "2026-12-28T15:48:29.803Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: A create in strict mode that misses a required option of a package and --type names both in one refusal and its suggested retry holds a placeholder for each; the same for the policies of a type; a test runs the suggested command after filling it in; a refusal that misses only one of the two kinds is unchanged
+parent: pm-doxj
+risk: low
+confidence: 90
+expected_result: One refusal names every missing option
+actual_result: "The first refusal names the option of the package, the second one that of the command"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-24v8le,related,"2026-12-28T15:48:29.803Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1927,discovered_from,"2026-12-28T15:48:29.803Z","harness:claude-code","cli:create:dep",detected
+files[2]{path,scope,note}:
+  src/cli/runtime/invocation-options.ts,project,check of the options of packages
+  src/cli/runtime/missing-options-retry.ts,project,suggested retry
+body: "A package can add a required option to a native command with `registerFlags`. pm checks those options before the action of the command runs, and the command checks its own ones later. A caller who misses one of each learns about them in two steps.\n\nExample on a tracker with the default settings, where a package adds a required `--ticket` to `create`:\n\n    pm create --title Example --description Text --create-mode strict --json\n\nThe refusal names `--ticket` and suggests the command with `--ticket \"<value>\"`. Filled in, that is refused again, because strict mode needs `--type` as well. Earlier versions behave the same way. Only the suggestion for an option with a short letter alone is new since pm-gh1927.\n\nThe native requirements are known only after the type, the create mode and the policies of the tracker are resolved, so the refusal would have to be built there."

@@ -41,7 +41,7 @@ export interface RuntimeCompatibleCliOptions {
  * checkout or a file of the current folder, to global settings, or to installed
  * packages. The current folder counts for them, whatever tracker is selected.
  */
-const CURRENT_FOLDER_COMMANDS = /^(?:changelog|config|extension|init|install|merge|packages?|telemetry|upgrade)(?: |$)/u;
+export const CURRENT_FOLDER_COMMANDS = /^(?:changelog|config|extension|init|install|merge|packages?|telemetry|upgrade)(?: |$)/u;
 
 /**
  * Find the project whose tracker an invocation acts on, with the selection the

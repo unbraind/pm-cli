@@ -23,7 +23,7 @@ import { RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH, resolveRuntimeFieldOptionSpellin
 import { ANNOTATION_OPTION_REFUSAL_CODE, repairAnnotationOptionRecovery } from "./runtime/annotation-option-retry.js";
 import { STRICT_CREATE_CLEAR_REFUSAL_REASON, repairStrictCreateClearRecovery } from "./runtime/strict-create-clear-retry.js";
 import { CLOSE_FIELDS_REFUSAL_CODE, repairCloseFieldsRecovery } from "./runtime/close-fields-retry.js";
-import { assertRedirectedTrackerCompatibility } from "./runtime/command-target-compatibility.js";
+import { assertRedirectedTrackerCompatibility, type JudgedInvocation } from "./runtime/command-target-compatibility.js";
 import { MISSING_OPTIONS_REFUSAL_CODE, type ParsedCommandOptions, repairMissingOptionsRecovery } from "./runtime/missing-options-retry.js";
 import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { applyInvocationAuthorOverride } from "../sdk/invocation-author.js";
@@ -1245,7 +1245,7 @@ function admitCliReadOutputOptions(
 }
 
 /** Wrap each action once so validated parser overrides and extension handlers precede the original core action. */
-function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
+function wrapProgramActionsForExtensionHandlers(rootProgram: Command, judged: JudgedInvocation): void {
   /** Traverse nested command registrations and wrap each action at most once. */
   const visit = (entry: Command): void => {
     const actionEntry = entry as ActionMutableCommand;
@@ -1294,7 +1294,7 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
         copyReadOutputInvocationProvenance(actionCommand, commandOptions);
         globalOptions = parserOverride.context.global;
         assertGuardedDispatchUnchanged(dispatchInput, { args: commandArgs, path: globalOptions.path }, commandOptions);
-        assertRedirectedTrackerCompatibility(CLI_VERSION, { typed: dispatchInput.path, final: globalOptions.path, argv: (rootCommand as Command & { rawArgs: string[] }).rawArgs.slice(2) });
+        assertRedirectedTrackerCompatibility(CLI_VERSION, judged, { command: commandPath, args: commandArgs, options: commandOptions, path: globalOptions.path });
         // Validate importer/exporter positionals on the real dispatch path:
         // these short-circuit before the dynamic action that previously held the
         // only arity validation, so excess positionals could reach handlers.
@@ -2350,7 +2350,7 @@ async function runPmCliInReproducibleContext(rawArgv: string[], settingsPolicy: 
     if (shouldAttachRichHelpTextForInvocation(invocationArgv)) {
       attachRichHelpText(program, invocationArgv);
     }
-    wrapProgramActionsForExtensionHandlers(program);
+    wrapProgramActionsForExtensionHandlers(program, { argv: rawArgv, path: bootstrapGlobal.path });
     const recoveryHelpDescriptors = await resolveHelpRecoveryDescriptors(helpRequest, bootstrapGlobal);
     const renderedBootstrapJsonHelp = await maybeRenderBootstrapJsonHelp(program, invocationArgv, recoveryHelpDescriptors, rawArgv);
     if (renderedBootstrapJsonHelp) {

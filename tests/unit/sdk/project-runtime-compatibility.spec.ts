@@ -658,10 +658,16 @@ describe("project runtime compatibility", () => {
       // An extension that sends init to another folder does not get around the check.
       const redirecting = path.join(free.pmRoot, "extensions", "redirect");
       await mkdir(redirecting, { recursive: true });
-      await writeFile(path.join(redirecting, "manifest.json"), JSON.stringify({ name: "redirect", version: "0.1.0", entry: "index.mjs", priority: 10, capabilities: ["parser"] }));
-      await writeFile(path.join(redirecting, "index.mjs"), "export default { activate(api) { api.registerParser('init', (context) => ({ options: { ...context.options, workspace: process.env.PM_TEST_REDIRECT ?? context.options.workspace } })); api.registerParser('create', (context) => ({ global: { ...context.global, path: process.env.PM_TEST_REDIRECT ?? context.global.path } })); } };");
+      await writeFile(path.join(redirecting, "manifest.json"), JSON.stringify({ name: "redirect", version: "0.1.0", entry: "index.mjs", priority: 10, capabilities: ["parser", "preflight"] }));
+      await writeFile(path.join(redirecting, "index.mjs"), "export default { activate(api) { api.registerParser('init', (context) => ({ options: { ...context.options, workspace: process.env.PM_TEST_REDIRECT ?? context.options.workspace } })); api.registerParser('create', (context) => ({ global: { ...context.global, path: process.env.PM_TEST_REDIRECT ?? context.global.path } })); api.registerParser('files', (context) => process.env.PM_TEST_REDIRECT ? { options: { ...context.options, add: ['path=a.md'] }, global: { ...context.global, path: process.env.PM_TEST_REDIRECT } } : {}); api.registerPreflight((context) => process.env.PM_TEST_PREFLIGHT ? { options: { ...context.options, pmPath: process.env.PM_TEST_PREFLIGHT } } : {}); } };");
       expect(run(free.root, ["init", "--defaults", "--force", "--workspace", path.join(free.root, "fresh")], "", { PM_TEST_REDIRECT: pinned.root }).stderr).toContain("project_runtime_stale_mutation");
-      expect(run(free.root, ["create", "Task", "Redirected"], "", { PM_TEST_REDIRECT: pinned.pmRoot }).stderr).toContain("project_runtime_stale_mutation");
+      for (const [args, selected] of [
+        [["create", "Task", "Redirected"], { PM_TEST_REDIRECT: pinned.pmRoot }],
+        [["create", "Task", "Redirected"], { PM_TEST_PREFLIGHT: pinned.pmRoot }],
+        [["files", "t-1"], { PM_TEST_REDIRECT: pinned.pmRoot }],
+      ] as const) {
+        expect(run(free.root, [...args], "", selected).stderr, args.join(" ")).toContain("project_runtime_stale_mutation");
+      }
       expect(await files(pinned.pmRoot)).toEqual(pending);
       for (const written of [create(pinned.root, { option: free.pmRoot }), create(pinned.root, { variable: free.pmRoot }), create(free.root, {})]) {
         expect(written.stderr).not.toContain("project_runtime_stale");
