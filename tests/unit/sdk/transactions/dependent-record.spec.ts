@@ -185,21 +185,27 @@ describe("how far a step got on a dependent (pm-22pvb2)", () => {
   ])("tells by the history whether another item replaced the recorded one when %s: %s", (_name, expected, before, since) => {
     const named = leave(before);
     const record = describeDependent("pm-beta", { metadata: named.metadata, body: "" }, named.history, { ...unblocking, isLinked: false });
-    expect(isReplacedSince(record, leave([...before, ...since]).history)).toBe(expected);
+    const { history, markOf } = leave([...before, ...since]);
+    expect(isReplacedSince(record, history, markOf)).toBe(expected);
   });
 
   it("takes no entry for a replacement where a compaction dropped the last recorded one", () => {
     const named = leave([edits]);
     const record = describeDependent("pm-beta", { metadata: named.metadata, body: "" }, named.history, { ...unblocking, isLinked: false });
-    const { history } = leave([edits, unblocks]);
-    expect(isReplacedSince(record, history.slice(-1))).toBe(false);
+    const { history, markOf } = leave([edits, unblocks]);
+    expect(isReplacedSince(record, history.slice(-1), markOf)).toBe(false);
   });
 
-  it("takes no entry for a replacement where the receipt could read none", () => {
+  it("tells a replacement by what the step wrote where the receipt could read no entry", () => {
     const record = describeDependent("pm-beta", { metadata: leave([]).metadata, body: "" }, [], { ...unblocking, isLinked: false });
-    expect(isReplacedSince(record, [])).toBe(false);
+    const importsAgain: Write = { ...restores, op: "import" };
+    const isReplaced = (...writes: Write[]) => { const { history, markOf } = leave(writes); return isReplacedSince(record, history, markOf); };
+    expect(isReplacedSince(record, [], () => undefined)).toBe(false);
     // A repair can have brought back what was there before the receipt.
-    expect(isReplacedSince(record, leave([deletes, { ...restores, op: "import" }, unblocks]).history)).toBe(false);
+    expect(isReplaced(deletes, importsAgain)).toBe(false);
+    expect(isReplaced(deletes, importsAgain, unblocks)).toBe(false);
+    // What the step wrote was there after the receipt.
+    expect(isReplaced(unblocks, deletes, importsAgain)).toBe(true);
   });
 
   it.each<[string, DependentProgress, Write[], Fields?]>([

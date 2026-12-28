@@ -634,8 +634,9 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
     });
   });
 
-  it("leaves another item alone that a peer imported at the id of a dependent with the same creation time (pm-f8r2kz)", async () => {
+  it.each([["and a history", true], ["and no history before the batch", false]])("leaves another item alone that a peer imported at the id of a dependent with the same creation time %s (pm-f8r2kz)", async (_name, hasHistory) => {
     await withBlocked(async (context) => {
+      if (!hasHistory) await rm(historyFile(context, "pm-beta"));
       const { created_at: createdAt } = await readItem(context, "beta");
       await expect(commit(context, [closings[0]![1], refused], once("step_applied", undefined, () => replaceItem(context, "beta", "open", { created_at: createdAt })))).rejects.toThrow("missing");
       expect(await readItem(context, "alpha")).toMatchObject({ status: "open" });

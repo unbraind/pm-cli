@@ -699,7 +699,7 @@ function dependentRecorder(config: { pmRoot: string; transactionId: string }, st
       // Told first by the item, so a history that cannot be read stops nothing for another one.
       if (earlier.created_at !== document.metadata.created_at) return "another_item";
       const history = await readDependentHistory(config.pmRoot, id);
-      if (isReplacedSince(earlier, history)) return "another_item";
+      if (isReplacedSince(earlier, history, dependentMarks(config, stepId))) return "another_item";
       if (isBlockedSince(history, earlier, await readStatuses())) return "blocked_later";
       // The history is counted again as well: maintenance can have shortened it before the journal
       // named the item, and a wrong count would hide the entry of the step.
@@ -736,7 +736,7 @@ async function readClosure(pmRoot: string, closedId: string): Promise<Closure> {
 async function dependentProgress(config: { pmRoot: string; transactionId: string }, stepId: string, closedId: string, record: RecordedDependent, metadata: ItemMetadata): Promise<DependentProgress | undefined> {
   if (metadata.created_at !== record.created_at) return undefined;
   const history = await readDependentHistory(config.pmRoot, record.target_id);
-  if (isReplacedSince(record, history)) return undefined;
+  if (isReplacedSince(record, history, dependentMarks(config, stepId))) return undefined;
   return judgeDependentProgress(record, metadata, await readClosure(config.pmRoot, closedId), history, dependentMarks(config, stepId));
 }
 

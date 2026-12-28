@@ -141,11 +141,13 @@ export function currentIncarnation(history: readonly HistoryEntry[]): readonly H
  * Whether an item with the recorded creation time is another one all the same,
  * as after an import that kept the time: it began after the last recorded entry.
  * Where the receipt could read no entry, a repair can bring earlier ones back,
- * so only the creation time tells.
+ * so it is another one only where it began after the step had unblocked the
+ * recorded one. Until then the creation time alone tells.
  */
-export function isReplacedSince(record: RecordedDependent, history: readonly HistoryEntry[]): boolean {
+export function isReplacedSince(record: RecordedDependent, history: readonly HistoryEntry[], markOf: (entry: HistoryEntry) => DependentMark): boolean {
   const start = history.length - currentIncarnation(history).length;
-  return record.history_end !== undefined && start > Math.max(lastRecordedIndex(history, record), 0);
+  const known = record.history_end === undefined ? history.map(markOf).lastIndexOf("written") : Math.max(lastRecordedIndex(history, record), 0);
+  return known >= 0 && start > known;
 }
 
 /** What an entry of a dependent's history is to a step: its unblocking, the return of that, or another write of its transaction. */
