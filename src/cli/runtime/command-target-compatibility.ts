@@ -38,9 +38,9 @@ export function assertInitTargetCompatibility(executingVersion: string, selectio
 export interface DispatchedCommand {
   /** Stable operation name of the command. */
   command: string;
-  /** Its positional arguments. */
+  /** Operands behind the command, as the override left them. */
   args: readonly string[];
-  /** Its options. */
+  /** Values by handler key, as this kind of handler reads them. */
   options: Readonly<Record<string, unknown>>;
   /** Root of the tracker it acts on. */
   pmRoot: string;
