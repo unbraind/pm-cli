@@ -6,11 +6,13 @@ status: open
 priority: 2
 tags[3]: crash-consistency,sdk,transactions
 created_at: "2026-12-27T23:55:26.447Z"
-updated_at: "2026-12-27T23:55:26.447Z"
+updated_at: "2026-12-28T00:01:19.479Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: "A read error while a batch resumes leaves the journal resumable for every kind of row; the same call then commits; a damaged history still fails as today; specs cover a create, an update and a closing row"
 parent: pm-doxj
+risk: medium
+confidence: high
 expected_result: "A read error during the inspection interrupts the batch, and the same call finishes it once the file can be read"
 actual_result: "The undo starts, is refused because of another writer's change, and the batch can neither be finished nor abandoned"
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
