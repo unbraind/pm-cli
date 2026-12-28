@@ -22,9 +22,10 @@ const GREPTILE = commandFor("greptile");
 const DEFAULT_TIMEOUT_MS = 600000;
 const CLEAN_REVIEW_PATTERN = /no review comments\.?$/i;
 // Greptile 4 also ends a review that had no file to look at with the clean-review
-// sentence and exit status 0. Its whole summary is then this one line.
+// sentence and exit status 0. This is then its entire output, so a review that
+// quotes these lines in its summary does not match.
 const NOTHING_REVIEWED_PATTERN =
-  /^Greptile Summary\r?\nNo reviewable files found\.\r?\nNo review comments\.$/mu;
+  /^(?:Review tier: [^\r\n]*\s+)?Greptile Summary\r?\nNo reviewable files found\.\r?\nNo review comments\.$/u;
 const REVIEW_UNAVAILABLE_PATTERN =
   /^(?:error:\s*)?(?:free_reviews_limit_reached\.?$|you've used (?:all \d+ trial reviews?|your trial review limit) for this account\.)/imu;
 
@@ -141,7 +142,8 @@ function main() {
     return;
   }
 
-  const reviewArgs = ["review", "--agent"];
+  // A saved `review.layout` setting would change the text that is judged below.
+  const reviewArgs = ["review", "--agent", "--layout", "comments"];
   if (options.base.length > 0) {
     // Greptile 4 names the comparison branch `--target-branch` and refuses the
     // `--branch` of earlier versions; this script keeps accepting both of its own names.

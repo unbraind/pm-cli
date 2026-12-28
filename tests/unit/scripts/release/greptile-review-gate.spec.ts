@@ -252,7 +252,7 @@ describe("scripts/release/greptile-review-gate", () => {
     const reviewCall = spawnSync.mock.calls.find(
       (call) => (call[1] as string[])[0] === "review",
     );
-    expect(reviewCall?.[1]).toEqual(["review", "--agent", "--target-branch", "main"]);
+    expect(reviewCall?.[1]).toEqual(["review", "--agent", "--layout", "comments", "--target-branch", "main"]);
   });
 
   it("passes --branch through as the Greptile comparison branch", async () => {
@@ -272,6 +272,8 @@ describe("scripts/release/greptile-review-gate", () => {
     expect(reviewCall?.[1]).toEqual([
       "review",
       "--agent",
+      "--layout",
+      "comments",
       "--target-branch",
       "release",
     ]);
@@ -299,7 +301,9 @@ describe("scripts/release/greptile-review-gate", () => {
 
   it.each([
     ["skips a review that had no file to look at", "Review tier: base\n\nGreptile Summary\nNo reviewable files found.\nNo review comments.\n", { ok: true, skipped: true, reason: "greptile found no reviewable files" }],
-    ["passes a finished review whose summary mentions such a sentence", "Review tier: base\n\nGreptile Summary\nThe gate prints this now:\nNo reviewable files found.\nNo review comments.\n", { ok: true, skipped: false, findings: 0 }],
+    ["skips it also without the line about the tier", "Greptile Summary\nNo reviewable files found.\nNo review comments.\n", { ok: true, skipped: true, reason: "greptile found no reviewable files" }],
+    ["passes a finished review whose summary quotes that output", "Review tier: base\n\nGreptile Summary\nThe gate knows this output now:\nReview tier: base\n\nGreptile Summary\nNo reviewable files found.\nNo review comments.\n\nNo review comments.\n", { ok: true, skipped: false, findings: 0 }],
+    ["passes a finished review whose summary ends with that output", "Review tier: base\n\nGreptile Summary\nThe gate knows this output now:\nGreptile Summary\nNo reviewable files found.\nNo review comments.\n", { ok: true, skipped: false, findings: 0 }],
   ])("%s", async (_case, stdout, expected) => {
     mockSpawn(
       () => ({ status: 0, stdout: "signed in", stderr: "" }),
