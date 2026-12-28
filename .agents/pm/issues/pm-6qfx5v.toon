@@ -1,0 +1,21 @@
+id: pm-6qfx5v
+title: "A read that fails for a moment while an item batch resumes starts its undo, which can leave the batch unsettled"
+description: A resume inspects every row first; an I/O error there counts as a failure of the batch and starts an undo that another writer's change can refuse for good.
+type: Issue
+status: open
+priority: 2
+tags[3]: crash-consistency,sdk,transactions
+created_at: "2026-12-27T23:55:26.447Z"
+updated_at: "2026-12-28T00:01:19.479Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "A read error while a batch resumes leaves the journal resumable for every kind of row; the same call then commits; a damaged history still fails as today; specs cover a create, an update and a closing row"
+parent: pm-doxj
+risk: medium
+confidence: high
+expected_result: "A read error during the inspection interrupts the batch, and the same call finishes it once the file can be read"
+actual_result: "The undo starts, is refused because of another writer's change, and the batch can neither be finished nor abandoned"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-eqlsg9,related,"2026-12-27T23:55:26.447Z","harness:claude-code","cli:create:dep",detected
+  pm-f8r2kz,discovered_from,"2026-12-27T23:55:26.447Z","harness:claude-code","cli:create:dep",detected
+body: "A batch of item mutations stops after some rows. When it resumes, the coordinator inspects every row first. If the history of one of these items cannot be read at that moment, for example because of `EIO` or `EACCES`, the error counts as a failure of the batch and its undo starts. Where another writer has changed one of the written items meanwhile, the undo is refused. From then on both the same call and an abandon fail, also after the file can be read again.\n\n## Reproduction\n\nRun on release 2026.12.27 and on the branch of the fix for dependents, with the same result:\n\n1. Commit a batch that creates Gamma and updates Alpha twice. Stop it after the second row.\n2. Add a comment to Alpha as another writer.\n3. Take the read permission from the history of Gamma and commit the same batch: `AggregateError` with `EACCES` and `transaction_partial_mutation`.\n4. Give the permission back. The same call and `abandon` both refuse with `transaction_partial_mutation`.\n\nWithout step 3 the batch resumes and commits.\n\n## Direction\n\nA read that fails for a reason outside the tracker says nothing about the batch, so it should interrupt it and leave the journal as it is. The dependents of a closing row do that already: `readDependentHistory` throws a `WorkspaceTransactionInterruptedError` with the cause. The same rule fits the inspection of every row, as one decision in the coordinator instead of one for each reader. A damaged history or a refused precondition is an answer and stays a failure."

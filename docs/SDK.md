@@ -2105,7 +2105,7 @@ item blocks: those may be other writers' items, and keep it as a closed
 blocker. The dependents that a closing row unblocked are a part of that row
 ([pm-22pvb2](../.agents/pm/issues/pm-22pvb2.toon)): its receipt names them in
 `dependents`, the history entry of each names the step, and undoing the row
-blocks them again once the item itself is open. Where another writer changed
+blocks them again once the item itself is as it was before the row. Where another writer changed
 such a dependent meanwhile, only the fields that unblocking changed and nobody
 changed since return, and where another writer closed the item again, the
 dependents that this undo had blocked are unblocked again too. A batch that
@@ -2113,18 +2113,28 @@ stopped after a closure but before the unblocking finishes it when it resumes;
 a dependent that the row had unblocked and somebody blocked again stays blocked,
 and so does an item whose history shows that somebody blocked it after the
 closure, or another one that a peer created at the id of a dependent. Where the
-receipt names no dependents yet, an item that was blocked before the closure is
-unblocked even if somebody made it wait for the closed one only afterwards.
+receipt names no dependents yet, the times in both histories decide, so the
+clocks of the writers have to agree. An item that was blocked before the closure
+is unblocked even if somebody made it wait for the closed one only afterwards.
+One whose history no longer shows that, as after a compaction in between, stays
+blocked, and so does one that was blocked in the same moment.
 Where it names them, every entry after the last one it knew counts as later, also one
 that a git merge or a salvaged history brings in during the pause, so an item that
 such an entry blocked stays blocked. One that a merge sorts in before counts as earlier.
 Once another writer ends a wait that a dependent had again, for an item it had
 waited for before, an undo no longer changes it. A block that names no item is
 such a wait only where a link of the closed item had made the dependent wait.
-The receipt holds the blocked fields themselves, whether a link of the closed item
-made the dependent wait, and the open status that the row gave, so an undo rebuilds nothing from the history of the dependent, and a changed
-`workflow.open_status` does not mislead it. It reads the history to tell which writes happened,
-so a kill between an item file and its history entry can mislead it
+A note of the unblocking that somebody changed stays as well.
+The receipt holds the blocked fields themselves, every item the dependent waited
+for, whether a link of the closed item made it wait, and the open status and the
+note that the row gave, so an undo rebuilds nothing from the history of the dependent, and a changed
+`workflow.open_status` does not mislead it. It reads the history to tell which writes happened.
+Where the file cannot be read, a resume or an undo stops with a
+`WorkspaceTransactionInterruptedError`, and the same call finishes it later. Where a
+failed row had started the undo, the call rejects with an `AggregateError` whose
+`errors` hold the row's error and this one, and `abandon` or the same call finishes the undo.
+A history that can be read but is damaged, as by a merge conflict, counts as an
+empty one, so the item alone decides. A kill between an item file and its history entry can mislead it
 ([pm-eqlsg9](../.agents/pm/issues/pm-eqlsg9.toon)). On a dependent that takes
 another writer's change as well. On the item of the row the kill is enough: a
 closure without its entry stays when the batch is undone, a resume then leaves

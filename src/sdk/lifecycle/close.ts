@@ -42,7 +42,8 @@ import {
 import type { ItemDeferredField, ItemDocument, ItemMetadata } from "../../types/index.js";
 import { isCloseStatus } from "../../core/item/status.js";
 import { deferrableItemFieldByKey, outstandingDeferredFields } from "../../core/item/deferred-fields.js";
-import { announceDependentWrites } from "../../core/checkpoint/mutation-context.js";
+import { announceDependentWrites, type DependentChange } from "../../core/checkpoint/mutation-context.js";
+import { WorkspaceTransactionInterruptedError } from "../workspace-transaction.js";
 import { hashDocument } from "../../core/history/history.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
 import { clearClaimOwnership, releasedClaimByOther, releasedClaimWarning, type ClaimOwnership } from "./released-claim.js";
@@ -390,7 +391,8 @@ async function autoUnblockResolvedDependents(
   releasedClaim: ReleasedClaimReceipt | undefined,
 ): Promise<string[]> {
   const [closedId] = closedIds;
-  const dependents = await announceDependentWrites(pmRoot, closedIds, candidates.map(({ id }) => id), statusRegistry.open_status);
+  const unblocking = (id: string, resolved: readonly string[], blockers = resolved): DependentChange => ({ id, status: statusRegistry.open_status, note: `${autoUnblockMessage(closedId)}; all blockers resolved (${resolved.join(", ")}).`, blockers });
+  const dependents = await announceDependentWrites(pmRoot, closedIds, candidates.map((candidate) => unblocking(candidate.id, candidate.blocker_ids)));
   /** The blockers of the dependent as locked and their state now, whichever side names the link, by the rule every read surface uses. */
   const currentBlockers = async (metadata: ItemMetadata): Promise<ReturnType<typeof resolveItemBlockers>> => {
     const current = await listAllItemMetadataLight(pmRoot, settings.item_format, typeToFolder, undefined, settings.schema);
@@ -421,11 +423,14 @@ async function autoUnblockResolvedDependents(
           // Another writer can have changed the dependent or its blockers since the candidates were read, so the locked item and a fresh read decide (pm-knqs5f).
           const blockers = await currentBlockers(document.metadata);
           const unresolved = blockers.filter((blocker) => !blocker.resolved).map((blocker) => blocker.id);
+          const lockedIds = blockers.map((blocker) => blocker.id);
+          const resolvedIds = [...new Set([...candidate.blocker_ids, ...lockedIds])];
+          const change = unblocking(candidate.id, resolvedIds, lockedIds);
           if (!statusRegistry.blocked_statuses.has(document.metadata.status)) skipped = `status=${document.metadata.status}`;
           else if (unresolved.length > 0) skipped = `unresolved_blockers=${unresolved.join(",")}`;
-          else skipped = await dependents.confirm(candidate.id, document);
+          else skipped = await dependents.confirm(change, document);
           if (skipped !== undefined) return { changedFields: [] };
-          blockerIds = [...new Set([...candidate.blocker_ids, ...blockers.map((blocker) => blocker.id)])];
+          blockerIds = resolvedIds;
           /* c8 ignore start -- normal auto-unblock candidates carry dependency metadata; fallback preserves hand-edited scalar-only blockers. */
           const dependencies = document.metadata.dependencies ?? [];
           /* c8 ignore stop */
@@ -436,10 +441,10 @@ async function autoUnblockResolvedDependents(
               !blockerIds.includes(dependencyId)
             );
           });
-          document.metadata.status = statusRegistry.open_status;
+          document.metadata.status = change.status;
           delete document.metadata.blocked_by;
           delete document.metadata.blocked_reason;
-          document.metadata.unblock_note = `${autoUnblockMessage(closedId)}; all blockers resolved (${blockerIds.join(", ")}).`;
+          document.metadata.unblock_note = change.note;
           if (remainingDependencies.length > 0) {
             document.metadata.dependencies = remainingDependencies;
           } else {
@@ -469,6 +474,8 @@ async function autoUnblockResolvedDependents(
       unblockedIds.push(unblocked.item.id);
       /* c8 ignore start -- defensive fan-out failure path; normal lock/claim state is auditable and still unblocks. The revision specs exercise the kept conflict through the typed refusal below. */
     } catch (error) {
+      // The transaction finishes the rest when it runs again.
+      if (error instanceof WorkspaceTransactionInterruptedError) throw error;
       const reason =
         error instanceof Error
           ? error.message.replace(/\s+/g, " ").trim()
