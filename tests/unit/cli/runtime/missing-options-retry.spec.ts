@@ -23,7 +23,7 @@ const descriptor: ExtensionCommandHelpDescriptor = {
 const parentOptions = [{ short: "-V", long: "--version" }, { long: "--json" }, { long: "--no-pager" }];
 const code = "missing_required_option";
 const message = "Missing required options '--id', '--input' for extension command 'gloss add'.";
-const invoked = (end: number): InvokedExtensionCommand => ({ descriptor, end });
+const invoked = (end: number): InvokedExtensionCommand => ({ descriptor, end, isAmbiguous: false });
 const retry = (argv: string[], end: number, ...missing: string[]) => repairMissingOptionsRecovery(argv, message, code, { missing }, invoked(end), parentOptions)?.suggested_retry;
 
 describe("retry of a refusal for missing required options (GH-1927)", () => {
@@ -68,7 +68,7 @@ describe("retry of a refusal for missing required options (GH-1927)", () => {
   ])("offers none, and keeps the refusal, where pm %s", (_case, argv, spelling) => {
     const recovery = { missing: [spelling] };
     const declared = { ...descriptor, command: argv.join(" "), flags: [{ long: spelling, value_type: "string" }] };
-    expect(repairMissingOptionsRecovery(argv, message, code, recovery, { descriptor: declared, end: 2 }, parentOptions)).toBe(recovery);
+    expect(repairMissingOptionsRecovery(argv, message, code, recovery, { descriptor: declared, end: 2, isAmbiguous: false }, parentOptions)).toBe(recovery);
   });
 
   it.each([
@@ -80,6 +80,11 @@ describe("retry of a refusal for missing required options (GH-1927)", () => {
     ["a refusal of a command that the handler ran itself", "Command failed in extension handler (gloss): missing", code, { missing: ["--id"] }],
   ])("leaves %s as it is", (_case, text, refusalCode, recovery) => {
     expect(repairMissingOptionsRecovery(["gloss", "add"], text, refusalCode, recovery, invoked(2), parentOptions)).toBe(recovery);
+  });
+
+  it("offers none where a command below the found one may have run", () => {
+    const recovery = { missing: ["--id"] };
+    expect(repairMissingOptionsRecovery(["gloss", "add", "--", "more"], message, code, recovery, { ...invoked(2), isAmbiguous: true }, parentOptions)).toBe(recovery);
   });
 
   it("has nothing to complete without recovery, or without an extension command", () => {

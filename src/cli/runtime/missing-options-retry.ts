@@ -77,7 +77,7 @@ export function repairMissingOptionsRecovery(
 ): PmCliErrorRecoveryPayload | undefined {
   const missing = recovery?.missing ?? [];
   if (code !== MISSING_OPTIONS_REFUSAL_CODE || missing.length === 0 || recovery?.suggested_retry !== undefined) return recovery;
-  if (invoked === undefined || message.includes("failed in extension handler (")) return recovery;
+  if (invoked === undefined || invoked.isAmbiguous || message.includes("failed in extension handler (")) return recovery;
   const added = supplyMissingOptions(argv, missing, invoked, parentOptions);
   if (added === undefined) return recovery;
   const retry = [...argv.slice(0, invoked.end), ...added, ...argv.slice(invoked.end)];

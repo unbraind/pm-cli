@@ -160,6 +160,19 @@ export interface InvokedExtensionCommand {
   descriptor: ExtensionCommandHelpDescriptor;
   /** Index of the first token after the command's path. */
   end: number;
+  /** Whether the name of a command below this one follows, so that the parser may have run that one. */
+  isAmbiguous: boolean;
+}
+
+/** Match the words of a command from a token on, with options between them as the parser allows; the index behind the last one. */
+function matchCommandPath(argv: readonly string[], start: number, words: readonly string[]): number | undefined {
+  let index = start;
+  for (const word of words) {
+    while (index > start && argv[index]?.startsWith("-") && argv[index] !== "--") index += 1;
+    if (argv[index] !== word) return undefined;
+    index += 1;
+  }
+  return index;
 }
 
 /**
@@ -173,13 +186,15 @@ export function findInvokedExtensionCommand(
 ): InvokedExtensionCommand | undefined {
   const start = findBootstrapCommandTokenIndex([...invocationArgv]);
   if (start === undefined) return undefined;
-  let invoked: InvokedExtensionCommand | undefined;
+  let invoked: { path: string; descriptor: ExtensionCommandHelpDescriptor; end: number } | undefined;
   for (const [path, descriptor] of descriptors) {
-    const words = path.split(" ");
-    const end = start + words.length;
-    if (end > (invoked?.end ?? start) && words.every((word, index) => invocationArgv[start + index] === word)) invoked = { descriptor, end };
+    const end = matchCommandPath(invocationArgv, start, path.split(" "));
+    if (end !== undefined && end > (invoked?.end ?? start)) invoked = { path, descriptor, end };
   }
-  return invoked;
+  if (invoked === undefined) return undefined;
+  const { path, descriptor, end } = invoked;
+  const below = [...descriptors.keys()].filter((name) => name.startsWith(`${path} `)).map((name) => name.slice(path.length + 1).split(" ", 1)[0]);
+  return { descriptor, end, isAmbiguous: invocationArgv.slice(end).some((token) => below.includes(token)) };
 }
 
 /** How a command declares one flag: how it is used, and every spelling of it. */

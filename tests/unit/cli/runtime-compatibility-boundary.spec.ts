@@ -144,17 +144,17 @@ describe("CLI runtime compatibility boundary", () => {
     }
   });
 
-  it("judges pm init and pm merge by the current folder, whatever tracker is selected (pm-rjcxnk)", async () => {
+  it("judges a command that writes to the current folder by it, whatever tracker is selected (pm-rjcxnk)", async () => {
     const pinned = await realpath(await mkdtemp(path.join(tmpdir(), "pm-runtime-init-")));
     roots.push(pinned);
     await writeFile(path.join(pinned, "package.json"), JSON.stringify(newerPin));
     vi.stubEnv("PM_PATH", "");
     try {
-      for (const argv of [["init"], ["workspace", "init", "t-"], ["--author", "init", "init"], ["--json", "workspace", "--quiet", "init"], ["init", "--pm-path", tmpdir()], ["merge", "install", "--pm-path", tmpdir()], ["merge", "--stage", "reconcile"], ["--path", tmpdir(), "merge"]]) {
+      for (const argv of [["init"], ["workspace", "init", "t-"], ["--author", "init", "init"], ["--json", "workspace", "--quiet", "init"], ["init", "--pm-path", tmpdir()], ["merge", "install", "--pm-path", tmpdir()], ["merge", "--stage", "reconcile"], ["--path", tmpdir(), "merge"], ["--path", tmpdir(), "package", "init", "./starter"], ["extension", "--json", "init", "x", "--path", tmpdir()], ["package", "--scaffold", "x", "--path", tmpdir()], ["--path", tmpdir(), "changelog", "generate"], ["package", "describe", "x", "--markdown", "--output=x.md", "--path", tmpdir()]]) {
         expect(resolveInvocationProject(pinned, argv), argv.join(" ")).toEqual({ projectRoot: pinned });
       }
       // The word init elsewhere is no init command.
-      for (const argv of [["list", "init"], ["package", "init"], ["--author", "init", "create"], ["--json"], ["--"], ["--", "create"]]) {
+      for (const argv of [["list", "init"], ["package", "install", "x"], ["--author", "init", "create"], ["--json"], ["--"], ["--", "create"]]) {
         expect(resolveInvocationProject(pinned, argv), argv.join(" ")).toMatchObject({ projectRoot: pinned, pins: [{ version: "2026.8.9" }] });
       }
       // The last selection wins, also when it is empty.

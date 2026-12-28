@@ -37,20 +37,30 @@ export interface RuntimeCompatibleCliOptions {
 }
 
 /**
+ * Whether a command writes to the folder it runs in: `init` and `merge` change its
+ * Git checkout, `changelog` and `--output` write a file there, and `package init`
+ * puts the starter files of a package there.
+ */
+function writesToCurrentFolder(operation: string, argv: readonly string[]): boolean {
+  const isPackageCommand = /^(?:extension|packages?)\b/u.test(operation);
+  const target = isPackageCommand ? /^(?:--output|(?:--)?(?:init|scaffold))(?:=|$)/u : /^--output(?:=|$)/u;
+  return /^(?:init|merge|changelog)\b/u.test(operation) || argv.some((token) => target.test(token));
+}
+
+/**
  * Find the project whose tracker an invocation acts on, with the selection the
  * command itself uses: the option in any accepted spelling, then PM_PATH, then
  * discovery from `cwd` (GH-1917). Arguments or a selection that cannot be read
- * are left to the command, which refuses them before it writes anything. `pm
- * init` and `pm merge` are judged by the current folder, whatever tracker is
- * selected: `merge` serves the Git checkout it runs in, and `init` can change that
- * checkout as well. `assertInitTargetCompatibility` judges the target of `init` too,
+ * are left to the command, which refuses them before it writes anything. A
+ * command that writes to the current folder is judged by it, whatever tracker is
+ * selected. `assertInitTargetCompatibility` judges the target of `pm init` too,
  * once its arguments are parsed.
  */
 export function resolveInvocationProject(cwd: string, argv: readonly string[]): TrackerProjectRuntime | { projectRoot: string } {
   try {
     const canonical = normalizeBootstrapInvocation([...argv]).argv;
     const operation = resolvePmCommandOperation(parseBootstrapCommandPathName(canonical) ?? "");
-    if (operation === "init" || operation === "merge") return { projectRoot: cwd };
+    if (writesToCurrentFolder(operation, canonical)) return { projectRoot: cwd };
     return discoverTrackerProjectRuntime({ cwd, path: parseBootstrapGlobalOptions(canonical).path });
   } catch {
     return { projectRoot: cwd };
