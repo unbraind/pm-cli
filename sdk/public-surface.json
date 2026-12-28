@@ -3949,6 +3949,17 @@
       ],
       "package_version": "2026.12.28",
       "reason": "GH-1928: a repeated relation row names the source its caller stated (new optional field), and the durable graph cache format moves to 3 because the identity of repeated rows changed"
+    },
+    {
+      "changes": [
+        "signature ./sdk:PmReadOutputMetadata",
+        "signature ./sdk/contracts:PmReadOutputMetadata",
+        "signature ./sdk/core:PmReadOutputMetadata",
+        "signature ./sdk/query:PmReadOutputMetadata",
+        "signature ./sdk/runtime:PmReadOutputMetadata"
+      ],
+      "package_version": "2026.12.28",
+      "reason": "GH-1916: read results declare how a cut page continues (new optional field continuation_kind). GH-1928: a repeated relation row names the source its caller stated (new optional field), and the durable graph cache format moves to 3 because the identity of repeated rows changed"
     }
   ],
   "entrypoints": {
@@ -17369,7 +17380,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "PmReadOutputMetadata",
-          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; }"
+          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; continuation_kind?: \"producer_cursor\" | \"output_cursor\" | \"none\"; }"
         },
         {
           "classification": "supported",
@@ -29033,7 +29044,7 @@
           "classification": "contract_data",
           "kind": "interface",
           "name": "PmReadOutputMetadata",
-          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; }"
+          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; continuation_kind?: \"producer_cursor\" | \"output_cursor\" | \"none\"; }"
         },
         {
           "classification": "contract_data",
@@ -30941,7 +30952,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "PmReadOutputMetadata",
-          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; }"
+          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; continuation_kind?: \"producer_cursor\" | \"output_cursor\" | \"none\"; }"
         },
         {
           "classification": "supported",
@@ -37367,7 +37378,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "PmReadOutputMetadata",
-          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; }"
+          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; continuation_kind?: \"producer_cursor\" | \"output_cursor\" | \"none\"; }"
         },
         {
           "classification": "supported",
@@ -39995,7 +40006,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "PmReadOutputMetadata",
-          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; }"
+          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; continuation_kind?: \"producer_cursor\" | \"output_cursor\" | \"none\"; }"
         },
         {
           "classification": "supported",

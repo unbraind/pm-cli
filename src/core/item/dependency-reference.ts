@@ -24,18 +24,16 @@ export function isExternalDependencySourceKind(
   return normalized === "global" || normalized === "external";
 }
 
-/**
- * Identity of a relation target. The id of an item is compared without case, in
- * this workspace and in another one, which is never the same item. A locator
- * such as a URL keeps its case.
- */
+/** Identity of a relation target: local ids are compared without case, external locators and foreign ids keep theirs. */
 export function dependencyTargetKey(target: string, sourceKind?: string): string {
   const id = target.trim();
-  if (isExternalDependencyReference(id)) return `external\u0000${id}`;
-  return `${isExternalDependencySourceKind(sourceKind) ? "external" : "local"}\u0000${id.toLowerCase()}`;
+  return isExternalDependencySourceKind(sourceKind) || isExternalDependencyReference(id) ? `external\u0000${id}` : `local\u0000${id.toLowerCase()}`;
 }
 
-/** Sources pm names itself when the caller gives none. They tell which command wrote the row. */
+/**
+ * Sources pm names itself when the caller gives none. They tell which command
+ * wrote the row, so a caller who writes one states no source either.
+ */
 const UNSTATED_DEPENDENCY_SOURCE_KINDS: ReadonlySet<string> = new Set([
   "",
   "cli:create:blocked_by",

@@ -40,6 +40,7 @@ import {
   type TerminalTransitionPolicy,
 } from "../lifecycle-policy.js";
 import type { ItemDeferredField, ItemDocument, ItemMetadata } from "../../types/index.js";
+import { settleCompletionTime } from "./completion-time.js";
 import { isCloseStatus, isDoneStatus } from "../../core/item/status.js";
 import { deferrableItemFieldByKey, outstandingDeferredFields } from "../../core/item/deferred-fields.js";
 import { announceDependentWrites, type DependentChange } from "../../core/checkpoint/mutation-context.js";
@@ -441,6 +442,7 @@ async function autoUnblockResolvedDependents(
               !blockerIds.includes(dependencyId)
             );
           });
+          const previousStatus = document.metadata.status;
           document.metadata.status = change.status;
           delete document.metadata.blocked_by;
           delete document.metadata.blocked_reason;
@@ -456,6 +458,7 @@ async function autoUnblockResolvedDependents(
             "blocked_reason",
             "unblock_note",
           ];
+          if (settleCompletionTime(document.metadata, previousStatus, statusRegistry, nowIso())) changedFields.push("completed_at");
           if (remainingDependencies.length !== dependencies.length) {
             changedFields.push("dependencies");
           }

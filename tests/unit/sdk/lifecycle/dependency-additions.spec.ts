@@ -47,7 +47,16 @@ describe("adding a relation that is stored", () => {
     expect(addDependencies([], added)).toEqual([row("import"), row("import", { author: "second" }), row("cli:create:dep")]);
     expect(addDependencies([], [...added].reverse())).toHaveLength(3);
     const sites = ["https://example.com/A", "https://example.com/a"].flatMap((id) => [row("external", { id }), row("cli:create:dep", { id })]);
-    expect(addDependencies([], [...sites, ...sites])).toEqual(sites);
+    expect(addDependencies([], [...sites, ...structuredClone(sites)])).toEqual(sites);
+    // A foreign id keeps its case too, but an update finds it in any case.
+    const foreign = [row("global", { id: "Case" }), row("global", { id: "case" })];
+    expect(addDependencies([], foreign)).toEqual(foreign);
+    expect(addDependencies([foreign[0]!], [row("global", { id: "CASE", ...later })])).toEqual([foreign[0]]);
+  });
+
+  it("leaves every row in its place, so a request that is repeated changes nothing", () => {
+    const stored = [row("import"), row("import", { id: "pm-b" }), row("import", later)];
+    expect(addDependencies(stored, [row("import")])).toEqual(stored);
   });
 
   it("removes stored repeats of the relation it states and keeps the first row, and leaves every other row", () => {
@@ -86,7 +95,7 @@ describe("the write paths", () => {
       await client.update(updated, { blockedBy: target });
       expect(await rows(updated)).toEqual([[target, "blocked_by", "cli:update:dep"]]);
 
-      await client.run("update-many", { options: { ids: [created, updated].join(","), dep } });
+      expect(await client.run("update-many", { options: { ids: [created, updated].join(","), dep } })).toMatchObject({ outcome: "no_effect", updated_count: 0, skipped_count: 2, ids: [] });
       expect(await rows(created)).toHaveLength(1);
       expect(await rows(updated)).toHaveLength(1);
 
@@ -94,6 +103,8 @@ describe("the write paths", () => {
       await client.update(created, { dep: stated });
       expect((await client.update(created, { dep: [...stated, ...dep] })).changed_fields).toEqual([]);
       expect(await rows(created)).toEqual([[target, "blocked_by", "cli:create:dep"], [target, "blocked_by", "import"]]);
+      // The dependency view names the target once, whichever sources stated it.
+      expect((await client.deps(created)).tree).toMatchObject({ dependencies: [{ id: target }] });
     });
   });
 

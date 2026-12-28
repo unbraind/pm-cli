@@ -3364,9 +3364,8 @@ The page then says how to continue:
 
 ```ts
 import { isReadOutputBudgetExceeded } from "@unbrained/pm-cli/sdk";
-import { resolvePmCommandOutputBudget } from "@unbrained/pm-cli/sdk/contracts";
 
-const outputBudget = resolvePmCommandOutputBudget("list").default_max_estimated_tokens;
+const outputBudget = 4000; // estimated tokens per page
 let next = {};
 for (;;) {
   const page = await pm.list({ status: "all", outputBudget, ...next });
@@ -3378,6 +3377,9 @@ for (;;) {
     : { after: page.next_cursor };
 }
 ```
+
+`resolvePmCommandOutputBudget("list", { generateFallback: true })` from
+`@unbrained/pm-cli/sdk/contracts` gives the budget that the command line uses.
 
 A package command follows the same rule. What it reads through its `sdk` is
 complete, and the host applies the budget to what the command returns.

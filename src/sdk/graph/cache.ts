@@ -56,7 +56,7 @@ function fingerprintLine(
         return "";
       const dependency = rawDependency as Partial<Dependency>;
       // Provenance tells rows with a stated source apart, so it decides which rows the audit reports as repeats.
-      const provenance = statedDependencySourceKind(dependency.source_kind) === undefined ? "" : `:${dependencyProvenanceKey(dependency)}`;
+      const provenance = statedDependencySourceKind(dependency.source_kind) === undefined ? "" : `\u0003${dependencyProvenanceKey(dependency)}`;
       return `${typeof dependency.kind === "string" ? dependency.kind : "related"}:${
         typeof dependency.id === "string" ? dependency.id : ""
       }${provenance}`;

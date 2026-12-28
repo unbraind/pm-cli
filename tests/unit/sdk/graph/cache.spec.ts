@@ -79,6 +79,8 @@ describe("computeWorkspaceGraphFingerprint", () => {
     const sourced = (row: Record<string, string>) => computeWorkspaceGraphFingerprint([item("pm-a", { dependencies: [{ id: "pm-c", kind: "related", ...row }] })] as never);
     expect(new Set([{}, { source_kind: "import" }, { source_kind: "import", author: "a" }, { source_kind: "import", created_at: "2026-01-01" }].map(sourced)).size).toBe(4);
     expect(sourced({ source_kind: "cli:create:dep", author: "a" })).toBe(sourced({}));
+    // The end of a target and the start of a source are never confused.
+    expect(sourced({ id: "x://a:b", source_kind: "feed" })).not.toBe(sourced({ id: "x://a", source_kind: "b:feed" }));
     expect(
       computeWorkspaceGraphFingerprint([
         item("pm-a", { type: " Task " }),

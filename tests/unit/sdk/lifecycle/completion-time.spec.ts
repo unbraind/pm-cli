@@ -99,6 +99,19 @@ describe("a move between statuses", () => {
     });
   });
 
+  it("clears the time when closing a blocker moves an item back to active work", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "holder" });
+      await client.run("schema", { subcommand: "add-status", name: "accepted", options: { role: ["terminal_done", "blocked"] } } as never);
+      const { id: blocker } = await create(client);
+      const { id: waiting } = await create(client, { status: "accepted", blockedBy: blocker, closeReason: "Done" });
+      expect(await read(client, waiting)).toHaveProperty("completed_at");
+      await client.close(blocker, "Done");
+      expect(await read(client, waiting)).toMatchObject({ status: "open" });
+      expect(await read(client, waiting)).not.toHaveProperty("completed_at");
+    });
+  });
+
   it("carries an item of a done status through export and import data without losing its day", async () => {
     await withAcceptedStatus(async (client) => {
       const source = await create(client, { status: "accepted", closeReason: "Done", completedAt: day });

@@ -6,15 +6,16 @@
  * command wrote it, so it never makes a second relation. A source the caller
  * states does: such rows stand beside the others, one per author and date.
  */
-import { dependencyProvenanceKey, dependencyTargetKey, statedDependencySourceKind } from "../../core/item/dependency-reference.js";
+import { dependencyProvenanceKey, dependencyTargetKey, isExternalDependencyReference, statedDependencySourceKind } from "../../core/item/dependency-reference.js";
 import type { Dependency } from "../../types/index.js";
 
 /** Rows a `--blocked-by` scalar write derives. Clearing the scalar removes them, so they are no relation of their own. */
 export const SCALAR_DERIVED_BLOCKED_BY_SOURCE_KINDS: ReadonlySet<string> = new Set(["cli:create:blocked_by", "cli:update:blocked_by"]);
 
-/** Whether two rows name one target with one kind. */
+/** Whether two rows name one target with one kind. A foreign id is found in any case, a locator such as a URL only in its own. */
 function sameTarget(left: Dependency, right: Dependency): boolean {
-  return left.kind === right.kind && dependencyTargetKey(left.id, left.source_kind) === dependencyTargetKey(right.id, right.source_kind);
+  const [stored, stated] = [left, right].map(({ id, source_kind }) => dependencyTargetKey(id, source_kind)) as [string, string];
+  return left.kind === right.kind && (stored === stated || (!isExternalDependencyReference(left.id) && stored.toLowerCase() === stated.toLowerCase()));
 }
 
 /** Whether clearing the blocked_by scalar may remove this row, because the scalar wrote it. */
@@ -33,18 +34,20 @@ function mergedRow(stored: readonly [Dependency, ...Dependency[]], addition: Dep
   return derivesFromScalar(first) ? { ...first, source_kind: (stored.find((row) => !derivesFromScalar(row)) ?? addition).source_kind } : first;
 }
 
-/** The first of each group of rows that also share their author and date. */
-function distinctRows(stored: readonly Dependency[]): Dependency[] {
-  const seen = new Set<string>();
-  return stored.filter((row) => {
-    const key = dependencyProvenanceKey(row);
-    return !seen.has(key) && seen.add(key);
-  });
+/** The first of each group of rows with the same spelling of the target, source, author and date. */
+function distinctRows(rows: readonly Dependency[]): Set<Dependency> {
+  const seen = new Map<string, Dependency>();
+  for (const row of rows) {
+    const key = `${dependencyTargetKey(row.id, row.source_kind)}\u0000${dependencyProvenanceKey(row)}`;
+    if (!seen.has(key)) seen.set(key, row);
+  }
+  return new Set(seen.values());
 }
 
 /**
  * The rows after one addition. An addition that repeats a stored relation adds
- * nothing and removes stored repeats of it. Without a source of its own it
+ * nothing and removes stored repeats of it; every other row keeps its place, so
+ * a repeated request writes nothing. Without a source of its own the addition
  * finds a stored relation under any source. Rows of one request that state a
  * source stay apart when they also state another author or date.
  */
@@ -56,9 +59,13 @@ function addDependency(rows: readonly Dependency[], addition: Dependency, stored
     const isStored = source === undefined && rows.some((row) => stored.has(row) && sameTarget(row, addition));
     return isStored ? [...rows] : [...rows, addition];
   }
-  const stated = stored.has(first) ? [first, ...repeats] : [first, ...repeats, addition];
-  const kept = source === undefined ? [mergedRow([first, ...repeats], addition)] : distinctRows(stated);
-  return rows.flatMap((row) => (row === first ? kept : isSameRelation(row) ? [] : [row]));
+  if (source === undefined) {
+    const merged = mergedRow([first, ...repeats], addition);
+    return rows.flatMap((row) => (row === first ? [merged] : isSameRelation(row) ? [] : [row]));
+  }
+  const next = stored.has(first) ? rows : [...rows, addition];
+  const kept = distinctRows(next.filter(isSameRelation));
+  return next.filter((row) => kept.has(row) || !isSameRelation(row));
 }
 
 /** Add the relations of one request in order to the stored ones. */

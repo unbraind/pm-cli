@@ -368,6 +368,8 @@ export interface PmReadOutputMetadata {
   read_session?: PmReadOutputSessionReceipt;
   /** Optional recovery when a budget withholds rows. */
   output_budget_truncation?: PmReadOutputTruncationDisclosure;
+  /** How a cut page continues: pass `next_cursor` as `after` for a producer cursor and as `outputCursor` for an output cursor. */
+  continuation_kind?: "producer_cursor" | "output_cursor" | "none";
 }
 
 type ReadOutputEnvelope<Result> =
