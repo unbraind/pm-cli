@@ -300,7 +300,7 @@
     "fast-check": "^4.10.2",
     "github-slugger": "2.0.0",
     "gpt-tokenizer": "4.1.2",
-    "greptile": "^3.7.0",
+    "greptile": "^4.0.0",
     "jscpd": "^5.4.3",
     "knip": "6.56.2",
     "marked": "18.4.2",
