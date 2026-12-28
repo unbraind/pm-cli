@@ -297,7 +297,7 @@
     "eslint": "10.17.0",
     "eslint-plugin-sonarjs": "^4.2.2",
     "eslint-plugin-unicorn": "81.0.2",
-    "fast-check": "^4.10.2",
+    "fast-check": "^5.0.1",
     "github-slugger": "2.0.0",
     "gpt-tokenizer": "4.1.2",
     "greptile": "^3.7.0",
