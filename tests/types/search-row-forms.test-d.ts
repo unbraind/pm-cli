@@ -82,9 +82,12 @@ async function readMissingOptions(): Promise<void> {
   const [included] = (await client.search("login", { full: true, output_include: "id" })).items;
   // @ts-expect-error a selection of fields promises none
   void included?.score.toFixed(2);
-  const session = await client.search("login", { output_session: "{}" });
-  // @ts-expect-error a row can be a reference to one that the session already read
-  void session.items[0]?.title.length;
+  // A session whose type is unknown can bring references to rows it already read, as a known one does.
+  const parsed = JSON.parse("{}");
+  for (const session of [await client.search("login", { output_session: "{}" }), await client.search("login", { outputSession: parsed })]) {
+    // @ts-expect-error a row can be such a reference
+    void session.items[0]?.title.length;
+  }
 }
 
 same<SearchRowFor<Record<never, never>>, SearchCompactHit>(true);

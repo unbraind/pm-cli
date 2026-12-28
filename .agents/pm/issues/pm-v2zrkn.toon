@@ -6,7 +6,7 @@ status: open
 priority: 2
 tags[4]: "area:cli","area:schema",bootstrap,field-flags
 created_at: "2026-12-02T17:37:27.434Z"
-updated_at: "2026-12-02T17:38:43.029Z"
+updated_at: "2026-12-28T12:13:41.942Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "A workspace field registered as --titel is either settable via pm create/update --titel, or refused at schema add-field with guidance naming the built-in flag it would collide with; a regression spec covers the chosen behaviour and an existing colliding field gets a documented migration"
@@ -15,8 +15,11 @@ risk: medium
 confidence: high
 expected_result: Every field flag schema add-field accepts can be used on the commands it registers
 actual_result: "A field flag within typo distance of a built-in flag is rewritten to the built-in at bootstrap, so create and update refuse it with mutating_flag_typo_requires_retry"
-dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-89egb3,discovered_from,"2026-12-02T17:37:27.434Z","harness:claude-code","cli:create:dep",detected
   pm-8patuh,related,"2026-12-02T17:37:27.434Z","harness:claude-code","cli:create:dep",detected
   pm-f0s4g8,related,"2026-12-02T17:37:27.434Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1927,related,"2026-12-28T12:13:41.628Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-28T12:13:40.551Z","harness:claude-code","The same happens to a flag that a package declares, for example `--jsonl` beside `--json`. The call is refused before the package is loaded (`Refusing to auto-correct option --jsonl to --json`), so the declared flag can never be used under its long name, only under a short one. A fix should cover both sources of flags: judge a misspelled option after the fields of the workspace and the flags of the command's package are known, as it is done for an unknown option. Found while reviewing the retry of pm-gh1927, which offers no retry with such a name.\n"
 body: ""

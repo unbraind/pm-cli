@@ -185,6 +185,7 @@ import { type NextOptions,type NextResult } from "./query/next.js";
 import {
   type SearchOptions,
   type SearchResult,
+  type SearchCompactHit,
   type SearchRowFor
 } from "./query/search.js";
 import {
@@ -1097,7 +1098,7 @@ export class PmClient {
   search<Options extends ReadOptions<SearchOptions> = InitialReadOptions>(
     query: string,
     options?: Options,
-  ): ReadPromise<SearchResult<SearchRowFor<Options | undefined>> & PmReadOutputMetadata, Options>;
+  ): ReadPromise<SearchResult<SearchRowFor<Options> | SearchCompactHit> & PmReadOutputMetadata, Options>;
   /** Run the search; the overloads above decide the type of the rows. */
   search<Options extends ReadOptions<SearchOptions>>(
     query: string,
@@ -2087,7 +2088,7 @@ export function search<Options extends ReadOptions<SearchOptions> = InitialReadO
   query: string,
   options?: Options,
   clientOptions?: PmClientOptions,
-): ReadPromise<SearchResult<SearchRowFor<Options | undefined>> & PmReadOutputMetadata, Options>;
+): ReadPromise<SearchResult<SearchRowFor<Options> | SearchCompactHit> & PmReadOutputMetadata, Options>;
 /** Run the search; the overloads above decide the type of the rows. */
 export function search<Options extends ReadOptions<SearchOptions>>(
   query: string,

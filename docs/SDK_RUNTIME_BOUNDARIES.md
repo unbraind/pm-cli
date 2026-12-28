@@ -43,8 +43,10 @@ fits the options of `inspectProjectRuntimeCompatibility` and
 `assertProjectRuntimeCompatibility`. A refusal names the file with the pin and
 the project it protects in `required`, and the file in `context.path`.
 
-The guard for item formats uses the pin of the same project. The nearest folder
-counts for it even when its range names no full version (`2026.9.x`).
+A range that names no full version (`2026.9.x`) is a pin with the lowest version
+it allows. The guard for item formats uses the nearest folder that declares pm,
+also with a range that allows any version (`*`), because that includes a pm that
+cannot refuse the format.
 
 The boundary is bidirectional for history storage. A current runtime also
 refuses a mutation when any package declaration or lockfile pin cannot select a

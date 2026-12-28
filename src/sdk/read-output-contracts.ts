@@ -538,10 +538,13 @@ export type PmReadOutputResultFor<Result, Options> = Options extends unknown
     ? [("outputBudget" | "output_budget" | "outputCursor" | "output_cursor") & keyof Options] extends [never]
       ? ProducerResultFor<Result, Options>
       : ReadOutputEnvelope<ProducerResultFor<Result, Options>>
-    : [ReadOutputSessionOption<Options>] extends [undefined]
+    : IsSessionUnset<ReadOutputSessionOption<Options>> extends true
       ? ReadOutputEnvelope<ProducerResultFor<Result, Options>>
       : PmReadOutputResult<ProducerResultFor<Result, Options>>
   : never;
+
+/** Whether a read certainly carries no session: a value nothing is known about can be one. */
+type IsSessionUnset<Session> = IsAny<Session> extends true ? false : [Session] extends [undefined] ? true : false;
 
 /** Infer possible session values from either spelling a read accepts. */
 type ReadOutputSessionOption<Options> =

@@ -13,6 +13,8 @@ const descriptor: ExtensionCommandHelpDescriptor = {
     { long: "--input", value_type: "string" },
     { long: "--really" },
     { long: "--labels", short: "-l", value_type: "string", list: true },
+    { long: "--names <value...>", list: true },
+    { long: "--jsonl" },
   ],
 };
 const code = "missing_required_option";
@@ -39,10 +41,25 @@ describe("retry of a refusal for missing required options (GH-1927)", () => {
     expect(retry(argv, end, "--id")).toBe(expected);
   });
 
-  it.each([["--labels="], ["--labels", ""], ["--Labels="], ["-l="], ["-l,"], ["-xl", ","], ["--", "--labels="]])("offers none when the caller typed the missing option: %j", (...typed) => {
+  it.each([["--labels="], ["--labels", ""], ["--Labels="], ["--l="], ["-L="], ["-l="], ["-l,"], ["-xl", ","], ["--", "--labels="]])("offers none when the caller typed the missing option: %j", (...typed) => {
     expect(retry(["gloss", "add", ...typed], 2, "--labels")).toBeUndefined();
     // Another missing option does not bring it back.
     expect(retry(["gloss", "add", ...typed], 2, "--id", "--labels")).toBeUndefined();
+  });
+
+  it("offers none when an added option would read an operand as one more value", () => {
+    for (const operand of ["dest", "-", "-5"]) {
+      expect(retry(["gloss", "add", operand], 2, "--names")).toBeUndefined();
+      expect(retry(["gloss", "add", operand], 2, "--id", "--names")).toBeUndefined();
+    }
+    // Another option or the terminator behind it ends the values.
+    expect(retry(["gloss", "add", "dest"], 2, "--names", "--id")).toBe('pm gloss add --names "<value>" --id "<value>" dest');
+    expect(retry(["gloss", "add", "--", "dest"], 2, "--names")).toBe('pm gloss add --names "<value>" -- dest');
+    expect(retry(["gloss", "add"], 2, "--names")).toBe('pm gloss add --names "<value>"');
+  });
+
+  it("offers none with an option that pm takes for a misspelled global one", () => {
+    expect(retry(["gloss", "add"], 2, "--jsonl")).toBeUndefined();
   });
 
   it.each([

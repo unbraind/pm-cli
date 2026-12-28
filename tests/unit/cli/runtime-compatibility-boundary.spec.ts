@@ -1,13 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { resolveInvocationProject, runRuntimeCompatibleCli } from "../../../src/cli/runtime-compatibility-boundary.js";
-import { registerSetupCommands } from "../../../src/cli/register-setup.js";
-import { GLOBAL_VALUE_CONSUMING_FLAGS } from "../../../src/sdk/cli-contracts/bootstrap-command-scanner.js";
-import { createPmCliProgram } from "../../../src/sdk/cli-program.js";
-import { INIT_VALUE_OPTIONS } from "../../../src/sdk/environment/init-target.js";
+import { assertInitTargetCompatibility, resolveInvocationProject, runRuntimeCompatibleCli } from "../../../src/cli/runtime-compatibility-boundary.js";
 import { PmCliError } from "../../../src/sdk/runtime-primitives.js";
 
 const newerPin = {
@@ -148,54 +144,37 @@ describe("CLI runtime compatibility boundary", () => {
     }
   });
 
-  it("judges the folder pm init is given (pm-rjcxnk)", async () => {
-    const [pinned, free] = await Promise.all(
-      [newerPin, {}].map(async (manifest) => {
-        const root = await realpath(await mkdtemp(path.join(tmpdir(), "pm-runtime-init-")));
-        roots.push(root);
-        await writeFile(path.join(root, "package.json"), JSON.stringify(manifest));
-        await mkdir(path.join(root, "sub"));
-        return root;
-      }),
-    );
+  it("leaves pm init to the check of the parsed command (pm-rjcxnk)", async () => {
+    const pinned = await realpath(await mkdtemp(path.join(tmpdir(), "pm-runtime-init-")));
+    roots.push(pinned);
+    await writeFile(path.join(pinned, "package.json"), JSON.stringify(newerPin));
     vi.stubEnv("PM_PATH", "");
+    vi.stubEnv("PM_ALLOW_STALE_CLI", "");
     try {
-      const judged = (cwd: string, ...argv: string[]) => resolveInvocationProject(cwd, argv).projectRoot;
-      for (const argv of [
-        ["init", "--workspace", pinned],
-        ["init", `--workspace=${pinned}`, "t-"],
-        ["workspace", "init", "--defaults", "--workspace", pinned],
-        ["init", pinned],
-        ["init", "--preset", "strict", "--id-prefix", "t-", pinned],
-        ["--author", "init", "init", "--defaults", "--", pinned],
-        ["init", "t-", "--pm-path", pinned],
-        ["init", pinned, "--path="],
-        ["--", "init", pinned],
-        ["--", "workspace", "init", pinned],
-      ]) {
-        expect(judged(free, ...argv), argv.join(" ")).toBe(pinned);
+      for (const argv of [["init"], ["workspace", "init", "t-"], ["--author", "init", "init"], ["--json", "workspace", "--quiet", "init"]]) {
+        expect(resolveInvocationProject(pinned, argv), argv.join(" ")).toEqual({ projectRoot: pinned, pins: [] });
       }
-      // A prefix is no folder, and the word init elsewhere is no init command.
-      for (const argv of [["init", "t-"], ["init", "--id-prefix", pinned], ["init"], ["list", "init", pinned], ["package", "init", pinned], ["--json"], ["--"], ["--", "list", pinned]]) {
-        expect(judged(free, ...argv), argv.join(" ")).toBe(free);
+      // The word init elsewhere is no init command.
+      for (const argv of [["list", "init"], ["package", "init"], ["--author", "init", "create"], ["--json"], ["--"], ["--", "create"]]) {
+        expect(resolveInvocationProject(pinned, argv), argv.join(" ")).toMatchObject({ projectRoot: pinned, pins: [{ version: "2026.8.9" }] });
       }
-      // Two folders at once are refused by the command itself.
-      expect(resolveInvocationProject(free, ["init", pinned, "--workspace", pinned])).toMatchObject({ projectRoot: free });
       // The last selection wins, also when it is empty.
-      expect(judged(free, "--path", pinned, "create", "--path=")).toBe(free);
-      expect(judged(free, "--path=", "create", "--path", pinned)).toBe(pinned);
+      expect(resolveInvocationProject(tmpdir(), ["--path", pinned, "create", "--path="])).toMatchObject({ pins: [] });
+      expect(resolveInvocationProject(tmpdir(), ["--path=", "create", "--path", pinned])).toMatchObject({ projectRoot: pinned });
+
+      const cwd = tmpdir();
+      const refusal = expect.objectContaining({ context: expect.objectContaining({ code: "project_runtime_stale_mutation" }) });
+      for (const target of [{ prefix: pinned }, { workspace: pinned }, { path: pinned }, { path: "", prefix: pinned }]) {
+        expect(() => assertInitTargetCompatibility("2026.8.7", { cwd, ...target }), JSON.stringify(target)).toThrow(refusal);
+      }
+      expect(() => assertInitTargetCompatibility("2026.8.7", { cwd: pinned })).toThrow(refusal);
+      expect(() => assertInitTargetCompatibility("2026.8.7", { cwd: pinned, workspace: path.join(cwd, "pm-elsewhere") })).not.toThrow();
+      expect(() => assertInitTargetCompatibility(undefined, { cwd: pinned })).not.toThrow();
+      vi.stubEnv("PM_ALLOW_STALE_CLI", "1");
+      expect(() => assertInitTargetCompatibility("2026.8.7", { cwd: pinned })).not.toThrow();
     } finally {
       vi.unstubAllEnvs();
     }
-  });
-
-  it("knows every init option that takes a value", () => {
-    const program = createPmCliProgram("init-options");
-    registerSetupCommands(program);
-    const init = program.commands.find((command) => command.name() === "init")!;
-    const spellings = init.options.filter((option) => option.required || option.optional).flatMap((option) => [option.short, option.long]).filter((flag) => flag !== undefined);
-    expect(spellings.filter((flag) => !INIT_VALUE_OPTIONS.has(flag) && !GLOBAL_VALUE_CONSUMING_FLAGS.has(flag))).toEqual([]);
-    expect([...INIT_VALUE_OPTIONS].filter((flag) => !spellings.includes(flag))).toEqual([]);
   });
 
   it("runs without a readable executable version and returns no exit code", async () => {

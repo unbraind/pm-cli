@@ -4,7 +4,7 @@
  */
 import { Command } from "commander";
 import { describe, expect, it } from "vitest";
-import { captureCommandOptionTokens, refuseConflictingCommandOptionSpellings } from "../../../../src/cli/runtime/invocation-options.js";
+import { captureCommandOptionTokens, extractCommandScopedOptions, refuseConflictingCommandOptionSpellings } from "../../../../src/cli/runtime/invocation-options.js";
 import { applyDynamicExtensionFlagOptions } from "../../../../src/cli/extension-command-help.js";
 
 const FLAGS = [
@@ -34,6 +34,15 @@ describe("pm-wlxf8f command option spelling conflicts", () => {
     const accepted = await parse(["demo", "--status-filter", "open", "--title", "-s", "--json"], true);
     expect(() => refuseConflictingCommandOptionSpellings(accepted, FLAGS, "demo")).not.toThrow();
     expect(accepted.opts()).toMatchObject({ statusFilter: "open", title: "-s" });
+  });
+
+  it("reads no option from the operands after the terminator (GH-1927)", async () => {
+    const demo = await parse(["demo", "--title", "a", "--", "--weird", "--status-filter", "open", "-v"], true);
+    expect(demo.args).toEqual(["--weird", "--status-filter", "open", "-v"]);
+    expect(extractCommandScopedOptions(demo, demo.args, FLAGS)).toEqual({ title: "a" });
+    // Before the terminator an undeclared option is still refused.
+    const unknown = await parse(["demo", "--weird", "--", "x"], true);
+    expect(() => extractCommandScopedOptions(unknown, unknown.args, FLAGS)).toThrow("Unknown option '--weird'");
   });
 
   it("negative control: without the captured tokens Commander keeps the last value silently", async () => {

@@ -3459,7 +3459,8 @@ for (const hit of full.items) console.log(hit.item.title, hit.item.deadline);
 
 When a boolean is known only at run time, the row can have either form, and
 `"item" in hit` tells them apart. The same goes for options that can be
-`undefined`, which give the short form. `outputInclude` removes fields, so its rows have
+`undefined`, which give the short form; only a project with `strictNullChecks`
+sees that a variable can be. `outputInclude` removes fields, so its rows have
 the general type `SearchResultItem`. A function that is generic over the options
 names its row type with `SearchRowFor<Options>`.
 

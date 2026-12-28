@@ -1303,7 +1303,8 @@ function resolveBootstrapLifecycleLeaf(noun: string, tokens: readonly string[]):
   return hasSubcommandFlagContractsForCommand(`${noun} ${leaf}`) ? verb : undefined;
 }
 
-function parseBootstrapCommandPathName(argv: string[]): string | undefined {
+/** Resolve the path of the command an invocation runs, noun-first when the command has such a name (`pm init` gives `workspace init`). */
+export function parseBootstrapCommandPathName(argv: string[]): string | undefined {
   // Host options before the noun are skipped with the shared host-option grammar, so a host flag the bootstrap
   // token set does not list (`--no-changed-fields`) cannot hide the leaf's flag contracts (Codex review round 17).
   const nounIndex = findBootstrapCommandTokenIndex(argv);

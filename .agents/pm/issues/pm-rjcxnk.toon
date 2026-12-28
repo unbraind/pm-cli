@@ -6,7 +6,7 @@ status: in_progress
 priority: 3
 tags[3]: "area:cli","area:sdk",runtime-compatibility
 created_at: "2026-12-28T10:20:45.438Z"
-updated_at: "2026-12-28T11:44:56.912Z"
+updated_at: "2026-12-28T12:14:03.840Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#94b945b9e9dc3dd7808b5087"
 author: "harness:claude-code"
@@ -20,7 +20,7 @@ actual_result: "One reads only the workspace, the other the current folder"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1917,discovered_from,"2026-12-28T10:20:45.438Z","harness:claude-code","cli:create:dep",detected
 comments[1]{created_at,author,text,edited_at}:
-  "2026-12-28T11:16:56.175Z","harness:claude-code","Done together with pm-gh1917.\n\n- `assertTrackerItemFormatGuard(pmRoot, version)` asks `discoverTrackerProjectRuntime({ pmRoot })` for the project, and the four callers of the format guard use it. A pin at the root of a repository now protects the trackers of its packages. A known tracker root is taken as it is, so a folder inside it is never chosen in its place.\n- The nearest folder whose manifest declares pm counts, also when the range names no full version (`2026.9.x`). Before, only a full version counted, and the lookup went on to the folder above.\n- `resolveInitArgvTracker` finds the tracker that the arguments of `pm init` select, with the function `runInit` itself uses. Both live in `src/sdk/environment/init-target.ts`, which does not load the init runtime, so the check at the start of the CLI stays light. It covers a path as operand, `--workspace <dir>`, `--workspace=<dir>`, a command behind a leading `--`, and an empty `--path=`, which selects nothing. A test compares the options that take a value with the ones Commander has registered.\n- A linked tracker is judged by the folder it leads to, and then by the one that holds the link.","2026-12-28T11:44:56.912Z"
+  "2026-12-28T11:16:56.175Z","harness:claude-code","Done together with pm-gh1917.\n\n- `assertTrackerItemFormatGuard(pmRoot, version)` asks `discoverTrackerProjectRuntime({ pmRoot })` for the project, and the four callers of the format guard use it. A pin at the root of a repository now protects the trackers of its packages. A known tracker root is taken as it is, so a folder inside it is never chosen in its place.\n- A range that names no full version (`2026.9.x`, `^2099`) is a pin now, with the lowest version it allows. Before, it was no pin at all, so an older pm could write to a project that declares `2099.1.x`. The guard for item formats takes the nearest folder that declares pm, also with `*`, which allows a pm that cannot refuse the format.\n- `pm init` is judged by the command itself, once its arguments are parsed: `assertInitTargetCompatibility` resolves the folder with the function `runInit` uses. A first version read the folder from the raw arguments before the command was loaded, and differed from the parser for a global option between `--workspace` and its value. The check before dispatch leaves `init` alone now.\n- A linked tracker is judged by the folder it leads to, and then by the one that holds the link.","2026-12-28T12:14:02.201Z"
 files[10]:
   - path: src/cli/runtime-compatibility-boundary.ts
     scope: project
@@ -48,8 +48,8 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
 docs[1]{path,scope}:
   docs/SDK_RUNTIME_BOUNDARIES.md,project
 contract_change:
-  api: the guard for item formats and the guard of the CLI for pm init
-  before: "The format guard read only the pin of the tracker's own workspace, and pm init with a target folder was judged by the pin of the current folder"
-  after: "Both use the project that discoverTrackerProjectRuntime finds for the tracker, so a pin at the root of a repository protects the trackers of its packages"
-  migrate: Raise the pm pin at the root of the repository before a package in it writes a newer item format
+  api: "the guard for item formats, the guard of the CLI for pm init, and version pins that name no full version"
+  before: "The format guard read only the pin of the tracker's own workspace, pm init with a target folder was judged by the pin of the current folder, and a range such as 2099.1.x was no pin"
+  after: "The format guard uses the nearest folder that declares pm, up to the root of the repository; pm init is judged by the folder it is given; a range without a full version counts with the lowest version it allows"
+  migrate: "Raise the pm pin at the root of the repository before a package in it writes a newer item format, and replace a range that only allows versions older than 2026.8.31"
 body: "## Observed\n\nTwo places still look for the version pin of a project in one folder only, after GH-1917 made the guard at the start of the CLI look for the project that owns the tracker:\n\n- `assertProjectRuntimeFormatGuard` gets `resolveWorkspaceRoot(pmRoot)` from its four callers (`src/core/store/item-store.ts`, `stampRequiredItemFormat`, `src/sdk/lifecycle/restore.ts`, `src/sdk/lifecycle/strict-create-routes.ts`). A tracker in a package of a monorepo whose root pins an old pm gets items in a format that the pinned pm cannot refuse.\n- `pm init ../other` creates or changes the tracker of the other folder, but the guard judges the current folder, because the target is an operand and not a selection.\n\n## Possible fix\n\nGive the format guard the folder and pins of `discoverTrackerProjectRuntime`, and let the CLI take a path-like operand of `init` as the selection."

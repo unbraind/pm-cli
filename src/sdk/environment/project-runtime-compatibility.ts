@@ -88,6 +88,9 @@ const VERSION_PATTERN = /\b(\d{4})\.(\d{1,2})\.(\d{1,2})(?:-(\d+))?\b/u;
 /** First pm release whose history writer and reader support item-hash epoch 3. */
 export const HISTORY_ITEM_HASH_VERSION_3_INTRODUCED_IN = "2026.8.31";
 
+/** First pm release that refuses an item format it cannot read. */
+const ITEM_FORMAT_ADMISSION_INTRODUCED_IN = "2026.10.10";
+
 /** Return whether an invocation includes one of the exact mutation switches. */
 function hasAnyToken(
   argv: readonly string[],
@@ -396,6 +399,13 @@ function dependencyDeclarations(packageJson: Record<string, unknown>): string[] 
   });
 }
 
+/** The pin of a range that names a year but no full version (`2026.9.x`, `^2026.9`): the lowest version it allows. */
+function partialRangePin(specification: string): ReturnType<typeof dependencyPins> {
+  const range = /\d{4}/u.test(specification) && !/^[<!]/u.test(specification) ? analyzeSemverRange(specification) : null;
+  if (range === null || parseDateVersion(range.lowest.version) === null) return [];
+  return [{ version: range.lowest.version, constraint: range.bounded ? "range" : "minimum", declaration: specification, history_epoch_compatible: range.readsHistoryEpoch }];
+}
+
 /** Extract every supported pm declaration without letting one section hide another. */
 function dependencyPins(
   packageJson: Record<string, unknown>,
@@ -409,7 +419,7 @@ function dependencyPins(
     const version = /^[<!]/u.test(specification)
       ? undefined
       : specification.match(VERSION_PATTERN)?.[0];
-    if (!version) return [];
+    if (!version) return partialRangePin(specification);
     const exact = /^(?:=|v)?\d{4}\.\d{1,2}\.\d{1,2}(?:-\d+)?$/u.test(
       specification,
     );
@@ -554,14 +564,17 @@ export interface TrackerProjectRuntime {
  * never governs a project that is not part of it.
  */
 export function discoverTrackerProjectRuntime(selection: { cwd: string; path?: string } | { pmRoot: string }): TrackerProjectRuntime {
-  const selected = "pmRoot" in selection ? selection.pmRoot : resolvePmRoot(selection.cwd, selection.path);
-  // Writes follow a link, so the folder it leads to counts first, and then the one that holds the link.
-  const [workspaceRoot, linkingRoot] = [resolvePhysicalPath(selected), selected].map(resolveWorkspaceRoot);
-  for (const projectRoot of new Set([...listGoverningFolders(workspaceRoot), ...listGoverningFolders(linkingRoot)])) {
+  const folders = listTrackerProjectFolders("pmRoot" in selection ? selection.pmRoot : resolvePmRoot(selection.cwd, selection.path));
+  for (const projectRoot of folders) {
     const pins = discoverProjectRuntimeVersionPins(projectRoot);
-    if (pins.length > 0 || readDeclaredMinimums(projectRoot).length > 0) return { projectRoot, pins };
+    if (pins.length > 0) return { projectRoot, pins };
   }
-  return { projectRoot: workspaceRoot, pins: [] };
+  return { projectRoot: folders[0], pins: [] };
+}
+
+/** Folders that can hold the pin of a tracker, nearest first: writes follow a link, so the folder it leads to comes first. */
+function listTrackerProjectFolders(pmRoot: string): string[] {
+  return [...new Set([resolvePhysicalPath(pmRoot), pmRoot].flatMap((root) => listGoverningFolders(resolveWorkspaceRoot(root))))];
 }
 
 /** Folders whose manifest can govern a workspace, nearest first. */
@@ -574,23 +587,24 @@ function listGoverningFolders(workspaceRoot: string): string[] {
 }
 
 /**
- * Lowest version each pm declaration of a manifest allows, also for one that
- * names no full date version (`2026.9.x`). Opaque references (`latest`,
- * `workspace:*`) say nothing about a version and are left out; the installed or
- * locked version governs them.
+ * Whether each pm declaration of a manifest allows a version that cannot refuse
+ * a guarded item format, also for a range that names no version (`*`). Opaque
+ * references (`latest`, `workspace:*`) are left out; the installed or locked
+ * version governs them.
  */
-function readDeclaredMinimums(projectRoot: string): Array<{ declaration: string; beforeItemFormatAdmission: boolean }> {
-  const declarations = dependencyDeclarations(readJsonRecord(path.join(projectRoot, "package.json")) ?? {});
-  if (declarations.length === 0) return [];
-  const { minVersion, lt } = createRequire(import.meta.url)("semver") as typeof import("semver");
-  return declarations.flatMap((declaration) => {
-    try {
-      const minimum = minVersion(declaration);
-      return minimum === null ? [] : [{ declaration, beforeItemFormatAdmission: lt(minimum, "2026.10.10") }];
-    } catch {
-      return [];
-    }
+function readItemFormatAdmissions(projectRoot: string): Array<{ declaration: string; allowsOlder: boolean }> {
+  return dependencyDeclarations(readJsonRecord(path.join(projectRoot, "package.json")) ?? {}).flatMap((declaration) => {
+    const range = analyzeSemverRange(declaration);
+    return range === null ? [] : [{ declaration, allowsOlder: range.lowest.major < 2026 || comparePmDateVersions(range.lowest.version, ITEM_FORMAT_ADMISSION_INTRODUCED_IN) === -1 }];
   });
+}
+
+/** What a declared range allows, or null for a reference that is no range. Loads semver only when a project declares pm. */
+function analyzeSemverRange(declaration: string): { lowest: { major: number; version: string }; bounded: boolean; readsHistoryEpoch: boolean } | null {
+  const { intersects, minVersion, validRange } = createRequire(import.meta.url)("semver") as typeof import("semver");
+  const lowest = validRange(declaration) === null ? null : minVersion(declaration);
+  if (lowest === null) return null;
+  return { lowest, bounded: !intersects(declaration, ">=9999.0.0"), readsHistoryEpoch: intersects(declaration, `>=${HISTORY_ITEM_HASH_VERSION_3_INTRODUCED_IN}`) };
 }
 
 /**
@@ -600,15 +614,16 @@ function readDeclaredMinimums(projectRoot: string): Array<{ declaration: string;
  */
 export function assertTrackerItemFormatGuard(pmRoot: string, formatVersion: number): void {
   if (formatVersion <= BASELINE_ITEM_FORMAT_VERSION) return;
-  assertProjectRuntimeFormatGuard(discoverTrackerProjectRuntime({ pmRoot }).projectRoot, formatVersion);
+  const projectRoot = listTrackerProjectFolders(pmRoot).find((folder) => readItemFormatAdmissions(folder).length > 0 || discoverProjectRuntimeVersionPins(folder).length > 0);
+  if (projectRoot !== undefined) assertProjectRuntimeFormatGuard(projectRoot, formatVersion);
 }
 
 /** Refuse guarded-format writes while the owning project still selects a host predating format admission. */
 export function assertProjectRuntimeFormatGuard(projectRoot: string, formatVersion: number): void {
   if (formatVersion <= 1) return;
-  const declaration = readDeclaredMinimums(projectRoot).find((minimum) => minimum.beforeItemFormatAdmission)?.declaration;
+  const declaration = readItemFormatAdmissions(projectRoot).find((admission) => admission.allowsOlder)?.declaration;
   const incompatible = declaration === undefined
-    ? discoverProjectRuntimeVersionPins(projectRoot).find((pin) => comparePmDateVersions(pin.version, "2026.10.10") === -1)
+    ? discoverProjectRuntimeVersionPins(projectRoot).find((pin) => comparePmDateVersions(pin.version, ITEM_FORMAT_ADMISSION_INTRODUCED_IN) === -1)
     : { version: declaration, source: "package.json" };
   if (!incompatible) return;
   throw new PmCliError(`The project selects pm ${incompatible.version}, which cannot safely refuse item format ${formatVersion}.`, EXIT_CODE.CONFLICT, {

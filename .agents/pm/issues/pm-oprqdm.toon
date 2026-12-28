@@ -1,0 +1,23 @@
+id: pm-oprqdm
+title: "Two flags of one extension command can share a handler key, so a value for one counts for both"
+description: "Registration accepts --s and a flag with only the short letter -S, which both reach the handler as options.s; a direct caller then satisfies a required -S with --s."
+type: Issue
+status: open
+priority: 3
+tags[3]: "area:extensions","area:sdk",developer-experience
+created_at: "2026-12-28T12:13:42.852Z"
+updated_at: "2026-12-28T12:13:42.852Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "Two flags of one command with the same handler key are reported with both spellings and the key; pm package doctor names an installed package that has them; the SDK documentation states the rule; a test covers a long and a short-only flag, and two short letters that differ only in case"
+parent: pm-doxj
+risk: low
+confidence: 95
+expected_result: pm names the two flags and their shared key when the package is registered or checked
+actual_result: "The declaration is accepted without a warning, and one value counts for both flags"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1665,related,"2026-12-28T12:13:42.852Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1927,discovered_from,"2026-12-28T12:13:42.852Z","harness:claude-code","cli:create:dep",detected
+files[1]{path,scope,note}:
+  src/sdk/extension/command-options.ts,project,handler key of a declaration
+body: "## Observed\n\nA package can declare two flags for one command whose values reach the handler under the same key, for example `{ long: \"--s\" }` and `{ short: \"-S\" }`. A flag with only a short letter uses that letter in lower case as its handler key, so both write `context.options.s`.\n\n- On the command line pm keeps the two apart where it can: `-S x` arrives as `S`, and `s` stays with `--s`.\n- A caller through `PmClient.run`, MCP or the test harness names handler keys, so one value counts for both flags. When `-S` is required, a call with `{ \"--s\": \"hello\" }` passes the check for it.\n\nThe handler cannot tell the two apart either way, so this is a mistake in the declaration. Nobody hears about it: neither registration nor `pm package doctor` reports it.\n\n## Possible fix\n\nRefuse the second flag at registration, with the handler key and both spellings in the message, and report it in the doctor for installed packages first, so that a package that works today does not stop loading without notice."

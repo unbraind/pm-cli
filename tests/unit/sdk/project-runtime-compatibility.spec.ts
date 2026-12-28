@@ -119,6 +119,14 @@ describe("project runtime compatibility", () => {
     expect(isProjectMutatingInvocation(argv)).toBe(expected);
   });
 
+  it("finds no pin in the manifest and the lockfiles of a project that does not use pm", async () => {
+    const root = await project();
+    await writeFile(path.join(root, "package.json"), JSON.stringify({ dependencies: { semver: "7.0.0" }, devDependencies: { "@unbrained/pm-cli": 1 } }));
+    await writeFile(path.join(root, "pnpm-lock.yaml"), "packages:\n  semver@7.0.0:\n    resolution: {}\n");
+    await writeFile(path.join(root, "yarn.lock"), 'semver@7.0.0:\n  version "7.0.0"\n');
+    expect(discoverProjectRuntimeVersionPins(root)).toEqual([]);
+  });
+
   it("discovers declared, installed, npm, pnpm, and yarn pins", async () => {
     const root = await project();
     await writeFile(
@@ -555,12 +563,34 @@ describe("project runtime compatibility", () => {
       await mkdir(path.join(repository, ".git"));
       await writeFile(path.join(repository, "package.json"), pin("2026.12.28"));
       const inner = await trackedProject("2026.9.x", path.join(repository, "packages", "a"));
-      expect(discoverTrackerProjectRuntime({ pmRoot: inner.pmRoot })).toEqual({ projectRoot: inner.root, pins: [] });
+      expect(discoverTrackerProjectRuntime({ pmRoot: inner.pmRoot })).toEqual({
+        projectRoot: inner.root,
+        pins: [{ version: "2026.9.0", constraint: "range", declaration: "2026.9.x", history_epoch_compatible: true, source: "package.json" }],
+      });
       expect(() => assertTrackerItemFormatGuard(inner.pmRoot, 2)).toThrow(expect.objectContaining({ message: expect.stringContaining("2026.9.x") }));
+      // Any version is no pin, so the folder above decides who may write. It does allow a pm that cannot refuse the format.
+      await writeFile(path.join(inner.root, "package.json"), pin("*"));
+      expect(discoverTrackerProjectRuntime({ pmRoot: inner.pmRoot })).toMatchObject({ projectRoot: repository });
+      expect(() => assertTrackerItemFormatGuard(inner.pmRoot, 2)).toThrow(expect.objectContaining({ message: expect.stringContaining("selects pm *") }));
       // A reference without a version says nothing, so the folder above it counts.
       await writeFile(path.join(inner.root, "package.json"), pin("workspace:*"));
       expect(discoverTrackerProjectRuntime({ pmRoot: inner.pmRoot })).toMatchObject({ projectRoot: repository });
       expect(() => assertTrackerItemFormatGuard(inner.pmRoot, 2)).not.toThrow();
+    });
+
+    it.each([
+      ["2099.1.x", "project_runtime_stale_mutation"],
+      ["^2099", "project_runtime_stale_mutation"],
+      ["2026.7.x", "project_runtime_history_epoch_incompatible"],
+      ["2026.x", undefined],
+      [">=2026.9", undefined],
+      ["<2027", undefined],
+      ["latest", undefined],
+    ])("judges a write by the range %s as by a full version (pm-rjcxnk)", async (range, code) => {
+      const { root, pmRoot } = await trackedProject(range);
+      const judge = () => assertProjectRuntimeCompatibility({ executingVersion: "2026.12.28", ...discoverTrackerProjectRuntime({ pmRoot }), projectRoot: root, argv: ["create"] });
+      if (code === undefined) expect(judge).not.toThrow();
+      else expect(judge).toThrow(expect.objectContaining({ context: expect.objectContaining({ code }) }));
     });
 
     it("takes a tracker root as it is, without looking for another tracker in it", async () => {
@@ -578,12 +608,14 @@ describe("project runtime compatibility", () => {
         return Promise.all(entries.sort().map(async (file) => [file, await readFile(file, "utf8")]));
       };
       const before = await files(pinned.pmRoot);
-      const create = (cwd: string, selected: { option?: string; variable?: string }) =>
-        spawnSync(process.execPath, [path.resolve("dist/cli.js"), "--json", ...(selected.option ? ["--pm-path", selected.option] : []), "create", "Task", "across projects"], {
+      const run = (cwd: string, args: string[], variable = "") =>
+        spawnSync(process.execPath, [path.resolve("dist/cli.js"), "--json", ...args], {
           cwd,
           encoding: "utf8",
-          env: { ...process.env, PM_PATH: selected.variable ?? "", PM_GLOBAL_PATH: path.join(free.root, "global") },
+          env: { ...process.env, PM_PATH: variable, PM_GLOBAL_PATH: path.join(free.root, "global") },
         });
+      const create = (cwd: string, selected: { option?: string; variable?: string }) =>
+        run(cwd, [...(selected.option ? ["--pm-path", selected.option] : []), "create", "Task", "across projects"], selected.variable);
       for (const refused of [create(pinned.root, {}), create(free.root, { option: pinned.pmRoot }), create(free.root, { variable: pinned.pmRoot })]) {
         expect(refused.status).toBe(4);
         expect(JSON.parse(refused.stderr)).toMatchObject({
@@ -591,7 +623,18 @@ describe("project runtime compatibility", () => {
           required: `Change the project in ${pinned.root} only with a pm version that fits its pin in ${path.join(pinned.root, "package.json")}.`,
         });
       }
+      // `pm init` is judged by the folder its parsed arguments name (pm-rjcxnk).
+      const target = path.join(pinned.root, "sub");
+      for (const args of [["init", target], ["workspace", "init", "--defaults", "--workspace", target], ["init", "--workspace", "--quiet", target, "--defaults"], ["init", target, "--path="], ["--", "workspace", "init", target], ["init", "--pm-path", target]]) {
+        const refused = run(free.root, args);
+        expect(refused.stderr, args.join(" ")).toContain("project_runtime_stale_mutation");
+        expect(refused.status).toBe(4);
+      }
+      await expect(readdir(target)).rejects.toMatchObject({ code: "ENOENT" });
       expect(await files(pinned.pmRoot)).toEqual(before);
+      const created = run(pinned.root, ["init", "--defaults", "--workspace", path.join(free.root, "fresh")]);
+      expect(created.stderr).not.toContain("project_runtime_stale");
+      expect(created.status).toBe(0);
       for (const written of [create(pinned.root, { option: free.pmRoot }), create(pinned.root, { variable: free.pmRoot }), create(free.root, {})]) {
         expect(written.stderr).not.toContain("project_runtime_stale");
         expect(written.status).toBe(0);

@@ -182,10 +182,12 @@ export function findInvokedExtensionCommand(
   return invoked;
 }
 
-/** How a command declares one flag: whether it takes a value, and every spelling of it. */
+/** How a command declares one flag: the values it takes, and every spelling of it. */
 export interface DeclaredExtensionFlag {
   /** Whether the flag reads a value. */
   takesValue: boolean;
+  /** Whether it goes on reading values up to the next option (`--names <value...>`). */
+  variadic: boolean;
   /** Dashed spellings that supply the flag, the long one first. */
   spellings: string[];
 }
@@ -195,7 +197,9 @@ export function findDeclaredExtensionFlag(descriptor: ExtensionCommandHelpDescri
   for (const flag of descriptor?.flags ?? []) {
     // A declaration can carry its value name inline: `--from <tracker>`.
     const spellings = [resolveExtensionLongFlagName(flag.long), flag.short?.trim()].filter((name): name is string => Boolean(name));
-    if (spellings.includes(spelling)) return { takesValue: resolveExtensionFlagArity(flag).takesValue, spellings };
+    if (!spellings.includes(spelling)) continue;
+    const { takesValue, valueName } = resolveExtensionFlagArity(flag);
+    return { takesValue, variadic: valueName?.includes("...") === true, spellings };
   }
   return undefined;
 }

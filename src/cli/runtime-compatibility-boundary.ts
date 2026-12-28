@@ -15,8 +15,9 @@ import {
   type ProjectRuntimeVersionPin,
   type TrackerProjectRuntime,
 } from "../sdk/environment/project-runtime-compatibility.js";
-import { normalizeBootstrapInvocation, parseBootstrapGlobalOptions } from "../sdk/cli-bootstrap.js";
-import { resolveInitArgvTracker } from "../sdk/environment/init-target.js";
+import { resolvePmCommandOperation } from "../sdk/cli-contracts/command-aliases.js";
+import { normalizeBootstrapInvocation, parseBootstrapCommandPathName, parseBootstrapGlobalOptions } from "../sdk/cli-bootstrap.js";
+import { resolveInitInvocation } from "../sdk/environment/init-target.js";
 
 /** Options for one early CLI compatibility check and deferred dispatch. */
 export interface RuntimeCompatibleCliOptions {
@@ -38,20 +39,35 @@ export interface RuntimeCompatibleCliOptions {
 
 /**
  * Find the project whose tracker an invocation acts on, with the selection the
- * command itself uses: the folder `pm init` is given, the option in any accepted
- * spelling, then PM_PATH, then discovery from `cwd` (GH-1917). Arguments or a
- * selection that cannot be read are left to the command, which refuses them
- * before it writes anything.
+ * command itself uses: the option in any accepted spelling, then PM_PATH, then
+ * discovery from `cwd` (GH-1917). Arguments or a selection that cannot be read
+ * are left to the command, which refuses them before it writes anything. `pm
+ * init` has no pins here, because only its parsed arguments tell which folder it
+ * works on; {@link assertInitTargetCompatibility} judges it then.
  */
 export function resolveInvocationProject(cwd: string, argv: readonly string[]): TrackerProjectRuntime | { projectRoot: string } {
   try {
     const canonical = normalizeBootstrapInvocation([...argv]).argv;
-    const { path } = parseBootstrapGlobalOptions(canonical);
-    const pmRoot = resolveInitArgvTracker(cwd, canonical, path);
-    return discoverTrackerProjectRuntime(pmRoot === undefined ? { cwd, path } : { pmRoot });
+    if (resolvePmCommandOperation(parseBootstrapCommandPathName(canonical) ?? "") === "init") return { projectRoot: cwd, pins: [] };
+    return discoverTrackerProjectRuntime({ cwd, path: parseBootstrapGlobalOptions(canonical).path });
   } catch {
     return { projectRoot: cwd };
   }
+}
+
+/** Refuse `pm init` when the project of the folder it was given pins a pm version that the executing one does not fit (pm-rjcxnk). */
+export function assertInitTargetCompatibility(
+  executingVersion: string | undefined,
+  target: { cwd: string; path?: string; prefix?: string; workspace?: string },
+): void {
+  if (executingVersion === undefined) return;
+  const { pmRoot } = resolveInitInvocation(target.cwd, { path: target.path }, target.prefix, target.workspace);
+  assertProjectRuntimeCompatibility({
+    executingVersion,
+    ...discoverTrackerProjectRuntime({ pmRoot }),
+    argv: ["init"],
+    allowStale: process.env.PM_ALLOW_STALE_CLI === "1",
+  });
 }
 
 /** Apply SDK compatibility/output policy, emitting structured read warnings only after successful dispatch. */
