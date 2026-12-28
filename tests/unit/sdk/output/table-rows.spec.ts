@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { countTokens } from "gpt-tokenizer/encoding/o200k_base";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 import { createTestItemId } from "../../../helpers/itemFactory.js";
 import { runContext } from "../../../../src/sdk/query/context.js";
@@ -337,8 +337,8 @@ describe("lossless SDK table cells", () => {
     expect(decodePmTableRows(encodePmTableRows(rows))).toEqual(rows);
   });
 
-  it("round-trips arbitrary JSON facts, sparse columns, and reserved-looking keys", () => {
-    fc.assert(
+  it("round-trips arbitrary JSON facts, sparse columns, and reserved-looking keys", async () => {
+    await fc.assert(
       fc.property(
         fc.array(
           fc.dictionary(

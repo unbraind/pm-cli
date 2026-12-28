@@ -1,5 +1,5 @@
 import { encode as encodeToon } from "@toon-format/toon";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -27,8 +27,8 @@ import type { HistoryEntry, HistoryPatchOp } from "../../src/types/index.js";
 const FUZZ_RUNS = 250;
 
 describe("project boundary property fuzzing", () => {
-  it("round-trips bounded TOON records through the strict decoder", () => {
-    fc.assert(
+  it("round-trips bounded TOON records through the strict decoder", async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           title: fc.string({ maxLength: 80 }),
@@ -45,7 +45,7 @@ describe("project boundary property fuzzing", () => {
     );
   });
 
-  it("round-trips adversarial item content through the guarded write path", () => {
+  it("round-trips adversarial item content through the guarded write path", async () => {
     const adversarialText = fc.oneof(
       fc.string({ maxLength: 160 }),
       fc.constantFrom(
@@ -58,7 +58,7 @@ describe("project boundary property fuzzing", () => {
         "POST [redacted_endpoint]: HTTP 200",
       ),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.record({
           title: adversarialText,
@@ -93,8 +93,8 @@ describe("project boundary property fuzzing", () => {
     );
   });
 
-  it("round-trips opaque cursor state without losing Unicode or positions", () => {
-    fc.assert(
+  it("round-trips opaque cursor state without losing Unicode or positions", async () => {
+    await fc.assert(
       fc.property(
         fc.string({ minLength: 1, maxLength: 64 }),
         fc.string({ minLength: 1, maxLength: 64 }),
@@ -120,8 +120,8 @@ describe("project boundary property fuzzing", () => {
     );
   });
 
-  it("rejects arbitrary values that cannot be valid query cursors", () => {
-    fc.assert(
+  it("rejects arbitrary values that cannot be valid query cursors", async () => {
+    await fc.assert(
       fc.property(
         fc.oneof(
           fc.integer(),
@@ -140,8 +140,8 @@ describe("project boundary property fuzzing", () => {
     );
   });
 
-  it("reanchors, serializes, merges, and replays generated history streams", () => {
-    fc.assert(
+  it("reanchors, serializes, merges, and replays generated history streams", async () => {
+    await fc.assert(
       fc.property(
         fc.array(fc.string({ maxLength: 80 }), {
           minLength: 1,
@@ -188,8 +188,8 @@ describe("project boundary property fuzzing", () => {
     );
   });
 
-  it("resolves generated hour, day, and week offsets exactly", () => {
-    fc.assert(
+  it("resolves generated hour, day, and week offsets exactly", async () => {
+    await fc.assert(
       fc.property(
         fc.date({
           min: new Date("2000-01-01T00:00:00.000Z"),

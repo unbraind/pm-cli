@@ -93,13 +93,18 @@ describe("scripts/release/greptile-review-gate", () => {
     expect(payload.reason).toContain("timed out");
   });
 
-  it("skips when Greptile reports exhausted free review capacity", async () => {
+  it.each([
+    "error: free_reviews_limit_reached.",
+    "error: you've used all 50 trial reviews for this account. Upgrade at https://example.test/upgrade.",
+    "error: you've used all 1 trial review for this account.",
+    "error: you've used your trial review limit for this account.",
+  ])("skips when Greptile reports exhausted review capacity: %s", async (stderr) => {
     mockSpawn(
       () => ({ status: 0, stdout: "signed in", stderr: "" }),
       () => ({
         status: 1,
         stdout: "Dispatching review…\nDispatching review…",
-        stderr: "error: free_reviews_limit_reached.",
+        stderr,
       }),
     );
     const writeSpy = vi
@@ -228,7 +233,7 @@ describe("scripts/release/greptile-review-gate", () => {
     const reviewCall = spawnSync.mock.calls.find(
       (call) => (call[1] as string[])[0] === "review",
     );
-    expect(reviewCall?.[1]).toEqual(["review", "--agent", "--branch", "main"]);
+    expect(reviewCall?.[1]).toEqual(["review", "--agent", "--target-branch", "main"]);
   });
 
   it("passes --branch through as the Greptile comparison branch", async () => {
@@ -248,9 +253,29 @@ describe("scripts/release/greptile-review-gate", () => {
     expect(reviewCall?.[1]).toEqual([
       "review",
       "--agent",
-      "--branch",
+      "--target-branch",
       "release",
     ]);
+  });
+
+  it("passes only options that the installed Greptile knows", async () => {
+    const spawnSync = mockSpawn(
+      () => ({ status: 0, stdout: "signed in", stderr: "" }),
+      () => ({ status: 0, stdout: "No review comments.", stderr: "" }),
+    );
+    vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    await runGate(["--json", "--base", "main"], "greptileInstalledOptions");
+    const reviewArgs = spawnSync.mock.calls.at(-1)?.[1] as string[];
+    const { spawnSync: runInstalled } =
+      await vi.importActual<typeof import("node:child_process")>("node:child_process");
+    // Greptile names the first option it does not know and stops there, before it starts a review.
+    const refused = runInstalled(
+      process.execPath,
+      ["node_modules/greptile/dist/greptile.js", ...reviewArgs, "--no-such-option"],
+      { encoding: "utf8" },
+    );
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toContain("unknown option '--no-such-option'");
   });
 
   it("passes (human) on a clean review without a base", async () => {

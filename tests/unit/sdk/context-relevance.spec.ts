@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildItemContextRelevanceCandidates,
@@ -250,9 +250,9 @@ describe("context relevance SDK primitives", () => {
     });
   });
 
-  it("keeps workspace ordering invariant under pure maintenance writes", () => {
+  it("keeps workspace ordering invariant under pure maintenance writes", async () => {
     const registry = resolveRuntimeStatusRegistry(SETTINGS_DEFAULTS.schema);
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.uniqueArray(fc.integer({ min: 1, max: 10_000 }), {
           minLength: 2,

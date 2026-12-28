@@ -22,7 +22,7 @@ const GREPTILE = commandFor("greptile");
 const DEFAULT_TIMEOUT_MS = 600000;
 const CLEAN_REVIEW_PATTERN = /no review comments\.?$/i;
 const REVIEW_UNAVAILABLE_PATTERN =
-  /^(?:error:\s*)?free_reviews_limit_reached\.?$/imu;
+  /^(?:error:\s*)?(?:free_reviews_limit_reached\.?$|you've used (?:all \d+ trial reviews?|your trial review limit) for this account\.)/imu;
 
 function parseGateOptions(argv) {
   const { flags } = parseFlags(argv);
@@ -107,9 +107,9 @@ function main() {
 
   const reviewArgs = ["review", "--agent"];
   if (options.base.length > 0) {
-    // Greptile names the comparison base branch `--branch`; keep `--base` as the
-    // pm wrapper's compatibility alias while forwarding the native flag.
-    reviewArgs.push("--branch", options.base);
+    // Greptile 4 names the comparison branch `--target-branch` and refuses the
+    // `--branch` of earlier versions; this script keeps accepting both of its own names.
+    reviewArgs.push("--target-branch", options.base);
   }
   const review = runGreptile(reviewArgs, options.timeoutMs);
   const stdoutOutput = review.stdout.trim();

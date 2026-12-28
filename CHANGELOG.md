@@ -4,8 +4,12 @@
 
 ### Fixed
 
-- A read that fails for a moment while an item batch resumes starts its undo, which can leave the batch unsettled ([pm-6qfx5v](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6qfx5v.toon))
 - A batch cannot be undone where another writer deletes or closes the blocker while its undo is stopped before a dependent that an earlier row changed ([pm-1z9zue](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-1z9zue.toon))
+- A read that fails for a moment while an item batch resumes starts its undo, which can leave the batch unsettled ([pm-6qfx5v](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6qfx5v.toon))
+
+### Other
+
+- Merge the 2026-12-28 Dependabot updates in one PR: three actions, dev group, tar 8.1.12, Sentry 10.78.2, greptile 4, and fast-check 5 with awaited properties ([pm-kxwn7o](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-kxwn7o.toon))
 
 ## 2026.12.28 - 2026-12-28
 

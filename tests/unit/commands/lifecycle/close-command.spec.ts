@@ -45,6 +45,16 @@ function createTask(
   });
 }
 
+/** Turns off the workspace rule that every close needs a reason. */
+async function allowEmptyCloseReason(context: TempPmContext): Promise<void> {
+  const settingsPath = path.join(context.pmPath, "settings.json");
+  const settings = JSON.parse(await readFile(settingsPath, "utf8")) as {
+    governance?: { require_close_reason?: boolean };
+  };
+  settings.governance = { ...settings.governance, require_close_reason: false };
+  await writeFile(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
+}
+
 function latestCloseAuthor(
   context: TempPmContext,
   id: string,
@@ -1608,19 +1618,7 @@ describe("runClose", () => {
   it("preserves existing close_reason when an optional-reason reclose supplies none", async () => {
     await withTempPmPath(async (context) => {
       const id = createTask(context, "close-clear-stale-reason");
-      const settingsPath = path.join(context.pmPath, "settings.json");
-      const settings = JSON.parse(await readFile(settingsPath, "utf8")) as {
-        governance?: { require_close_reason?: boolean };
-      };
-      settings.governance = {
-        ...settings.governance,
-        require_close_reason: false,
-      };
-      await writeFile(
-        settingsPath,
-        `${JSON.stringify(settings, null, 2)}\n`,
-        "utf8",
-      );
+      await allowEmptyCloseReason(context);
       await patchTaskToon(context, id, (content) =>
         content.replace(
           "author: seed-author\n",
@@ -1645,19 +1643,7 @@ describe("runClose", () => {
   it("records an author message as the reason even when reason governance is optional", async () => {
     await withTempPmPath(async (context) => {
       const id = createTask(context, "close-optional-message-reason");
-      const settingsPath = path.join(context.pmPath, "settings.json");
-      const settings = JSON.parse(await readFile(settingsPath, "utf8")) as {
-        governance?: { require_close_reason?: boolean };
-      };
-      settings.governance = {
-        ...settings.governance,
-        require_close_reason: false,
-      };
-      await writeFile(
-        settingsPath,
-        `${JSON.stringify(settings, null, 2)}\n`,
-        "utf8",
-      );
+      await allowEmptyCloseReason(context);
 
       const result = await runClose(
         id,
@@ -2955,19 +2941,7 @@ describe("runCloseMany via CLI", () => {
         tags: "dry-validate-close",
         status: "open",
       });
-      const settingsPath = path.join(context.pmPath, "settings.json");
-      const settings = JSON.parse(await readFile(settingsPath, "utf8")) as {
-        governance?: { require_close_reason?: boolean };
-      };
-      settings.governance = {
-        ...settings.governance,
-        require_close_reason: false,
-      };
-      await writeFile(
-        settingsPath,
-        `${JSON.stringify(settings, null, 2)}\n`,
-        "utf8",
-      );
+      await allowEmptyCloseReason(context);
       const { runCloseMany } =
         await import("../../../../src/cli/commands/lifecycle/close-many.js");
 
@@ -2992,19 +2966,7 @@ describe("runCloseMany via CLI", () => {
         tags: "row-warnings",
         status: "open",
       });
-      const settingsPath = path.join(context.pmPath, "settings.json");
-      const settings = JSON.parse(await readFile(settingsPath, "utf8")) as {
-        governance?: { require_close_reason?: boolean };
-      };
-      settings.governance = {
-        ...settings.governance,
-        require_close_reason: false,
-      };
-      await writeFile(
-        settingsPath,
-        `${JSON.stringify(settings, null, 2)}\n`,
-        "utf8",
-      );
+      await allowEmptyCloseReason(context);
       const { runCloseMany } =
         await import("../../../../src/cli/commands/lifecycle/close-many.js");
 
