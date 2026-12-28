@@ -68,6 +68,18 @@ function runCheckedStep(name, command, args, options = {}) {
   return result;
 }
 
+/**
+ * Describe a step that exited successfully. A gate can exit successfully without
+ * having judged anything, for example a review whose quota is used up; that step
+ * counts as skipped, so nobody reads it as evidence.
+ */
+function finishedCheck(name, output) {
+  if (output.details?.skipped !== true) {
+    return { name, status: "passed", ok: true, ...output };
+  }
+  return { name, status: "skipped", ok: false, skipped: true, reason: output.details.reason, ...output };
+}
+
 function main() {
   const { flags } = parseFlags(process.argv.slice(2));
   if (flags.get("help") || flags.get("h")) {
@@ -137,14 +149,14 @@ function main() {
         env: Object.keys(env).length > 0 ? env : undefined,
       },
     );
-    checks.push({
-      name: step.id,
-      status: "passed",
-      ok: true,
-      ...(executable.capture_json === true
-        ? { details: parseJson(result.stdout, step.id) }
-        : {}),
-    });
+    checks.push(
+      finishedCheck(
+        step.id,
+        executable.capture_json === true
+          ? { details: parseJson(result.stdout, step.id) }
+          : {},
+      ),
+    );
   }
 
   if (outputJson) {
@@ -153,6 +165,9 @@ function main() {
   }
 
   console.log("Release gates passed.");
+  for (const check of checks.filter((entry) => entry.skipped)) {
+    console.log(`Skipped: ${check.name} (${check.reason})`);
+  }
 }
 
 main();

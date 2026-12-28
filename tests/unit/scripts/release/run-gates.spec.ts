@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createScriptHarness } from "../../../helpers/scriptModule";
 
@@ -139,6 +139,41 @@ describe("scripts/release/run-gates", () => {
         env: expect.not.objectContaining({ GH_TOKEN: "policy-token" }),
       });
     }
+  });
+
+  describe("with a review that skips itself", () => {
+    const reason = "greptile free review quota exhausted";
+    beforeEach(() => {
+      const spawnSync = vi.fn((_command: string, args: string[]) => ({
+        status: 0,
+        stdout: args.includes("scripts/release/greptile-review-gate.mjs")
+          ? JSON.stringify({ ok: true, skipped: true, reason })
+          : '{"ok":true}',
+        stderr: "",
+      }));
+      vi.doMock("node:child_process", () => ({ spawnSync }));
+    });
+
+    it("marks only that step as skipped in JSON", async () => {
+      const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+      process.argv = ["node", "scripts/release/run-gates.mjs", "--json"];
+      await harness.importModule("scripts/release/run-gates.mjs", "selfSkipJson");
+      const payload = JSON.parse(String(writeSpy.mock.calls.at(-1)?.[0] ?? "{}")) as GatePayload;
+      expect(payload.ok).toBe(true);
+      expect(payload.checks.filter((entry) => entry.status !== "passed")).toEqual([
+        { name: "greptile-review", status: "skipped", ok: false, skipped: true, reason, details: { ok: true, skipped: true, reason } },
+      ]);
+    });
+
+    it("names that step and its reason in text", async () => {
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+      process.argv = ["node", "scripts/release/run-gates.mjs"];
+      await harness.importModule("scripts/release/run-gates.mjs", "selfSkipText");
+      expect(logSpy.mock.calls.map(([line]) => line)).toEqual([
+        "Release gates passed.",
+        `Skipped: greptile-review (${reason})`,
+      ]);
+    });
   });
 
   it("runs every gate including dogfood + sentry and prints the success line", async () => {
