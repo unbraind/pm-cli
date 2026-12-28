@@ -17,7 +17,9 @@ import {
 import { runComments } from "../comments.js";
 import { runConfig } from "../config.js";
 import {
-  applyContextIntentProjection
+  applyContextIntentProjection,
+  isSwitchOff,
+  leavesRowFormToDefault
 } from "../context-intent-contracts.js";
 import { runDeps } from "../dependencies.js";
 import { resolveFilesActionRoute } from "./files-route.js";
@@ -150,15 +152,7 @@ async function runMcpListAction(
   ctx: McpActionDispatchContext,
 ): Promise<unknown> {
   const listOptions = applyContextIntentProjection("list", ctx.options);
-  if (
-    listOptions.compact === undefined &&
-    listOptions.brief === undefined &&
-    listOptions.full === undefined &&
-    listOptions.fields === undefined &&
-    listOptions.includeBody === undefined
-  ) {
-    listOptions.compact = true;
-  }
+  if (leavesRowFormToDefault(listOptions) && isSwitchOff(listOptions.brief) && isSwitchOff(listOptions.includeBody)) listOptions.compact = true;
   // pm-rmjy: echo applied filters + projection mode so agents get structured confirmation.
   return withQuerySummary(
     (await runList(
@@ -184,13 +178,7 @@ async function runMcpSearchAction(
     ctx.options,
     [query],
   ) as Parameters<typeof runSearch>[1];
-  if (
-    searchOptions.compact === undefined &&
-    searchOptions.full === undefined &&
-    searchOptions.fields === undefined
-  ) {
-    searchOptions.compact = true;
-  }
+  if (leavesRowFormToDefault(searchOptions as Record<string, unknown>)) searchOptions.compact = true;
   return withQuerySummary(
     (await runSearch(
       query,
@@ -335,13 +323,7 @@ function runMcpTelemetryAction(
 /** Default health output to a compact summary unless the caller explicitly chooses another detail level. */
 function runMcpHealthAction(ctx: McpActionDispatchContext): Promise<unknown> {
   const healthOptions: Record<string, unknown> = { ...ctx.options };
-  if (
-    healthOptions.brief === undefined &&
-    healthOptions.summary === undefined &&
-    healthOptions.full === undefined
-  ) {
-    healthOptions.summary = true;
-  }
+  if (healthOptions.summary === undefined && isSwitchOff(healthOptions.brief) && isSwitchOff(healthOptions.full)) healthOptions.summary = true;
   return runHealth(ctx.global, healthOptions as never);
 }
 

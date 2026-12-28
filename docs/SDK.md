@@ -3340,6 +3340,51 @@ folders follow the same rule; missing optional directories become warnings
 only with `strictDirectories: true` (CLI `--strict-directories`). A later item
 write or runtime operation recreates its directory.
 
+### Complete and budgeted reads
+
+A read through `PmClient` or `runAction` returns everything its own options
+select. `client.list()` returns every active item, `limit` keeps its meaning,
+and `client.get(id)` returns the item with its whole body.
+
+```ts
+const { items, total } = await pm.list({ status: "all" }); // every item
+const page = await pm.list({ limit: "50" }); // 50 rows, total and next_cursor
+const found = await pm.search("login", { limit: "500" }); // total counts every match
+```
+
+Command output and MCP answers are different: an agent reads them, so they keep
+the [default output budget](READ_OUTPUT_CONTRACTS.md#precedence-and-compatibility)
+of the command. A program that passes rows on to an agent names a budget itself.
+The page then says how to continue:
+
+```ts
+import { isReadOutputBudgetExceeded } from "@unbrained/pm-cli/sdk";
+import { resolvePmCommandOutputBudget } from "@unbrained/pm-cli/sdk/contracts";
+
+const outputBudget = resolvePmCommandOutputBudget("list").default_max_estimated_tokens;
+let next = {};
+for (;;) {
+  const page = await pm.list({ status: "all", outputBudget, ...next });
+  if (isReadOutputBudgetExceeded(page)) throw new Error("The budget is too small for one row");
+  show(page.items); // page.total counts every matching item
+  if (!page.next_cursor) break;
+  next = page.continuation_kind === "output_cursor"
+    ? { outputCursor: page.next_cursor }
+    : { after: page.next_cursor };
+}
+```
+
+A package command follows the same rule. What it reads through its `sdk` is
+complete, and the host applies the budget to what the command returns.
+
+Migration note: up to 2026.12.28 these reads applied the agent budget of about
+4,000 tokens without being asked. A listing stopped after roughly a hundred rows
+and an item with a long body was withheld. Code that asked for
+`outputBudget: "unbounded"` or `noTruncate: true` to avoid that keeps working.
+Code that relied on the small answer passes `outputBudget`. A search result now
+always has `total`; before, it was missing when no row was left out. Tracked by
+[pm-gh1916](../.agents/pm/issues/pm-gh1916.toon).
+
 ### Query execution
 
 Tracked by [pm-rjqr](../.agents/pm/features/pm-rjqr.toon) and the SDK boundary
@@ -3458,7 +3503,9 @@ for (const hit of full.items) console.log(hit.item.title, hit.item.deadline);
 ```
 
 When a boolean is known only at run time, the row can have either form, and
-`"item" in hit` tells them apart. The same goes for options that can be
+`"item" in hit` tells them apart. `full: false` and `brief: false` ask for no
+form, so they give the short rows, on `list` as well
+([pm-i3th24](../.agents/pm/issues/pm-i3th24.toon)). The same goes for options that can be
 `undefined`, which give the short form; only a project with `strictNullChecks`
 sees that a variable can be. `outputInclude` removes fields, so its rows have
 the general type `SearchResultItem`. A function that is generic over the options
@@ -5771,9 +5818,26 @@ work retroactively; core never extracts a delivery date from reason prose.
 `source` and `fallback` disclosure. It prefers `completed_at` (when the work
 actually finished), then legacy `closed_at`, then `updated_at`.
 
-`planCompletedAtBackfill(items, historyById, terminalStatuses)` returns only
-legacy terminal items whose latest transition into a terminal status is proven
-by a valid history event. It never guesses from `updated_at`; items without
+Only a status that says the work was done has a completion time: the close
+status and every custom status with the role `terminal_done`.
+`isDoneStatus(status, registry)` answers that question. Create, update, close
+and the bulk paths share the rule
+([pm-gh1931](../.agents/pm/issues/pm-gh1931.toon)): an item that is created in
+or moves to such a status stores the given `completedAt`, or the time of the
+write. A move between two done statuses keeps the time, and a move to canceled
+or back to active work clears it.
+
+Migration note: up to 2026.12.28 `update` accepted `completedAt` for a canceled
+item, and `create` refused it for a custom done status. `update` now refuses the
+canceled item with exit code 2 and names the statuses that take a time. A time
+that is already stored on a canceled item stays readable, and the item stays
+editable.
+
+`planCompletedAtBackfill(items, historyById, statuses)` returns only
+legacy items whose latest transition into one of the given statuses is proven
+by a valid history event. Pass the done statuses of the workspace
+(`terminal_done_statuses`), since only those take the correction. It never
+guesses from `updated_at`; items without
 history evidence stay explicitly absent. Apply returned candidates through the
 normal typed `update` action with `completedAt` so every correction writes item
 history and retains mutation governance.

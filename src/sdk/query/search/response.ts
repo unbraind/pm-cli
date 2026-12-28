@@ -49,9 +49,9 @@ function emptySearchResult(
   countOnly: boolean,
   modeSource: SearchModeSource,
 ): SearchResult {
-  // --count consistency: a count-only query that matches nothing must still
-  // carry the same { count_only: true, total } shape as the non-empty path.
-  const countExtras = countOnly ? { total: 0, count_only: true } : {};
+  // Every search names its total; a count-only query that matches nothing
+  // carries the same shape as the non-empty path.
+  const countExtras = { total: 0, ...(countOnly ? { count_only: true } : {}) };
   const compactSummaryMode =
     projection.mode === "compact" && options.compact === true;
   if (compactSummaryMode) {
@@ -371,7 +371,6 @@ function buildSearchResultForHits(
   response: SearchResponseContext,
   projectedItems: SearchResultItem[],
   total: number,
-  limitedCount: number,
   effectiveProjection: SearchProjectionConfig,
   pageExtras: {
     has_more?: boolean;
@@ -380,7 +379,6 @@ function buildSearchResultForHits(
     truncated?: true;
   },
 ): SearchResult {
-  const truncationExtras = limitedCount < total ? { total } : {};
   if (
     response.projection.mode === "compact" &&
     response.options.compact === true
@@ -392,7 +390,7 @@ function buildSearchResultForHits(
         ...compactModeSource(response.modeSource),
         items: projectedItems,
         count: projectedItems.length,
-        ...truncationExtras,
+        total,
         ...pageExtras,
         filters: buildCompactSearchFilterSummary({
           mode: response.effectiveMode,
@@ -419,7 +417,7 @@ function buildSearchResultForHits(
     mode_source: response.modeSource,
     items: projectedItems,
     count: projectedItems.length,
-    ...truncationExtras,
+    total,
     ...pageExtras,
     filters: buildProjectedSearchFilters(response, effectiveProjection),
     projection: {

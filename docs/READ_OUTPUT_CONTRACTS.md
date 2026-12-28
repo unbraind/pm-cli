@@ -573,6 +573,14 @@ tracker content.
 
 Resolution is deterministic: canonical controls win over command-local compatibility options, which win over intent defaults, which win over command defaults. Existing options such as `--fields`, `--limit`, `--token-budget`, `--format`, `--brief`, and `--full` remain accepted. Contract output marks them as hidden compatibility aliases and supplies a migration hint; traversal, cursor, side-effect, and streaming controls instead receive an explicit behavior-preservation hint because a static output control cannot replace their semantics. Callers that omit the four shaping dimensions retain the established data projection; the one intentional envelope correction is that repeated `row_contract` metadata is now opt-in.
 
+The command default budget applies to what an agent reads: command output and MCP
+answers. A read that a program makes through `PmClient` or `runAction` has none
+unless the call names one, so it is complete up to its own limit
+([pm-gh1916](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1916.toon);
+tracker record excluded from npm). This includes a client inside a package
+command; the host bounds what that command returns. See
+[complete and budgeted reads](SDK.md#complete-and-budgeted-reads).
+
 Completeness spellings preserve their established promise. `pm list-all` and
 list-family `--no-truncate` imply an unbounded cost dimension when the caller
 does not supply `--output-budget`; they cannot silently return a budget-trimmed
@@ -603,10 +611,10 @@ The native SDK dispatcher preserves that distinction for packing decisions,
 infeasible-budget receipts, and session debits, including the returned next state
 ([pm-gh1552](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1552.toon),
 repository-only tracker record excluded from npm).
-Those unformatted calls keep the conservative workload-class ceiling
+MCP answers without a format keep the conservative workload-class ceiling
 (`default_max_estimated_tokens`, also used as the generated TOON ceiling).
 Selecting JSON explicitly opts into its larger declared rendering allowance;
-serializing an SDK object for measurement does not implicitly select that policy.
+serializing a result for measurement does not implicitly select that policy.
 Per-call and session receipts include their own cost and continuation disclosure.
 Compaction reserves room for that disclosure before returning a useful page, so
 an envelope cannot claim to fit merely because its rows fit before receipts were

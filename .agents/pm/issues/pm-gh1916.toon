@@ -2,11 +2,13 @@ id: pm-gh1916
 title: "GH-1916: client.list() and client.search() return a part of the tracker by default, because the SDK applies the token budget meant for agents"
 description: "A program that lists or searches through PmClient gets only the rows that fit 4,000 tokens, 107 of 230 in the measurement, although it passed a larger limit. Only the truncation receipt says so."
 type: Issue
-status: open
+status: in_progress
 priority: 1
 tags[4]: agent-ux,"area:sdk","gh:1916",read-output
 created_at: "2026-12-27T10:48:42.691Z"
-updated_at: "2026-12-27T12:08:24.054Z"
+updated_at: "2026-12-28T22:24:37.535Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#e5946955c7d1d494a4f1c55e"
 author: "harness:claude-code"
 estimated_minutes: 480
 acceptance_criteria: "A program that calls client.list() or client.search() without a budget either gets every row its limit allows, or cannot overlook that it did not; the chosen rule and its reason are recorded as a decision.; Command output and MCP keep their default budget.; The total of a budgeted search names all matches, not the rows of the page.; The SDK guide shows a complete listing and a budgeted one with its cursor where listing first appears.; Tests cover an explicit limit and a complete cursor walk on a tracker that exceeds the default budget, through the client, the command line and MCP."
@@ -15,10 +17,21 @@ risk: medium
 confidence: 90
 expected_result: "A program gets every row that its limit allows, or cannot overlook that it did not."
 actual_result: client.list() returned 107 of 230 items and client.search() 91 of 230 with a limit of 500.
-dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-wh7k9x,related,"2026-12-27T12:08:23.806Z","harness:claude-code","cli:update:dep",detected
-files[1]{path,scope,note}:
+  pm-9py1e8,implements,"2026-12-28T22:24:26.096Z","harness:claude-code","cli:update:dep",detected
+notes[1]{created_at,author,text}:
+  "2026-12-28T22:24:36.356Z","harness:claude-code","The budget was resolved in one place (resolveReadOutputDimensions), so one mark set by the dispatcher is enough. The MCP server already marks its calls for the mutation path, and this reuses that mark instead of guessing from the options. client.get lost a whole item with a long body, which is worse than the missing list rows that were reported."
+learnings[1]{created_at,author,text}:
+  "2026-12-28T22:24:37.534Z","harness:claude-code","A default that protects one kind of reader has to know who reads. Decide it where the call enters, not where the answer is cut."
+files[4]{path,scope,note}:
+  src/sdk/query/search/response.ts,project,total is always present
+  src/sdk/read-output-contracts.ts,project,default budget of a read
+  src/sdk/read-output/provenance.ts,project,mark of a call made by a program
   src/sdk/runtime.ts,project,the listing and search methods of the client
-docs[1]{path,scope,note}:
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref},note}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/read-output/program-reads.spec.ts,project,300,"harness:claude-code","2026-12-28T22:24:28.984Z",local_mutation,fix/sdk-complete-listings-done-time-relation-identity,complete program reads and budgeted agent reads
+docs[2]{path,scope,note}:
+  docs/READ_OUTPUT_CONTRACTS.md,project,who the default budget applies to
   docs/SDK.md,project,needs a complete and a budgeted listing example
 body: "Filed from GH-1916: https://github.com/unbraind/pm-cli/issues/1916\n\n## Observed\n\n`PmClient` applies the default output budget of 4,000 tokens to every read, also for a program that has no context window to protect. The result carries `output_budget_truncation`, `has_more` and a cursor, but the call looks complete to somebody who reads only `items`.\n\nMeasured with 230 tasks on the branch of 2026-12-27 (the published 2026.12.27 behaves the same, with slightly different row counts):\n\n| Call | Rows |\n| --- | --- |\n| `client.list()` and `client.list({ all: true })` | 107 of 230 |\n| `client.list({ limit: 200 })` | 105 of 230 |\n| `client.search(\"Row\", { limit: 500 })` | 91, and its `total` also says 91 |\n| both with `outputBudget: \"unbounded\"` | 230 of 230 |\n\nNo row is lost: following the cursor returns all 230 without a gap or a duplicate. The web package showed such a part as the whole tracker for a long time, because small trackers fit into the budget.\n\n## Options from the report, in its order of preference\n\n1. The client applies the default budget only for an agent surface (command output, MCP). A program that wants a budget passes one, and an explicit `limit` keeps its meaning.\n2. An explicit `limit` lifts the default budget.\n3. In any case the SDK guide says it where listing first appears, with the unbounded budget and the cursor in the example.\n\n## To decide first\n\nWhether the default may change for existing programs. Packages run in the host process and can feed an agent, so the surface has to come from the caller and not from a guess."

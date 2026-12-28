@@ -5,6 +5,7 @@
  * identity, `--dep-remove` selector matching, the zero-match refusal, and the
  * `dependencies_removed` receipt that names every row an update dropped.
  */
+import { dependencyProvenanceKey } from "../../core/item/dependency-reference.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import type { Dependency } from "../../types/index.js";
@@ -30,20 +31,7 @@ export function storedDependencyIdentityKey(
     "id" | "kind" | "source_kind" | "author" | "created_at"
   >,
 ): string {
-  const sourceKind = value.source_kind?.trim().toLowerCase() ?? "";
-  const author = value.author?.trim().toLowerCase() ?? "";
-  const rawCreatedAt = value.created_at?.trim() ?? "";
-  const parsedCreatedAt = Date.parse(rawCreatedAt);
-  const createdAt = Number.isFinite(parsedCreatedAt)
-    ? new Date(parsedCreatedAt).toISOString()
-    : rawCreatedAt;
-  return [
-    value.id.trim().toLowerCase(),
-    value.kind,
-    sourceKind,
-    author,
-    createdAt,
-  ].join("\u0000");
+  return [value.id.trim().toLowerCase(), value.kind, dependencyProvenanceKey(value)].join("\u0000");
 }
 
 /** Whether a stored dependency row matches one `--dep-remove` selector on every coordinate it names. */

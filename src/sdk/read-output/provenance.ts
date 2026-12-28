@@ -29,6 +29,16 @@ export const CLI_HANDLER_READ_OPTIONS = Symbol.for("pm.cliHandlerReadOptions");
 export const DISPATCH_NATIVE_HANDLER_RUNS = Symbol.for("pm.dispatchNativeHandlerRuns");
 
 /**
+ * Private: a program made the read through `PmClient` or `runAction`. The
+ * default output budget protects the context of an agent that reads command
+ * output or an MCP answer. A program has no such context, so its reads get no
+ * budget unless the call names one (GH-1916). The dispatcher records it for
+ * every call the MCP server did not send, a client inside an extension
+ * included: the host bounds what the extension returns.
+ */
+export const READ_CALLED_BY_PROGRAM = Symbol.for("pm.readCalledByProgram");
+
+/**
  * Private: an extension hook replaced the command's page before projection: a
  * command-result override or an `output_format` service returned rows of its
  * own. The handler that ran is still native, but the rows are the hook's, in

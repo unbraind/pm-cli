@@ -100,6 +100,7 @@ export type { PmReadOutputSessionResult } from "./read-output/session-result.js"
 export type { PmReadOutputProducerContinuation } from "./context-intent-contracts.js";
 import {
   CLI_HANDLER_READ_OPTIONS,
+  READ_CALLED_BY_PROGRAM,
   READ_OUTPUT_INVOCATION_PROVENANCE,
   readOutputProducerCursorSource,
   type PmReadOutputInvocationProvenance,
@@ -1596,6 +1597,21 @@ function hasCompleteReadOutputIntent(
   );
 }
 
+/**
+ * The ceiling of a read that names none: the command's declared budget for
+ * command output and MCP answers, which an agent reads, and none for a program
+ * that calls the SDK (GH-1916).
+ */
+function defaultReadOutputBudget(
+  command: string,
+  options: Readonly<Record<PropertyKey, unknown>>,
+  encoding: "json" | "toon" | "stream" | undefined,
+): number | "unbounded" {
+  if (options[READ_CALLED_BY_PROGRAM] === true) return "unbounded";
+  const format = encoding === "json" || options.resolvedOutputFormat === "json" ? "json" : "toon";
+  return resolvePmCommandOutputBudget(command, { generateFallback: true }).default_max_estimated_tokens_by_format[format];
+}
+
 /** Report canonical dimensions, including include modes forwarded to command options. */
 function canonicalReadOutputOptionsUsed(
   resolvedByDimension: Record<
@@ -1690,22 +1706,11 @@ export function resolveReadOutputDimensions(
     invocationProvenance,
     options,
   );
-  const budget = resolvePmCommandOutputBudget(command, {
-    generateFallback: true,
-  });
-  const resolvedOutputFormat =
-    encoding?.value === "json" || options.resolvedOutputFormat === "json"
-      ? "json"
-      : "toon";
   const cost =
     explicitCost ??
     (completeResultIntent
       ? { source: "intent" as const, value: "unbounded" as const }
-      : {
-          source: "default" as const,
-          value:
-            budget.default_max_estimated_tokens_by_format[resolvedOutputFormat],
-        });
+      : { source: "default" as const, value: defaultReadOutputBudget(command, options, encoding?.value) });
   const resolvedByDimension = { include, amount, cost, encoding };
   return {
     command: normalizedCommand,

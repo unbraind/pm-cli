@@ -46,6 +46,14 @@ const entries = async (context: TempPmContext, id: string) => (await readFile(hi
 const create = async (client: PmClient, options: Record<string, unknown> = {}): Promise<string> =>
   (await client.create({ title: "Work", type: "Task", createMode: "progressive", ...options } as never)).item.id;
 
+/** Store a completion time on an item as a release before GH-1931 did, whatever its status. */
+async function storeOlderCompletionTime(context: TempPmContext, id: string, time: string): Promise<void> {
+  await mutateItem({
+    pmRoot: context.pmPath, settings: await readSettings(context.pmPath), id, op: "update", author: "holder",
+    mutate: ({ metadata }) => { metadata.completed_at = time; return { changedFields: ["completed_at"] }; },
+  });
+}
+
 async function governance(context: TempPmContext, values: Record<string, unknown>): Promise<void> {
   const file = path.join(context.pmPath, "settings.json");
   const settings = JSON.parse(await readFile(file, "utf8")) as { governance?: Record<string, unknown> };
@@ -305,7 +313,7 @@ describe("an update that closes its item (pm-9u18ud)", () => {
       expect((await client.update(ended, { status: "closed", closeReason: "Shipped", delivery } as never)).item).toMatchObject({ status: "closed", close_reason: "Shipped", completed_at: delivery });
       const same = await create(client);
       await client.update(same, { status: "canceled", closeReason: "Not needed" });
-      await client.update(same, { completedAt: delivery });
+      await storeOlderCompletionTime(context, same, delivery);
       expect((await client.update(same, { status: "closed", closeReason: "Shipped", title: "Renamed", delivery } as never)).item).toMatchObject({ title: "Renamed", completed_at: delivery });
       // A link the same update removes blocks nothing any more, so the closure has nothing to unblock.
       const kept = await create(client, { status: "blocked", blockedReason: "Waits" });
@@ -490,7 +498,7 @@ describe("closing an item that ended another way (GH-1904)", () => {
     await withTempPmPath(async (context) => {
       const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
       const id = await create(client, { status: "canceled", closeReason: "First", resolution: "Superseded" });
-      await client.update(id, { completedAt: "2026-01-02T00:00:00.000Z" });
+      await storeOlderCompletionTime(context, id, "2026-01-02T00:00:00.000Z");
       expect((await client.get(id)).item).toMatchObject({ status: "canceled", close_reason: "First", completed_at: "2026-01-02T00:00:00.000Z" });
       const { item } = await close(client, id);
       expect(item).toMatchObject({ status: "closed", close_reason: "Second", resolution: "Superseded" });

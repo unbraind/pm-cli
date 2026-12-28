@@ -1,0 +1,46 @@
+/**
+ * @module sdk/lifecycle/completion-time
+ *
+ * One rule for the completion time of an item, shared by create and update and
+ * so by every bulk path (GH-1931): a status that says the work was done has
+ * one, any other status has none.
+ */
+import { isDoneStatus } from "../../core/item/status.js";
+import type { RuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
+import { EXIT_CODE } from "../../core/shared/constants.js";
+import { PmCliError } from "../../core/shared/errors.js";
+import { resolveIsoOrRelative } from "../../core/shared/time.js";
+import type { ItemMetadata, ItemStatus } from "../../types/index.js";
+
+/** Read a completion time given for an item, or refuse it and name the statuses that take one. */
+export function readCompletionTime(given: string, status: ItemStatus, registry: RuntimeStatusRegistry, now: string): string {
+  if (!isDoneStatus(status, registry)) {
+    const done = [...new Set([registry.close_status, ...registry.terminal_done_statuses])];
+    throw new PmCliError(
+      `--completed-at needs a status that means the work was done (${done.join(", ")}); the status of this item is ${status}.`,
+      EXIT_CODE.USAGE,
+    );
+  }
+  return resolveIsoOrRelative(given, new Date(now), "completed-at");
+}
+
+/** The completion time a new item stores: the given one, else the time of the create for a done status. */
+export function completionTimeOfCreate(given: string | undefined, status: ItemStatus, registry: RuntimeStatusRegistry, now: string): string | undefined {
+  if (given !== undefined) return readCompletionTime(given, status, registry, now);
+  return isDoneStatus(status, registry) ? now : undefined;
+}
+
+/**
+ * Keep the completion time in step with a move between statuses. A done status
+ * gets the time of the move unless the item holds one, and work that turns out
+ * not to be done loses it. A repeated status is no move, so a time that an
+ * earlier release stored on a canceled item stays. Returns whether it changed.
+ */
+export function settleCompletionTime(metadata: ItemMetadata, previousStatus: ItemStatus, registry: RuntimeStatusRegistry, now: string): boolean {
+  const held = (metadata.completed_at ?? null) !== null;
+  const done = isDoneStatus(metadata.status, registry);
+  if (done === held || (!done && !isDoneStatus(previousStatus, registry))) return false;
+  if (done) metadata.completed_at = now;
+  else delete metadata.completed_at;
+  return true;
+}

@@ -181,7 +181,7 @@ const FINDING_STEP_TEMPLATES: Record<
     op: "remove",
     confidence: "high",
     rationale:
-      "The identical dependency row is stored more than once on the holder; drop the repeats so the row exists exactly once — graph semantics are unchanged.",
+      'The dependency row is stored more than once on the holder. Stating the relation again (pm update <holder> --dep "id=<target>,kind=<kind>", with the source_kind the subject names) keeps the first row and removes its repeats — graph semantics are unchanged.',
   },
   legacy_duplicate_dependency_row: {
     op: "waive",

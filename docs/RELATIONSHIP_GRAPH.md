@@ -483,8 +483,11 @@ one active subject; `duplicate_edge` covers parallel same-family spellings,
 reciprocal inverse pairs included, which transitive-reduction redundancy
 deliberately skips. The storage-integrity family `duplicate_dependency_row`
 (warning on active holders, informational `legacy_duplicate_dependency_row`
-on terminal ones) reports raw dependency rows whose exact identity is stored
-more than once on one holder — invisible to every assembled-graph projection
+on terminal ones) reports raw dependency rows whose identity is stored
+more than once on one holder. The same relation set by a create and an update is
+one row, because pm names those sources itself. Rows with a `source_kind` that a
+caller stated are repeats only when source, author and creation instant match ([pm-gh1928](../.agents/pm/issues/pm-gh1928.toon)). Stating
+the relation again removes the repeats. They are invisible to every assembled-graph projection
 because graph construction deduplicates edges by identity, so
 `collectDuplicateDependencyRows` scans the pre-assembly item rows carried on
 the assembly. `collectOrderingStorageContradictions` similarly scans raw rows

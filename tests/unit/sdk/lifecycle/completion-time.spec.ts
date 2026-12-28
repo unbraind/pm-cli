@@ -1,0 +1,110 @@
+/** Every status that means the work was done has a completion time, and no other status has one (GH-1931). */
+import { describe, expect, it } from "vitest";
+import { isDoneStatus } from "../../../../src/core/item/status.js";
+import { resolveRuntimeStatusRegistry } from "../../../../src/core/schema/runtime-schema.js";
+import { readSettings } from "../../../../src/core/store/settings.js";
+import { mutateItem } from "../../../../src/core/store/item-store.js";
+import { settleCompletionTime } from "../../../../src/sdk/lifecycle/completion-time.js";
+import { PmClient } from "../../../../src/sdk/runtime.js";
+import type { ItemMetadata } from "../../../../src/types/index.js";
+import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
+
+const day = "2026-01-02T00:00:00.000Z";
+const refusal = (status: string) => `--completed-at needs a status that means the work was done (closed, accepted); the status of this item is ${status}.`;
+
+/** A workspace with the custom status `accepted` for done work, and a client for it. */
+async function withAcceptedStatus(run: (client: PmClient, context: TempPmContext) => Promise<void>): Promise<void> {
+  await withTempPmPath(async (context) => {
+    const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
+    await client.run("schema", { subcommand: "add-status", name: "accepted", options: { role: ["terminal_done"] } } as never);
+    await run(client, context);
+  });
+}
+
+const create = async (client: PmClient, options: Record<string, unknown> = {}) => (await client.create({ title: "Work", type: "Task", createMode: "progressive", ...options } as never)).item;
+const read = async (client: PmClient, id: string) => (await client.get(id, { full: true })).item;
+
+describe("a new item", () => {
+  it("stores the given day or the time of the create in a done status, and is refused a day in any other", async () => {
+    await withAcceptedStatus(async (client) => {
+      for (const status of ["closed", "accepted"]) {
+        expect(await create(client, { status, closeReason: "Done", completedAt: "2026-01-02" })).toMatchObject({ status, completed_at: day });
+        const stamped = await create(client, { status, closeReason: "Done" });
+        expect(stamped.completed_at).toBe(stamped.created_at);
+      }
+      for (const status of ["canceled", "open"]) await expect(create(client, { status, closeReason: "No", completedAt: day })).rejects.toThrow(refusal(status));
+      expect(await create(client, { status: "canceled", closeReason: "No" })).not.toHaveProperty("completed_at");
+    });
+  });
+});
+
+describe("a move between statuses", () => {
+  it("stamps a done status once, keeps the time between done statuses, and clears it for work that is not done", async () => {
+    await withAcceptedStatus(async (client) => {
+      const { id } = await create(client);
+      const accepted = await client.update(id, { status: "accepted" });
+      expect(accepted.changed_fields).toEqual(["status", "completed_at"]);
+      expect(accepted.item.completed_at).toEqual(expect.any(String));
+      expect(accepted.item).not.toHaveProperty("closed_at");
+      expect((await client.update(id, { completedAt: day })).item.completed_at).toBe(day);
+      const closed = await client.update(id, { status: "closed", closeReason: "Done" });
+      expect(closed.item).toMatchObject({ status: "closed", completed_at: day });
+      const canceled = await client.update(id, { status: "canceled", closeReason: "Not needed" });
+      expect(canceled.changed_fields).toEqual(["status", "completed_at", "close_reason"]);
+      expect(canceled.item).not.toHaveProperty("completed_at");
+      await expect(client.update(id, { completedAt: day })).rejects.toThrow(refusal("canceled"));
+      expect((await client.update(id, { status: "accepted", completedAt: day })).item).toMatchObject({ status: "accepted", completed_at: day });
+      expect((await client.update(id, { status: "open" })).item).not.toHaveProperty("completed_at");
+      await expect(client.update(id, { completedAt: day })).rejects.toThrow(refusal("open"));
+    });
+  });
+
+  it("follows the same rule for a bulk update and an item batch", async () => {
+    await withAcceptedStatus(async (client) => {
+      const [first, second, third] = [await create(client), await create(client), await create(client)].map(({ id }) => id) as [string, string, string];
+      await client.run("update-many", { options: { ids: [first, second].join(","), status: "accepted" } });
+      for (const id of [first, second]) expect((await read(client, id)).completed_at).toEqual(expect.any(String));
+      await client.run("update-many", { options: { ids: second, status: "canceled", closeReason: "No" } });
+      expect(await read(client, second)).not.toHaveProperty("completed_at");
+      await client.commitItemMutations({ transactionId: "done", mutations: [{ op: "update", id: third, options: { status: "accepted", completedAt: day } }] });
+      expect((await read(client, third)).completed_at).toBe(day);
+      await expect(client.commitItemMutations({ transactionId: "not-done", mutations: [{ op: "update", id: third, options: { status: "canceled", completedAt: day } }] })).rejects.toThrow();
+      expect(await read(client, third)).toMatchObject({ status: "accepted", completed_at: day });
+    });
+  });
+
+  it("leaves a time that an earlier release stored on a canceled item readable, and the item editable", async () => {
+    await withAcceptedStatus(async (client, { pmPath }) => {
+      const { id } = await create(client, { status: "canceled", closeReason: "No" });
+      await mutateItem({ pmRoot: pmPath, settings: await readSettings(pmPath), id, op: "update", author: "holder", mutate: ({ metadata }) => { metadata.completed_at = day; return { changedFields: ["completed_at"] }; } });
+      await client.update(id, { title: "Renamed" });
+      await client.update(id, { status: "canceled", priority: "1" });
+      expect(await read(client, id)).toMatchObject({ title: "Renamed", priority: 1, status: "canceled", completed_at: day });
+    });
+  });
+
+  it("carries an item of a done status through export and import data without losing its day", async () => {
+    await withAcceptedStatus(async (client) => {
+      const source = await create(client, { status: "accepted", closeReason: "Done", completedAt: day });
+      const { status, close_reason: closeReason, completed_at: completedAt } = await read(client, source.id);
+      const copy = await create(client, { status, closeReason, completedAt });
+      expect(copy).toMatchObject({ status: "accepted", close_reason: "Done", completed_at: day });
+    });
+  });
+});
+
+describe("the rule itself", () => {
+  it("counts the close status and every status with the role terminal_done as done, in any spelling", () => {
+    const registry = resolveRuntimeStatusRegistry({ statuses: [{ id: "open", roles: ["active", "default_open"] }, { id: "closed", roles: ["terminal", "default_close"] }, { id: "canceled", roles: ["terminal", "terminal_canceled", "default_cancel"] }, { id: "accepted", roles: ["terminal_done"], aliases: ["ok"] }, { id: "archived", roles: ["terminal"] }] } as never);
+    expect(["closed", "accepted", "ok"].map((status) => isDoneStatus(status, registry))).toEqual([true, true, true]);
+    expect(["open", "canceled", "archived", "unknown"].map((status) => isDoneStatus(status, registry))).toEqual([false, false, false, false]);
+  });
+
+  it("reads a stored null as no completion time", () => {
+    const registry = resolveRuntimeStatusRegistry({} as never);
+    const item = { status: "closed", completed_at: null } as unknown as ItemMetadata;
+    expect(settleCompletionTime(item, "open", registry, day)).toBe(true);
+    expect(item.completed_at).toBe(day);
+    expect(settleCompletionTime(item, "closed", registry, "2026-03-03T00:00:00.000Z")).toBe(false);
+  });
+});

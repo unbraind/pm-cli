@@ -441,6 +441,22 @@ function applyIntentRowLimit(
   return effectiveLimit;
 }
 
+/** Whether a switch that asks for a larger answer is off: omitted, null or `false`. */
+export function isSwitchOff(value: unknown): boolean {
+  return (value ?? false) === false;
+}
+
+/**
+ * Whether a list or search leaves the form of its rows to the default. A
+ * computed `full: false` asks for no form, like an omitted option.
+ * `compact: false` declines the short default itself, so it keeps selecting
+ * the full rows (pm-i3th24). A list also has the form `brief`; a search does
+ * not, so its callers do not ask about it.
+ */
+export function leavesRowFormToDefault(options: Readonly<Record<string, unknown>>): boolean {
+  return options.compact === undefined && options.fields === undefined && isSwitchOff(options.full);
+}
+
 const CONTEXT_INTENT_DEFAULT_APPLIERS: Readonly<
   Record<
     BuiltInContextIntentCommand,
@@ -485,12 +501,7 @@ const CONTEXT_INTENT_DEFAULT_APPLIERS: Readonly<
     }
   },
   list: (projected, contract, explicitTokenBudget, canonical) => {
-    if (
-      projected.brief === undefined &&
-      projected.compact === undefined &&
-      projected.full === undefined &&
-      projected.fields === undefined
-    ) {
+    if (leavesRowFormToDefault(projected) && isSwitchOff(projected.brief)) {
       projected.fields =
         "id,title,status,type,priority,parent,assignee,risk,blocked_by";
     }
@@ -511,11 +522,7 @@ const CONTEXT_INTENT_DEFAULT_APPLIERS: Readonly<
     if (projected.readyOnly === undefined) projected.readyOnly = true;
   },
   search: (projected, contract, explicitTokenBudget, canonical) => {
-    if (
-      projected.compact === undefined &&
-      projected.full === undefined &&
-      projected.fields === undefined
-    ) {
+    if (leavesRowFormToDefault(projected)) {
       projected.compact = true;
     }
     const tokenBudget = resolveEffectiveIntentTokenBudget(

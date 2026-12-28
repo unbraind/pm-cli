@@ -5119,7 +5119,7 @@ describe("repeatable metadata parser helpers", () => {
             },
             { path: context.pmPath },
           ),
-        ).rejects.toThrow('--completed-at requires the create status "closed"');
+        ).rejects.toThrow("--completed-at needs a status that means the work was done (closed); the status of this item is open.");
       });
     });
 

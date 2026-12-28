@@ -737,7 +737,6 @@ async function buildSearch(
       response,
       projectedItems,
       total,
-      page.limited.length,
       effectiveProjection,
       page.pageExtras,
     ),

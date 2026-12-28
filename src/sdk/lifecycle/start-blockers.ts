@@ -23,6 +23,7 @@ import type { GovernanceStartBlockerEnforcement, ItemMetadata, PmSettings } from
 import { resolveDeclaredBlockers } from "../query/declared-blockers.js";
 import { resolveStartTaskInProgressStatus } from "../start-task-status.js";
 import { normalizeItemReference } from "../dependency-provenance.js";
+import { SCALAR_DERIVED_BLOCKED_BY_SOURCE_KINDS } from "./dependency-additions.js";
 import { resolveCanonicalRelationshipKind } from "../relationships.js";
 
 /** Enforcement applied when `governance.start_blocker_enforcement` is unset. */
@@ -48,9 +49,6 @@ function sameBlocker(reference: string, blockerId: string, idPrefix: string): bo
   const canonical = (value: string) => normalizeItemId(value.trim(), idPrefix).toLowerCase();
   return canonical(reference) === canonical(blockerId);
 }
-
-/** Source kinds of the blocked_by rows a `--blocked-by` scalar write derives (create and update). */
-const SCALAR_DERIVED_BLOCKED_BY_SOURCE_KINDS: ReadonlySet<string> = new Set(["cli:create:blocked_by", "cli:update:blocked_by"]);
 
 /**
  * Whether clearing the blocked_by scalar removes this dependency row (pm-4yxzvd).

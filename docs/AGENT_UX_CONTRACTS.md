@@ -33,7 +33,8 @@ duplicate rows can still be normalized without delete-then-add risk by
 re-adding the same identity; the mutation keeps one canonical row and never
 removes the logical edge. Identity comparison includes normalized `id`, `kind`,
 `source_kind`, `author`, and creation instant, preserving provenance-distinct
-siblings.
+siblings. Without a stated `source_kind`, `id` and `kind` alone identify the
+relation, so the same `--dep` after a create changes nothing.
 
 Hierarchy mutations are stricter than ordering advisories. `pm create` and
 `pm update` refuse a new cycle, registry cardinality breach, or contradictory

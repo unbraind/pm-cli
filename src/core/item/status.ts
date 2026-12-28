@@ -60,6 +60,16 @@ export function isCloseStatus(status: unknown, registry: RuntimeStatusRegistry):
   return normalizeStatusInput(status, registry) === registry.close_status;
 }
 
+/**
+ * Whether a status says that the work was done: the close status, or one with
+ * the role `terminal_done`. Another terminal status, such as canceled, ends the
+ * work without completing it. Only a done status has a completion time (GH-1931).
+ */
+export function isDoneStatus(status: ItemStatus, registry: RuntimeStatusRegistry): boolean {
+  const normalized = normalizeStatusForRegistry(status, registry);
+  return normalized === registry.close_status || registry.terminal_done_statuses.has(normalized);
+}
+
 /** Determine whether a status is terminal according to the runtime status registry, applying registry-aware normalization first (with raw fallback). */
 export function isTerminalStatus(
   status: ItemStatus,

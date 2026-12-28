@@ -139,7 +139,11 @@ export function resolveCompletionTimestamp(
   return { resolved: false };
 }
 
-/** Plan only backfills proven by a transition into a terminal status. */
+/**
+ * Plan only backfills proven by a transition into one of the given statuses.
+ * Pass the done statuses of the workspace (`terminal_done_statuses`): an update
+ * refuses a completion time for any other status, canceled included (GH-1931).
+ */
 export function planCompletedAtBackfill(
   items: readonly ItemMetadata[],
   historyById: ReadonlyMap<string, readonly HistoryEntry[]>,

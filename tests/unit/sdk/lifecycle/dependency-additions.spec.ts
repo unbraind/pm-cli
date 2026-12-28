@@ -1,0 +1,126 @@
+/** One relation is stored once, whichever command states it (GH-1928). */
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { statedDependencySourceKind } from "../../../../src/core/item/dependency-reference.js";
+import { addDependencies } from "../../../../src/sdk/lifecycle/dependency-additions.js";
+import { PmClient } from "../../../../src/sdk/runtime.js";
+import type { Dependency } from "../../../../src/types/index.js";
+import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
+
+const row = (source_kind: string | undefined, rest: Partial<Dependency> = {}): Dependency =>
+  ({ id: "pm-a", kind: "blocked_by", created_at: "2026-01-01T00:00:00.000Z", author: "first", source_kind, ...rest }) as Dependency;
+const later = { created_at: "2026-02-01T00:00:00.000Z", author: "second" };
+
+describe("the source a caller states", () => {
+  it.each([undefined, null, 7, "", "  ", "cli:create:dep", " CLI:Update:Dep ", "cli:create:blocked_by", "cli:update:blocked_by"])("reads %j as none", (value) => {
+    expect(statedDependencySourceKind(value)).toBeUndefined();
+  });
+
+  it.each([["import", "import"], [" Import ", "import"], ["external", "external"], ["Global", "global"], ["cli:update:evidence", "cli:update:evidence"]])("reads %j as %j", (value, source) => {
+    expect(statedDependencySourceKind(value)).toBe(source);
+  });
+});
+
+describe("adding a relation that is stored", () => {
+  it.each(["cli:create:dep", "cli:update:dep", undefined, "import"])("keeps the row with source %j as it is", (source) => {
+    const stored = [row(source)];
+    expect(addDependencies(stored, [row("cli:update:dep", { id: "PM-A", ...later })])).toEqual(stored);
+  });
+
+  it("stores another kind, another target and a stated source beside it", () => {
+    const stored = [row("cli:create:dep")];
+    const added = [row("cli:update:dep", { kind: "related" }), row("cli:update:dep", { id: "pm-b" }), row("import", later)];
+    expect(addDependencies(stored, added)).toEqual([...stored, ...added]);
+    expect(addDependencies([...stored, ...added], added)).toEqual([...stored, ...added]);
+  });
+
+  it("does not take a reference to another workspace for the local relation, in either order", () => {
+    for (const [first, second] of [["external", "cli:update:dep"], ["cli:create:dep", "global"]] as const) {
+      const stored = [row(first)];
+      expect(addDependencies(stored, [row(second, later)])).toEqual([row(first), row(second, later)]);
+    }
+  });
+
+  it("removes stored repeats of the relation it states and keeps the first row, and leaves every other row", () => {
+    const other = [row("cli:create:dep", { id: "pm-b" }), row("cli:update:dep", { id: "pm-b", ...later })];
+    const imported = [row("import"), row("Import", { author: "FIRST", created_at: "2026-01-01T01:00:00+01:00" }), row("import", later)];
+    const stored = [row("cli:create:dep"), row("cli:update:dep", later), ...imported, ...other];
+    expect(addDependencies(stored, [row("cli:update:dep")])).toEqual([row("cli:create:dep"), ...imported, ...other]);
+    // Rows with a stated source stay apart when their author or date differs.
+    expect(addDependencies(stored, [row("import")])).toEqual([row("cli:create:dep"), row("cli:update:dep", later), row("import"), row("import", later), ...other]);
+  });
+
+  it("gives a row of the blocked_by scalar the source of a relation that is also stated by itself", () => {
+    const scalar = row("cli:create:blocked_by");
+    expect(addDependencies([scalar], [row("cli:update:dep", later)])).toEqual([row("cli:update:dep")]);
+    expect(addDependencies([scalar, row("cli:create:dep", later)], [row("cli:update:dep", later)])).toEqual([row("cli:create:dep")]);
+    expect(addDependencies([row("cli:create:dep"), row("cli:update:blocked_by", later)], [row("cli:update:dep", later)])).toEqual([row("cli:create:dep")]);
+  });
+});
+
+describe("the write paths", () => {
+  it("change nothing when a relation is stated again, in either order and in bulk, and store a stated source once", async () => {
+    await withTempPmPath(async ({ pmPath, runCliInProcess }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "holder" });
+      const create = async (title: string, options: Record<string, unknown> = {}) => (await client.create({ title, type: "Task", createMode: "progressive", ...options } as never)).item.id;
+      const rows = async (id: string) => ((await client.get(id, { full: true })).item.dependencies ?? []).map(({ id: target, kind, source_kind }) => [target, kind, source_kind]);
+      const target = await create("Target");
+      const dep = [`id=${target},kind=blocked_by`];
+      const created = await create("Created", { dep: [...dep, ...dep] });
+      expect(await rows(created)).toEqual([[target, "blocked_by", "cli:create:dep"]]);
+      expect((await client.update(created, { dep })).changed_fields).toEqual([]);
+      expect((await runCliInProcess(["update", created, "--dep", dep[0]!, "--json"], { expectJson: true })).json).toMatchObject({ changed_fields: [] });
+      expect(await rows(created)).toEqual([[target, "blocked_by", "cli:create:dep"]]);
+
+      const updated = await create("Updated");
+      await client.update(updated, { dep });
+      await client.update(updated, { blockedBy: target });
+      expect(await rows(updated)).toEqual([[target, "blocked_by", "cli:update:dep"]]);
+
+      await client.run("update-many", { options: { ids: [created, updated].join(","), dep } });
+      expect(await rows(created)).toHaveLength(1);
+      expect(await rows(updated)).toHaveLength(1);
+
+      const stated = [`${dep[0]!},source_kind=import`];
+      await client.update(created, { dep: stated });
+      expect((await client.update(created, { dep: [...stated, ...dep] })).changed_fields).toEqual([]);
+      expect(await rows(created)).toEqual([[target, "blocked_by", "cli:create:dep"], [target, "blocked_by", "import"]]);
+    });
+  });
+
+  it("keeps a blocker that is also stated by itself when the scalar that named it is cleared", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "holder" });
+      const { item: target } = await client.create({ id: "blocker", title: "Target", type: "Task", createMode: "progressive" } as never);
+      const { item } = await client.create({ title: "Waits", type: "Task", blockedBy: "blocker", createMode: "progressive" } as never);
+      await client.update(item.id, { dep: [`id=${target.id},kind=blocked_by`] });
+      await client.update(item.id, { unset: ["blocked_by"] } as never);
+      expect((await client.get(item.id, { full: true })).item.dependencies).toEqual([expect.objectContaining({ id: target.id, kind: "blocked_by", source_kind: "cli:update:dep" })]);
+    });
+  });
+
+  it("fold repeats that earlier releases stored, by the command the graph check names", async () => {
+    await withTempPmPath(async ({ pmPath, runCliInProcess }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "holder" });
+      for (const id of ["target", "holder"]) await client.create({ id, title: id, type: "Task", createMode: "progressive" } as never);
+      const file = path.join(pmPath, "tasks", "pm-holder.toon");
+      const stored = [["2026-01-01", "first", "cli:create:dep"], ["2026-01-02", "second", "cli:update:dep"], ["2026-01-03", "third", "import"], ["2026-01-03", "third", "import"], ["2026-01-04", "fourth", "import"]];
+      const rows = stored.map(([date, author, source]) => `  pm-target,related,"${date}T00:00:00.000Z",${author},"${source}"`);
+      await writeFile(file, (await readFile(file, "utf8")).replace(/^(priority:.*)$/mu, `$1\ndependencies[${rows.length}]{id,kind,created_at,author,source_kind}:\n${rows.join("\n")}`));
+
+      const findings = async () => {
+        const { json } = await runCliInProcess(["graph", "audit", "--json", "--output-budget", "unbounded"], { expectJson: true });
+        return (json as { findings: Array<{ code: string; sample?: string[]; remediation?: string }> }).findings.filter(({ code }) => code === "duplicate_dependency_row");
+      };
+      const [finding] = await findings();
+      expect(JSON.stringify(finding)).toContain("pm-holder -> pm-target (related x2)");
+      expect(JSON.stringify(finding)).toContain("pm-holder -> pm-target (related from import x2)");
+      expect(JSON.stringify(finding)).toContain("pm update <holder> --dep");
+
+      await runCliInProcess(["update", "pm-holder", "--dep", "id=pm-target,kind=related", "--dep", "id=pm-target,kind=related,source_kind=import", "--json"], { expectJson: true });
+      expect(await findings()).toEqual([]);
+      expect((await client.get("pm-holder", { full: true })).item.dependencies?.map(({ author }) => author)).toEqual(["first", "third", "fourth"]);
+    });
+  });
+});

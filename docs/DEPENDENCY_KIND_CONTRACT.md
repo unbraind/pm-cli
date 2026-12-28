@@ -35,6 +35,11 @@ legacy storage contains that exact identity more than once, the same mutation
 collapses the touched copies to one without creating an edge-absence window.
 The stored identity includes normalized `id`, `kind`, `source_kind`, `author`,
 and creation instant, so provenance-distinct sibling rows remain independent.
+This holds for a `source_kind` that a caller stated. When none is stated, pm
+stores one that names the command, such as `cli:create:dep`, and it is not part
+of the identity: a relation that is stated again by `create`, `update` or
+`update-many` finds the stored row, keeps its author and date, and writes
+nothing ([pm-gh1928](../.agents/pm/issues/pm-gh1928.toon)).
 
 ## Hierarchy integrity
 
