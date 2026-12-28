@@ -1,0 +1,41 @@
+id: pm-1z9zue
+title: A batch cannot be undone where another writer deletes or closes the blocker while its undo is stopped before a dependent that an earlier row changed
+description: "The undo leaves the dependent open because its blocker is gone or closed, so the earlier row no longer finds what it wrote and refuses for good."
+type: Issue
+status: closed
+priority: 1
+tags[3]: crash-consistency,sdk,transactions
+created_at: "2026-12-28T01:10:24.010Z"
+updated_at: "2026-12-28T01:23:00.875Z"
+closed_at: "2026-12-28T01:22:58.558Z"
+completed_at: "2026-12-28T01:22:58.558Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "The batch settles after a deletion and after a closure of the blocker by another writer, for a dependent that an earlier row updated or created; a dependent that only the closing row touched stays as it is today; specs cover each"
+parent: pm-doxj
+risk: medium
+confidence: high
+resolution: "The undo of a closing row returns such a dependent also where its blocker is gone, replaced or closed by another writer, so the undo of the earlier row finds what it wrote."
+expected_result: Abandoning the batch gives the dependent its state from before the batch
+actual_result: "The batch settles after a deletion, a closure and a replacement of the blocker, for an updated and a created dependent"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-6qfx5v,related,"2026-12-28T01:10:24.010Z","harness:claude-code","cli:create:dep",detected
+  pm-f8r2kz,discovered_from,"2026-12-28T01:10:24.010Z","harness:claude-code","cli:create:dep",detected
+files[3]{path,scope,note}:
+  src/sdk/item-transaction.ts,project,returns a dependent that an earlier row left
+  src/sdk/transactions/dependent-record.ts,project,the last recorded entry of a dependent
+  tests/unit/sdk/transactions/closing-dependents.spec.ts,project,"a stopped undo and a deleted, closed or replaced blocker"
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/transactions/closing-dependents.spec.ts,project,600,"harness:claude-code","2026-12-28T01:22:56.395Z",local_mutation,fix/unsettled-item-batches
+docs[1]{path,scope,note}:
+  docs/SDK.md,project,batches and interruptions
+close_reason: A dependent that an earlier row of the batch had written always returns to what that row left
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-1z9zue
+  gate_id: closing-dependents
+  negative_control: "With the return of a dependent that an earlier row left taken out, the three cases of a stopped undo fail"
+  local_checks[1]: tests/unit/sdk/transactions/closing-dependents.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: "A row of a batch changes B, a later row closes A and unblocks B, and the batch fails. The undo opens A and returns B, and then the undo of the first row finds B as it had left it. Where the undo stops in between, for example because somebody holds the lock of B, another writer can delete A or close it again before the undo goes on. The undo then leaves B open, because B has nothing to wait for. The first row no longer finds what it wrote, so its undo is refused with `transaction_partial_mutation`, and so is every retry and every abandon.\n\n## Reproduction\n\n1. Commit a batch with three rows: give B another title and block it on A, close A, and update an item that does not exist.\n2. Hold the lock of B as another writer from the moment the second row is recorded, so the undo stops with `lock_conflict` after A is open again.\n3. Release the lock and delete A, or close it, as that writer.\n4. `abandon` refuses each time, and B keeps the title of the batch.\n\nRelease 2026.12.27 refuses the undo of this batch always, also without another writer, because it does not return B at all.\n\n## Rule\n\nA dependent that an earlier row of the batch had written goes back to what that row left, whatever has become of A. The undo of that row then gives it the state from before the batch. For a dependent that only the closing row touched, nothing changes: it stays open where A is gone or closed by another writer."
