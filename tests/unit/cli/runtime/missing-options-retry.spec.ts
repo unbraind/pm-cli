@@ -20,16 +20,16 @@ const descriptor: ExtensionCommandHelpDescriptor = {
     { long: "--no-cache", visible: false },
   ],
 };
-const rootOptions = [{ short: "-V", long: "--version" }, { long: "--json" }, { long: "--no-pager" }];
+const parentOptions = [{ short: "-V", long: "--version" }, { long: "--json" }, { long: "--no-pager" }];
 const code = "missing_required_option";
 const message = "Missing required options '--id', '--input' for extension command 'gloss add'.";
 const invoked = (end: number): InvokedExtensionCommand => ({ descriptor, end });
-const retry = (argv: string[], end: number, ...missing: string[]) => repairMissingOptionsRecovery(argv, message, code, { missing }, invoked(end), rootOptions)?.suggested_retry;
+const retry = (argv: string[], end: number, ...missing: string[]) => repairMissingOptionsRecovery(argv, message, code, { missing }, invoked(end), parentOptions)?.suggested_retry;
 
 describe("retry of a refusal for missing required options (GH-1927)", () => {
   it("adds every missing option, with a placeholder only where it takes a value", () => {
     const recovery = { missing: ["--id", "--really", "--input"] };
-    expect(repairMissingOptionsRecovery(["gloss", "add", "--json"], message, code, recovery, invoked(2), rootOptions)).toEqual({
+    expect(repairMissingOptionsRecovery(["gloss", "add", "--json"], message, code, recovery, invoked(2), parentOptions)).toEqual({
       ...recovery,
       suggested_retry: 'pm gloss add --id "<value>" --really --input "<value>" --json',
     });
@@ -54,8 +54,8 @@ describe("retry of a refusal for missing required options (GH-1927)", () => {
   it.each([
     ["reads several values", "--names"],
     ["is hidden", "--no-cache"],
-    ["has the name of a global one", "--version"],
-    ["is the opposite of a global one", "--pager"],
+    ["has the name of one of a parent command", "--version"],
+    ["is the opposite of one of a parent command", "--pager"],
     ["is taken for a misspelled global one", "--jsonl"],
   ])("offers none with an option that %s", (_case, spelling) => {
     expect(retry(["gloss", "add"], 2, spelling)).toBeUndefined();
@@ -68,7 +68,7 @@ describe("retry of a refusal for missing required options (GH-1927)", () => {
   ])("offers none, and keeps the refusal, where pm %s", (_case, argv, spelling) => {
     const recovery = { missing: [spelling] };
     const declared = { ...descriptor, command: argv.join(" "), flags: [{ long: spelling, value_type: "string" }] };
-    expect(repairMissingOptionsRecovery(argv, message, code, recovery, { descriptor: declared, end: 2 }, rootOptions)).toBe(recovery);
+    expect(repairMissingOptionsRecovery(argv, message, code, recovery, { descriptor: declared, end: 2 }, parentOptions)).toBe(recovery);
   });
 
   it.each([
@@ -79,12 +79,12 @@ describe("retry of a refusal for missing required options (GH-1927)", () => {
     ["a list with an option the invoked command does not declare", message, code, { missing: ["--id", "--other"] }],
     ["a refusal of a command that the handler ran itself", "Command failed in extension handler (gloss): missing", code, { missing: ["--id"] }],
   ])("leaves %s as it is", (_case, text, refusalCode, recovery) => {
-    expect(repairMissingOptionsRecovery(["gloss", "add"], text, refusalCode, recovery, invoked(2), rootOptions)).toBe(recovery);
+    expect(repairMissingOptionsRecovery(["gloss", "add"], text, refusalCode, recovery, invoked(2), parentOptions)).toBe(recovery);
   });
 
   it("has nothing to complete without recovery, or without an extension command", () => {
-    expect(repairMissingOptionsRecovery(["gloss", "add"], message, code, undefined, invoked(2), rootOptions)).toBeUndefined();
+    expect(repairMissingOptionsRecovery(["gloss", "add"], message, code, undefined, invoked(2), parentOptions)).toBeUndefined();
     const recovery = { missing: ["--id"] };
-    expect(repairMissingOptionsRecovery(["list"], message, code, recovery, undefined, rootOptions)).toBe(recovery);
+    expect(repairMissingOptionsRecovery(["list"], message, code, recovery, undefined, parentOptions)).toBe(recovery);
   });
 });

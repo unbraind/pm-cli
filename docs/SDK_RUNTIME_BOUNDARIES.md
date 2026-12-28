@@ -37,14 +37,13 @@ it runs in. The CLI finds that tracker as every command does (`--pm-path`, then
 tracker's workspace up to the root of its Git repository. Outside a repository
 only the workspace and the nearest folder with a `package.json` count. When the
 tracker is a link, the folder it leads to counts first, and then the one that
-holds the link. `pm init` is judged by the folder it works on, and
-for a new tracker also by the checkout around it, whose Git configuration gets
-the merge drivers unless `--no-merge-fence` is given. `pm merge` is judged by the
-current folder, because it serves the Git checkout it runs in.
-Packages get the same answer from `discoverTrackerProjectRuntime({ cwd, path })`, whose result
-fits the options of `inspectProjectRuntimeCompatibility` and
-`assertProjectRuntimeCompatibility`. A refusal names the file with the pin and
-the project it protects in `required`, and the file in `context.path`.
+holds the link. Two commands are judged by the pin of the current folder:
+`pm merge`, because it serves the Git checkout it runs in, and `pm init`, which is
+judged by the project of its target as well. Packages get the same answer from
+`discoverTrackerProjectRuntime({ cwd, path })`, whose result fits the options of
+`inspectProjectRuntimeCompatibility` and `assertProjectRuntimeCompatibility`. A
+refusal names the file with the pin and the project it protects in `required`,
+and the file in `context.path`.
 
 A range that names no full version (`2026.9.x`) is a pin with the lowest version
 it allows. The guard for item formats uses the nearest folder that declares pm,

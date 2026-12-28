@@ -144,17 +144,13 @@ describe("CLI runtime compatibility boundary", () => {
     }
   });
 
-  it("leaves pm init to the check of the parsed command, and judges pm merge by the current folder (pm-rjcxnk)", async () => {
+  it("judges pm init and pm merge by the current folder, whatever tracker is selected (pm-rjcxnk)", async () => {
     const pinned = await realpath(await mkdtemp(path.join(tmpdir(), "pm-runtime-init-")));
     roots.push(pinned);
     await writeFile(path.join(pinned, "package.json"), JSON.stringify(newerPin));
     vi.stubEnv("PM_PATH", "");
     try {
-      for (const argv of [["init"], ["workspace", "init", "t-"], ["--author", "init", "init"], ["--json", "workspace", "--quiet", "init"]]) {
-        expect(resolveInvocationProject(pinned, argv), argv.join(" ")).toEqual({ projectRoot: pinned, pins: [] });
-      }
-      // It serves the checkout it runs in, whatever tracker is selected.
-      for (const argv of [["merge", "install", "--pm-path", tmpdir()], ["merge", "--stage", "reconcile"], ["--path", tmpdir(), "merge"]]) {
+      for (const argv of [["init"], ["workspace", "init", "t-"], ["--author", "init", "init"], ["--json", "workspace", "--quiet", "init"], ["init", "--pm-path", tmpdir()], ["merge", "install", "--pm-path", tmpdir()], ["merge", "--stage", "reconcile"], ["--path", tmpdir(), "merge"]]) {
         expect(resolveInvocationProject(pinned, argv), argv.join(" ")).toEqual({ projectRoot: pinned });
       }
       // The word init elsewhere is no init command.

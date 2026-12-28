@@ -47,6 +47,8 @@ const EXTENSION_SOURCE = [
   "export default {",
   "  activate(api) {",
   `    api.registerCommand({ name: 'probe option', flags: ${JSON.stringify(FLAGS)}, run: (context) => ({ runs: ++runs, options: context.options }) });`,
+  "    api.registerCommand({ name: 'build', flags: [{ long: '--cache [dir]' }], run: () => ({}) });",
+  "    api.registerCommand({ name: 'build run', arguments: [{ name: 'file', required: true }], flags: [{ long: '--cache', required: true }], run: () => ({}) });",
   `    for (const name of ['probe edge', 'edges']) api.registerCommand({ name, flags: ${JSON.stringify(EDGE_FLAGS)}, run: (context) => ({ options: context.options, args: context.args }) });`,
   "    api.registerFlags('history redact', ['--rationale', '--ticket'].map((long) => ({ long, value_type: 'string', required: true })));",
   "    api.registerCommand({",
@@ -138,6 +140,10 @@ describe("direct-caller extension option contract", () => {
         missing: ["--from", "--ids"],
         suggested_retry: 'pm --json --author probe edges --from "<value>" --ids "<value>" -S up',
       });
+      // An option that the parent command declares as well could take the operand behind it.
+      const shared = refuse(["build", "run", "spec"]).recovery;
+      expect(shared.missing).toEqual(["--cache"]);
+      expect(shared).not.toHaveProperty("suggested_retry");
       // An empty list is there but holds nothing: only the caller can replace it, so no retry repeats it.
       const emptied = refuse(["probe", "edge", "-S", "up", "-i", ""]).recovery;
       expect(emptied.missing).toEqual(["--from", "--ids"]);

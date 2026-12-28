@@ -30,8 +30,8 @@ function canSpell(token: string, spelling: string): boolean {
   return foldOptionName(token) === name || (/^-[^-]/u.test(token) && name.length === 1 && token.toLowerCase().includes(name));
 }
 
-/** One option of the root command, by its spellings. */
-interface RootOption {
+/** One option of a command above the invoked one, by its spellings. */
+interface ParentOption {
   /** Short spelling with its dash. */
   short?: string;
   /** Long spelling with its dashes. */
@@ -43,12 +43,12 @@ interface RootOption {
  * is not certain to be read as such: an option that the caller typed already,
  * that reads several values, that its package hides, or that pm reads itself.
  */
-function supplyMissingOptions(argv: readonly string[], missing: readonly string[], invoked: InvokedExtensionCommand, rootOptions: readonly RootOption[]): string[] | undefined {
+function supplyMissingOptions(argv: readonly string[], missing: readonly string[], invoked: InvokedExtensionCommand, parentOptions: readonly ParentOption[]): string[] | undefined {
   const added: string[] = [];
   for (const spelling of missing) {
     const flag = findDeclaredExtensionFlag(invoked.descriptor, spelling);
     if (flag === undefined || !flag.isPlain || argv.some((token) => flag.spellings.some((name) => canSpell(token, name)))) return undefined;
-    if (rootOptions.some(({ short, long }) => spelling === short || (long !== undefined && foldOptionKey(spelling) === foldOptionKey(long)))) return undefined;
+    if (parentOptions.some(({ short, long }) => spelling === short || (long !== undefined && foldOptionKey(spelling) === foldOptionKey(long)))) return undefined;
     added.push(...(flag.takesValue ? [spelling, "<value>"] : [spelling]));
   }
   return added;
@@ -64,7 +64,7 @@ function supplyMissingOptions(argv: readonly string[], missing: readonly string[
  * option that is not declared, because the refusal then speaks for another
  * command; when the caller typed a missing option already, which is a list
  * without an entry that only the caller can replace; for an option that reads
- * several values, is hidden, or has the name of a global one or nearly so. The
+ * several values, is hidden, or has the name of an option of a parent command, or is read by pm as another one. The
  * values the caller typed stay as they are, and the command judges them.
  */
 export function repairMissingOptionsRecovery(
@@ -73,12 +73,12 @@ export function repairMissingOptionsRecovery(
   code: string | undefined,
   recovery: PmCliErrorRecoveryPayload | undefined,
   invoked: InvokedExtensionCommand | undefined,
-  rootOptions: readonly RootOption[],
+  parentOptions: readonly ParentOption[],
 ): PmCliErrorRecoveryPayload | undefined {
   const missing = recovery?.missing ?? [];
   if (code !== MISSING_OPTIONS_REFUSAL_CODE || missing.length === 0 || recovery?.suggested_retry !== undefined) return recovery;
   if (invoked === undefined || message.includes("failed in extension handler (")) return recovery;
-  const added = supplyMissingOptions(argv, missing, invoked, rootOptions);
+  const added = supplyMissingOptions(argv, missing, invoked, parentOptions);
   if (added === undefined) return recovery;
   const retry = [...argv.slice(0, invoked.end), ...added, ...argv.slice(invoked.end)];
   return keepsAsWritten(retry, added) ? { ...recovery, suggested_retry: renderPmCommand(retry) } : recovery;

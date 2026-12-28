@@ -13,7 +13,6 @@ import {
   PmCliError,
   defaultConfigScope,
   readSettings,
-  resolvePmCliVersion,
   resolvePmRoot,
 } from "../sdk/runtime-primitives.js";
 import { assertInitTargetCompatibility } from "./runtime/command-target-compatibility.js";
@@ -1159,6 +1158,7 @@ function registerLifecycleCommand(
 }
 
 async function runInitCommandAction(
+  executingVersion: string,
   prefix: string | undefined,
   options: Record<string, unknown>,
   command: Command,
@@ -1166,9 +1166,8 @@ async function runInitCommandAction(
   const globalOptions = getGlobalOptions(command);
   const startedAt = Date.now();
   const workspace = typeof options.workspace === "string" ? options.workspace : undefined;
-  const mergeFence = options.mergeFence !== false;
   // Judged here, with what the command runs with: before the action, an extension could still change it (pm-rjcxnk).
-  assertInitTargetCompatibility(resolvePmCliVersion(import.meta.url, ["../.."]) ?? "0.0.0", { operand: prefix, path: globalOptions.path, workspace, mergeFence });
+  assertInitTargetCompatibility(executingVersion, { operand: prefix, path: globalOptions.path, workspace });
   const result = await runInit(prefix, globalOptions, {
     idPrefix:
       typeof options.idPrefix === "string" ? options.idPrefix : undefined,
@@ -1182,7 +1181,7 @@ async function runInitCommandAction(
     typePreset:
       typeof options.typePreset === "string" ? options.typePreset : undefined,
     withPackages: options.withPackages === true,
-    mergeFence,
+    mergeFence: options.mergeFence !== false,
     force: options.force === true,
     workspace,
   });
@@ -1370,7 +1369,7 @@ export function registerSetupCommands(program: Command): void {
         options: Record<string, unknown>,
         command,
       ) => {
-        await runInitCommandAction(prefix, options, command);
+        await runInitCommandAction(program.version()!, prefix, options, command);
       },
     );
 

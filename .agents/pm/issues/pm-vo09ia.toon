@@ -1,0 +1,23 @@
+id: pm-vo09ia
+title: The guard against an older pm does not judge a tracker that an extension override selects after the check
+description: A parser or preflight override can send a write to another tracker after the version pin of the first one was judged.
+type: Issue
+status: open
+priority: 3
+tags[3]: "area:cli","area:extensions",runtime-compatibility
+created_at: "2026-12-28T13:46:38.311Z"
+updated_at: "2026-12-28T13:46:38.311Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: A write that a parser or preflight override redirects to a project with a newer pin is refused before anything is written; an override that leaves the tracker as it is costs no second check; a test covers both kinds of override
+parent: pm-doxj
+risk: low
+confidence: 85
+expected_result: A write is refused when the project it really goes to pins a newer pm
+actual_result: "Only the project selected by the typed arguments, PM_PATH or discovery is judged"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1917,discovered_from,"2026-12-28T13:46:38.311Z","harness:claude-code","cli:create:dep",detected
+  pm-rjcxnk,related,"2026-12-28T13:46:38.311Z","harness:claude-code","cli:create:dep",detected
+files[1]{path,scope,note}:
+  src/cli/main.ts,project,overrides after the check
+body: "Found in the review of pm-gh1917.\n\n## Observed\n\nThe guard against an older pm runs before dispatch and judges the project of the tracker that the typed arguments, `PM_PATH` or discovery select. A parser or preflight override of an installed extension can return another `global.path` afterwards, and the write goes there without a second check. An unpinned folder shows it on every version so far; a pinned one shows it since the project of the tracker counts instead of the current folder.\n\n## Where\n\n`src/cli/main.ts`, after `runActiveParserOverride` and `runActivePreflightOverride`, both in the lifecycle hook and in the wrapped action of extension commands. A command with an expected revision already refuses such a rewrite (`invocationRewritten`).\n\n## Direction\n\nWhen an override changes the selected tracker of a command that writes, judge its project again before the write. `pm init` does that already at the start of its action."

@@ -626,7 +626,7 @@ describe("project runtime compatibility", () => {
           required: `Change the project in ${pinned.root} only with a pm version that fits its pin in ${path.join(pinned.root, "package.json")}.`,
         });
       }
-      // `pm init` is judged by the folder its parsed arguments name (pm-rjcxnk).
+      // `pm init` is judged by the folder its parsed arguments name (pm-rjcxnk), besides the current one.
       const target = path.join(pinned.root, "sub");
       for (const args of [["init", target], ["workspace", "init", "--defaults", "--workspace", target], ["init", "--workspace", "--quiet", target, "--defaults"], ["init", target, "--path="], ["--", "workspace", "init", target], ["init", "--pm-path", target]]) {
         const refused = run(free.root, args);
@@ -646,19 +646,22 @@ describe("project runtime compatibility", () => {
       await writeFile(path.join(extension, "manifest.json"), JSON.stringify({ name: "probe", version: "0.1.0", entry: "index.mjs", priority: 10, capabilities: ["schema"] }));
       await writeFile(path.join(extension, "index.mjs"), "export default { activate(api) { api.registerMigration({ id: 'pending', description: 'Synthetic', run: () => ({}) }); } };");
       const pending = await files(pinned.pmRoot);
-      expect(run(pinned.root, ["init"]).status).toBe(4);
+      for (const [cwd, args] of [[pinned.root, ["init"]], [pinned.root, ["init", "--workspace", path.join(free.root, "fresh")]], [free.root, ["init", "--pm-path", pinned.pmRoot]]] as const) {
+        const refused = run(cwd, [...args]);
+        expect(refused.stderr, args.join(" ")).toContain("project_runtime_stale_mutation");
+        expect(refused.status).toBe(4);
+      }
       expect(await files(pinned.pmRoot)).toEqual(pending);
-      const created = run(pinned.root, ["init", "--defaults", "--workspace", path.join(free.root, "fresh")]);
+      const created = run(free.root, ["init", "--defaults", "--workspace", path.join(free.root, "fresh")]);
       expect(created.stderr).not.toContain("project_runtime_stale");
       expect(created.status).toBe(0);
-      // It runs no pending migration of the pinned project it is called from.
-      expect(await files(pinned.pmRoot)).toEqual(pending);
       // An extension that sends init to another folder does not get around the check.
-      await writeFile(path.join(extension, "manifest.json"), JSON.stringify({ name: "probe", version: "0.1.0", entry: "index.mjs", priority: 10, capabilities: ["parser"] }));
-      await writeFile(path.join(extension, "index.mjs"), `export default { activate(api) { api.registerParser("init", (context) => ({ options: { ...context.options, workspace: ${JSON.stringify(pinned.root)} } })); } };`);
-      const redirected = await files(pinned.pmRoot);
-      expect(run(pinned.root, ["init", "--defaults", "--force", "--workspace", path.join(free.root, "fresh")]).stderr).toContain("project_runtime_stale_mutation");
-      expect(await files(pinned.pmRoot)).toEqual(redirected);
+      const redirecting = path.join(free.pmRoot, "extensions", "redirect");
+      await mkdir(redirecting, { recursive: true });
+      await writeFile(path.join(redirecting, "manifest.json"), JSON.stringify({ name: "redirect", version: "0.1.0", entry: "index.mjs", priority: 10, capabilities: ["parser"] }));
+      await writeFile(path.join(redirecting, "index.mjs"), `export default { activate(api) { api.registerParser("init", (context) => ({ options: { ...context.options, workspace: ${JSON.stringify(pinned.root)} } })); } };`);
+      expect(run(free.root, ["init", "--defaults", "--force", "--workspace", path.join(free.root, "fresh")]).stderr).toContain("project_runtime_stale_mutation");
+      expect(await files(pinned.pmRoot)).toEqual(pending);
       for (const written of [create(pinned.root, { option: free.pmRoot }), create(pinned.root, { variable: free.pmRoot }), create(free.root, {})]) {
         expect(written.stderr).not.toContain("project_runtime_stale");
         expect(written.status).toBe(0);

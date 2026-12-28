@@ -457,7 +457,15 @@ function repairInvocationRecovery(argv: string[], context: PmCliErrorContext | u
   );
   const closeRecovery = repairCloseFieldsRecovery(argv, context.code, outputControlRecovery, scopePrefix);
   const strictCreateRecovery = repairStrictCreateClearRecovery(argv, context.reason, closeRecovery, scopePrefix);
-  return repairMissingOptionsRecovery(argv, rawMessage, context.code, strictCreateRecovery, findInvokedExtensionCommand(argv, activeRuntimeExtensionCommandDescriptors), program.options);
+  const invoked = findInvokedExtensionCommand(argv, activeRuntimeExtensionCommandDescriptors);
+  return repairMissingOptionsRecovery(argv, rawMessage, context.code, strictCreateRecovery, invoked, collectParentOptions(program, invoked?.descriptor.command ?? ""));
+}
+
+/** The options of every command above the one a path names, which Commander also reads behind that command. */
+function collectParentOptions(root: Command, commandPath: string): Command["options"][number][] {
+  const parents = [root];
+  for (const name of commandPath.split(" ").slice(0, -1)) parents.push(...parents.at(-1)!.commands.filter((command) => command.name() === name));
+  return parents.flatMap((command) => [...command.options]);
 }
 
 /** Stands in for an empty value so the bootstrap scanner keeps it; tracker resolution trims it back to empty. */
@@ -1735,7 +1743,7 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     });
 
     /* c8 ignore next */
-    // Init can work on another folder than the one whose extensions are loaded here; the next command migrates (pm-rjcxnk).
+    // The action of init can still refuse the tracker whose migrations these are; the next command runs them (pm-rjcxnk).
     const migrationWarnings = preflightDecision.run_extension_migrations && commandPath !== "init"
       ? await runCommandPreparation(actionCommand, [], () => executeRegisteredRuntimeMigrations(runtimeExtensions.registrations.migrations, runtimeExtensions.pmRoot))
       : [];

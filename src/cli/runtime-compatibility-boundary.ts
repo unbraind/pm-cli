@@ -41,16 +41,16 @@ export interface RuntimeCompatibleCliOptions {
  * command itself uses: the option in any accepted spelling, then PM_PATH, then
  * discovery from `cwd` (GH-1917). Arguments or a selection that cannot be read
  * are left to the command, which refuses them before it writes anything. `pm
- * init` has no pins here, because only its parsed arguments tell which folder it
- * works on; `assertInitTargetCompatibility` judges it then. `pm merge` serves
- * the Git checkout it runs in, so the current folder counts for it.
+ * init` and `pm merge` are judged by the current folder, whatever tracker is
+ * selected: `merge` serves the Git checkout it runs in, and `init` can change that
+ * checkout as well. `assertInitTargetCompatibility` judges the target of `init` too,
+ * once its arguments are parsed.
  */
 export function resolveInvocationProject(cwd: string, argv: readonly string[]): TrackerProjectRuntime | { projectRoot: string } {
   try {
     const canonical = normalizeBootstrapInvocation([...argv]).argv;
     const operation = resolvePmCommandOperation(parseBootstrapCommandPathName(canonical) ?? "");
-    if (operation === "init") return { projectRoot: cwd, pins: [] };
-    if (operation === "merge") return { projectRoot: cwd };
+    if (operation === "init" || operation === "merge") return { projectRoot: cwd };
     return discoverTrackerProjectRuntime({ cwd, path: parseBootstrapGlobalOptions(canonical).path });
   } catch {
     return { projectRoot: cwd };
