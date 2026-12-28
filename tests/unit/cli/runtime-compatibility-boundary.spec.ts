@@ -157,6 +157,8 @@ describe("CLI runtime compatibility boundary", () => {
       for (const argv of [["list", "init"], ["--author", "init", "create"], ["update", "pm-a", "--title", "--output"], ["--json"], ["--"], ["--", "create"]]) {
         expect(resolveInvocationProject(tmpdir(), ["--path", pinned, ...argv]), argv.join(" ")).toMatchObject({ projectRoot: pinned, pins: [{ version: "2026.8.9" }] });
       }
+      // Behind a terminator, the spelling of a selection is an operand of the command.
+      expect(resolveInvocationProject(tmpdir(), ["--path", pinned, "--", "create", "x", `--path=${tmpdir()}`])).toMatchObject({ projectRoot: pinned });
       // The last selection wins, also when it is empty.
       expect(resolveInvocationProject(tmpdir(), ["--path", pinned, "create", "--path="])).toMatchObject({ pins: [] });
       expect(resolveInvocationProject(tmpdir(), ["--path=", "create", "--path", pinned])).toMatchObject({ projectRoot: pinned });

@@ -433,7 +433,8 @@ describe("pm-gh1726 / pm-gh1727 direct-caller refusals carry the CLI codes", () 
   it("does not take another flag's value for a flag with only a short letter that shares its handler key", () => {
     const flags = [{ short: "-S", required: true }, { long: "--s" }];
     const check = (options: Record<string, unknown>, declared: object[] = flags) => () => validateLooseCommandOptionsWithFlagDefinitions(options, declared, "demo brief");
-    expect(refusal(check({ s: "x" }))).toMatchObject({ code: "missing_required_option", recovery: { missing: ["-S"] } });
+    // The refusal names the key the handler reads, not the one that proves the option was given.
+    for (const options of [{ s: "x" }, {}]) expect(refusal(check(options))).toMatchObject({ code: "missing_required_option", field: "s", recovery: { missing: ["-S"] } });
     expect(check({ S: "x" })).not.toThrow();
     expect(check({ S: "x", s: "y" })).not.toThrow();
     // Alone, it is found under the letter as typed and under its handler key.

@@ -97,7 +97,7 @@ pm close <item-id> "Fixed stale lock retry path; linked test passed."
 pm release <item-id>
 ```
 
-This works as written in an empty folder; `<item-id>` is the id that `pm create` prints. Put the test command of your own project where `node --test` stands, for example `npm test`, `pytest` or `cargo test`.
+This works as written in an empty folder; `<item-id>` is the id that `pm create` prints. In a project that has a `restore.test.mjs`, leave out the line that writes it. Put the test command of your own project where `node --test` stands, for example `npm test`, `pytest` or `cargo test`.
 
 ## Agent Loop
 

@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: agent-ux,"area:extensions","gh:1927",recovery
 created_at: "2026-12-28T09:53:09.943Z"
-updated_at: "2026-12-28T14:43:26.348Z"
+updated_at: "2026-12-28T15:16:36.926Z"
 closed_at: "2026-12-28T14:11:35.518Z"
 completed_at: "2026-12-28T14:11:35.518Z"
 author: "harness:claude-code"
@@ -69,8 +69,8 @@ close_reason: "A refusal names every missing required option, and its suggested 
 contract_change:
   api: the missing_required_option refusal of extension commands
   before: recovery.missing and the message named the first missing option
-  after: "They name every missing option, the suggested command holds a placeholder for each, and direct callers get details.missing with the flag and field of each"
-  migrate: Read every entry of recovery.missing; flag and field keep naming the first one
+  after: "They name every missing option, and direct callers get details.missing with the flag and field of each. The suggested command adds all of them, with a placeholder for each value; there is none where it could be refused for its form, for example when an option was typed already, reads several values or belongs to a parent command as well"
+  migrate: "Read every entry of recovery.missing; flag and field keep naming the first one, and a missing suggested_retry has to be expected"
 escape_class: production_defect
 gate_evidence:
   disposition: gate_added

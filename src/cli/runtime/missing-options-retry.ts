@@ -13,6 +13,9 @@ import { findDeclaredExtensionFlag, type InvokedExtensionCommand } from "../exte
 /** The refusal of a command that misses required options. */
 export const MISSING_OPTIONS_REFUSAL_CODE = "missing_required_option";
 
+/** Stands for a value that only the caller knows. */
+const VALUE_PLACEHOLDER = "<value>";
+
 /** An option name as the most tolerant parser compares it: without dashes, underscores and case. */
 function foldOptionName(token: string): string {
   return token.split("=", 1)[0].replaceAll(/[-_]/gu, "").toLowerCase();
@@ -30,26 +33,36 @@ function canSpell(token: string, spelling: string): boolean {
   return foldOptionName(token) === name || (/^-[^-]/u.test(token) && name.length === 1 && token.toLowerCase().includes(name));
 }
 
-/** One option of a command above the invoked one, by its spellings. */
-interface ParentOption {
+/** One registered option, by its spellings. */
+interface ParsedOption {
   /** Short spelling with its dash. */
   short?: string;
   /** Long spelling with its dashes. */
   long?: string;
 }
 
+/** The options the parser reads behind the invoked command. */
+export interface ParsedCommandOptions {
+  /** Options registered on the command itself; a declaration that collides with another one is not among them. */
+  own: readonly ParsedOption[];
+  /** Options of the commands above it. */
+  inherited: readonly ParsedOption[];
+}
+
 /**
  * The arguments that supply the missing options, or undefined when one of them
  * is not certain to be read as such: an option that the caller typed already,
- * that reads several values, that its package hides, or that pm reads itself.
+ * that reads several values, that its package hides, that the command did not
+ * register, or that a command above it reads.
  */
-function supplyMissingOptions(argv: readonly string[], missing: readonly string[], invoked: InvokedExtensionCommand, parentOptions: readonly ParentOption[]): string[] | undefined {
+function supplyMissingOptions(argv: readonly string[], missing: readonly string[], invoked: InvokedExtensionCommand, { own, inherited }: ParsedCommandOptions): string[] | undefined {
   const added: string[] = [];
   for (const spelling of missing) {
     const flag = findDeclaredExtensionFlag(invoked.descriptor, spelling);
     if (flag === undefined || !flag.isPlain || argv.some((token) => flag.spellings.some((name) => canSpell(token, name)))) return undefined;
-    if (parentOptions.some(({ short, long }) => spelling === short || (long !== undefined && foldOptionKey(spelling) === foldOptionKey(long)))) return undefined;
-    added.push(...(flag.takesValue ? [spelling, "<value>"] : [spelling]));
+    if (!own.some(({ short, long }) => spelling === short || spelling === long)) return undefined;
+    if (inherited.some(({ short, long }) => spelling === short || (long !== undefined && foldOptionKey(spelling) === foldOptionKey(long)))) return undefined;
+    added.push(...(flag.takesValue ? [spelling, VALUE_PLACEHOLDER] : [spelling]));
   }
   return added;
 }
@@ -64,8 +77,11 @@ function supplyMissingOptions(argv: readonly string[], missing: readonly string[
  * option that is not declared, because the refusal then speaks for another
  * command; when the caller typed a missing option already, which is a list
  * without an entry that only the caller can replace; for an option that reads
- * several values, is hidden, or has the name of an option of a parent command, or is read by pm as another one. The
- * values the caller typed stay as they are, and the command judges them.
+ * several values, is hidden, was not registered because it collides with
+ * another one, has the name of an option of a parent command, or is read by pm
+ * as another one; and when the caller typed `<value>`, which could not be told
+ * apart from the placeholder. The values the caller typed stay as they are, and
+ * the command judges them.
  */
 export function repairMissingOptionsRecovery(
   argv: readonly string[],
@@ -73,17 +89,17 @@ export function repairMissingOptionsRecovery(
   code: string | undefined,
   recovery: PmCliErrorRecoveryPayload | undefined,
   invoked: InvokedExtensionCommand | undefined,
-  parentOptions: readonly ParentOption[],
+  options: ParsedCommandOptions,
 ): PmCliErrorRecoveryPayload | undefined {
   const missing = recovery?.missing ?? [];
   if (code !== MISSING_OPTIONS_REFUSAL_CODE || missing.length === 0 || recovery?.suggested_retry !== undefined) return recovery;
   if (invoked === undefined || invoked.isAmbiguous || message.includes("failed in extension handler (")) return recovery;
-  const added = supplyMissingOptions(argv, missing, invoked, parentOptions);
+  const added = argv.some((token) => token.includes(VALUE_PLACEHOLDER)) ? undefined : supplyMissingOptions(argv, missing, invoked, options);
   if (added === undefined) return recovery;
   const retry = [...argv.slice(0, invoked.end), ...added, ...argv.slice(invoked.end)];
   if (!keepsAsWritten(retry, added)) return recovery;
   // A shell line that cannot carry every byte the caller typed would change it, so the arguments stand alone then.
-  const isCopyable = isCopyableRetryArgv(retry.map((token) => (token === "<value>" ? "value" : token)));
+  const isCopyable = isCopyableRetryArgv(retry.map((token) => (token === VALUE_PLACEHOLDER ? "value" : token)));
   return { ...recovery, ...(isCopyable ? { suggested_retry: renderPmCommand(retry) } : { suggested_retry_args: retry }) };
 }
 

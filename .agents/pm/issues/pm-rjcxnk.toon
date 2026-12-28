@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[3]: "area:cli","area:sdk",runtime-compatibility
 created_at: "2026-12-28T10:20:45.438Z"
-updated_at: "2026-12-28T14:43:28.396Z"
+updated_at: "2026-12-28T15:16:37.674Z"
 closed_at: "2026-12-28T14:11:44.609Z"
 completed_at: "2026-12-28T14:11:44.609Z"
 author: "harness:claude-code"
@@ -65,7 +65,7 @@ contract_change:
   api: "the guard for item formats, the guard of the CLI for pm init, and version pins that name no full version"
   before: "The format guard read only the pin of the tracker's own workspace, pm init with a target folder was judged by the pin of the current folder alone, and a range such as 2099.1.x was no pin"
   after: "The format guard uses the nearest folder that declares pm, up to the root of the repository; pm init is judged by the project of its target as well; a range without a full version counts with the lowest version it allows"
-  migrate: "Raise the pm pin at the root of the repository before a package in it writes a newer item format, and replace a range that only allows versions older than 2026.8.31"
+  migrate: "Before a newer item format is written, raise the pm pin nearest to the tracker to 2026.10.10 or later: the one of the package if it has one, else the one at the root of the repository. The same holds for a range that allows an older version"
 escape_class: review_caught_late
 gate_evidence:
   disposition: gate_added

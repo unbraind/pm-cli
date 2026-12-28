@@ -361,8 +361,7 @@ export function validateLooseCommandOptionsWithFlagDefinitions(
       ),
   );
   refuseMissingRequiredExtensionOptions(
-    // The first collected key is the canonical handler key (long flag first, else short).
-    missing.map(({ definition, keys, label }) => ({ definition, handlerKey: keys[0] as string, label })),
+    missing.map(({ definition, label }) => ({ definition, handlerKey: resolveCanonicalLooseOptionKey(definition) as string, label })),
     commandPath,
     false,
   );

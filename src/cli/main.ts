@@ -23,7 +23,8 @@ import { RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH, resolveRuntimeFieldOptionSpellin
 import { ANNOTATION_OPTION_REFUSAL_CODE, repairAnnotationOptionRecovery } from "./runtime/annotation-option-retry.js";
 import { STRICT_CREATE_CLEAR_REFUSAL_REASON, repairStrictCreateClearRecovery } from "./runtime/strict-create-clear-retry.js";
 import { CLOSE_FIELDS_REFUSAL_CODE, repairCloseFieldsRecovery } from "./runtime/close-fields-retry.js";
-import { MISSING_OPTIONS_REFUSAL_CODE, repairMissingOptionsRecovery } from "./runtime/missing-options-retry.js";
+import { assertRedirectedTrackerCompatibility } from "./runtime/command-target-compatibility.js";
+import { MISSING_OPTIONS_REFUSAL_CODE, type ParsedCommandOptions, repairMissingOptionsRecovery } from "./runtime/missing-options-retry.js";
 import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { applyInvocationAuthorOverride } from "../sdk/invocation-author.js";
 import { attachOutputTokenAccounting } from "../sdk/output-token-accounting.js";
@@ -458,14 +459,14 @@ function repairInvocationRecovery(argv: string[], context: PmCliErrorContext | u
   const closeRecovery = repairCloseFieldsRecovery(argv, context.code, outputControlRecovery, scopePrefix);
   const strictCreateRecovery = repairStrictCreateClearRecovery(argv, context.reason, closeRecovery, scopePrefix);
   const invoked = findInvokedExtensionCommand(argv, activeRuntimeExtensionCommandDescriptors);
-  return repairMissingOptionsRecovery(argv, rawMessage, context.code, strictCreateRecovery, invoked, collectParentOptions(program, invoked?.descriptor.command ?? ""));
+  return repairMissingOptionsRecovery(argv, rawMessage, context.code, strictCreateRecovery, invoked, collectParsedOptions(program, invoked?.descriptor.command ?? ""));
 }
 
-/** The options of every command above the one a path names, which Commander also reads behind that command. */
-function collectParentOptions(root: Command, commandPath: string): Command["options"][number][] {
-  const parents = [root];
-  for (const name of commandPath.split(" ").slice(0, -1)) parents.push(...parents.at(-1)!.commands.filter((command) => command.name() === name));
-  return parents.flatMap((command) => [...command.options]);
+/** The options Commander reads behind the command a path names: its own, and those of every command above it. */
+function collectParsedOptions(root: Command, commandPath: string): ParsedCommandOptions {
+  const commands = [root];
+  for (const name of commandPath.split(" ")) commands.push(...commands.at(-1)!.commands.filter((command) => command.name() === name));
+  return { own: commands.at(-1)!.options, inherited: commands.slice(0, -1).flatMap((command) => [...command.options]) };
 }
 
 /** Stands in for an empty value so the bootstrap scanner keeps it; tracker resolution trims it back to empty. */
@@ -499,7 +500,7 @@ function withoutHistoryMatcher(recovery: PmCliErrorRecoveryPayload, reported: Pm
     ...(recovery.attempted_command ? { attempted_command: renderAttemptedCommand(safeArgv) } : {}),
     ...(recovery.normalized_args ? { normalized_args: [...safeArgv] } : {}),
     ...(reported?.suggested_retry ? { suggested_retry: renderAttemptedCommand(safeArgv) } : {}),
-    ...(recovery.suggested_retry_args ? { suggested_retry_args: [...safeArgv] } : {}),
+    ...(reported?.suggested_retry_args ? { suggested_retry_args: [...safeArgv] } : {}),
   };
 }
 
@@ -1293,6 +1294,7 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
         copyReadOutputInvocationProvenance(actionCommand, commandOptions);
         globalOptions = parserOverride.context.global;
         assertGuardedDispatchUnchanged(dispatchInput, { args: commandArgs, path: globalOptions.path }, commandOptions);
+        assertRedirectedTrackerCompatibility(CLI_VERSION, { typed: dispatchInput.path, final: globalOptions.path, argv: (rootCommand as Command & { rawArgs: string[] }).rawArgs.slice(2) });
         // Validate importer/exporter positionals on the real dispatch path:
         // these short-circuit before the dynamic action that previously held the
         // only arity validation, so excess positionals could reach handlers.

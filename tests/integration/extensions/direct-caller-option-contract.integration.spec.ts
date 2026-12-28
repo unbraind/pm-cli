@@ -112,13 +112,36 @@ describe("direct-caller extension option contract", () => {
   it("keeps the added options when the matcher of a history redaction is hidden (GH-1927)", async () => {
     await withTempPmPath(async (context) => {
       await installProbeExtension(context);
-      const result = context.runCli(["history", "redact", "pm-a1", "--literal", "matcher-text", "--dry-run", "--json"]);
-      expect(result.code).toBe(2);
-      expect(result.stderr).not.toContain("matcher-text");
-      expect(JSON.parse(result.stderr)).toMatchObject({
-        code: "missing_required_option",
-        recovery: { missing: ["--rationale", "--ticket"], suggested_retry: 'pm history redact --rationale "<value>" --ticket "<value>" pm-a1 --literal "[redacted]" --dry-run --json' },
-      });
+      const refuse = () => {
+        const result = context.runCli(["history", "redact", "pm-a1", "--literal", "matcher-text", "--dry-run", "--json"]);
+        expect(result.code).toBe(2);
+        expect(result.stderr).not.toContain("matcher-text");
+        const refusal = JSON.parse(result.stderr) as { code: string; recovery: Record<string, unknown> };
+        expect(refusal).toMatchObject({ code: "missing_required_option", recovery: { missing: ["--rationale", "--ticket"] } });
+        return refusal.recovery;
+      };
+      if (process.platform !== "win32") {
+        expect(refuse().suggested_retry).toBe('pm history redact --rationale "<value>" --ticket "<value>" pm-a1 --literal "[redacted]" --dry-run --json');
+      }
+      // cmd.exe cannot carry the hidden matcher unchanged, so the arguments stand alone.
+      context.env.PM_COMMAND_SHELL = "cmd";
+      const listed = refuse();
+      expect(listed.suggested_retry_args).toEqual(["history", "redact", "--rationale", "<value>", "--ticket", "<value>", "pm-a1", "--literal", "[redacted]", "--dry-run", "--json"]);
+      expect(listed).not.toHaveProperty("suggested_retry");
+    });
+  });
+
+  // `-t` belongs to `--title`, so that declaration is not registered.
+  it.each([["-t", undefined], ["-K", 'pm create --ticket "<value>" Task Example --json']])("offers a retry only with an option that the core command registered: %s (GH-1927)", async (short, retry) => {
+    await withTempPmPath(async (context) => {
+      const extensionDir = path.join(context.pmPath, "extensions", "ticket-ext");
+      await mkdir(extensionDir, { recursive: true });
+      await writeFile(path.join(extensionDir, "manifest.json"), JSON.stringify({ name: "ticket-ext", version: "1.0.0", entry: "./index.mjs", capabilities: ["schema"] }), "utf8");
+      await writeFile(path.join(extensionDir, "index.mjs"), `export default { activate(api) { api.registerFlags('create', [{ long: '--ticket <id>', short: '${short}', required: true }]); } };`, "utf8");
+      const { recovery } = JSON.parse(context.runCli(["create", "Task", "Example", "--json"]).stderr) as { recovery: Record<string, unknown> };
+      expect(recovery.missing).toEqual(["--ticket"]);
+      // The test harness puts an output option of its own before the command.
+      expect((recovery.suggested_retry as string | undefined)?.replace("--full-changed-fields ", "")).toBe(retry);
     });
   });
 

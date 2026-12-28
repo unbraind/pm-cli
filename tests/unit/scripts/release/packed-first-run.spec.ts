@@ -84,14 +84,20 @@ describe("packed first run", () => {
     expect(() => readQuickstartCommands("## 60 Second Example\nEmpty")).toThrow(
       "bash block",
     );
+    const block = (commands: string) => `## 60 Second Example\n\`\`\`bash\n${commands}\n\`\`\``;
+    for (const command of ["other init", "pm list"]) {
+      expect(() => readQuickstartCommands(block(command)), command).toThrow();
+    }
+    // Behind the three expected commands, only the syntax of the line can be refused.
+    const prefix = "pm init\npm create 'example'\npm list";
+    expect(readQuickstartCommands(block(`${prefix}\npm next`))).toHaveLength(4);
     for (const command of [
       "pm init; evil",
       "pm files <other>",
       'echo "$HOME" > file',
       'echo "text" > ../file',
-      "other init",
-      "pm list",
       'pm init "broken',
+      "```oops",
       "pm list (all)",
       "pm list *",
       "pm list # all",
@@ -99,11 +105,7 @@ describe("packed first run", () => {
       "pm list ~/tracker",
       "pm list \\(all\\)",
     ]) {
-      expect(() =>
-        readQuickstartCommands(
-          `## 60 Second Example\n\`\`\`bash\n${command}\n\`\`\``,
-        ),
-      ).toThrow();
+      expect(() => readQuickstartCommands(block(`${prefix}\n${command}`)), command).toThrow();
     }
     expect(
       readQuickstartCommands(

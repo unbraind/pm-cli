@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: "area:sdk",developer-experience,"gh:1918",types
 created_at: "2026-12-27T18:36:39.636Z"
-updated_at: "2026-12-28T14:11:40.286Z"
+updated_at: "2026-12-28T15:16:36.198Z"
 closed_at: "2026-12-28T14:11:40.021Z"
 completed_at: "2026-12-28T14:11:40.021Z"
 author: "harness:claude-code"
@@ -58,8 +58,8 @@ close_reason: The options of a search decide the type of its rows
 contract_change:
   api: PmClient.search / search / SearchHit / SearchCompactHit
   before: "Every row had the type SearchHit | Record<string, unknown>, so every field was unknown"
-  after: "The options decide the row type: SearchCompactHit without full and fields, SearchHit for full: true, Record<string, unknown> for fields"
-  migrate: "Read the fields directly and drop casts; an interface that merges with SearchHit has to extend it, because it is a type alias now"
+  after: "The options decide the row type: SearchCompactHit without full and fields, SearchHit for full: true, Record<string, unknown> for fields and for output_include, which can select fields as well"
+  migrate: "Read the fields directly and drop the casts, except for searches with fields or output_include, whose rows promise no field; an interface that merges with SearchHit has to extend it, because it is a type alias now"
 escape_class: production_defect
 gate_evidence:
   disposition: gate_added

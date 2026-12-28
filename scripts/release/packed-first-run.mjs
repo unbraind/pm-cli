@@ -41,7 +41,7 @@ export async function collectTelemetryCompletion(collector, timeoutMs = 90_000, 
 export function readDocumentedCommands(markdown, heading) {
   const section = markdown.split(`${heading}\n`)[1];
   assert(section, `The document is missing its section ${heading}`);
-  const block = section.split("```bash\n")[1]?.split("```")[0];
+  const block = section.split("```bash\n")[1]?.split(/^```[ \t]*\r?$/mu)[0];
   assert(block, `${heading} is missing its bash block`);
   return block
     .replaceAll(/\\\r?\n\s*/gu, " ")
@@ -174,6 +174,8 @@ export async function runPackedFirstRun(packageRoot) {
     const finished = await pm(["get", itemId, "--full"]);
     assert.equal(finished.item.status, "closed", "The README example must end with a closed item");
     const linked = await pm(["create", "Task", "Follow the quickstart"]);
+    // The quickstart has to write the files it links itself, also when the README wrote one of the same name.
+    await rm(path.join(workspace, "restore.test.mjs"));
     await follow(linkCommands, linked.id);
     await git(["add", ".gitattributes", ".gitignore", ".agents/pm"]);
     await git(["commit", "-qm", "Initialize packed workspace"]);

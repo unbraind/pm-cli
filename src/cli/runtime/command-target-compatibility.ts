@@ -1,8 +1,9 @@
 /**
  * @module cli/runtime/command-target-compatibility
  *
- * Judges `pm init` by the pins of the project it creates or updates. The check
- * before dispatch judges the current folder, and `init` can be given another.
+ * Judges a command by the pins of the project it really changes, where the check
+ * before dispatch cannot know it: `pm init` can be given a folder, and an
+ * extension can send a command to another tracker.
  */
 import { resolveInitInvocation } from "../../sdk/environment/init-target.js";
 import { assertProjectRuntimeCompatibility, discoverTrackerProjectRuntime } from "../../sdk/environment/project-runtime-compatibility.js";
@@ -27,6 +28,30 @@ export function assertInitTargetCompatibility(executingVersion: string, selectio
     executingVersion,
     ...discoverTrackerProjectRuntime({ pmRoot }),
     argv: ["init"],
+    allowStale: process.env.PM_ALLOW_STALE_CLI === "1",
+  });
+}
+
+/** Which tracker a command was given and which one it runs with, after the last extension override. */
+export interface TrackerRedirection {
+  /** Tracker option as the user typed it. */
+  typed: string | undefined;
+  /** Tracker option the handler receives. */
+  final: string | undefined;
+  /** Arguments of the invocation, which tell whether it writes. */
+  argv: readonly string[];
+}
+
+/**
+ * Judge a command again when an extension override selected another tracker for
+ * it, by the pins of the project that owns that one (pm-vo09ia).
+ */
+export function assertRedirectedTrackerCompatibility(executingVersion: string, { typed, final, argv }: TrackerRedirection): void {
+  if (final === typed) return;
+  assertProjectRuntimeCompatibility({
+    executingVersion,
+    ...discoverTrackerProjectRuntime({ cwd: process.cwd(), path: final }),
+    argv,
     allowStale: process.env.PM_ALLOW_STALE_CLI === "1",
   });
 }

@@ -53,8 +53,9 @@ const CURRENT_FOLDER_COMMANDS = /^(?:changelog|config|extension|init|install|mer
  */
 export function resolveInvocationProject(cwd: string, argv: readonly string[]): TrackerProjectRuntime | { projectRoot: string } {
   try {
-    const canonical = removeLeadingCommandTerminator(normalizeBootstrapInvocation([...argv]).argv);
-    const operation = resolvePmCommandOperation(parseBootstrapCommandPathName(canonical) ?? "");
+    const canonical = normalizeBootstrapInvocation([...argv]).argv;
+    // The command can stand behind a terminator (`pm -- create`); a tracker selection there is an operand.
+    const operation = resolvePmCommandOperation(parseBootstrapCommandPathName(removeLeadingCommandTerminator(canonical)) ?? "");
     if (CURRENT_FOLDER_COMMANDS.test(operation)) return { projectRoot: cwd };
     return discoverTrackerProjectRuntime({ cwd, path: parseBootstrapGlobalOptions(canonical).path });
   } catch {

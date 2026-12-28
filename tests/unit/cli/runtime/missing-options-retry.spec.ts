@@ -20,16 +20,20 @@ const descriptor: ExtensionCommandHelpDescriptor = {
     { long: "--no-cache", visible: false },
   ],
 };
-const parentOptions = [{ short: "-V", long: "--version" }, { long: "--json" }, { long: "--no-pager" }];
+const options = {
+  // The parser holds the plain spelling of a declaration with its value name inline.
+  own: (descriptor.flags as Array<{ long: string; short?: string }>).map(({ long, short }) => ({ long: long.split(" ")[0], short })),
+  inherited: [{ short: "-V", long: "--version" }, { long: "--json" }, { long: "--no-pager" }],
+};
 const code = "missing_required_option";
 const message = "Missing required options '--id', '--input' for extension command 'gloss add'.";
 const invoked = (end: number): InvokedExtensionCommand => ({ descriptor, end, isAmbiguous: false });
-const retry = (argv: string[], end: number, ...missing: string[]) => repairMissingOptionsRecovery(argv, message, code, { missing }, invoked(end), parentOptions)?.suggested_retry;
+const retry = (argv: string[], end: number, ...missing: string[]) => repairMissingOptionsRecovery(argv, message, code, { missing }, invoked(end), options)?.suggested_retry;
 
 describe("retry of a refusal for missing required options (GH-1927)", () => {
   it("adds every missing option, with a placeholder only where it takes a value", () => {
     const recovery = { missing: ["--id", "--really", "--input"] };
-    expect(repairMissingOptionsRecovery(["gloss", "add", "--json"], message, code, recovery, invoked(2), parentOptions)).toEqual({
+    expect(repairMissingOptionsRecovery(["gloss", "add", "--json"], message, code, recovery, invoked(2), options)).toEqual({
       ...recovery,
       suggested_retry: 'pm gloss add --id "<value>" --really --input "<value>" --json',
     });
@@ -68,7 +72,7 @@ describe("retry of a refusal for missing required options (GH-1927)", () => {
   ])("offers none, and keeps the refusal, where pm %s", (_case, argv, spelling) => {
     const recovery = { missing: [spelling] };
     const declared = { ...descriptor, command: argv.join(" "), flags: [{ long: spelling, value_type: "string" }] };
-    expect(repairMissingOptionsRecovery(argv, message, code, recovery, { descriptor: declared, end: 2, isAmbiguous: false }, parentOptions)).toBe(recovery);
+    expect(repairMissingOptionsRecovery(argv, message, code, recovery, { descriptor: declared, end: 2, isAmbiguous: false }, { own: [{ long: spelling }], inherited: [] })).toBe(recovery);
   });
 
   it.each([
@@ -79,14 +83,14 @@ describe("retry of a refusal for missing required options (GH-1927)", () => {
     ["a list with an option the invoked command does not declare", message, code, { missing: ["--id", "--other"] }],
     ["a refusal of a command that the handler ran itself", "Command failed in extension handler (gloss): missing", code, { missing: ["--id"] }],
   ])("leaves %s as it is", (_case, text, refusalCode, recovery) => {
-    expect(repairMissingOptionsRecovery(["gloss", "add"], text, refusalCode, recovery, invoked(2), parentOptions)).toBe(recovery);
+    expect(repairMissingOptionsRecovery(["gloss", "add"], text, refusalCode, recovery, invoked(2), options)).toBe(recovery);
   });
 
   it("gives the arguments alone where a shell line would change what the caller typed", () => {
     vi.stubEnv("PM_COMMAND_SHELL", "cmd");
     try {
       const recovery = { missing: ["--id"] };
-      expect(repairMissingOptionsRecovery(["gloss", "add", "two\nlines"], message, code, recovery, invoked(2), parentOptions)).toEqual({
+      expect(repairMissingOptionsRecovery(["gloss", "add", "two\nlines"], message, code, recovery, invoked(2), options)).toEqual({
         ...recovery,
         suggested_retry_args: ["gloss", "add", "--id", "<value>", "two\nlines"],
       });
@@ -96,14 +100,20 @@ describe("retry of a refusal for missing required options (GH-1927)", () => {
     }
   });
 
+  it("offers none with an option the command did not register, or beside a placeholder the caller typed", () => {
+    const recovery = { missing: ["--id"] };
+    expect(repairMissingOptionsRecovery(["gloss", "add"], message, code, recovery, invoked(2), { ...options, own: [{ long: "--input" }] })).toBe(recovery);
+    expect(repairMissingOptionsRecovery(["gloss", "add", "--input", "<value>"], message, code, recovery, invoked(2), options)).toBe(recovery);
+  });
+
   it("offers none where a command below the found one may have run", () => {
     const recovery = { missing: ["--id"] };
-    expect(repairMissingOptionsRecovery(["gloss", "add", "--", "more"], message, code, recovery, { ...invoked(2), isAmbiguous: true }, parentOptions)).toBe(recovery);
+    expect(repairMissingOptionsRecovery(["gloss", "add", "--", "more"], message, code, recovery, { ...invoked(2), isAmbiguous: true }, options)).toBe(recovery);
   });
 
   it("has nothing to complete without recovery, or without an extension command", () => {
-    expect(repairMissingOptionsRecovery(["gloss", "add"], message, code, undefined, invoked(2), parentOptions)).toBeUndefined();
+    expect(repairMissingOptionsRecovery(["gloss", "add"], message, code, undefined, invoked(2), options)).toBeUndefined();
     const recovery = { missing: ["--id"] };
-    expect(repairMissingOptionsRecovery(["list"], message, code, recovery, undefined, parentOptions)).toBe(recovery);
+    expect(repairMissingOptionsRecovery(["list"], message, code, recovery, undefined, options)).toBe(recovery);
   });
 });

@@ -132,7 +132,7 @@ pm docs <item-id> --add path=RESTORE.md,note="design context"
 pm test <item-id> --add command="node --test",timeout_seconds=240
 ```
 
-Put the test command of your own project where `node --test` stands, for example `npm test`, `pytest` or `cargo test`. `pm test --run` gives each linked test a temporary `PM_PATH` and `PM_GLOBAL_PATH`, so a test that calls `pm` never changes your tracker.
+Put the test command of your own project where `node --test` stands, for example `npm test`, `pytest` or `cargo test`. `pm test --run` gives each linked test a temporary `PM_PATH` and `PM_GLOBAL_PATH`, so a test that calls `pm` leaves your tracker alone. It can still change it when it selects it itself (`--pm-path`), or when it is linked with `pm_context_mode=none`, which leaves `PM_PATH` out.
 
 ## Record Evidence and Close
 

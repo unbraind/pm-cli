@@ -301,7 +301,7 @@ Directory aliases follow physical ancestry, including missing descendants of
 an existing alias. Unexpected directory or `.git` lookup errors stop discovery
 instead of falling through to an enclosing tracker.
 
-Tests should set both `PM_PATH` and `PM_GLOBAL_PATH` to temporary directories. `pm test <id> --run` does that for every linked test.
+Tests should set both `PM_PATH` and `PM_GLOBAL_PATH` to temporary directories. `pm test <id> --run` does that for every linked test, except that a test with `pm_context_mode=none` gets no `PM_PATH`.
 
 ### Telemetry environment variables
 
