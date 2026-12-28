@@ -131,6 +131,8 @@ describe("direct-caller extension option contract", () => {
       const all = '--from "<value>" --ids "<value>" -S "<value>"';
       expect(refuse(["probe", "edge"]).recovery).toMatchObject({ missing: ["--from", "--ids", "-S"], suggested_retry: `pm --json probe edge ${all}` });
       expect(refuse(["probe", "edge", "--", "tail"]).recovery.suggested_retry).toBe(`pm --json probe edge ${all} -- tail`);
+      // A root-only flag that the command does not declare is refused first: a retry would only repeat it.
+      expect(context.runCli(["--json", "probe", "edge", "--all"]).stderr).toContain("Unknown option '--all'");
       // The value of a global option can have the name of a command.
       expect(refuse(["--author", "probe", "edges", "-S", "up"]).recovery).toMatchObject({
         missing: ["--from", "--ids"],

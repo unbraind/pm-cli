@@ -45,12 +45,13 @@ describe("commands with a target of their own (pm-rjcxnk)", () => {
     vi.stubEnv("PM_PATH", path.join(free, ".agents", "pm"));
     vi.stubEnv("PM_SOURCE_WORKSPACE_ROOT", pinned);
     vi.stubEnv("PM_SOURCE_PM_PATH", path.join(pinned, ".agents", "pm"));
-    await expect(judge(free, "merge install")).rejects.toThrow(refusal);
-    await expect(judge(free, "merge install", { options: { dryRun: true } })).resolves.toBeUndefined();
-    await expect(judge(free, "merge install", { path: free })).resolves.toBeUndefined();
+    await expect(judge(free, "merge", { args: ["install"] })).rejects.toThrow(refusal);
+    await expect(judge(free, "merge", { args: ["install"], options: { dryRun: true } })).resolves.toBeUndefined();
+    await expect(judge(free, "merge", { args: ["install"], path: free })).resolves.toBeUndefined();
   });
 
   it("leaves every other command to the check before dispatch", async () => {
     await expect(judge(pinned, "create")).resolves.toBeUndefined();
+    await expect(judge(pinned, "merge", { args: ["reconcile"] })).resolves.toBeUndefined();
   });
 });

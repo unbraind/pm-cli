@@ -1372,7 +1372,8 @@ export async function runInit(
 
   const configuredWorkspaceRoot = resolveInitWorkspaceRoot(invocation.target);
   const gitWorkspaceRoot = await findGitWorkspaceRoot(
-    configuredWorkspaceRoot ?? path.dirname(pmRoot),
+    // A tracker at the root of a checkout belongs to that checkout, not to a repository around it.
+    configuredWorkspaceRoot ?? pmRoot,
   );
   const workspaceRoot = configuredWorkspaceRoot ?? gitWorkspaceRoot;
   const agentGuidance = await applyInitAgentGuidance({

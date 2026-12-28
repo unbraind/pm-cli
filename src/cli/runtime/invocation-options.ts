@@ -281,6 +281,10 @@ function extractCommandScopedOptions(
       scoped[key] = value;
     }
   }
+  // Before the missing options are named, whose retry would keep a flag that the command refuses. A core command that an
+  // extension only augments keeps its own --all and --explain. Other undeclared options still reach a zero-flag
+  // command's handler: released packages read them (pm-4of199).
+  if (refusalListing !== undefined) refuseUndeclaredRootOnlyOptions(scoped, extensionFlagDefinitions, getCommandPath(command));
   if (extensionFlagDefinitions.length > 0) {
     deliverShortOnlyOptionKeys(scoped, extensionFlagDefinitions);
     const extensionOptionKeys = collectLooseCommandOptionKeysForDefinitions(extensionFlagDefinitions);

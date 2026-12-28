@@ -16,7 +16,7 @@ import {
   type TrackerProjectRuntime,
 } from "../sdk/environment/project-runtime-compatibility.js";
 import { resolvePmCommandOperation } from "../sdk/cli-contracts/command-aliases.js";
-import { normalizeBootstrapInvocation, parseBootstrapCommandPathName, parseBootstrapGlobalOptions } from "../sdk/cli-bootstrap.js";
+import { normalizeBootstrapInvocation, parseBootstrapCommandPathName, parseBootstrapGlobalOptions, stripGlobalBootstrapTokens } from "../sdk/cli-bootstrap.js";
 
 /** Options for one early CLI compatibility check and deferred dispatch. */
 export interface RuntimeCompatibleCliOptions {
@@ -41,13 +41,16 @@ export interface RuntimeCompatibleCliOptions {
  * command itself uses: the option in any accepted spelling, then PM_PATH, then
  * discovery from `cwd` (GH-1917). Arguments or a selection that cannot be read
  * are left to the command, which refuses them before it writes anything. `pm
- * init` has no pins here, because only its parsed arguments tell which folder it
- * works on; `assertCommandTargetCompatibility` judges it then.
+ * init` and `pm merge install` choose the folder they work on by themselves, so
+ * they have no pins here; `assertCommandTargetCompatibility` judges them after
+ * their arguments are parsed.
  */
 export function resolveInvocationProject(cwd: string, argv: readonly string[]): TrackerProjectRuntime | { projectRoot: string } {
   try {
     const canonical = normalizeBootstrapInvocation([...argv]).argv;
-    if (resolvePmCommandOperation(parseBootstrapCommandPathName(canonical) ?? "") === "init") return { projectRoot: cwd, pins: [] };
+    const operation = resolvePmCommandOperation(parseBootstrapCommandPathName(canonical) ?? "");
+    const words = stripGlobalBootstrapTokens(canonical);
+    if (operation === "init" || (operation === "merge" && words[words.indexOf("merge") + 1] === "install")) return { projectRoot: cwd, pins: [] };
     return discoverTrackerProjectRuntime({ cwd, path: parseBootstrapGlobalOptions(canonical).path });
   } catch {
     return { projectRoot: cwd };

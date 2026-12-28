@@ -144,17 +144,17 @@ describe("CLI runtime compatibility boundary", () => {
     }
   });
 
-  it("leaves pm init to the check of the parsed command (pm-rjcxnk)", async () => {
+  it("leaves pm init and pm merge install to the check of the parsed command (pm-rjcxnk)", async () => {
     const pinned = await realpath(await mkdtemp(path.join(tmpdir(), "pm-runtime-init-")));
     roots.push(pinned);
     await writeFile(path.join(pinned, "package.json"), JSON.stringify(newerPin));
     vi.stubEnv("PM_PATH", "");
     try {
-      for (const argv of [["init"], ["workspace", "init", "t-"], ["--author", "init", "init"], ["--json", "workspace", "--quiet", "init"]]) {
+      for (const argv of [["init"], ["workspace", "init", "t-"], ["--author", "init", "init"], ["--json", "workspace", "--quiet", "init"], ["merge", "install"], ["merge", "--quiet", "install", "--pre-commit-hook"]]) {
         expect(resolveInvocationProject(pinned, argv), argv.join(" ")).toEqual({ projectRoot: pinned, pins: [] });
       }
-      // The word init elsewhere is no init command.
-      for (const argv of [["list", "init"], ["package", "init"], ["--author", "init", "create"], ["--json"], ["--"], ["--", "create"]]) {
+      // The words elsewhere name another command.
+      for (const argv of [["merge", "reconcile"], ["merge", "driver", "install"], ["merge"], ["list", "init"], ["package", "init"], ["--author", "init", "create"], ["--json"], ["--"], ["--", "create"]]) {
         expect(resolveInvocationProject(pinned, argv), argv.join(" ")).toMatchObject({ projectRoot: pinned, pins: [{ version: "2026.8.9" }] });
       }
       // The last selection wins, also when it is empty.

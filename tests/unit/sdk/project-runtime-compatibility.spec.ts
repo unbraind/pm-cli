@@ -611,11 +611,11 @@ describe("project runtime compatibility", () => {
         return Promise.all(entries.sort().map(async (file) => [file, await readFile(file, "utf8")]));
       };
       const before = await files(pinned.pmRoot);
-      const run = (cwd: string, args: string[], variable = "") =>
+      const run = (cwd: string, args: string[], variable = "", environment: NodeJS.ProcessEnv = {}) =>
         spawnSync(process.execPath, [path.resolve("dist/cli.js"), "--json", ...args], {
           cwd,
           encoding: "utf8",
-          env: { ...process.env, PM_PATH: variable, PM_GLOBAL_PATH: path.join(free.root, "global") },
+          env: { ...process.env, PM_PATH: variable, PM_GLOBAL_PATH: path.join(free.root, "global"), ...environment },
         });
       const create = (cwd: string, selected: { option?: string; variable?: string }) =>
         run(cwd, [...(selected.option ? ["--pm-path", selected.option] : []), "create", "Task", "across projects"], selected.variable);
@@ -635,6 +635,11 @@ describe("project runtime compatibility", () => {
       }
       await expect(readdir(target)).rejects.toMatchObject({ code: "ENOENT" });
       expect(await files(pinned.pmRoot)).toEqual(before);
+      // `pm merge install` works on the checkout, not on the sandbox a linked test gives it.
+      const install = (checkout: typeof pinned, sandbox: typeof pinned) =>
+        run(checkout.root, ["merge", "install"], sandbox.pmRoot, { PM_SOURCE_WORKSPACE_ROOT: checkout.root, PM_SOURCE_PM_PATH: checkout.pmRoot, PM_SOURCE_CONTEXT_ACCESS: "read_only" });
+      expect(install(pinned, free).stderr).toContain("project_runtime_stale_mutation");
+      expect(install(free, pinned).stderr).not.toContain("project_runtime_stale");
       // The refusal comes before the pending migration of an extension, which would write to the tracker.
       const extension = path.join(pinned.pmRoot, "extensions", "probe");
       await mkdir(extension, { recursive: true });

@@ -10,7 +10,7 @@ import { assertProjectRuntimeCompatibility, discoverTrackerProjectRuntime } from
 
 /** A parsed command line, before anything it asks for has run. */
 export interface ParsedCommandTarget {
-  /** Short name of the command (`init`, `merge install`). */
+  /** Short name of the command (`init`, `merge`). */
   commandPath: string;
   /** Its operands. */
   args: readonly string[];
@@ -26,7 +26,7 @@ async function resolveOwnTarget(cwd: string, target: ParsedCommandTarget): Promi
     const workspace = typeof target.options.workspace === "string" ? target.options.workspace : undefined;
     return resolveInitInvocation(cwd, { path: target.path }, target.args[0], workspace).pmRoot;
   }
-  if (target.commandPath !== "merge install") return undefined;
+  if (target.commandPath !== "merge" || target.args[0] !== "install") return undefined;
   const { resolveMergeInstallContext } = await import("../../sdk/merge/install.js");
   return resolveMergeInstallContext({ cwd, explicitPath: target.path, dryRun: target.options.dryRun === true, environment: process.env }).pm_root;
 }
@@ -42,7 +42,7 @@ export async function assertCommandTargetCompatibility(executingVersion: string,
   assertProjectRuntimeCompatibility({
     executingVersion,
     ...discoverTrackerProjectRuntime({ pmRoot }),
-    argv: [...target.commandPath.split(" "), ...(target.options.dryRun === true ? ["--dry-run"] : [])],
+    argv: [target.commandPath, ...target.args, ...(target.options.dryRun === true ? ["--dry-run"] : [])],
     allowStale: process.env.PM_ALLOW_STALE_CLI === "1",
   });
 }
