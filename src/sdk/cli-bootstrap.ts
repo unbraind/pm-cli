@@ -100,6 +100,12 @@ interface BootstrapGlobalParseState {
   outputValues: Map<string, string>;
 }
 
+/** Keep the value of an option. The last tracker selection wins, so an empty one erases the one before it. */
+function recordBootstrapValue(state: BootstrapGlobalParseState, flag: string, value: string): void {
+  if (value.length > 0) (OUTPUT_VALUE_FLAGS.has(flag) ? state.outputValues : state.pathValues).set(flag, value);
+  else if (flag === "--path" || flag === "--pm-path") state.pathValues.delete(flag);
+}
+
 /** Consume one bootstrap-global token and update the accumulated parse state. */
 function consumeBootstrapGlobalToken(
   argv: string[],
@@ -123,11 +129,8 @@ function consumeBootstrapGlobalToken(
   const value = inlineValue ?? (consumesValue ? argv[index + 1] : undefined);
   if (canonicalFlag === "--author") {
     state.author = value ?? "";
-  } else if (typeof value === "string" && value.length > 0) {
-    const target = OUTPUT_VALUE_FLAGS.has(canonicalFlag)
-      ? state.outputValues
-      : state.pathValues;
-    target.set(canonicalFlag, value);
+  } else if (typeof value === "string") {
+    recordBootstrapValue(state, canonicalFlag, value);
   }
   return consumesValue ? 2 : 1;
 }
@@ -1300,7 +1303,8 @@ function resolveBootstrapLifecycleLeaf(noun: string, tokens: readonly string[]):
   return hasSubcommandFlagContractsForCommand(`${noun} ${leaf}`) ? verb : undefined;
 }
 
-function parseBootstrapCommandPathName(argv: string[]): string | undefined {
+/** Resolve the path of the command an invocation runs, noun-first when the command has such a name (`pm init` gives `workspace init`). */
+export function parseBootstrapCommandPathName(argv: string[]): string | undefined {
   // Host options before the noun are skipped with the shared host-option grammar, so a host flag the bootstrap
   // token set does not list (`--no-changed-fields`) cannot hide the leaf's flag contracts (Codex review round 17).
   const nounIndex = findBootstrapCommandTokenIndex(argv);

@@ -110,8 +110,11 @@ export {
   type ReopenCommandOptions,
   type ReopenResult,
   type RestoreResult,
+  type SearchCompactHit,
+  type SearchHit,
   type SearchOptions,
   type SearchResult,
+  type SearchRowFor,
   type UpdateResult,
 } from "./runtime.js";
 export * from "./core-governance.js";

@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCliWithBundleIntegrity } from "./cli/bundle-integrity.js";
-import { runRuntimeCompatibleCli } from "./cli/runtime-compatibility-boundary.js";
+import { resolveInvocationProject, runRuntimeCompatibleCli } from "./cli/runtime-compatibility-boundary.js";
 import { registerInvocationProfile } from "./cli/invocation-profile.js";
 import {
   pruneCompileCacheGenerations,
@@ -125,7 +125,7 @@ if (!printFastVersionIfRequested()) {
   const invocationArgv = process.argv.slice(2);
   await runRuntimeCompatibleCli({
     executingVersion,
-    projectRoot: process.cwd(),
+    ...resolveInvocationProject(process.cwd(), invocationArgv),
     argv: invocationArgv,
     allowStale: process.env.PM_ALLOW_STALE_CLI === "1",
     run: () =>

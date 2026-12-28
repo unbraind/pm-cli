@@ -2,22 +2,59 @@ id: pm-gh1917
 title: "GH-1917: the guard against an older pm reads the version pin from the current folder, not from the project of the selected tracker"
 description: "An older pm changes a pinned project without a refusal when the tracker is selected by --pm-path or PM_PATH from another folder, and refuses a project without a pin when it is called from a pinned one."
 type: Issue
-status: open
+status: closed
 priority: 1
 tags[4]: "area:cli",compatibility,"gh:1917",tracker-selection
 created_at: "2026-12-27T12:39:48.781Z"
-updated_at: "2026-12-27T12:39:50.266Z"
+updated_at: "2026-12-28T15:17:15.518Z"
+closed_at: "2026-12-28T14:11:37.785Z"
+completed_at: "2026-12-28T14:11:37.785Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "The pin is read from the project that owns the tracker that is about to change, for --pm-path, for PM_PATH and for discovery.; A project without a pin is changed also from the folder of a pinned one.; The refusal names the file in which the pin was found and the project it protects.; A refused command leaves the tracker unchanged, proven by comparing its files.; A spec covers both ways of selection in both directions, and a command without a selection."
 parent: pm-doxj
 risk: medium
 confidence: 95
+resolution: "discoverTrackerProjectRuntime finds the tracker as the command does and takes the nearest folder with a pin, from its workspace up to the root of the Git repository. The refusal names the file with the pin and the project."
 expected_result: "Only a change of the pinned project is refused, from whichever folder the command runs."
-actual_result: "The pinned tracker is written from another folder, and an unpinned one is refused from the pinned folder."
-dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+actual_result: "A tracker selected with an option or a variable is guarded by its own project from any folder, and an unpinned one is written from a pinned folder"
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-1eted6,related,"2026-12-27T12:39:48.781Z","harness:claude-code","cli:create:dep",detected
-files[2]{path,scope,note}:
+  pm-vo09ia,related,"2026-12-28T14:17:02.222Z","harness:claude-code","cli:update:dep",detected
+  pm-4164wr,related,"2026-12-28T14:43:27.009Z","harness:claude-code","cli:update:dep",detected
+comments[3]:
+  - created_at: "2026-12-28T10:01:03.856Z"
+    author: "harness:claude-code"
+    text: "Implemented. The guard now finds the tracker as the command does (option, PM_PATH, discovery) and reads the pin of the project that owns it: the nearest folder with a pin from the tracker's workspace up to the root of the Git repository. Outside a repository only the workspace and the nearest folder with a package.json count, so a manifest in a home folder never governs a project that is not part of it.\n\nTwo effects besides the reported cases: a command that runs in a subfolder of a pinned project is guarded now, which it was not before, and a tracker in a package of a monorepo is guarded by the pin at the root of the repository. Reads take their warning from the same project.\n\nA tracker selection that cannot be read is left to the command, which refuses it before it writes.\n"
+  - created_at: "2026-12-28T10:22:04.105Z"
+    author: "harness:claude-code"
+    text: "The selection is read from the normalized arguments, as the command reads it. The first version took the raw ones, so `--pmPath`, `--pm_path` and `--PM-PATH` got past the guard, and of `--pm-path a --path b` it judged a while the command writes to b.\n\nControls: judging the current folder again fails three tests; looking above the repository, above the nearest manifest outside a repository, or only at the workspace fails one test each. The packaged CLI is run for all three ways of selection in both directions, and the files of the refused tracker are compared byte by byte.\n\nThe comparison of raw and normalized arguments also showed that the list of commands that write has gaps of its own. That is another defect with its own item, discovered from this one.\n"
+  - created_at: "2026-12-28T11:17:00.300Z"
+    author: "harness:claude-code"
+    text: "The review of the first version found writes that were judged by the wrong folder. The guard now follows a linked tracker to its own project and treats an empty `--path=` as no selection.\n\nEight commands that can write somewhere else than to the selected tracker keep the old rule: `init`, `merge`, `changelog`, `config`, `package`, `install`, `upgrade` and `telemetry`. Judging them by the selected tracker was tried and dropped, because each has forms that write to the current folder or to global settings, and every exception left another one open. What each form writes to is recorded in pm-4164wr. The target of `pm init` counts as well (pm-rjcxnk).\n\nTwo neighbouring gaps existed before and have their own items: the list of writing commands (pm-1o4d8t) is still open, and an extension that selects another tracker after the check (pm-vo09ia) is fixed in the same pull request."
+    edited_at: "2026-12-28T15:17:15.518Z"
+files[5]{path,scope,note}:
+  src/cli.ts,project,passes the project of the tracker
   src/cli/runtime-compatibility-boundary.ts,project,runs the guard before the tracker is resolved
   src/sdk/environment/project-runtime-compatibility.ts,project,finds the pins from the folder it is given
+  tests/unit/cli/runtime-compatibility-boundary.spec.ts,project,spellings of the option
+  tests/unit/sdk/project-runtime-compatibility.spec.ts,project,selection in both directions
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/project-runtime-compatibility.spec.ts tests/unit/cli/runtime-compatibility-boundary.spec.ts,project,240,"harness:claude-code","2026-12-28T10:21:49.179Z",local_mutation,fix/package-author-reports-2026-12-28
+docs[1]{path,scope,note}:
+  docs/SDK_RUNTIME_BOUNDARIES.md,project,which pin counts
+close_reason: The guard against an older pm reads the pin of the project that owns the selected tracker
+contract_change:
+  api: "the guard against an older pm (project_runtime_stale_mutation, project_runtime_history_epoch_incompatible)"
+  before: The CLI read the version pin of the current folder
+  after: "It reads the nearest pin from the workspace of the selected tracker up to the root of its Git repository, and the refusal names the file and the project; commands that can write elsewhere (init, merge, changelog, config, package, install, upgrade, telemetry) are still judged by the current folder"
+  migrate: "Nothing for a command at the root of its project; a command in a subfolder of a pinned project is guarded now, so run it with the pinned pm. Packages call discoverTrackerProjectRuntime({ cwd, path }) to find the same project"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1917
+  gate_id: tracker-project-runtime
+  negative_control: "With the current folder judged again, two tests of runtime-compatibility-boundary.spec.ts fail"
+  local_checks[2]: tests/unit/sdk/project-runtime-compatibility.spec.ts passed,tests/unit/cli/runtime-compatibility-boundary.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: "Filed from GH-1917: https://github.com/unbraind/pm-cli/issues/1917\n\n## Observed\n\nThe guard that keeps an older pm from changing a project pinned to a newer one looks for the pin in the folder the command runs in, not in the project whose tracker it is about to change. Reproduced on the build of 2026-12-27 with a project pinned to an invented newer version and one without a pin:\n\n| Command | Result |\n| --- | --- |\n| update of the pinned tracker from inside its project | refused, exit code 4 |\n| the same from another folder with `--pm-path` | written, exit code 0 |\n| the same from another folder with `PM_PATH` | written, exit code 0 |\n| update of the unpinned tracker with `--pm-path`, from the pinned folder | refused, exit code 4 |\n\nSo the guard misses the case it exists for whenever a tracker is selected, and refuses a project that has no pin. The refusal does not name the file with the pin.\n\n## Where\n\n`src/cli/runtime-compatibility-boundary.ts` runs `assertProjectRuntimeCompatibility` of `src/sdk/environment/project-runtime-compatibility.ts` before the tracker is resolved. The store's own guard for item formats already starts from the root of the tracker.\n\n## Direction\n\nResolve the selected tracker first, with the same rules as the command itself (option, variable, discovery), and look for pins from its project upwards. Without a selection nothing changes."

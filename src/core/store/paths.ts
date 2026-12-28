@@ -54,7 +54,7 @@ function pathExists(pathValue: string): boolean {
 }
 
 /** Resolve physical ancestry while preserving the uncreated suffix of an initialization target. */
-function physicalDiscoveryStart(cwd: string): string {
+export function resolvePhysicalPath(cwd: string): string {
   let ancestor = path.resolve(cwd);
   const missing: string[] = [];
   while (path.dirname(ancestor) !== ancestor) {
@@ -205,7 +205,7 @@ function selectExplicitPmRoot(named: string): string {
 
 /** Find a tracker in the current repository, retaining its local target when initialization is required. */
 function discoverPmRootFromAncestors(cwd: string): string | undefined {
-  let current = physicalDiscoveryStart(cwd);
+  let current = resolvePhysicalPath(cwd);
   while (true) {
     const candidateRoot = path.join(current, PM_DIRNAME);
     const candidateSettingsPath = path.join(candidateRoot, SETTINGS_FILENAME);

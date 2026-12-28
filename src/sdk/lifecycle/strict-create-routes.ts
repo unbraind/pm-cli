@@ -26,8 +26,7 @@
  */
 import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
 import { DEFERRED_FIELDS_ITEM_FORMAT_VERSION } from "../../core/item/item-format-version.js";
-import { resolveWorkspaceRoot } from "../../core/store/paths.js";
-import { assertProjectRuntimeFormatGuard } from "../environment/project-runtime-compatibility.js";
+import { assertTrackerItemFormatGuard } from "../environment/project-runtime-compatibility.js";
 import { mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
 import type { WorkflowPolicy, WorkflowPolicyDocument } from "../../core/policy/workflow-policy.js";
 import { readWorkflowPolicies } from "../../core/policy/workflow-policy-store.js";
@@ -125,7 +124,7 @@ export async function readCreateDeferralAdmission(
   if (schemaFieldsRefuseDeferral(runtimeFields)) return false;
   try {
     if (workflowRefusesDeferral(await readWorkflowPolicies(pmRoot), probe, author)) return false;
-    assertProjectRuntimeFormatGuard(resolveWorkspaceRoot(pmRoot), DEFERRED_FIELDS_ITEM_FORMAT_VERSION);
+    assertTrackerItemFormatGuard(pmRoot, DEFERRED_FIELDS_ITEM_FORMAT_VERSION);
     return true;
   } catch {
     return false;

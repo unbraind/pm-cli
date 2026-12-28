@@ -31,37 +31,43 @@ export async function collectTelemetryCompletion(collector, timeoutMs = 90_000, 
   }
 }
 
-/** Parse the documented init/create/list sequence without executing shell syntax. */
-export function readQuickstartCommands(markdown) {
-  const section = markdown.split("## 60 Second Example\n")[1];
-  assert(section, "README is missing its 60 Second Example");
-  const block = section.split("```bash\n")[1]?.split("```")[0];
-  assert(block, "README quickstart is missing its bash block");
-  const commands = block
+/**
+ * Read the first bash block below a heading: an argument list per command, and
+ * `{ file, text }` for a line that writes a file. Nothing runs in a
+ * shell, so a line is either a `pm` command or `echo "text" > file`; every other
+ * shell syntax is refused. `<item-id>` stands for the item that the example
+ * created.
+ */
+export function readDocumentedCommands(markdown, heading) {
+  const section = markdown.split(`${heading}\n`)[1];
+  assert(section, `The document is missing its section ${heading}`);
+  const block = section.split(/^```bash\n/mu)[1]?.split(/^`{3,}[ \t]*\r?$/mu)[0];
+  assert(block, `${heading} is missing its bash block`);
+  return block
     .replaceAll(/\\\r?\n\s*/gu, " ")
     .trim()
     .split(/\r?\n/u)
     .filter(Boolean)
-    .slice(0, 3)
     .map((line) => {
+      const written = line.match(/^echo "([^"`$\\]*)" > ([\w-][\w.-]*)$/u);
+      if (written) return { file: written[2], text: written[1] };
       assert(
-        !/[`$;|&<>]/u.test(line),
-        "README cold start contains unsupported shell syntax",
+        // A shell takes most characters in quotes as they are, but not `, $ and a backslash. Outside, only plain words are safe.
+        !/[`$\\]/u.test(line) && /^[\w\s=,./:@+"'-]*$/u.test(line.replaceAll(/<item-id>|"[^"]*"|'[^']*'/gu, "")),
+        `${heading} contains unsupported shell syntax: ${line}`,
       );
-      const tokens = [...line.matchAll(/"([^"]*)"|'([^']*)'|([^\s"']+)/gu)].map(
-        (match) => match[1] ?? match[2] ?? match[3],
-      );
-      assert(
-        !line.replaceAll(/"[^"]*"|'[^']*'|[^\s"']+/gu, "").trim(),
-        "README cold start has unbalanced quotes",
-      );
-      assert.equal(tokens.shift(), "pm", "README cold start must invoke pm");
+      const word = /(?:"[^"]*"|'[^']*'|[^\s"'])+/gu;
+      assert(!line.replaceAll(word, "").trim(), `${heading} has unbalanced quotes: ${line}`);
+      const tokens = line.match(word).map((token) => token.replaceAll(/"([^"]*)"|'([^']*)'/gu, "$1$2"));
+      assert.equal(tokens.shift(), "pm", `${heading} must invoke pm: ${line}`);
       return tokens;
     });
-  assert.deepEqual(
-    commands.map((args) => args[0]),
-    ["init", "create", "list"],
-  );
+}
+
+/** Read the README example, which starts with init, create and list. */
+export function readQuickstartCommands(markdown) {
+  const commands = readDocumentedCommands(markdown, "## 60 Second Example");
+  assert.deepEqual(commands.slice(0, 3).map((args) => args[0]), ["init", "create", "list"]);
   return commands;
 }
 
@@ -70,6 +76,10 @@ export async function runPackedFirstRun(packageRoot) {
   const root = path.resolve(packageRoot);
   const commands = readQuickstartCommands(
     await readFile(path.join(root, "README.md"), "utf8"),
+  );
+  const linkCommands = readDocumentedCommands(
+    await readFile(path.join(root, "docs", "QUICKSTART.md"), "utf8"),
+    "## Link Work Artifacts",
   );
   const manifest = JSON.parse(
     await readFile(path.join(root, "package.json"), "utf8"),
@@ -103,23 +113,32 @@ export async function runPackedFirstRun(packageRoot) {
     await git(["config", "user.name", "Packed Acceptance"]);
     await git(["config", "user.email", "packed@example.invalid"]);
     const steps = [];
-    for (const args of commands) {
-      const { stdout } = await execute(
-        process.execPath,
-        [path.join(root, "dist", "cli.js"), ...args],
-        {
-          cwd: workspace,
-          env,
-          timeout: 30_000,
-          maxBuffer: 64 * 1024,
-        },
-      );
-      assert(
-        stdout.length > 0 && stdout.length <= 4096,
-        `${args[0]} exceeded its nonempty 4096-character budget`,
-      );
-      steps.push({ command: args[0], output_characters: stdout.length });
-    }
+    /** Run documented commands as written; a link to a file that is not there counts as a failure. */
+    const follow = async (documented, itemId) => {
+      for (const args of documented) {
+        if (!Array.isArray(args)) {
+          await writeFile(path.join(workspace, args.file), `${args.text}\n`);
+          continue;
+        }
+        const { stdout } = await execute(
+          process.execPath,
+          [path.join(root, "dist", "cli.js"), ...args.map((arg) => (arg === "<item-id>" ? itemId : arg))],
+          {
+            cwd: workspace,
+            env,
+            timeout: 30_000,
+            maxBuffer: 64 * 1024,
+          },
+        );
+        assert(
+          stdout.length > 0 && stdout.length <= 4096,
+          `${args[0]} exceeded its nonempty 4096-character budget`,
+        );
+        assert(!stdout.includes("missing_paths"), `pm ${args.join(" ")} links a file that does not exist`);
+        steps.push({ command: args[0], output_characters: stdout.length });
+      }
+    };
+    await follow(commands.slice(0, 3));
     const { stdout } = await execute(
       process.execPath,
       [path.join(root, "dist", "cli.js"), "list", "--json"],
@@ -151,6 +170,13 @@ export async function runPackedFirstRun(packageRoot) {
       );
       return JSON.parse(result.stdout);
     };
+    await follow(commands.slice(3), itemId);
+    const finished = await pm(["get", itemId, "--full"]);
+    assert.equal(finished.item.status, "closed", "The README example must end with a closed item");
+    const linked = await pm(["create", "Task", "Follow the quickstart"]);
+    // The quickstart has to write the files it links itself, also when the README wrote one of the same name.
+    await rm(path.join(workspace, "restore.test.mjs"));
+    await follow(linkCommands, linked.id);
     await git(["add", ".gitattributes", ".gitignore", ".agents/pm"]);
     await git(["commit", "-qm", "Initialize packed workspace"]);
     await git(["branch", "peer"]);

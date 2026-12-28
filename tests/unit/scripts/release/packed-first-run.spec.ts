@@ -14,7 +14,7 @@ import { parse } from "yaml";
 import { createScriptHarness } from "../../../helpers/scriptModule.js";
 import { withTempDir } from "../../../helpers/temp.js";
 import type * as FirstRunModule from "../../../../scripts/release/packed-first-run.mjs";
-import { collectTelemetryCompletion, readQuickstartCommands } from "../../../../scripts/release/packed-first-run.mjs";
+import { collectTelemetryCompletion, readDocumentedCommands, readQuickstartCommands } from "../../../../scripts/release/packed-first-run.mjs";
 
 describe("packed first run", () => {
   it("waits for completion across real delivery batches and rejects missing completion", async () => {
@@ -70,12 +70,11 @@ describe("packed first run", () => {
     const commands = readQuickstartCommands(
       await readFile("README.md", "utf8"),
     );
-    expect(commands.map((args: string[]) => args[0])).toEqual([
-      "init",
-      "create",
-      "list",
-    ]);
+    expect(commands.map((args) => (Array.isArray(args) ? args[0] : args.file))).toEqual(["init", "create", "list", "claim", "update", "restore.test.mjs", "files", "test", "test", "close", "release"]);
     expect(commands[1]).toContain("Fix stale lock restore failure");
+    // A module by its name, so the example works whatever type the reader's package.json declares.
+    expect(commands[5]).toEqual({ file: "restore.test.mjs", text: "import assert from 'node:assert'; assert.ok(true);" });
+    expect(commands[7]).toEqual(["test", "<item-id>", "--add", "command=node --test,timeout_seconds=240"]);
   });
 
   it("refuses missing, reordered, and shell-bearing quickstarts", () => {
@@ -85,23 +84,42 @@ describe("packed first run", () => {
     expect(() => readQuickstartCommands("## 60 Second Example\nEmpty")).toThrow(
       "bash block",
     );
+    const block = (commands: string) => `## 60 Second Example\n\`\`\`bash\n${commands}\n\`\`\``;
+    for (const command of ["other init", "pm list"]) {
+      expect(() => readQuickstartCommands(block(command)), command).toThrow();
+    }
+    // Behind the three expected commands, only the syntax of the line can be refused.
+    const prefix = "pm init\npm create 'example'\npm list";
+    expect(readQuickstartCommands(block(`${prefix}\npm next`))).toHaveLength(4);
     for (const command of [
       "pm init; evil",
-      "other init",
-      "pm list",
+      "pm files <other>",
+      'echo "$HOME" > file',
+      'echo "text" > ../file',
       'pm init "broken',
+      "```oops",
+      "pm list (all)",
+      "pm list *",
+      "pm list # all",
+      "pm list {a,b}",
+      "pm list ~/tracker",
+      "pm list \\(all\\)",
     ]) {
-      expect(() =>
-        readQuickstartCommands(
-          `## 60 Second Example\n\`\`\`bash\n${command}\n\`\`\``,
-        ),
-      ).toThrow();
+      expect(() => readQuickstartCommands(block(`${prefix}\n${command}`)), command).toThrow();
     }
     expect(
       readQuickstartCommands(
         "## 60 Second Example\n```bash\npm init\npm create 'example'\npm list\n```",
       ),
     ).toEqual([["init"], ["create", "example"], ["list"]]);
+    // A longer fence closes the block as well, but one that opens it is refused: a shorter fence inside would be text.
+    expect(() => readDocumentedCommands("## A\n`````bash\npm next\n````\npm list\n`````", "## A")).toThrow("bash block");
+    expect(readDocumentedCommands("## A\n```bash\npm next\n````\npm list", "## A")).toEqual([["next"]]);
+    // A command named echo stays a command, which pm then refuses; only the shell's echo writes a file.
+    expect(readDocumentedCommands("## A\n```bash\npm echo text file.md\necho \"text\" > file.md\n```", "## A")).toEqual([
+      ["echo", "text", "file.md"],
+      { file: "file.md", text: "text" },
+    ]);
   });
 
   it("requires all platform and runtime combinations to consume the same packed artifact", async () => {
@@ -231,7 +249,10 @@ describe("packed first run", () => {
         merge_history: true,
         detached_telemetry: true,
       });
-      expect(receipt.steps).toHaveLength(3);
+      expect(receipt.steps.map((step: { command: string }) => step.command)).toEqual([
+        "init", "create", "list", "claim", "update", "files", "test", "test", "close", "release", // README
+        "files", "docs", "test", // quickstart, for a second item
+      ]);
       vi.resetModules();
       process.argv = process.argv.slice(0, 2);
       await expect(

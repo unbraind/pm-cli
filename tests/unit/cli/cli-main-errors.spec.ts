@@ -66,6 +66,8 @@ import {
   buildResidualDynamicExtensionFlagHelp,
   buildCanonicalExtensionAliases,
   extensionFlagTakesValueForInvocation,
+  findDeclaredExtensionFlag,
+  findInvokedExtensionCommand,
   buildDynamicExtensionCommandMetadataHelp,
   buildDynamicExtensionHelpOptionSummaries,
   collectDynamicExtensionFlagHelpByCommand,
@@ -543,6 +545,7 @@ describe("CLI main error helpers", () => {
             { long: "--count", value_type: "number" },
             { long: "--label", type: "string" },
             { long: "--token", required: true },
+            { long: "--from <tracker>", short: "-F", required: true },
           ],
         },
       ],
@@ -558,15 +561,35 @@ describe("CLI main error helpers", () => {
         },
       ],
     ]);
-    expect(extensionFlagTakesValueForInvocation(["todos", "sync", "items.json"], "todos", "--allow-empty", descriptors)).toBe(false);
-    expect(extensionFlagTakesValueForInvocation(["--name", "todos", "todos", "sync"], "todos", "--allow-empty", descriptors)).toBe(false);
-    expect(extensionFlagTakesValueForInvocation(["todos", "sync", "--source", "todos"], "todos", "--allow-empty", descriptors)).toBe(false);
-    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "todos", "--source", descriptors)).toBe(true);
-    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "todos", "--label", descriptors)).toBe(true);
-    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "todos", "--missing", descriptors)).toBeUndefined();
-    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "missing", "--source", descriptors)).toBeUndefined();
-    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "todos", "--count", descriptors)).toBe(true);
-    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "todos", "--token", descriptors)).toBe(true);
+    expect(extensionFlagTakesValueForInvocation(["todos", "sync", "items.json"], "--allow-empty", descriptors)).toBe(false);
+    expect(extensionFlagTakesValueForInvocation(["--author", "todos", "todos", "sync"], "--allow-empty", descriptors)).toBe(false);
+    expect(extensionFlagTakesValueForInvocation(["todos", "sync", "--source", "todos"], "--allow-empty", descriptors)).toBe(false);
+    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "--source", descriptors)).toBe(true);
+    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "--label", descriptors)).toBe(true);
+    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "--missing", descriptors)).toBeUndefined();
+    expect(extensionFlagTakesValueForInvocation(["missing", "sync"], "--source", descriptors)).toBeUndefined();
+    expect(extensionFlagTakesValueForInvocation(["--json"], "--source", descriptors)).toBeUndefined();
+    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "--count", descriptors)).toBe(true);
+    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "--token", descriptors)).toBe(true);
+    // A declaration with its value name inline is found by the plain flag, and by its short spelling.
+    const { descriptor, end } = findInvokedExtensionCommand(["--author", "todos", "todos", "sync", "todos"], descriptors)!;
+    expect(end).toBe(4);
+    // With something between the words of a longer command, the parser may have run that one.
+    const nested = new Map(["build", "build run", "build run all"].map((command) => [command, { ...descriptor, command }]));
+    const invoked = (...argv: string[]) => { const found = findInvokedExtensionCommand(argv, nested); return found && [found.descriptor.command, found.end, found.isAmbiguous]; };
+    expect(invoked("build", "run", "spec")).toEqual(["build run", 2, false]);
+    expect(invoked("build", "--json", "run", "spec")).toEqual(["build", 1, true]);
+    expect(invoked("build", "spec")).toEqual(["build", 1, false]);
+    expect(invoked("build", "--", "run")).toEqual(["build", 1, true]);
+    expect(invoked("build", "--cache", "x", "run")).toEqual(["build", 1, true]);
+    expect(invoked("build", "run", "--cache", "x", "all")).toEqual(["build run", 2, true]);
+    expect(findInvokedExtensionCommand(["build", "--path", "run", "run"], new Map([["build run", descriptor]]))).toMatchObject({ isAmbiguous: true });
+    expect(invoked("--json")).toBeUndefined();
+    expect(invoked("list", "build")).toBeUndefined();
+    for (const spelling of ["--from", "-F"]) {
+      expect(findDeclaredExtensionFlag(descriptor, spelling)).toEqual({ takesValue: true, isPlain: true, spellings: ["--from", "-F"] });
+    }
+    expect(findDeclaredExtensionFlag(undefined, "--from")).toBeUndefined();
   });
 
   it("maps flattened aliases only within the same extension registration", () => {

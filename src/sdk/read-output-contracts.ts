@@ -534,18 +534,19 @@ type ProducerResultFor<Result, Options> = OutputLimitResultFor<
 
 /** Distribute over option variants so every possible budget omission and sparse page remains visible. */
 export type PmReadOutputResultFor<Result, Options> = Options extends unknown
-  ? "outputSession" extends keyof Options
-    ? [Options["outputSession"]] extends [undefined]
+  ? [("outputSession" | "output_session") & keyof Options] extends [never]
+    ? [("outputBudget" | "output_budget" | "outputCursor" | "output_cursor") & keyof Options] extends [never]
+      ? ProducerResultFor<Result, Options>
+      : ReadOutputEnvelope<ProducerResultFor<Result, Options>>
+    : IsSessionUnset<ReadOutputSessionOption<Options>> extends true
       ? ReadOutputEnvelope<ProducerResultFor<Result, Options>>
       : PmReadOutputResult<ProducerResultFor<Result, Options>>
-    : "outputBudget" extends keyof Options
-      ? ReadOutputEnvelope<ProducerResultFor<Result, Options>>
-      : "outputCursor" extends keyof Options
-        ? ReadOutputEnvelope<ProducerResultFor<Result, Options>>
-        : ProducerResultFor<Result, Options>
   : never;
 
-/** Infer possible session values from either spelling accepted by the direct helper. */
+/** Whether a read certainly carries no session: a value nothing is known about can be one. */
+type IsSessionUnset<Session> = IsAny<Session> extends true ? false : [Session] extends [undefined] ? true : false;
+
+/** Infer possible session values from either spelling a read accepts. */
 type ReadOutputSessionOption<Options> =
   | ("outputSession" extends keyof Options ? Options["outputSession"] : never)
   | ("output_session" extends keyof Options ? Options["output_session"] : never);

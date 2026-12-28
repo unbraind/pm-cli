@@ -22,6 +22,13 @@ const FLAGS = [
   { long: "--legacy", value_type: "string", enabled: false, description: "Disabled flag" },
 ];
 
+/** Declarations whose spelling a retry must read as the parser does: an inline value name, a strict list, one short letter. */
+const EDGE_FLAGS = [
+  { long: "--from <tracker>", required: true, description: "Source tracker" },
+  { long: "--ids", short: "-i", value_type: "number", value_validation: "strict", list: true, required: true, description: "Required strict list" },
+  { short: "-S", value_name: "order", required: true, description: "Short letter only" },
+];
+
 /**
  * `probe option` echoes its options and counts handler runs; `probe report`
  * declares structured rows and returns whatever shape `--shape` asks for, so
@@ -40,6 +47,10 @@ const EXTENSION_SOURCE = [
   "export default {",
   "  activate(api) {",
   `    api.registerCommand({ name: 'probe option', flags: ${JSON.stringify(FLAGS)}, run: (context) => ({ runs: ++runs, options: context.options }) });`,
+  "    api.registerCommand({ name: 'build', flags: [{ long: '--cache [dir]' }], run: () => ({}) });",
+  "    api.registerCommand({ name: 'build run', arguments: [{ name: 'file', required: true }], flags: [{ long: '--cache', required: true }], run: () => ({}) });",
+  `    for (const name of ['probe edge', 'edges']) api.registerCommand({ name, flags: ${JSON.stringify(EDGE_FLAGS)}, run: (context) => ({ options: context.options, args: context.args }) });`,
+  "    api.registerFlags('history redact', ['--rationale', '--ticket'].map((long) => ({ long, value_type: 'string', required: true })));",
   "    api.registerCommand({",
   "      name: 'probe report',",
   "      read_output: { row_keys: ['rows'] },",
@@ -74,7 +85,7 @@ interface Refusal {
   field?: string;
   required?: string;
   examples?: string[];
-  recovery?: { missing?: string[] };
+  recovery?: { missing?: string[]; suggested_retry?: string };
   detail?: string;
   details?: { extension?: string; [key: string]: unknown };
 }
@@ -98,6 +109,84 @@ async function directRefusal(run: () => Promise<unknown>): Promise<Refusal & { m
 }
 
 describe("direct-caller extension option contract", () => {
+  it("keeps the added options when the matcher of a history redaction is hidden (GH-1927)", async () => {
+    await withTempPmPath(async (context) => {
+      await installProbeExtension(context);
+      const refuse = () => {
+        const result = context.runCli(["history", "redact", "pm-a1", "--literal", "matcher-text", "--dry-run", "--json"]);
+        expect(result.code).toBe(2);
+        expect(result.stderr).not.toContain("matcher-text");
+        const refusal = JSON.parse(result.stderr) as { code: string; recovery: Record<string, unknown> };
+        expect(refusal).toMatchObject({ code: "missing_required_option", recovery: { missing: ["--rationale", "--ticket"] } });
+        return refusal.recovery;
+      };
+      if (process.platform !== "win32") {
+        expect(refuse().suggested_retry).toBe('pm history redact --rationale "<value>" --ticket "<value>" pm-a1 --literal "[redacted]" --dry-run --json');
+      }
+      // cmd.exe cannot carry the hidden matcher unchanged, so the arguments stand alone.
+      context.env.PM_COMMAND_SHELL = "cmd";
+      const listed = refuse();
+      expect(listed.suggested_retry_args).toEqual(["history", "redact", "--rationale", "<value>", "--ticket", "<value>", "pm-a1", "--literal", "[redacted]", "--dry-run", "--json"]);
+      expect(listed).not.toHaveProperty("suggested_retry");
+    });
+  });
+
+  // `-t` belongs to `--title`, so a declaration with it is not registered.
+  it.each([
+    ["{ long: '--ticket <id>', short: '-t', required: true }", "--ticket", undefined],
+    ["{ short: '-t', value_type: 'string', required: true }", "-t", undefined],
+    ["{ long: '--ticket <id>', short: '-K', required: true }", "--ticket", 'pm create --ticket "<value>" Task Example --json'],
+    ["{ short: '-K', value_type: 'string', required: true }", "-K", 'pm create -K "<value>" Task Example --json'],
+  ])("offers a retry only with an option that the core command registered: %s (GH-1927)", async (flag, missing, retry) => {
+    await withTempPmPath(async (context) => {
+      const extensionDir = path.join(context.pmPath, "extensions", "ticket-ext");
+      await mkdir(extensionDir, { recursive: true });
+      await writeFile(path.join(extensionDir, "manifest.json"), JSON.stringify({ name: "ticket-ext", version: "1.0.0", entry: "./index.mjs", capabilities: ["schema"] }), "utf8");
+      await writeFile(path.join(extensionDir, "index.mjs"), `export default { activate(api) { api.registerFlags('create', [${flag}]); } };`, "utf8");
+      const { recovery } = JSON.parse(context.runCli(["create", "Task", "Example", "--json"]).stderr) as { recovery: Record<string, unknown> };
+      expect(recovery.missing).toEqual([missing]);
+      // The test harness puts an output option of its own before the command.
+      expect((recovery.suggested_retry as string | undefined)?.replace("--full-changed-fields ", "")).toBe(retry);
+    });
+  });
+
+  it("offers a retry that works for every declared form, in one step (GH-1927)", async () => {
+    await withTempPmPath(async (context) => {
+      await installProbeExtension(context);
+      const refuse = (argv: string[]) => {
+        const result = context.runCli(["--json", ...argv]);
+        expect(result.code).toBe(2);
+        return JSON.parse(result.stderr) as { code: string; recovery: { missing: string[]; suggested_retry: string } };
+      };
+      const all = '--from "<value>" --ids "<value>" -S "<value>"';
+      expect(refuse(["probe", "edge"]).recovery).toMatchObject({ missing: ["--from", "--ids", "-S"], suggested_retry: `pm --json probe edge ${all}` });
+      expect(refuse(["probe", "edge", "--", "tail"]).recovery.suggested_retry).toBe(`pm --json probe edge ${all} -- tail`);
+      // A root-only flag that the command does not declare is refused first: a retry would only repeat it.
+      expect(context.runCli(["--json", "probe", "edge", "--all"]).stderr).toContain("Unknown option '--all'");
+      // The value of a global option can have the name of a command.
+      expect(refuse(["--author", "probe", "edges", "-S", "up"]).recovery).toMatchObject({
+        missing: ["--from", "--ids"],
+        suggested_retry: 'pm --json --author probe edges --from "<value>" --ids "<value>" -S up',
+      });
+      // An option that the parent command declares as well could take the operand behind it.
+      const shared = refuse(["build", "run", "spec"]).recovery;
+      expect(shared.missing).toEqual(["--cache"]);
+      expect(shared).not.toHaveProperty("suggested_retry");
+      // With something between the words of the command, its end is not certain.
+      const parted = refuse(["probe", "--author", "edge", "edge", "tail"]).recovery;
+      expect(parted.missing).toEqual(["--from", "--ids", "-S"]);
+      expect(parted).not.toHaveProperty("suggested_retry");
+      // An empty list is there but holds nothing: only the caller can replace it, so no retry repeats it.
+      const emptied = refuse(["probe", "edge", "-S", "up", "-i", ""]).recovery;
+      expect(emptied.missing).toEqual(["--from", "--ids"]);
+      expect(emptied).not.toHaveProperty("suggested_retry");
+      // Operands after the terminator can look like options, and supply none.
+      expect(refuse(["probe", "edge", "--from", "x", "-S", "up", "--", "--ids", "7"]).recovery.missing).toEqual(["--ids"]);
+      const replayed = context.runCli(["--json", "probe", "edge", "--from", "x", "--ids", "7", "-S", "up", "--", "tail", "--unknown", "-S", "down"], { expectJson: true });
+      expect(replayed.json).toMatchObject({ options: { from: "x", ids: [7], s: "up" }, args: ["tail", "--unknown", "-S", "down"] });
+    });
+  });
+
   it("refuses a missing required flag, an undeclared key and a disabled flag with the CLI codes, before the handler runs", async () => {
     await withTempPmPath(async (context) => {
       const entry = await installProbeExtension(context);
@@ -148,6 +237,21 @@ describe("direct-caller extension option contract", () => {
           examples: ["pm probe option --from-tracker <value>"],
           recovery: { missing: ["--from-tracker"] },
         });
+        // Two missing flags take one refusal, and its retry is complete: only the values are left to fill in (GH-1927).
+        for (const run of Object.values(callers)) {
+          expect(await directRefusal(() => run({}))).toMatchObject({
+            recovery: { missing: ["--from-tracker", "--tags"] },
+            details: { missing: [{ flag: "--from-tracker", field: "fromTracker" }, { flag: "--tags", field: "tags" }] },
+          });
+        }
+        const cliMissingBoth = await cliRefusal(context, ["probe", "option"]);
+        expect(cliMissingBoth.recovery).toMatchObject({
+          missing: ["--from-tracker", "--tags"],
+          suggested_retry: 'pm probe option --from-tracker "<value>" --tags "<value>" --json',
+        });
+        expect(cliMissingBoth).not.toHaveProperty("details");
+        const replayed = context.runCli(["probe", "option", "--json", "--from-tracker", "x", "--tags", "a"], { expectJson: true });
+        expect(replayed.code).toBe(0);
         expect(await cliRefusal(context, ["probe", "option", "--from-tracker", "x", "--tags", "a", "--legacy", "v"])).toMatchObject({
           code: "extension_option_disabled",
         });

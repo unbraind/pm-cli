@@ -15,6 +15,7 @@ import {
   readSettings,
   resolvePmRoot,
 } from "../sdk/runtime-primitives.js";
+import { assertInitTargetCompatibility } from "./runtime/command-target-compatibility.js";
 import {
   renderPmCommandAliasMigrationHint,
   resolvePmCommandAlias,
@@ -1157,12 +1158,16 @@ function registerLifecycleCommand(
 }
 
 async function runInitCommandAction(
+  executingVersion: string,
   prefix: string | undefined,
   options: Record<string, unknown>,
   command: Command,
 ): Promise<void> {
   const globalOptions = getGlobalOptions(command);
   const startedAt = Date.now();
+  const workspace = typeof options.workspace === "string" ? options.workspace : undefined;
+  // Judged here, with what the command runs with: before the action, an extension could still change it (pm-rjcxnk).
+  assertInitTargetCompatibility(executingVersion, { operand: prefix, path: globalOptions.path, workspace });
   const result = await runInit(prefix, globalOptions, {
     idPrefix:
       typeof options.idPrefix === "string" ? options.idPrefix : undefined,
@@ -1178,8 +1183,7 @@ async function runInitCommandAction(
     withPackages: options.withPackages === true,
     mergeFence: options.mergeFence !== false,
     force: options.force === true,
-    workspace:
-      typeof options.workspace === "string" ? options.workspace : undefined,
+    workspace,
   });
   const verbose = options.verbose === true;
   // JSON in any spelling is for programs, so it carries the full result, effective telemetry included (GH-1852).
@@ -1365,7 +1369,7 @@ export function registerSetupCommands(program: Command): void {
         options: Record<string, unknown>,
         command,
       ) => {
-        await runInitCommandAction(prefix, options, command);
+        await runInitCommandAction(program.version()!, prefix, options, command);
       },
     );
 

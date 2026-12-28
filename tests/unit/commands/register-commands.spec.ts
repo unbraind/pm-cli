@@ -354,6 +354,7 @@ function buildProgram(): Command {
   const program = new Command();
   program
     .name("pm")
+    .version("9999.0.0")
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .option("--path <value>", "Tracker storage path")
@@ -4279,7 +4280,8 @@ describe("setup command actions", () => {
   });
 
   it("forwards all init setup options through to runInit", async () => {
-    await runCli(
+    // Without --path, which init refuses beside --workspace.
+    await buildProgram().parseAsync([
       "init",
       "demo",
       "--preset",
@@ -4294,7 +4296,7 @@ describe("setup command actions", () => {
       "--force",
       "--workspace",
       "./workspace",
-    );
+    ], { from: "user" });
     expect(vi.mocked(runInit)).toHaveBeenLastCalledWith(
       "demo",
       expect.anything(),

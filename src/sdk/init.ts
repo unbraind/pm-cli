@@ -4,7 +4,6 @@
  * Implements the pm init command surface and its agent-facing runtime behavior.
  */
 import fs from "node:fs/promises";
-import { existsSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
@@ -42,7 +41,7 @@ import {
 import type { GlobalOptions } from "../core/shared/command-types.js";
 import { readAuthorEnvironment, resolveAuthor } from "../core/shared/author.js";
 import { PmCliError } from "../core/shared/errors.js";
-import { renderReplayablePath, resolveGlobalPmRoot, resolveNamedFolder, resolvePmRoot } from "../core/store/paths.js";
+import { renderReplayablePath, resolveGlobalPmRoot } from "../core/store/paths.js";
 import { resolveTelemetryEnvironmentPolicy } from "../core/telemetry/policy.js";
 import { isSettingsReadFallback, readSettings, writeSettings, type WriteSettingsOptions } from "../core/store/settings.js";
 import { ensurePmGitignore } from "./workspace.js";
@@ -55,7 +54,10 @@ import {
   type InitAgentGuidanceMode,
   type InitAgentGuidanceSummary,
 } from "./init-agent-guidance.js";
+import { isPathLikeInitTarget, resolveInitInvocation, type InitTargetResolution } from "./environment/init-target.js";
 import { findGitWorkspaceRoot, installMergeFence } from "./merge/install.js";
+
+export type { InitTargetResolution } from "./environment/init-target.js";
 
 /** Symbol key for the captured working directory of an in-process init call. */
 export const INIT_INVOCATION_CWD: unique symbol = Symbol.for(
@@ -94,22 +96,6 @@ export interface InitRegisteredTypePresetSummary {
 export type InitAgentGuidanceResult = InitAgentGuidanceSummary & {
   next_steps: string[];
 };
-
-/** Describes how init resolved the tracker and optional workspace target. */
-export interface InitTargetResolution {
-  /** Value that configures or reports mode for this contract. */
-  mode: "workspace-discovery" | "tracker-path" | "workspace-path";
-  /** Value that configures or reports tracker root for this contract. */
-  tracker_root: string;
-  /** Value that configures or reports workspace root for this contract. */
-  workspace_root?: string;
-  /** How workspace discovery related the invocation directory to the selected tracker. */
-  discovery?: "current" | "ancestor";
-  /** Directory from which workspace discovery was requested. */
-  requested_cwd?: string;
-  /** Explicit tracker root that creates a new workspace in the invocation directory. */
-  suggested_current_tracker_root?: string;
-}
 
 /** Documents the init result payload exchanged by command, SDK, and package integrations. */
 export interface InitResult {
@@ -441,91 +427,6 @@ function normalizeOptionalInitAuthor(
     throw new PmCliError("--author must not be empty", EXIT_CODE.USAGE);
   }
   return normalized;
-}
-
-function isPathLikeInitTarget(rawValue: string | undefined): boolean {
-  if (rawValue === undefined) {
-    return false;
-  }
-  const trimmed = rawValue.trim();
-  if (trimmed.length === 0) {
-    return false;
-  }
-  return (
-    path.isAbsolute(trimmed) ||
-    /^[a-z]:/iu.test(trimmed) ||
-    trimmed.startsWith(".") ||
-    trimmed.includes("/") ||
-    trimmed.includes("\\")
-  );
-}
-
-function resolveInitInvocation(
-  cwd: string,
-  global: GlobalOptions,
-  prefixArg: string | undefined,
-  workspaceArg?: string,
-): {
-  pmRoot: string;
-  prefixArg: string | undefined;
-  target: InitTargetResolution;
-} {
-  const normalizedWorkspace = workspaceArg?.trim();
-  if (workspaceArg !== undefined && normalizedWorkspace?.length === 0) {
-    throw new PmCliError("--workspace must not be empty", EXIT_CODE.USAGE);
-  }
-  if (normalizedWorkspace !== undefined) {
-    if (global.path !== undefined || isPathLikeInitTarget(prefixArg)) {
-      throw new PmCliError(
-        "--workspace cannot be combined with --pm-path/--path or a path-like positional target.",
-        EXIT_CODE.USAGE,
-      );
-    }
-    const workspaceRoot = path.resolve(cwd, normalizedWorkspace);
-    const pmRoot = path.join(workspaceRoot, ".agents", "pm");
-    return {
-      pmRoot,
-      prefixArg,
-      target: {
-        mode: "workspace-path",
-        tracker_root: pmRoot,
-        workspace_root: workspaceRoot,
-      },
-    };
-  }
-  if (global.path === undefined && isPathLikeInitTarget(prefixArg)) {
-    const named = resolveNamedFolder(cwd, prefixArg!);
-    // The folder itself is the target, which --force may turn into a root-level tracker. Only the settings.json of
-    // another tool is never taken over (GH-1902).
-    const positionalTarget = existsSync(path.join(named, "settings.json")) ? resolvePmRoot(cwd, named) : named;
-    return {
-      pmRoot: positionalTarget,
-      prefixArg: undefined,
-      target: { mode: "tracker-path", tracker_root: positionalTarget },
-    };
-  }
-  const pmRoot = resolvePmRoot(cwd, global.path);
-  const currentTrackerRoot = path.join(path.resolve(cwd), ".agents", "pm");
-  const discoveredWorkspaceRoot = path.dirname(path.dirname(pmRoot));
-  const discovery =
-    path.resolve(pmRoot) === currentTrackerRoot ? "current" : "ancestor";
-  return {
-    pmRoot,
-    prefixArg,
-    target:
-      global.path === undefined
-        ? {
-            mode: "workspace-discovery",
-            tracker_root: pmRoot,
-            workspace_root: discoveredWorkspaceRoot,
-            discovery,
-            requested_cwd: path.resolve(cwd),
-            ...(discovery === "ancestor"
-              ? { suggested_current_tracker_root: currentTrackerRoot }
-              : {}),
-          }
-        : { mode: "tracker-path", tracker_root: pmRoot },
-  };
 }
 
 /** Resolves the optional positional and flag-oriented id-prefix inputs, accepting equivalent normalized spellings and rejecting ambiguous conflicts. */
@@ -1471,7 +1372,8 @@ export async function runInit(
 
   const configuredWorkspaceRoot = resolveInitWorkspaceRoot(invocation.target);
   const gitWorkspaceRoot = await findGitWorkspaceRoot(
-    configuredWorkspaceRoot ?? path.dirname(pmRoot),
+    // A tracker at the root of a checkout belongs to that checkout, not to a repository around it.
+    configuredWorkspaceRoot ?? pmRoot,
   );
   const workspaceRoot = configuredWorkspaceRoot ?? gitWorkspaceRoot;
   const agentGuidance = await applyInitAgentGuidance({

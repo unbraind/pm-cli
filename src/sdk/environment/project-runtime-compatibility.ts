@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { BASELINE_ITEM_FORMAT_VERSION, requiredItemFormatVersion } from "../../core/item/item-format-version.js";
-import { resolveWorkspaceRoot } from "../../core/store/paths.js";
+import { resolvePhysicalPath, resolvePmRoot, resolveWorkspaceRoot } from "../../core/store/paths.js";
 import type { ItemMetadata } from "../../types/index.js";
 
 export { PmCliError };
@@ -87,6 +87,9 @@ const GLOBAL_VALUE_FLAGS = new Set([
 const VERSION_PATTERN = /\b(\d{4})\.(\d{1,2})\.(\d{1,2})(?:-(\d+))?\b/u;
 /** First pm release whose history writer and reader support item-hash epoch 3. */
 export const HISTORY_ITEM_HASH_VERSION_3_INTRODUCED_IN = "2026.8.31";
+
+/** First pm release that refuses an item format it cannot read. */
+const ITEM_FORMAT_ADMISSION_INTRODUCED_IN = "2026.10.10";
 
 /** Return whether an invocation includes one of the exact mutation switches. */
 function hasAnyToken(
@@ -396,6 +399,13 @@ function dependencyDeclarations(packageJson: Record<string, unknown>): string[] 
   });
 }
 
+/** The pin of a range that starts with no full version (`2026.9.x`, `<2027 >=2026.9`): the lowest version it allows, if it has one. */
+function partialRangePin(specification: string): ReturnType<typeof dependencyPins> {
+  const range = /\d{4}/u.test(specification) ? analyzeSemverRange(specification) : null;
+  if (range === null || parseDateVersion(range.lowest.version) === null) return [];
+  return [{ version: range.lowest.version, constraint: range.bounded ? "range" : "minimum", declaration: specification, history_epoch_compatible: range.readsHistoryEpoch }];
+}
+
 /** Extract every supported pm declaration without letting one section hide another. */
 function dependencyPins(
   packageJson: Record<string, unknown>,
@@ -409,7 +419,7 @@ function dependencyPins(
     const version = /^[<!]/u.test(specification)
       ? undefined
       : specification.match(VERSION_PATTERN)?.[0];
-    if (!version) return [];
+    if (!version) return partialRangePin(specification);
     const exact = /^(?:=|v)?\d{4}\.\d{1,2}\.\d{1,2}(?:-\d+)?$/u.test(
       specification,
     );
@@ -536,21 +546,84 @@ export function discoverProjectRuntimeVersionPins(
   return pins;
 }
 
+/** The project that owns a tracker, with the pm versions it pins. */
+export interface TrackerProjectRuntime {
+  /** Folder whose manifests and lockfiles govern changes to the tracker. */
+  projectRoot: string;
+  /** Every pin found there; empty when the project pins no pm version. */
+  pins: ProjectRuntimeVersionPin[];
+}
+
+/**
+ * Find the project that governs changes to a tracker, wherever the command runs
+ * (GH-1917). The tracker is `pmRoot`, or the one a command selects: `path`, else
+ * PM_PATH, else discovery from `cwd`. Starting at the tracker's own workspace,
+ * the nearest folder that pins pm counts, up to the root of the Git repository.
+ * Outside a repository, only the nearest folder with a package.json counts
+ * besides the workspace, so a manifest further up, in a home folder for example,
+ * never governs a project that is not part of it.
+ */
+export function discoverTrackerProjectRuntime(selection: { cwd: string; path?: string } | { pmRoot: string }): TrackerProjectRuntime {
+  const folders = listTrackerProjectFolders("pmRoot" in selection ? selection.pmRoot : resolvePmRoot(selection.cwd, selection.path));
+  for (const projectRoot of folders) {
+    const pins = discoverProjectRuntimeVersionPins(projectRoot);
+    if (pins.length > 0) return { projectRoot, pins };
+  }
+  return { projectRoot: folders[0], pins: [] };
+}
+
+/** Folders that can hold the pin of a tracker, nearest first: writes follow a link, so the folder it leads to comes first. */
+function listTrackerProjectFolders(pmRoot: string): string[] {
+  return [...new Set([resolvePhysicalPath(pmRoot), pmRoot].flatMap((root) => listGoverningFolders(resolveWorkspaceRoot(root))))];
+}
+
+/** Folders whose manifest can govern a workspace, nearest first. */
+function listGoverningFolders(workspaceRoot: string): string[] {
+  const folders = [workspaceRoot];
+  while (path.dirname(folders.at(-1)!) !== folders.at(-1)) folders.push(path.dirname(folders.at(-1)!));
+  const holds = (name: string) => (folder: string): boolean => fs.existsSync(path.join(folder, name));
+  const repository = folders.findIndex(holds(".git"));
+  return repository >= 0 ? folders.slice(0, repository + 1) : [workspaceRoot, folders.find(holds("package.json")) ?? workspaceRoot];
+}
+
+/**
+ * Whether each pm declaration of a manifest allows a version that cannot refuse
+ * a guarded item format, also for a range that names no version (`*`). Opaque
+ * references (`latest`, `workspace:*`) are left out; the installed or locked
+ * version governs them.
+ */
+function readItemFormatAdmissions(projectRoot: string): Array<{ declaration: string; allowsOlder: boolean }> {
+  return dependencyDeclarations(readJsonRecord(path.join(projectRoot, "package.json")) ?? {}).flatMap((declaration) => {
+    const range = analyzeSemverRange(declaration);
+    return range === null ? [] : [{ declaration, allowsOlder: range.lowest.major < 2026 || comparePmDateVersions(range.lowest.version, ITEM_FORMAT_ADMISSION_INTRODUCED_IN) === -1 }];
+  });
+}
+
+/** What a declared range allows, or null for a reference that is no range. Loads semver only when a project declares pm. */
+function analyzeSemverRange(declaration: string): { lowest: { major: number; version: string }; bounded: boolean; readsHistoryEpoch: boolean } | null {
+  const { intersects, minVersion, validRange } = createRequire(import.meta.url)("semver") as typeof import("semver");
+  const lowest = validRange(declaration) === null ? null : minVersion(declaration);
+  if (lowest === null) return null;
+  return { lowest, bounded: !intersects(declaration, ">=9999.0.0"), readsHistoryEpoch: intersects(declaration, `>=${HISTORY_ITEM_HASH_VERSION_3_INTRODUCED_IN}`) };
+}
+
+/**
+ * Refuse a guarded item format for a tracker whose project pins a pm that cannot
+ * refuse it. The project is the one {@link discoverTrackerProjectRuntime} finds,
+ * so a pin at the root of a repository also protects the trackers of its packages.
+ */
+export function assertTrackerItemFormatGuard(pmRoot: string, formatVersion: number): void {
+  if (formatVersion <= BASELINE_ITEM_FORMAT_VERSION) return;
+  const projectRoot = listTrackerProjectFolders(pmRoot).find((folder) => readItemFormatAdmissions(folder).length > 0 || discoverProjectRuntimeVersionPins(folder).length > 0);
+  if (projectRoot !== undefined) assertProjectRuntimeFormatGuard(projectRoot, formatVersion);
+}
+
 /** Refuse guarded-format writes while the owning project still selects a host predating format admission. */
 export function assertProjectRuntimeFormatGuard(projectRoot: string, formatVersion: number): void {
   if (formatVersion <= 1) return;
-  const { minVersion, lt } = createRequire(import.meta.url)("semver") as typeof import("semver");
-  const declaration = dependencyDeclarations(readJsonRecord(path.join(projectRoot, "package.json")) ?? {}).find((specification) => {
-    try {
-      const minimum = minVersion(specification);
-      return minimum !== null && lt(minimum, "2026.10.10");
-    } catch {
-      // Opaque package references are governed by their installed/lock-resolved pin.
-      return false;
-    }
-  });
+  const declaration = readItemFormatAdmissions(projectRoot).find((admission) => admission.allowsOlder)?.declaration;
   const incompatible = declaration === undefined
-    ? discoverProjectRuntimeVersionPins(projectRoot).find((pin) => comparePmDateVersions(pin.version, "2026.10.10") === -1)
+    ? discoverProjectRuntimeVersionPins(projectRoot).find((pin) => comparePmDateVersions(pin.version, ITEM_FORMAT_ADMISSION_INTRODUCED_IN) === -1)
     : { version: declaration, source: "package.json" };
   if (!incompatible) return;
   throw new PmCliError(`The project selects pm ${incompatible.version}, which cannot safely refuse item format ${formatVersion}.`, EXIT_CODE.CONFLICT, {
@@ -570,7 +643,7 @@ export function assertProjectRuntimeFormatGuard(projectRoot: string, formatVersi
 export function stampRequiredItemFormat(metadata: ItemMetadata, pmRoot: string): void {
   const requiredFormat = requiredItemFormatVersion(metadata);
   if (requiredFormat <= BASELINE_ITEM_FORMAT_VERSION) return;
-  assertProjectRuntimeFormatGuard(resolveWorkspaceRoot(pmRoot), requiredFormat);
+  assertTrackerItemFormatGuard(pmRoot, requiredFormat);
   metadata.pm_format_version = requiredFormat;
 }
 
@@ -610,24 +683,32 @@ export function isProjectMutatingInvocation(argv: readonly string[]): boolean {
     : MUTATING_COMMANDS.has(command);
 }
 
-/** Inspect whether one invocation is compatible with the project's newest pin. */
-export function inspectProjectRuntimeCompatibility(options: {
+/** One invocation to judge against the pm versions a project pins. */
+export interface ProjectRuntimeCompatibilityOptions {
+  /** Version of the running pm. */
   executingVersion: string;
+  /** Folder of the project; {@link discoverTrackerProjectRuntime} finds the one that owns a tracker. */
   projectRoot: string;
+  /** Pins already discovered in `projectRoot`; read from it when omitted. */
+  pins?: readonly ProjectRuntimeVersionPin[];
+  /** CLI arguments after the executable. */
   argv: readonly string[];
+  /** Explicit recovery override for one invocation. */
   allowStale?: boolean;
-}): ProjectRuntimeCompatibilityResult {
+}
+
+/** The project's pins that the running version can be compared with, newest first. */
+function comparablePins(options: ProjectRuntimeCompatibilityOptions): ProjectRuntimeVersionPin[] {
+  return (options.pins ?? discoverProjectRuntimeVersionPins(options.projectRoot))
+    .filter((pin) => comparePmDateVersions(pin.version, options.executingVersion) !== null)
+    .sort((left, right) => comparePmDateVersions(right.version, left.version) as number);
+}
+
+/** Inspect whether one invocation is compatible with the project's newest pin. */
+export function inspectProjectRuntimeCompatibility(options: ProjectRuntimeCompatibilityOptions): ProjectRuntimeCompatibilityResult {
   const command = commandTokenFromArgv(options.argv)?.command;
   const mutating = isProjectMutatingInvocation(options.argv);
-  const pins = discoverProjectRuntimeVersionPins(options.projectRoot)
-    .filter(
-      (pin) =>
-        comparePmDateVersions(pin.version, options.executingVersion) !== null,
-    )
-    .sort(
-      (left, right) =>
-        comparePmDateVersions(right.version, left.version) as number,
-    );
+  const pins = comparablePins(options);
   const newest = pins[0];
   const stale =
     newest !== undefined &&
@@ -684,13 +765,14 @@ export function inspectProjectRuntimeCompatibility(options: {
   };
 }
 
+/** Name the file that holds the pin a refusal rests on, and the project it protects. */
+function pinLocation(projectRoot: string, source: ProjectRuntimeVersionPin["source"] | undefined): { path: string; required: string } {
+  const file = path.join(projectRoot, source === "installed-package" ? path.join("node_modules", PACKAGE_NAME, "package.json") : String(source));
+  return { path: file, required: `Change the project in ${projectRoot} only with a pm version that fits its pin in ${file}.` };
+}
+
 /** Refuse stale mutations with a stable SDK error and package-neutral recovery. */
-export function assertProjectRuntimeCompatibility(options: {
-  executingVersion: string;
-  projectRoot: string;
-  argv: readonly string[];
-  allowStale?: boolean;
-}): ProjectRuntimeCompatibilityResult {
+export function assertProjectRuntimeCompatibility(options: ProjectRuntimeCompatibilityOptions): ProjectRuntimeCompatibilityResult {
   const result = inspectProjectRuntimeCompatibility(options);
   if (result.compatible) return result;
   if (result.history_epoch_incompatible) {
@@ -700,6 +782,7 @@ export function assertProjectRuntimeCompatibility(options: {
       {
         code: "project_runtime_history_epoch_incompatible",
         reason: result.incompatible_source,
+        ...pinLocation(options.projectRoot, result.incompatible_source),
         why: `The pinned runtime cannot read item_hash_version ${result.writer_item_hash_version}; allowing the write would break its health and validation gates.`,
         nextSteps: [
           `Upgrade the project's ${PACKAGE_NAME} pin to ${HISTORY_ITEM_HASH_VERSION_3_INTRODUCED_IN} or newer before mutating tracker history.`,
@@ -715,6 +798,7 @@ export function assertProjectRuntimeCompatibility(options: {
     {
       code: "project_runtime_stale_mutation",
       reason: result.source,
+      ...pinLocation(options.projectRoot, result.source),
       why: "An older runtime can write storage, history, and merge contracts it does not understand.",
       nextSteps: [
         `Run this command through the project's installed ${PACKAGE_NAME} ${result.project_version}.`,

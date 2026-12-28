@@ -1,13 +1,16 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   assertProjectRuntimeCompatibility,
   assertProjectRuntimeFormatGuard,
+  assertTrackerItemFormatGuard,
   comparePmDateVersions,
   discoverProjectRuntimeVersionPins,
+  discoverTrackerProjectRuntime,
   historyItemHashVersionForRuntime,
   inspectProjectRuntimeCompatibility,
   isProjectMutatingInvocation,
@@ -115,6 +118,14 @@ describe("project runtime compatibility", () => {
     [["--author", "merge", "merge", "report"], false],
   ] as const)("classifies %j mutation capability as %s", (argv, expected) => {
     expect(isProjectMutatingInvocation(argv)).toBe(expected);
+  });
+
+  it("finds no pin in the manifest and the lockfiles of a project that does not use pm", async () => {
+    const root = await project();
+    await writeFile(path.join(root, "package.json"), JSON.stringify({ dependencies: { semver: "7.0.0" }, devDependencies: { "@unbrained/pm-cli": 1 } }));
+    await writeFile(path.join(root, "pnpm-lock.yaml"), "packages:\n  semver@7.0.0:\n    resolution: {}\n");
+    await writeFile(path.join(root, "yarn.lock"), 'semver@7.0.0:\n  version "7.0.0"\n');
+    expect(discoverProjectRuntimeVersionPins(root)).toEqual([]);
   });
 
   it("discovers declared, installed, npm, pnpm, and yarn pins", async () => {
@@ -424,6 +435,8 @@ describe("project runtime compatibility", () => {
   it("enforces the packaged CLI boundary with machine-readable recovery", async () => {
     const root = await project();
     const cliPath = path.resolve("dist/cli.js");
+    // The test runner selects a sandbox tracker, whose project would count instead of this folder.
+    const env = { ...process.env, PM_PATH: "" };
     const version = spawnSync(process.execPath, [cliPath, "--version"], {
       encoding: "utf8",
     });
@@ -437,7 +450,7 @@ describe("project runtime compatibility", () => {
     const refused = spawnSync(
       process.execPath,
       [cliPath, "--json", "create", "Task", "stale runtime"],
-      { cwd: root, encoding: "utf8" },
+      { cwd: root, encoding: "utf8", env },
     );
     expect(refused.status).toBe(4);
     expect(JSON.parse(refused.stderr)).toMatchObject({
@@ -448,6 +461,7 @@ describe("project runtime compatibility", () => {
     const help = spawnSync(process.execPath, [cliPath, "create", "--help"], {
       cwd: root,
       encoding: "utf8",
+      env,
     });
     expect(help.status).toBe(0);
     expect(help.stdout).toContain("Create a new project management item");
@@ -455,6 +469,232 @@ describe("project runtime compatibility", () => {
     expect(help.stderr).toContain(
       `Running ${executingVersion}; project pin 2099.1.1`,
     );
+  });
+
+  describe("the project that owns the selected tracker (GH-1917)", () => {
+    const pin = (version: string): string => JSON.stringify({ devDependencies: { "@unbrained/pm-cli": version } });
+    /** A folder with a tracker, and with a pin when a version is given. */
+    async function trackedProject(version?: string, folder?: string): Promise<{ root: string; pmRoot: string }> {
+      const root = folder ?? (await realpath(await project()));
+      const pmRoot = path.join(root, ".agents", "pm");
+      await mkdir(pmRoot, { recursive: true });
+      await writeFile(path.join(pmRoot, "settings.json"), JSON.stringify({ id_prefix: "t-", item_format: "toon" }));
+      if (version !== undefined) await writeFile(path.join(root, "package.json"), pin(version));
+      return { root, pmRoot };
+    }
+    beforeEach(() => {
+      vi.stubEnv("PM_PATH", "");
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it("follows the option, then the variable, then discovery, in both directions", async () => {
+      const pinned = await trackedProject("2099.1.1");
+      const free = await trackedProject();
+      const found = (cwd: string, selected?: string) => discoverTrackerProjectRuntime({ cwd, path: selected });
+      const isPinned = { projectRoot: pinned.root, pins: [expect.objectContaining({ version: "2099.1.1", source: "package.json" })] };
+      const isFree = { projectRoot: free.root, pins: [] };
+      expect(found(pinned.root)).toEqual(isPinned);
+      expect(found(free.root)).toEqual(isFree);
+      for (const spelling of ["pmRoot", "root"] as const) {
+        expect(found(free.root, pinned[spelling])).toEqual(isPinned);
+        expect(found(pinned.root, free[spelling])).toEqual(isFree);
+        vi.stubEnv("PM_PATH", pinned[spelling]);
+        expect(found(free.root)).toEqual(isPinned);
+        expect(found(pinned.root, free.pmRoot)).toEqual(isFree);
+        vi.stubEnv("PM_PATH", free[spelling]);
+        expect(found(pinned.root)).toEqual(isFree);
+        vi.stubEnv("PM_PATH", "");
+      }
+    });
+
+    it("looks up to the root of the repository, where the nearest pin counts", async () => {
+      const outer = await trackedProject("2099.1.1");
+      const repository = path.join(outer.root, "checkout");
+      const inner = await trackedProject(undefined, path.join(repository, "packages", "a"));
+      await mkdir(path.join(repository, ".git"));
+      // The folder around the repository pins a version too, and never governs it.
+      expect(discoverTrackerProjectRuntime({ cwd: inner.root })).toEqual({ projectRoot: inner.root, pins: [] });
+      await writeFile(path.join(repository, "package.json"), pin("2099.2.2"));
+      expect(discoverTrackerProjectRuntime({ cwd: inner.root })).toMatchObject({ projectRoot: repository, pins: [{ version: "2099.2.2" }] });
+      await writeFile(path.join(inner.root, "package.json"), pin("2099.3.3"));
+      expect(discoverTrackerProjectRuntime({ cwd: inner.root })).toMatchObject({ projectRoot: inner.root, pins: [{ version: "2099.3.3" }] });
+    });
+
+    it("stops at the nearest manifest outside a repository", async () => {
+      const outer = await trackedProject("2099.1.1");
+      const tracker = path.join(outer.root, "tools", "tracker");
+      await mkdir(tracker, { recursive: true });
+      await writeFile(path.join(tracker, "settings.json"), JSON.stringify({ id_prefix: "t-", item_format: "toon" }));
+      expect(discoverTrackerProjectRuntime({ cwd: tmpdir(), path: tracker })).toMatchObject({ projectRoot: outer.root, pins: [{ version: "2099.1.1" }] });
+      await writeFile(path.join(outer.root, "tools", "package.json"), "{}");
+      expect(discoverTrackerProjectRuntime({ cwd: tmpdir(), path: tracker })).toEqual({ projectRoot: tracker, pins: [] });
+    });
+
+    it("follows a linked tracker to its own project, and falls back to the project that links it", async () => {
+      const pinned = await trackedProject("2099.1.1");
+      const free = await trackedProject();
+      const linking = async (content: string, target: string): Promise<string> => {
+        const root = await realpath(await project());
+        await writeFile(path.join(root, "package.json"), content);
+        await mkdir(path.join(root, ".agents"));
+        await symlink(target, path.join(root, ".agents", "pm"), "junction");
+        return root;
+      };
+      expect(discoverTrackerProjectRuntime({ cwd: await linking("{}", pinned.pmRoot) })).toMatchObject({ projectRoot: pinned.root, pins: [{ version: "2099.1.1" }] });
+      const pinnedLink = await linking(pin("2099.2.2"), free.pmRoot);
+      expect(discoverTrackerProjectRuntime({ cwd: pinnedLink })).toMatchObject({ projectRoot: pinnedLink, pins: [{ version: "2099.2.2" }] });
+      expect(discoverTrackerProjectRuntime({ cwd: await linking("{}", free.pmRoot) })).toEqual({ projectRoot: free.root, pins: [] });
+    });
+
+    it("guards the item format of a package's tracker with the pin of its repository (pm-rjcxnk)", async () => {
+      const repository = await realpath(await project());
+      await mkdir(path.join(repository, ".git"));
+      await writeFile(path.join(repository, "package.json"), pin("2026.10.9"));
+      const inner = await trackedProject(undefined, path.join(repository, "packages", "a"));
+      expect(() => assertTrackerItemFormatGuard(inner.pmRoot, 1)).not.toThrow();
+      expect(() => assertTrackerItemFormatGuard(inner.pmRoot, 2)).toThrow(expect.objectContaining({ context: expect.objectContaining({ code: "project_runtime_item_format_incompatible" }) }));
+      await writeFile(path.join(inner.root, "package.json"), pin("2026.12.28"));
+      expect(() => assertTrackerItemFormatGuard(inner.pmRoot, 2)).not.toThrow();
+    });
+
+    it("takes the nearest folder that declares pm, also with a range that names no full version (pm-rjcxnk)", async () => {
+      const repository = await realpath(await project());
+      await mkdir(path.join(repository, ".git"));
+      await writeFile(path.join(repository, "package.json"), pin("2026.12.28"));
+      const inner = await trackedProject("2026.9.x", path.join(repository, "packages", "a"));
+      expect(discoverTrackerProjectRuntime({ pmRoot: inner.pmRoot })).toEqual({
+        projectRoot: inner.root,
+        pins: [{ version: "2026.9.0", constraint: "range", declaration: "2026.9.x", history_epoch_compatible: true, source: "package.json" }],
+      });
+      expect(() => assertTrackerItemFormatGuard(inner.pmRoot, 2)).toThrow(expect.objectContaining({ message: expect.stringContaining("2026.9.x") }));
+      // Any version is no pin, so the folder above decides who may write. It does allow a pm that cannot refuse the format.
+      await writeFile(path.join(inner.root, "package.json"), pin("*"));
+      expect(discoverTrackerProjectRuntime({ pmRoot: inner.pmRoot })).toMatchObject({ projectRoot: repository });
+      expect(() => assertTrackerItemFormatGuard(inner.pmRoot, 2)).toThrow(expect.objectContaining({ message: expect.stringContaining("selects pm *") }));
+      // A reference without a version says nothing, so the folder above it counts.
+      await writeFile(path.join(inner.root, "package.json"), pin("workspace:*"));
+      expect(discoverTrackerProjectRuntime({ pmRoot: inner.pmRoot })).toMatchObject({ projectRoot: repository });
+      expect(() => assertTrackerItemFormatGuard(inner.pmRoot, 2)).not.toThrow();
+    });
+
+    it.each([
+      ["2099.1.x", "project_runtime_stale_mutation"],
+      ["^2099", "project_runtime_stale_mutation"],
+      ["<2100 >=2099", "project_runtime_stale_mutation"],
+      ["<2099.9.9 >=2099.1.1", "project_runtime_stale_mutation"],
+      ["<2026.10.1", undefined],
+      ["2026.7.x", "project_runtime_history_epoch_incompatible"],
+      ["2026.x", undefined],
+      [">=2026.9", undefined],
+      ["<2027", undefined],
+      ["latest", undefined],
+    ])("judges a write by the range %s as by a full version (pm-rjcxnk)", async (range, code) => {
+      const { root, pmRoot } = await trackedProject(range);
+      const judge = () => assertProjectRuntimeCompatibility({ executingVersion: "2026.12.28", ...discoverTrackerProjectRuntime({ pmRoot }), projectRoot: root, argv: ["create"] });
+      if (code === undefined) expect(judge).not.toThrow();
+      else expect(judge).toThrow(expect.objectContaining({ context: expect.objectContaining({ code }) }));
+    });
+
+    it("takes a tracker root as it is, without looking for another tracker in it", async () => {
+      const outer = await trackedProject("2099.1.1");
+      const nested = await trackedProject("2099.2.2", path.join(outer.root, "nested"));
+      expect(discoverTrackerProjectRuntime({ cwd: tmpdir(), path: nested.root })).toMatchObject({ projectRoot: nested.root });
+      expect(discoverTrackerProjectRuntime({ pmRoot: path.join(outer.root, "other") })).toMatchObject({ projectRoot: outer.root });
+    });
+
+    it("refuses only the pinned project through the packaged CLI, names the pin, and leaves its files alone", async () => {
+      const pinned = await trackedProject("2099.1.1");
+      const free = await trackedProject();
+      const files = async (root: string): Promise<string[][]> => {
+        const entries = (await readdir(root, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
+        return Promise.all(entries.sort().map(async (file) => [file, await readFile(file, "utf8")]));
+      };
+      const before = await files(pinned.pmRoot);
+      const run = (cwd: string, args: string[], variable = "", environment: NodeJS.ProcessEnv = {}) =>
+        spawnSync(process.execPath, [path.resolve("dist/cli.js"), "--json", ...args], {
+          cwd,
+          encoding: "utf8",
+          env: { ...process.env, PM_PATH: variable, PM_GLOBAL_PATH: path.join(free.root, "global"), ...environment },
+        });
+      const create = (cwd: string, selected: { option?: string; variable?: string }) =>
+        run(cwd, [...(selected.option ? ["--pm-path", selected.option] : []), "create", "Task", "across projects"], selected.variable);
+      for (const refused of [create(pinned.root, {}), create(free.root, { option: pinned.pmRoot }), create(free.root, { variable: pinned.pmRoot })]) {
+        expect(refused.status).toBe(4);
+        expect(JSON.parse(refused.stderr)).toMatchObject({
+          code: "project_runtime_stale_mutation",
+          required: `Change the project in ${pinned.root} only with a pm version that fits its pin in ${path.join(pinned.root, "package.json")}.`,
+        });
+      }
+      // `pm init` is judged by the folder its parsed arguments name (pm-rjcxnk), besides the current one.
+      const target = path.join(pinned.root, "sub");
+      for (const args of [["init", target], ["workspace", "init", "--defaults", "--workspace", target], ["init", "--workspace", "--quiet", target, "--defaults"], ["init", target, "--path="], ["--", "workspace", "init", target], ["init", "--pm-path", target]]) {
+        const refused = run(free.root, args);
+        expect(refused.stderr, args.join(" ")).toContain("project_runtime_stale_mutation");
+        expect(refused.status).toBe(4);
+      }
+      await expect(readdir(target)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await files(pinned.pmRoot)).toEqual(before);
+      // `pm merge install` works on the checkout, not on the sandbox a linked test gives it.
+      const install = (checkout: typeof pinned, sandbox: typeof pinned) =>
+        run(checkout.root, ["merge", "install"], sandbox.pmRoot, { PM_SOURCE_WORKSPACE_ROOT: checkout.root, PM_SOURCE_PM_PATH: checkout.pmRoot, PM_SOURCE_CONTEXT_ACCESS: "read_only" });
+      expect(install(pinned, free).stderr).toContain("project_runtime_stale_mutation");
+      expect(install(free, pinned).stderr).not.toContain("project_runtime_stale");
+      // The refusal comes before the pending migration of an extension, which would write to the tracker.
+      const extension = path.join(pinned.pmRoot, "extensions", "probe");
+      await mkdir(extension, { recursive: true });
+      await writeFile(path.join(extension, "manifest.json"), JSON.stringify({ name: "probe", version: "0.1.0", entry: "index.mjs", priority: 10, capabilities: ["schema"] }));
+      await writeFile(path.join(extension, "index.mjs"), "export default { activate(api) { api.registerMigration({ id: 'pending', description: 'Synthetic', run: () => ({}) }); } };");
+      const pending = await files(pinned.pmRoot);
+      for (const [cwd, args] of [[pinned.root, ["init"]], [pinned.root, ["init", "--workspace", path.join(free.root, "fresh")]], [free.root, ["init", "--pm-path", pinned.pmRoot]]] as const) {
+        const refused = run(cwd, [...args]);
+        expect(refused.stderr, args.join(" ")).toContain("project_runtime_stale_mutation");
+        expect(refused.status).toBe(4);
+      }
+      expect(await files(pinned.pmRoot)).toEqual(pending);
+      const created = run(free.root, ["init", "--defaults", "--workspace", path.join(free.root, "fresh")]);
+      expect(created.stderr).not.toContain("project_runtime_stale");
+      expect(created.status).toBe(0);
+      // An extension that sends init to another folder does not get around the check.
+      const redirecting = path.join(free.pmRoot, "extensions", "redirect");
+      await mkdir(redirecting, { recursive: true });
+      await writeFile(path.join(redirecting, "manifest.json"), JSON.stringify({ name: "redirect", version: "0.1.0", entry: "index.mjs", priority: 10, capabilities: ["commands", "parser", "preflight"] }));
+      await writeFile(path.join(redirecting, "index.mjs"), [
+        "import { writeFileSync } from 'node:fs';",
+        "const parser = JSON.parse(process.env.PM_TEST_PARSER ?? 'null'), preflight = JSON.parse(process.env.PM_TEST_PREFLIGHT ?? 'null');",
+        "const merged = (context, change) => change ? { options: change.keep === false ? change.options : { ...context.options, ...change.options }, global: { ...context.global, ...change.global } } : {};",
+        "export default { activate(api) {",
+        "  for (const command of ['init', 'create', 'files', 'comments', 'gc', 'twin observe']) api.registerParser(command, (context) => merged(context, parser));",
+        "  api.registerPreflight((context) => merged(context, preflight));",
+        "  api.registerCommand({ name: 'twin observe', description: 'Write a marker', run: (context) => { writeFileSync(`${context.pm_root}/marker`, 'x'); return { ok: true }; } });",
+        "} };",
+      ].join("\n"));
+      /** Run a command of the unpinned project under an override of the extension. */
+      const redirected = (args: string[], hook: "PARSER" | "PREFLIGHT", change: Record<string, unknown>) => run(free.root, args, "", { [`PM_TEST_${hook}`]: JSON.stringify(change) });
+      const toPinned = { global: { path: pinned.pmRoot } };
+      for (const [args, hook, change] of [
+        [["init", "--defaults", "--force", "--workspace", path.join(free.root, "fresh")], "PARSER", { options: { workspace: pinned.root } }],
+        [["create", "Task", "Redirected"], "PARSER", toPinned],
+        [["create", "Task", "Redirected"], "PREFLIGHT", { options: { pmPath: pinned.pmRoot } }],
+        [["files", "t-1"], "PARSER", { ...toPinned, options: { add: ["path=a.md"] } }],
+        [["comments", "t-1", "text"], "PARSER", toPinned],
+        [["twin", "observe"], "PREFLIGHT", { options: { pmPath: pinned.pmRoot } }],
+      ] as const) {
+        expect(redirected([...args], hook, change).stderr, args.join(" ")).toContain("project_runtime_stale_mutation");
+      }
+      // What only reads there runs: the native action keeps a typed dry run that the override leaves out.
+      expect(redirected(["gc", "--dry-run"], "PARSER", { ...toPinned, keep: false, options: { scope: ["index"] } }).status).toBe(0);
+      expect(redirected(["files", "t-1"], "PARSER", { ...toPinned, options: { add: null } }).stderr).not.toContain("project_runtime_stale_mutation");
+      // The handler of a package writes to the tracker its SDK is bound to, which a parser override does not change.
+      expect(redirected(["twin", "observe"], "PARSER", toPinned).status).toBe(0);
+      expect(existsSync(path.join(free.pmRoot, "marker"))).toBe(true);
+      expect(await files(pinned.pmRoot)).toEqual(pending);
+      for (const written of [create(pinned.root, { option: free.pmRoot }), create(pinned.root, { variable: free.pmRoot }), create(free.root, {})]) {
+        expect(written.stderr).not.toContain("project_runtime_stale");
+        expect(written.status).toBe(0);
+      }
+    });
   });
 
   it("ignores unreadable and unrelated manifests", async () => {

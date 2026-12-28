@@ -32,6 +32,7 @@ import {
   type LooseCommandFlagDefinition,
   type LooseOptionRefusalListing,
   coerceLooseCommandOptionsWithFlagDefinitions,
+  deliverShortOnlyOptionKeys,
   collectExtensionFlagDefinitionsForCommand,
   collectLooseCommandOptionKeysForDefinitions,
   resolveExtensionFlagOptionKey,
@@ -272,14 +273,20 @@ function extractCommandScopedOptions(
   // pm-gh1576: expected revisions bind through the invocation scope, never as a command field.
   delete scoped.expectHash;
 
-  const looseOptions = parseLooseCommandOptions(commandArgs);
+  // Commander keeps operands after `--` in the arguments of the command, where they can look like options.
+  const looseOptions = parseLooseCommandOptions((Reflect.get(command, COMMAND_UNREAD_TOKENS) as string[] | undefined) ?? commandArgs);
   for (const [key, value] of Object.entries(looseOptions)) {
     /* c8 ignore next */
     if (scoped[key] === undefined) {
       scoped[key] = value;
     }
   }
+  // Before the missing options are named, whose retry would keep a flag that the command refuses. A core command that an
+  // extension only augments keeps its own --all and --explain. Other undeclared options still reach a zero-flag
+  // command's handler: released packages read them (pm-4of199).
+  if (refusalListing !== undefined) refuseUndeclaredRootOnlyOptions(scoped, extensionFlagDefinitions, getCommandPath(command));
   if (extensionFlagDefinitions.length > 0) {
+    deliverShortOnlyOptionKeys(scoped, extensionFlagDefinitions);
     const extensionOptionKeys = collectLooseCommandOptionKeysForDefinitions(extensionFlagDefinitions);
     const coreFlagDefinitions = resolveSubcommandFlagContractsForCommand(getCommandPath(command)).map((contract) => ({
       long: contract.flag,
@@ -389,6 +396,8 @@ function isImporterOrExporterCommandPath(registrations: ReturnType<typeof create
 }
 
 const COMMAND_OPTION_TOKENS = Symbol("pm.commandOptionTokens");
+/** Tokens before `--` that the command's own parser did not recognize, for the loose parser. */
+const COMMAND_UNREAD_TOKENS = Symbol("pm.commandUnreadTokens");
 const CAPTURES_OPTION_TOKENS = Symbol("pm.capturesOptionTokens");
 
 /**
@@ -403,7 +412,10 @@ function captureCommandOptionTokens(command: Command): void {
   const parseOptions = command.parseOptions.bind(command);
   command.parseOptions = (argv: string[]) => {
     Reflect.set(command, COMMAND_OPTION_TOKENS, [...argv]);
-    return parseOptions(argv);
+    const parsed = parseOptions(argv);
+    const terminator = parsed.unknown.indexOf("--");
+    Reflect.set(command, COMMAND_UNREAD_TOKENS, terminator === -1 ? parsed.unknown : parsed.unknown.slice(0, terminator));
+    return parsed;
   };
 }
 

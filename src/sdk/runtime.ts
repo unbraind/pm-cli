@@ -184,7 +184,9 @@ import { type ListOptions,type ListResult } from "./query/list.js";
 import { type NextOptions,type NextResult } from "./query/next.js";
 import {
   type SearchOptions,
-  type SearchResult
+  type SearchResult,
+  type SearchCompactHit,
+  type SearchRowFor
 } from "./query/search.js";
 import {
   normalizeReadOutputIncludeModeOptions,validateReadOutputOptions,
@@ -579,6 +581,7 @@ export {
 
 export {
   runSearch,
+  type SearchCompactHit,
   type SearchCompactResult,
   type SearchHit,
   type SearchHitHighlight,
@@ -586,6 +589,7 @@ export {
   type SearchOptions,
   type SearchResult,
   type SearchResultItem,
+  type SearchRowFor,
   type SearchVerboseResult
 } from "./query/search.js";
 
@@ -1080,11 +1084,26 @@ export class PmClient {
   /** Return every status and full item row only after fail-closed corpus certification. */
   async listAllComplete(options: PmCompleteListOptions = {}): Promise<PmCompleteListResult> { return certifyCompleteListResult(await this.list(createCompleteListOptions(options)), options); }
 
-  /** Search items with the MCP/agent compact defaults. */
+  /**
+   * Search items with the MCP/agent compact defaults. The options decide the
+   * type of the rows: {@link SearchCompactHit}, {@link SearchHit} for
+   * `full: true`, unknown values for `fields`. Options that can be undefined
+   * keep that case, which gives the short form.
+   */
+  search<Options extends ReadOptions<SearchOptions> | undefined>(
+    query: string,
+    options: Options,
+  ): ReadPromise<SearchResult<SearchRowFor<Options>> & PmReadOutputMetadata, Options>;
+  /** Search items without options, which gives the short form whatever the type argument names. */
   search<Options extends ReadOptions<SearchOptions> = InitialReadOptions>(
     query: string,
+    options?: Options,
+  ): ReadPromise<SearchResult<SearchRowFor<Options> | SearchCompactHit> & PmReadOutputMetadata, Options>;
+  /** Run the search; the overloads above decide the type of the rows. */
+  search<Options extends ReadOptions<SearchOptions>>(
+    query: string,
     options: Options = {} as Options,
-  ): ReadPromise<SearchResult & PmReadOutputMetadata, Options> {
+  ): ReadPromise<SearchResult<SearchRowFor<Options>> & PmReadOutputMetadata, Options> {
     return this.runTyped("search", { query, options });
   }
 
@@ -2058,14 +2077,24 @@ export function list<Options extends ReadOptions<ListOptions> = InitialReadOptio
 /** Return every status and full item row with fail-closed corpus proof. */
 export function listAllComplete(options: PmCompleteListOptions = {}, clientOptions: PmClientOptions = {}): Promise<PmCompleteListResult> { return new PmClient(clientOptions).listAllComplete(options); }
 
-/** Search items with the MCP/agent compact defaults without constructing a reusable client. */
-export function search<
-  Options extends ReadOptions<SearchOptions> = InitialReadOptions,
->(
+/** Search items with the MCP/agent compact defaults without constructing a reusable client; see {@link PmClient.search}. */
+export function search<Options extends ReadOptions<SearchOptions> | undefined>(
+  query: string,
+  options: Options,
+  clientOptions?: PmClientOptions,
+): ReadPromise<SearchResult<SearchRowFor<Options>> & PmReadOutputMetadata, Options>;
+/** Search items without options, which gives the short form whatever the type argument names. */
+export function search<Options extends ReadOptions<SearchOptions> = InitialReadOptions>(
+  query: string,
+  options?: Options,
+  clientOptions?: PmClientOptions,
+): ReadPromise<SearchResult<SearchRowFor<Options> | SearchCompactHit> & PmReadOutputMetadata, Options>;
+/** Run the search; the overloads above decide the type of the rows. */
+export function search<Options extends ReadOptions<SearchOptions>>(
   query: string,
   options: Options = {} as Options,
   clientOptions: PmClientOptions = {},
-): ReadPromise<SearchResult & PmReadOutputMetadata, Options> {
+): ReadPromise<SearchResult<SearchRowFor<Options>> & PmReadOutputMetadata, Options> {
   return new PmClient(clientOptions).search(query, options);
 }
 

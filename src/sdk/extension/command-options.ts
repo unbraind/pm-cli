@@ -211,6 +211,8 @@ export function collectLooseCommandOptionKeysForDefinitions(
     for (const key of collectLooseOptionKeys(definition)) {
       keys.add(key);
     }
+    const stored = shortOnlyStoredKey(definition);
+    if (stored !== undefined) keys.add(stored);
   }
   return keys;
 }
@@ -227,6 +229,48 @@ function resolveCanonicalLooseOptionKey(
     }
   }
   return collectLooseOptionKeys(definition)[0] ?? null;
+}
+
+/** The key Commander stores a flag under that has only a short letter, which keeps its case (`-S` -> `S`). */
+function shortOnlyStoredKey({ long, short }: LooseCommandFlagDefinition): string | undefined {
+  const letter = long === undefined && typeof short === "string" ? short.trim().slice(1) : "";
+  return letter.length > 0 && !isUnsafeLooseOptionKey(letter) ? letter : undefined;
+}
+
+/** The handler key of every declaration. */
+function collectCanonicalLooseOptionKeys(definitions: ReadonlyArray<LooseCommandFlagDefinition>): Set<string> {
+  return new Set(definitions.map((definition) => resolveCanonicalLooseOptionKey(definition)).filter((key): key is string => key !== null));
+}
+
+/** The keys that supply a flag: a lower-cased short alias (`-S` -> `s`) never takes another flag's own key (`--s`). */
+function collectOwnedLooseOptionKeys(definition: LooseCommandFlagDefinition, canonicalKeys: ReadonlySet<string>): string[] {
+  const canonical = resolveCanonicalLooseOptionKey(definition);
+  return collectLooseOptionKeys(definition).filter((key) => key === canonical || !canonicalKeys.has(key));
+}
+
+/** The keys that prove an option was given: a flag with only a short letter that shares its handler key counts by that letter alone. */
+function collectSuppliedLooseOptionKeys(definition: LooseCommandFlagDefinition, definitions: ReadonlyArray<LooseCommandFlagDefinition>, canonicalKeys: ReadonlySet<string>): string[] {
+  const stored = shortOnlyStoredKey(definition);
+  if (stored === undefined) return collectOwnedLooseOptionKeys(definition, canonicalKeys);
+  const handlerKey = resolveCanonicalLooseOptionKey(definition);
+  const isShared = definitions.some((other) => other !== definition && resolveCanonicalLooseOptionKey(other) === handlerKey);
+  return isShared ? [stored] : [...new Set([...collectLooseOptionKeys(definition), stored])];
+}
+
+/**
+ * Commander stores a flag that has only an uppercase short letter (`-S`) under
+ * `S`, while its handler key is `s`. Deliver the handler key as well, so the
+ * flag counts as supplied and is coerced like any other. A key that a second
+ * declaration also uses is left alone.
+ */
+export function deliverShortOnlyOptionKeys(options: Record<string, unknown>, definitions: ReadonlyArray<LooseCommandFlagDefinition>): void {
+  const handlerKeys = definitions.map((definition) => resolveCanonicalLooseOptionKey(definition));
+  for (const [index, definition] of definitions.entries()) {
+    const handlerKey = handlerKeys[index];
+    const stored = shortOnlyStoredKey(definition);
+    if (stored === undefined || handlerKey === null || options[stored] === undefined) continue;
+    if (options[handlerKey] === undefined && handlerKeys.indexOf(handlerKey) === handlerKeys.lastIndexOf(handlerKey)) options[handlerKey] = options[stored];
+  }
 }
 
 function formatLooseOptionLabel(
@@ -283,8 +327,9 @@ export function validateLooseCommandOptionsWithFlagDefinitions(
   const disabled = new Map<string, string>();
   const required: Array<{ keys: string[]; label: string; definition: LooseCommandFlagDefinition }> = [];
   const labels = collectRefusalListingLabels(definitions, listing);
+  const canonicalKeys = collectCanonicalLooseOptionKeys(definitions);
   for (const definition of definitions) {
-    const keys = collectLooseOptionKeys(definition);
+    const keys = collectSuppliedLooseOptionKeys(definition, definitions, canonicalKeys);
     const normalizedLabel = formatLooseOptionLabel(definition);
     for (const key of keys) {
       allowed.add(key);
@@ -309,14 +354,17 @@ export function validateLooseCommandOptionsWithFlagDefinitions(
       refuseDisabledExtensionOption(disabledLabel, commandPath);
     }
   }
-  for (const entry of required) {
-    const present = (key: string): boolean =>
-      Object.hasOwn(options, key) && (entry.definition.list !== true || hasLooseListEntries(entry.definition, options[key]));
-    if (!entry.keys.some(present)) {
-      // The first collected key is the canonical handler key (long flag first, else short).
-      refuseMissingRequiredExtensionOption(entry.definition, entry.keys[0] as string, entry.label, commandPath);
-    }
-  }
+  const missing = required.filter(
+    (entry) =>
+      !entry.keys.some(
+        (key) => Object.hasOwn(options, key) && (entry.definition.list !== true || hasLooseListEntries(entry.definition, options[key])),
+      ),
+  );
+  refuseMissingRequiredExtensionOptions(
+    missing.map(({ definition, label }) => ({ definition, handlerKey: resolveCanonicalLooseOptionKey(definition) as string, label })),
+    commandPath,
+    false,
+  );
 }
 
 /**
@@ -358,32 +406,48 @@ function refuseDisabledExtensionOption(label: string, commandPath: string): neve
   );
 }
 
-/**
- * Refuse a missing required flag with the code the CLI guidance has always
- * reported, so direct callers (`PmClient.run`, the test harness) no longer
- * have to match the English message (pm-gh1727). `field` is the handler key a
- * direct caller passes; `recovery.missing` names the flag for the CLI retry.
- */
-function refuseMissingRequiredExtensionOption(
-  definition: LooseCommandFlagDefinition,
-  handlerKey: string,
-  label: string,
-  commandPath: string,
-): never {
+/** A required flag an invocation did not supply: its declaration, the handler key a direct caller passes, and its label. */
+interface MissingExtensionOption {
+  definition: LooseCommandFlagDefinition;
+  handlerKey: string;
+  label: string;
+}
+
+/** Spell a flag as the CLI takes it: a switch alone, any other flag with its value placeholder. */
+function formatExtensionOptionUsage({ definition, label }: MissingExtensionOption): string {
   const value = resolveExtensionFlagValueContract(definition as Parameters<typeof resolveExtensionFlagValueContract>[0]);
-  const usage = value.value_arity === "none" ? label : value.value_arity === "optional" ? `${label} [${value.value_name}]` : `${label} <${value.value_name}>`;
+  if (value.value_arity === "none") return label;
+  return value.value_arity === "optional" ? `${label} [${value.value_name}]` : `${label} <${value.value_name}>`;
+}
+
+/**
+ * Refuse every missing required flag at once, with the code the CLI guidance
+ * has always reported, so direct callers (`PmClient.run`, the test harness) no
+ * longer have to match the English message (pm-gh1727), and no caller needs one
+ * attempt per flag (GH-1927). `flag` and `field` name the first one, where
+ * `field` is the handler key a direct caller passes, and `recovery.missing`
+ * lists the flags for the CLI retry. `handlerKeys` adds `details.missing`, which
+ * pairs flag and handler key of each one for a direct caller; argv callers do
+ * not need the keys. Returns when nothing is missing.
+ */
+function refuseMissingRequiredExtensionOptions(missing: readonly MissingExtensionOption[], commandPath: string, handlerKeys: boolean): void {
+  const [first] = missing;
+  if (first === undefined) return;
+  const usages = missing.map(formatExtensionOptionUsage);
+  const several = missing.length > 1;
   throw new PmCliError(
-    `Missing required option '${label}' for extension command '${commandPath}'.`,
+    `Missing required option${several ? "s" : ""} ${missing.map(({ label }) => `'${label}'`).join(", ")} for extension command '${commandPath}'.`,
     EXIT_CODE.USAGE,
     {
       code: "missing_required_option",
-      flag: label,
-      field: handlerKey,
-      required: `Pass ${usage}.`,
-      why: "The command declares this flag as required, so pm refuses the invocation before the extension handler runs.",
-      examples: [`pm ${commandPath} ${usage}`],
+      flag: first.label,
+      field: first.handlerKey,
+      required: `Pass ${usages.join(", ")}.`,
+      why: `The command declares ${several ? "these flags" : "this flag"} as required, so pm refuses the invocation before the extension handler runs.`,
+      examples: [`pm ${commandPath} ${usages.join(" ")}`],
       nextSteps: [`Run pm contracts --command ${commandPath} --flags-only --json to read each flag's sdk_option key.`],
-      recovery: { missing: [label] },
+      recovery: { missing: missing.map(({ label }) => label) },
+      ...(handlerKeys ? { details: { missing: missing.map(({ label, handlerKey }) => ({ flag: label, field: handlerKey })) } } : {}),
     },
   );
 }
@@ -693,18 +757,11 @@ export function coerceLooseCommandOptionsWithFlagDefinitions(
   for (const [key, value] of Object.entries(options)) {
     coerced[key] = value;
   }
-  const canonicalKeys = new Set(
-    definitions
-      .map((definition) => resolveCanonicalLooseOptionKey(definition))
-      .filter((key): key is string => key !== null),
-  );
+  const canonicalKeys = collectCanonicalLooseOptionKeys(definitions);
   for (const definition of definitions) {
     const canonical = resolveCanonicalLooseOptionKey(definition);
     if (canonical) {
-      // A lower-cased short alias (`-S` -> `s`) never absorbs another flag's own key (`--s`).
-      const optionKeys = collectLooseOptionKeys(definition).filter(
-        (key) => key === canonical || !canonicalKeys.has(key),
-      );
+      const optionKeys = collectOwnedLooseOptionKeys(definition, canonicalKeys);
       coerceDefinedLooseOption(coerced, definition, canonical, optionKeys, occurrenceSource, commandPath);
     }
   }
@@ -1074,6 +1131,7 @@ function refuseDirectDeclarationViolations(
   definitions: ReadonlyArray<LooseCommandFlagDefinition>,
   commandPath: string,
 ): void {
+  const missing: MissingExtensionOption[] = [];
   for (const definition of definitions) {
     const handlerKey = resolveCanonicalLooseOptionKey(definition);
     if (handlerKey === null) continue;
@@ -1087,12 +1145,13 @@ function refuseDirectDeclarationViolations(
     // A list with no entries left after normalization ([], [""], [[]]) is zero occurrences (Greptile review).
     const present = supplied && (definition.list !== true || hasLooseListEntries(definition, value));
     if (definition.required === true && definition.enabled !== false && !present) {
-      refuseMissingRequiredExtensionOption(definition, handlerKey, label, commandPath);
+      missing.push({ definition, handlerKey, label });
     }
     if (definition.list !== true && Array.isArray(value)) {
       refuseDirectArrayForSingleValueFlag(label, commandPath);
     }
   }
+  refuseMissingRequiredExtensionOptions(missing, commandPath, true);
 }
 
 /** Refuse an array for a flag that takes one value: argv keeps the last occurrence, so it never delivers one (pm-gh1726). */
@@ -1359,6 +1418,7 @@ function foldDirectOptionSpellings(
  * coercer the folded options take. Two spellings of one flag conflict only when they would deliver different
  * values (Greptile review: `[false]` and `false` are one list, `"true"` and `true` one boolean), and each spelling is
  * validated before either is discarded, so a second spelling never masks a strict refusal (Codex review round 16).
+ * Whether a required flag has a value is judged later, with every other flag of the call (GH-1927).
  */
 function deliverDirectOptionValue(
   definition: LooseCommandFlagDefinition,
@@ -1368,7 +1428,7 @@ function deliverDirectOptionValue(
   commandPath: string,
 ): unknown {
   const single = { [handlerKey]: value };
-  refuseDirectDeclarationViolations(single, [definition], commandPath);
+  refuseDirectDeclarationViolations(single, [{ ...definition, required: false }], commandPath);
   return coerceLooseCommandOptionsWithFlagDefinitions(single, [definition], recordDirectOptionOccurrences(single, index), commandPath)[handlerKey];
 }
 
@@ -1745,9 +1805,9 @@ export function orderArgvRepeatableSwitchOccurrences(
   const index = indexDeclaredArgvSpellings(definitions);
   const switches = [...new Set(index.values())].filter(isRepeatableSwitchArgvSpelling);
   if (switches.length === 0) return occurrenceSource;
-  const canonicalKeys = new Set(definitions.map((definition) => resolveCanonicalLooseOptionKey(definition)).filter((key): key is string => key !== null));
+  const canonicalKeys = collectCanonicalLooseOptionKeys(definitions);
   const keysOf = (declared: DeclaredArgvSpelling): string[] =>
-    collectLooseOptionKeys(declared.definition).filter((key) => key === declared.handlerKey || !canonicalKeys.has(key));
+    collectOwnedLooseOptionKeys(declared.definition, canonicalKeys);
   // The first declaration of a folded key owns it, as the first declaration of a spelling does.
   const foldedKeys = new Map([...switches].reverse().flatMap((declared) => keysOf(declared).map((key) => [key, declared] as const)));
   // Per switch, in argv order: Commander's value, or null for the slot of a loose occurrence.

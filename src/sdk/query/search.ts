@@ -112,7 +112,7 @@ export {
   resolveSearchTuning
 } from "./search-contracts.js";
 export { classifyImplicitSemanticFallbackReason,collectErrorCauseCodes,formatVectorIndexRecoveryWarnings,resolveVectorIndexRecovery } from "./search/semantic.js";
-export type { SearchCompactResult,SearchHit,SearchHitHighlight,SearchResult,SearchResultItem,SearchVerboseResult } from "./search/types.js";
+export type { SearchCompactHit,SearchCompactResult,SearchHit,SearchHitHighlight,SearchResult,SearchResultItem,SearchRowFor,SearchVerboseResult } from "./search/types.js";
 
 /** Public contract for test only search command, shared by SDK and presentation-layer consumers. */
 export const _testOnlySearchCommand = {

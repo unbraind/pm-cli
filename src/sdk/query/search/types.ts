@@ -24,8 +24,11 @@ import {
   type SearchMode
 } from "../search-rendering.js";
 
-/** Documents the search hit payload exchanged by command, SDK, and package integrations. */
-export interface SearchHit {
+/**
+ * Row of the full form: the whole item beside the score. A type alias and not an
+ * interface, so code that reads a row as `Record<string, unknown>` compiles.
+ */
+export type SearchHit = {
   /** Value that configures or reports item for this contract. */
   item: ItemMetadata;
   /** Value that configures or reports score for this contract. */
@@ -51,7 +54,7 @@ export interface SearchHit {
   // its text where the matching token runs are wrapped in the «…» markers.
   /** Value that configures or reports highlights for this contract. */
   highlights?: SearchHitHighlight[];
-}
+};
 
 /**
  * Pairs a matched field name with a snippet of its text where every matching
@@ -65,15 +68,74 @@ export interface SearchHitHighlight {
   snippet: string;
 }
 
-/** Restricts search result item values accepted by command, SDK, and storage contracts. */
-export type SearchResultItem = SearchHit | Record<string, unknown>;
+/**
+ * Row of the short form, which a search gives without `full` and `fields`: the
+ * item's main fields beside the score, in the order of
+ * `DEFAULT_COMPACT_SEARCH_FIELDS`. `highlights` is there when `highlight` asks
+ * for it.
+ */
+export type SearchCompactHit = Pick<
+  ItemMetadata,
+  "id" | "title" | "status" | "type" | "priority" | "updated_at"
+> &
+  Pick<SearchHit, "score" | "matched_fields" | "highlights">;
 
-interface SearchResultBase extends Partial<PmReadOutputMetadata> {
+/** Any row a search can give: full, short, or with the fields the caller named. */
+export type SearchResultItem = SearchHit | SearchCompactHit | Record<string, unknown>;
+
+/** Marks an option that can be left out. Without `strictNullChecks` its type alone does not say so. */
+interface Unset {
+  /** No option value has this field, so none is taken for the mark. */
+  readonly optionIsLeftOut: never;
+}
+
+/** Type of one option, with {@link Unset} when the options may not hold it, and `unknown` when nothing is known about it. */
+type OptionValue<Options, Key extends PropertyKey> = Key extends keyof Options
+  ? 0 extends 1 & Options[Key]
+    ? unknown
+    : Options[Key] | (Options extends Record<Key, unknown> ? never : Unset)
+  : Unset;
+
+/** Whether an option is certainly left out. */
+type IsUnset<Value> = [Value] extends [Unset | undefined] ? true : false;
+
+/** Whether an option is certainly on. Unset is ruled out first: without `strictNullChecks` undefined also extends true. */
+type IsOn<Value> = IsUnset<Value> extends true ? false : [Value] extends [true] ? true : false;
+
+/** Rows of the two fixed forms. A boolean known only at run time can select either. */
+type SearchFormRow<Full, Compact> = IsOn<Full> extends true
+  ? SearchHit
+  : IsOn<Compact> extends true
+    ? SearchCompactHit
+    : IsUnset<Full | Compact> extends true
+      ? SearchCompactHit
+      : SearchHit | SearchCompactHit;
+
+/** Whether an option of this type can be left out, also where nothing is known about it. */
+type MayBeUnset<Value> = unknown extends Value ? true : [Extract<Value, Unset | undefined>] extends [never] ? false : true;
+
+/**
+ * Row type that the options of `PmClient.search` select (GH-1918): the short
+ * form without a selection, {@link SearchHit} for `full: true`, and unknown
+ * values for `fields`. `outputInclude`, in either spelling, removes fields from
+ * any form, so its rows promise none.
+ */
+export type SearchRowFor<Options> = Options extends unknown
+  ? IsUnset<OptionValue<Options, "outputInclude"> | OptionValue<Options, "output_include">> extends true
+    ? IsUnset<OptionValue<Options, "fields">> extends true
+      ? SearchFormRow<OptionValue<Options, "full">, OptionValue<Options, "compact">>
+      : MayBeUnset<OptionValue<Options, "fields">> extends true
+        ? Record<string, unknown> | SearchFormRow<OptionValue<Options, "full">, OptionValue<Options, "compact">>
+        : Record<string, unknown>
+    : SearchResultItem
+  : never;
+
+interface SearchResultBase<Row> extends Partial<PmReadOutputMetadata> {
   query: string;
   mode: SearchMode;
   /** Which layer chose `mode` before any runtime fallback: the caller, `search.default_mode`, or the workspace-state default. */
   mode_source?: SearchModeSource;
-  items: SearchResultItem[];
+  items: Row[];
   count: number;
   // GH-181: total matched hits after filters/threshold but BEFORE the limit
   // truncation. Lets callers see how many matched before the (now-default)
@@ -101,7 +163,7 @@ interface SearchResultBase extends Partial<PmReadOutputMetadata> {
 }
 
 /** Documents the search compact result payload exchanged by command, SDK, and package integrations. */
-export interface SearchCompactResult extends SearchResultBase {
+export interface SearchCompactResult<Row = SearchResultItem> extends SearchResultBase<Row> {
   /** Value that configures or reports filters for this contract. */
   filters: Record<string, unknown>;
   /** Value that configures or reports projection for this contract. */
@@ -111,7 +173,7 @@ export interface SearchCompactResult extends SearchResultBase {
 }
 
 /** Documents the search verbose result payload exchanged by command, SDK, and package integrations. */
-export interface SearchVerboseResult extends SearchResultBase {
+export interface SearchVerboseResult<Row = SearchResultItem> extends SearchResultBase<Row> {
   /** Value that configures or reports filters for this contract. */
   filters: Record<string, unknown>;
   /** Value that configures or reports projection for this contract. */
@@ -123,8 +185,8 @@ export interface SearchVerboseResult extends SearchResultBase {
   now: string;
 }
 
-/** Restricts search result values accepted by command, SDK, and storage contracts. */
-export type SearchResult = SearchCompactResult | SearchVerboseResult;
+/** Answer of a search. `Row` is the type of its items; without one, any form is possible. */
+export type SearchResult<Row = SearchResultItem> = SearchCompactResult<Row> | SearchVerboseResult<Row>;
 
 /** Validated search input shared by corpus selection, retrieval and result construction. */
 interface PreparedSearchInput {

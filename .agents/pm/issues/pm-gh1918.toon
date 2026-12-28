@@ -2,22 +2,70 @@ id: pm-gh1918
 title: "GH-1918: hits of client.search() have no usable type in the SDK, with or without full"
 description: "client.search() types its items as SearchHit or a record of unknown values whatever the options are, so TypeScript refuses every field of a hit, and package authors guess or cast."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: "area:sdk",developer-experience,"gh:1918",types
 created_at: "2026-12-27T18:36:39.636Z"
-updated_at: "2026-12-27T18:37:00.220Z"
+updated_at: "2026-12-28T15:16:36.198Z"
+closed_at: "2026-12-28T14:11:40.021Z"
+completed_at: "2026-12-28T14:11:40.021Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "A search without full and without fields gives items of a named, exported type with id, title, status, type, priority, updated_at, score and matched_fields.; A search with full: true gives SearchHit items.; Only a search with fields gives records of unknown values.; Type tests cover the three forms and a call whose options are known only at run time.; The SDK guide shows the fields of both forms."
 parent: pm-doxj
 risk: low
 confidence: 95
+resolution: "SearchRowFor derives the row type from the options: SearchCompactHit without full and fields, SearchHit for full: true, unknown values for fields. Options known only at run time or not given keep every possible form. The SDK guide lists the fields of both forms."
 expected_result: The options of a search decide the type of its items
-actual_result: Every field of a hit is unknown to TypeScript
+actual_result: "A hit has typed fields without a cast, in the client and in the standalone search"
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1916,related,"2026-12-27T18:36:39.636Z","harness:claude-code","cli:create:dep",detected
   pm-wh7k9x,related,"2026-12-27T18:36:39.636Z","harness:claude-code","cli:create:dep",detected
-files[1]{path,scope,note}:
-  src/sdk/query/search/types.ts,project,SearchResultItem is the union of both forms
+comments[3]:
+  - created_at: "2026-12-28T10:22:04.777Z"
+    author: "harness:claude-code"
+    text: "Implemented. `SearchRowFor<Options>` derives the row type from the options: `SearchCompactHit` without `full` and `fields`, `SearchHit` for `full: true`, `Record<string, unknown>` for `fields`. A boolean known only at run time gives the union of both forms, which `\"item\" in row` tells apart. `outputInclude` removes fields from any form, so its rows promise none.\n\nThe rule comes from the answers of 27 combinations of options, not from the declaration. That is how `full: false` showed up as full rows, which is a separate defect with its own item. The row type is true with and without that defect.\n\n`SearchHit` is a type alias now. As an interface it refused the cast `row as Record<string, unknown>`, which compiled before because the row was a union with that type.\n"
+  - created_at: "2026-12-28T11:16:58.102Z"
+    author: "harness:claude-code"
+    text: "The review of the row types led to these corrections:\n\n- `output_include` and `output_session` count like their camel-case spelling, which the runtime reads too; the result types of all reads know `output_session`, `output_budget` and `output_cursor` now,\n- options that can be `undefined` keep that case: a second signature of `search` infers it, and the rows include the short form,\n- the types also hold without `strictNullChecks`, where `undefined` extends `true` and the default form became `SearchHit`; checked with a separate compile and a negative control."
+    edited_at: "2026-12-28T11:17:34.149Z"
+  - created_at: "2026-12-28T11:44:58.897Z"
+    author: "harness:claude-code"
+    text: "Two more corrections after the second review: an option declared as optional (`{ full?: true }`) keeps the short form in the union also without `strictNullChecks`, where its type alone does not show that it can be left out. And `client.search<{ full: true }>(\"q\")` without options has the short rows it really gets, whatever the type argument names. Both are proven by compiling with and without the flag, with a negative control.\n"
+files[6]:
+  - path: sdk/public-surface.json
+    scope: project
+    note: API snapshot
+  - path: src/sdk/query/search/types.ts
+    scope: project
+    note: SearchResultItem is the union of both forms
+  - path: src/sdk/read-output-contracts.ts
+    scope: project
+  - path: src/sdk/runtime.ts
+    scope: project
+    note: PmClient.search and search
+  - path: tests/types/search-row-forms.test-d.ts
+    scope: project
+    note: type proofs
+  - path: tests/unit/sdk/query/search-row-forms.spec.ts
+    scope: project
+    note: rows at run time
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/query/search-row-forms.spec.ts,project,240,"harness:claude-code","2026-12-28T10:21:53.745Z",local_mutation,fix/package-author-reports-2026-12-28
+docs[1]{path,scope,note}:
+  docs/SDK.md,project,row types of a search
+close_reason: The options of a search decide the type of its rows
+contract_change:
+  api: PmClient.search / search / SearchHit / SearchCompactHit
+  before: "Every row had the type SearchHit | Record<string, unknown>, so every field was unknown"
+  after: "The options decide the row type: SearchCompactHit without full and fields, SearchHit for full: true, Record<string, unknown> for fields and for output_include, which can select fields as well"
+  migrate: "Read the fields directly and drop the casts, except for searches with fields or output_include, whose rows promise no field; an interface that merges with SearchHit has to extend it, because it is a type alias now"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1918
+  gate_id: search-row-types
+  negative_control: "With the options not telling the full form apart, the type check of search-row-forms.test-d.ts reports 12 errors"
+  local_checks[2]: tests/types/search-row-forms.test-d.ts passed,tests/unit/sdk/query/search-row-forms.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: "Filed from GH-1918: https://github.com/unbraind/pm-cli/issues/1918\n\n## Observed\n\n`client.search()` types its items as `SearchHit | Record<string, unknown>` whatever the options are, so TypeScript refuses every field of a hit. Reproduced on the build of 2026-12-27 with `strict`: `short.items[0].score.toFixed(2)` and, with `full: true`, `full.items[0].item.title` are both refused with TS2571 (`Object is of type 'unknown'`). The rows of `client.list()` give each field its own type, with and without `full`, although every one can be `undefined` there. The answers themselves are regular: the short form is `{ id, title, status, type, priority, updated_at, score, matched_fields }`, and `full: true` gives `{ item, score, matched_fields }`.\n\n## Why it matters\n\nA package author who gets `unknown` tends to write `result.hits ?? result.results ?? result.items ?? []`. That compiles and hides a wrong name as an empty result. The template pm-starter did so.\n\n## Possible fix\n\nLet the options decide the type: `full: true` gives `SearchHit[]`, the default a named and exported type of the short form, and only `fields` gives `Record<string, unknown>`."

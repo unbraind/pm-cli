@@ -1,0 +1,49 @@
+id: pm-vo09ia
+title: The guard against an older pm does not judge a tracker that an extension override selects after the check
+description: A parser or preflight override can send a write to another tracker after the version pin of the first one was judged.
+type: Issue
+status: closed
+priority: 3
+tags[3]: "area:cli","area:extensions",runtime-compatibility
+created_at: "2026-12-28T13:46:38.311Z"
+updated_at: "2026-12-28T16:41:37.677Z"
+closed_at: "2026-12-28T15:17:13.834Z"
+completed_at: "2026-12-28T15:17:13.834Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: A write that a parser or preflight override redirects to a project with a newer pin is refused before anything is written; an override that leaves the tracker as it is costs no second check; a test covers both kinds of override
+parent: pm-doxj
+risk: low
+confidence: 85
+resolution: "Right before a handler starts, the project of another tracker than the typed one is judged: for the handler of a package by the tracker its SDK is bound to, for the native action by the final global options, each with the options it receives."
+expected_result: A write is refused when the project it really goes to pins a newer pm
+actual_result: "A write that a parser or preflight override sends to a project with a newer pin is refused before the handler starts, also when the override made it a write; what only reads there runs"
+dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1917,discovered_from,"2026-12-28T13:46:38.311Z","harness:claude-code","cli:create:dep",detected
+  pm-rjcxnk,related,"2026-12-28T13:46:38.311Z","harness:claude-code","cli:create:dep",detected
+  pm-4164wr,related,"2026-12-28T16:01:36.666Z","harness:claude-code","cli:update:dep",detected
+  pm-1o4d8t,related,"2026-12-28T16:41:37.325Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text,edited_at}:
+  "2026-12-28T15:17:10.622Z","harness:claude-code","Fixed in the pull request of pm-gh1917 after two reviewers named it as well. `assertRedirectedTrackerCompatibility` judges the project of another tracker than the typed one right before a handler starts. There are two kinds of handler, and each is judged by what it receives:\n\n- The handler of a package acts on the tracker its SDK is bound to. That is the one selected when the action starts, so a preflight override can change it and the last parser override cannot. It gets the options of the override.\n- The native action resolves its tracker from the final global options, so both overrides can change it. It reads Commander's options, which keep a typed option that the override leaves out, such as a dry run.\n\nCorrection: an earlier version of this comment said that a preflight override cannot select the tracker of the handler. That is wrong; a probe with the packaged CLI created the item in the other workspace.\n\nAn override can also turn a read into a write, for example with an `add` list for `pm files`, or the reverse. So the arguments of the handler count, under the stable name of the command, and not the typed line. A text behind the id of `comments`, `notes` and `learnings` counts as a write here, which the write policy itself does not know yet (pm-1o4d8t). The eight commands that are judged by the current folder (pm-4164wr) stay so. `pm init` keeps its own check at the start of its action, because it can also be given a folder.\n\nTwo limits stay by design. The typed tracker is judged first, so an override cannot lead away from a pinned one: the packages of a pinned project are not loaded by a pm that may not write there. And a refusal of the second tracker comes after the preparation that every command does in the first one, whose pin allowed it.","2026-12-28T16:41:36.482Z"
+files[4]{path,scope,note}:
+  src/cli/main.ts,project,overrides after the check
+  src/cli/runtime/command-target-compatibility.ts,project,second check of a redirected command
+  tests/unit/cli/runtime/command-target-compatibility.spec.ts,project,redirected commands judged directly
+  tests/unit/sdk/project-runtime-compatibility.spec.ts,project,packaged CLI with a redirecting parser
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/project-runtime-compatibility.spec.ts,project,240,"harness:claude-code","2026-12-28T15:17:12.175Z",local_mutation,fix/package-author-reports-2026-12-28
+close_reason: A command that an extension sends to another tracker is judged by the pin of that project before its handler runs
+contract_change:
+  api: registerParser and registerPreflight overrides that select another tracker
+  before: A write went to the tracker the override selected without a check of its version pin
+  after: The project of that tracker is judged by its pin before the handler runs
+  migrate: "Nothing, unless a package sends writes to a project that pins a newer pm; run it with the pinned pm then"
+escape_class: review_caught_late
+gate_evidence:
+  disposition: gate_added
+  owner: pm-vo09ia
+  gate_id: redirected-tracker-guard
+  negative_control: "Without one of the two checks, or when one kind of handler is judged by what the other one receives, the packaged CLI test of project-runtime-compatibility.spec.ts for a pinned and an unpinned project fails"
+  local_checks[2]: tests/unit/sdk/project-runtime-compatibility.spec.ts passed,tests/unit/cli/runtime/command-target-compatibility.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
+body: "Found in the review of pm-gh1917.\n\n## Observed\n\nThe guard against an older pm runs before dispatch and judges the project of the tracker that the typed arguments, `PM_PATH` or discovery select. A parser or preflight override of an installed extension can return another `global.path` afterwards, and the write goes there without a second check. An unpinned folder shows it on every version so far; a pinned one shows it since the project of the tracker counts instead of the current folder.\n\n## Where\n\n`src/cli/main.ts`, after `runActiveParserOverride` and `runActivePreflightOverride`, both in the lifecycle hook and in the wrapped action of extension commands. A command with an expected revision already refuses such a rewrite (`invocationRewritten`).\n\n## Direction\n\nWhen an override changes the selected tracker of a command that writes, judge its project again before the write. `pm init` does that already at the start of its action."

@@ -7,7 +7,7 @@ import { collectRegisteredItemFieldNames } from "../../core/extensions/item-fiel
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { withItemText } from "../../core/item/item-format.js";
 import { normalizeItemFormatVersion, requiredItemFormatVersion } from "../../core/item/item-format-version.js";
-import { assertProjectRuntimeFormatGuard } from "../environment/project-runtime-compatibility.js";
+import { assertTrackerItemFormatGuard } from "../environment/project-runtime-compatibility.js";
 import { enforceWorkflowMutation } from "../../core/policy/workflow-policy-store.js";
 import jsonPatch from "fast-json-patch";
 import fs from "node:fs/promises";
@@ -45,7 +45,6 @@ import {
   readLocatedItem,
   getItemPath,
   resolvePmRoot,
-  resolveWorkspaceRoot,
   readSettings,
   resolveAuthor,
 } from "../runtime-primitives.js";
@@ -400,7 +399,7 @@ export async function runRestore(
     if (loadedItemUnderLock?.recovered === true) assertItemRevisionExpectationsOnUnreadable(pmRoot, resolvedId, loadedItemUnderLock.raw);
     assertItemMutationPreconditions(pmRoot, loadedItemUnderLock?.document ?? (EMPTY_CANONICAL_DOCUMENT as unknown as ItemDocument), resolvedId);
     restoredDocument.metadata.pm_format_version = normalizeItemFormatVersion(Math.max(requiredItemFormatVersion(restoredDocument.metadata), requiredItemFormatVersion(currentState.document.metadata)));
-    assertProjectRuntimeFormatGuard(resolveWorkspaceRoot(pmRoot), requiredItemFormatVersion(restoredDocument.metadata));
+    assertTrackerItemFormatGuard(pmRoot, requiredItemFormatVersion(restoredDocument.metadata));
     const ownershipWarnings = collectRestoreOwnershipWarnings({
       document: currentState.document,
       author,

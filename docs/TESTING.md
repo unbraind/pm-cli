@@ -14,15 +14,13 @@ Tracked implementation updates: [pm-52eh](../.agents/pm/features/pm-52eh.toon), 
 ## Agent Quick Context
 
 - Unit and integration tests must not read or write real `.agents/pm` data.
-- Prefer `node scripts/run-tests.mjs ...` because it creates sandboxed `PM_PATH` and `PM_GLOBAL_PATH`.
+- Link the test command of your own project, for example `npm test`, `pytest` or `cargo test`.
 - Linked-test execution injects isolated `PM_GLOBAL_PATH` and normally
   `PM_PATH`; `pm_context_mode=none` omits `PM_PATH` for self-isolating SDK tests
   in disposable workspaces. It applies stored-command provenance checks before process
-  creation. Direct runners are accepted; prefer
-  `node scripts/run-tests.mjs ...` when the repository provides it because the
-  wrapper also reproduces build, coverage, and cleanup policy. Use a direct
-  runner when a `none`-mode test must observe an unset `PM_PATH`; the wrapper
-  creates its own sandboxed `PM_PATH`.
+  creation. Direct runners are accepted; prefer the project's own wrapper script
+  when there is one that also builds and cleans up. Use a direct runner when a
+  `none`-mode test must observe an unset `PM_PATH` and the wrapper sets one.
 - Run linked tests before closing the item that owns the work.
 
 Linked tests classify a confirmed missing executable as `spawn_error`, retaining
@@ -73,7 +71,7 @@ retrying.
 Add tests to the item that owns the work:
 
 ```bash
-pm test <item-id> --add command="node scripts/run-tests.mjs test -- tests/unit/output.spec.ts",timeout_seconds=240
+pm test <item-id> --add command="npm test -- output",timeout_seconds=240
 pm test <item-id> --run --progress
 ```
 
@@ -376,7 +374,7 @@ items continue; refusals count as failures in aggregate and persisted summaries.
 For complex linked-test commands, prefer JSON input so shell syntax survives unchanged:
 
 ```bash
-pm test <item-id> --add-json '{"command":"node scripts/run-tests.mjs test -- tests/unit/output.spec.ts","timeout_seconds":240}'
+pm test <item-id> --add-json '{"command":"npm test -- output --reporter=dot,json","timeout_seconds":240}'
 ```
 
 To rerun a focused subset without editing linked-test metadata:

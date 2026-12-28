@@ -43,7 +43,7 @@ import {
 } from "../item/item-format.js";
 import { resolveItemTypeRegistry, toDefaultFolder } from "../item/type-registry.js";
 import { effectiveItemFormatVersion, requiredItemFormatVersion } from "../item/item-format-version.js";
-import { assertProjectRuntimeFormatGuard } from "../../sdk/environment/project-runtime-compatibility.js";
+import { assertTrackerItemFormatGuard } from "../../sdk/environment/project-runtime-compatibility.js";
 import { acquireLockLease, type LockLease } from "../lock/lock.js";
 import { isFileMissingError, writeFileAtomic } from "../fs/fs-utils.js";
 import { isUtf8 } from "node:buffer";
@@ -58,7 +58,7 @@ import {
   readVerifiedItemMetadataGeneration,
   withdrawItemMetadataDerivedIndex,
 } from "./item-metadata-cache.js";
-import { getHistoryPath, getItemPath, ITEM_FILE_EXTENSIONS, resolveWorkspaceRoot } from "./paths.js";
+import { getHistoryPath, getItemPath, ITEM_FILE_EXTENSIONS } from "./paths.js";
 import { resolveGovernanceKnobs } from "./settings.js";
 import { assertReadableTrackerRoot } from "./tracker-preflight.js";
 import { resolveTrackerReadScope } from "./tracker-read-scope.js";
@@ -1014,7 +1014,7 @@ async function finishCommit<T>(pmRoot: string, storedByService: boolean, finish:
 /** Mark a document that needs a newer item format, and refuse one this release cannot write. */
 function raiseItemFormatVersion(pmRoot: string, before: ItemDocument, document: ItemDocument, changedFields: string[]): void {
   const requiredFormat = Math.max(requiredItemFormatVersion(before.metadata), requiredItemFormatVersion(document.metadata));
-  assertProjectRuntimeFormatGuard(resolveWorkspaceRoot(pmRoot), requiredFormat);
+  assertTrackerItemFormatGuard(pmRoot, requiredFormat);
   if (requiredFormat <= effectiveItemFormatVersion(document.metadata)) return;
   document.metadata.pm_format_version = requiredFormat;
   changedFields.push("pm_format_version");
