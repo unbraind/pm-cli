@@ -35,11 +35,19 @@ The pin that counts belongs to the tracker a command acts on, not to the folder
 it runs in. The CLI finds that tracker as every command does (`--pm-path`, then
 `PM_PATH`, then discovery) and takes the nearest folder with a pin, from the
 tracker's workspace up to the root of its Git repository. Outside a repository
-only the workspace and the nearest folder with a `package.json` count. Packages
-get the same answer from `discoverTrackerProjectRuntime({ cwd, path })`, whose
-result fits the options of `inspectProjectRuntimeCompatibility` and
+only the workspace and the nearest folder with a `package.json` count. When the
+tracker is a link, the folder it leads to counts first, and then the one that
+holds the link. `pm init` is judged by the folder it is given. Packages get the
+same answer from `discoverTrackerProjectRuntime({ cwd, path })`, whose result
+fits the options of `inspectProjectRuntimeCompatibility` and
 `assertProjectRuntimeCompatibility`. A refusal names the file with the pin and
 the project it protects in `required`, and the file in `context.path`.
+
+A command counts as a write by what it does, under its short and its noun-first
+name alike (`pm config set`, `pm workspace config set`). An action of `schema` or
+`assurance` that a pm version does not know counts as a write. Commands that
+change only the global settings or the global package scope (`--global`) are no
+write to a project. The guard for item formats uses the pin of the same project.
 
 The boundary is bidirectional for history storage. A current runtime also
 refuses a mutation when any package declaration or lockfile pin cannot select a

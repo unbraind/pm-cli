@@ -158,6 +158,7 @@ import {
   commandHasOption,
   ensureCommandPath,
   extensionFlagTakesValueForInvocation,
+  findInvokedExtensionFlag,
   findCommandByPath,
   normalizeExtensionCommandPath,
   reportExtensionCommandCollision,
@@ -328,6 +329,12 @@ function inferMissingFieldsFromErrorMessage(message: string): string[] | undefin
   return normalized.length > 0 ? normalized : undefined;
 }
 
+/** The registered command an invocation runs, never a word that is the value of a global option before it. */
+function findInvokedCommandName(argv: string[]): string | undefined {
+  const index = findBootstrapCommandTokenIndex(argv);
+  return index === undefined ? undefined : program.commands.find((candidate) => candidate.name() === argv[index])?.name();
+}
+
 function inferMissingFieldsForRecovery(rawMessage: string, invocationArgv: string[], existingRecovery: PmCliErrorRecoveryPayload | undefined, code: string | undefined, reason: string | undefined): string[] | undefined {
   // The close-fields, annotation-option and strict-create-clear repairs own their retries, including one they withheld:
   // message-text inference must not rebuild it (pm-gh1676, pm-y26mvc, GH-1838), nor read a flag into the stored data a
@@ -338,7 +345,7 @@ function inferMissingFieldsForRecovery(rawMessage: string, invocationArgv: strin
   const providedFields = extractProvidedOptionFlags(invocationArgv);
   const providedSet = new Set(providedFields.map((flag) => normalizeLongOptionFlag(flag) ?? flag));
   const rawInferred = inferMissingFieldsFromErrorMessage(rawMessage);
-  const commandName = invocationArgv.find((token) => program.commands.some((candidate) => candidate.name() === token));
+  const commandName = findInvokedCommandName(invocationArgv);
   const command = commandName ? program.commands.find((candidate) => candidate.name() === commandName) : undefined;
   const declaredFlags = new Set(
     [...program.options, ...(command?.options ?? [])].flatMap((option) =>
@@ -369,7 +376,7 @@ function resolveRecoverySuggestedRetry(
   }
   const missingFlag = inferredMissing?.[0];
   const normalizedMissing = missingFlag ? normalizeLongOptionFlag(missingFlag) : undefined;
-  const commandName = invocationArgv.find((token) => program.commands.some((candidate) => candidate.name() === token));
+  const commandName = findInvokedCommandName(invocationArgv);
   const command = commandName ? program.commands.find((candidate) => candidate.name() === commandName) : undefined;
   const missingOption = normalizedMissing ? command?.options.find((option) => option.flags.split(/[ ,|]+/).includes(normalizedMissing)) : undefined;
   const extensionFlagTakesValue = extensionFlagTakesValueForInvocation(invocationArgv, commandName, normalizedMissing, activeRuntimeExtensionCommandDescriptors);
@@ -442,9 +449,9 @@ function repairInvocationRecovery(argv: string[], context: PmCliErrorContext | u
   );
   const closeRecovery = repairCloseFieldsRecovery(argv, context.code, outputControlRecovery, scopePrefix);
   const strictCreateRecovery = repairStrictCreateClearRecovery(argv, context.reason, closeRecovery, scopePrefix);
-  const invokedCommand = argv.find((token) => program.commands.some((candidate) => candidate.name() === token));
+  const invokedCommand = findInvokedCommandName(argv);
   return repairMissingOptionsRecovery(argv, rawMessage, context.code, strictCreateRecovery, (flag) =>
-    extensionFlagTakesValueForInvocation(argv, invokedCommand, flag, activeRuntimeExtensionCommandDescriptors),
+    findInvokedExtensionFlag(argv, invokedCommand, flag, activeRuntimeExtensionCommandDescriptors),
   );
 }
 

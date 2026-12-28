@@ -32,10 +32,11 @@ export async function collectTelemetryCompletion(collector, timeoutMs = 90_000, 
 }
 
 /**
- * Read the first bash block below a heading, one argument list per command.
- * Nothing runs in a shell, so a line is either a `pm` command or
- * `echo "text" > file`; every other shell syntax is refused. `<item-id>` stands
- * for the item that the example created.
+ * Read the first bash block below a heading: an argument list per command, and
+ * `{ file, text }` for a line that writes a file. Nothing runs in a
+ * shell, so a line is either a `pm` command or `echo "text" > file`; every other
+ * shell syntax is refused. `<item-id>` stands for the item that the example
+ * created.
  */
 export function readDocumentedCommands(markdown, heading) {
   const section = markdown.split(`${heading}\n`)[1];
@@ -49,10 +50,10 @@ export function readDocumentedCommands(markdown, heading) {
     .filter(Boolean)
     .map((line) => {
       const written = line.match(/^echo "([^"`$\\]*)" > ([\w-][\w.-]*)$/u);
-      if (written) return ["echo", written[1], written[2]];
+      if (written) return { file: written[2], text: written[1] };
       assert(
-        // Inside quotes a shell takes ; | & < > as they are, but still expands ` and $.
-        !/[`$]/u.test(line) && !/[;|&<>]/u.test(line.replaceAll(/<item-id>|"[^"]*"|'[^']*'/gu, "")),
+        // A shell takes most characters in quotes as they are, but not `, $ and a backslash. Outside, only plain words are safe.
+        !/[`$\\]/u.test(line) && /^[\w\s=,./:@+"'-]*$/u.test(line.replaceAll(/<item-id>|"[^"]*"|'[^']*'/gu, "")),
         `${heading} contains unsupported shell syntax: ${line}`,
       );
       const word = /(?:"[^"]*"|'[^']*'|[^\s"'])+/gu;
@@ -115,8 +116,8 @@ export async function runPackedFirstRun(packageRoot) {
     /** Run documented commands as written; a link to a file that is not there counts as a failure. */
     const follow = async (documented, itemId) => {
       for (const args of documented) {
-        if (args[0] === "echo") {
-          await writeFile(path.join(workspace, args[2]), `${args[1]}\n`);
+        if (!Array.isArray(args)) {
+          await writeFile(path.join(workspace, args.file), `${args.text}\n`);
           continue;
         }
         const { stdout } = await execute(

@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   assertProjectRuntimeCompatibility,
   assertProjectRuntimeFormatGuard,
+  assertTrackerItemFormatGuard,
   comparePmDateVersions,
   discoverProjectRuntimeVersionPins,
   discoverTrackerProjectRuntime,
@@ -13,6 +14,10 @@ import {
   inspectProjectRuntimeCompatibility,
   isProjectMutatingInvocation,
 } from "../../../src/sdk/environment/project-runtime-compatibility.js";
+import { PM_NAMESPACED_COMMAND_ALIASES } from "../../../src/sdk/cli-contracts/command-aliases.js";
+import { PM_CORE_COMMAND_NAMES, PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS } from "../../../src/sdk/cli-contracts/enum-contracts.js";
+import { ASSURANCE_ACTIONS } from "../../../src/sdk/governance/assurance-action.js";
+import { SCHEMA_SUBCOMMANDS } from "../../../src/sdk/schema.js";
 
 const roots: string[] = [];
 
@@ -114,8 +119,65 @@ describe("project runtime compatibility", () => {
     [["unknown-command"], false],
     [["--pm-path", "--odd-path", "create", "Task", "x"], true],
     [["--author", "merge", "merge", "report"], false],
+    [[], false],
+    [["--json"], false],
+    [["--", "create", "Task"], true],
+    [["--json", "--", "list"], false],
+    [["comments", "pm-a", "text of the comment"], true],
+    [["comments", "pm-a", "--", "--text--"], true],
+    [["notes", "pm-a", "--since", "1d", "--limit", "5", "--event-type", "decision"], false],
+    [["notes", "pm-a", "--add-json", "{}"], true],
+    [["learnings", "pm-a", "--body", "x"], true],
+    [["config", "global", "set", "telemetry", "false"], false],
+    [["config", "set", "telemetry", "false"], true],
+    [["install", "pm-example"], true],
+    [["install", "pm-example", "--global"], false],
+    [["package", "install", "pm-example", "--global"], false],
+    [["upgrade", "--global"], false],
+    [["upgrade"], true],
+    [["package", "--catalog", "install"], false],
+    [["extension", "--doctor", "activate"], false],
+    [["graph", "index", "--rebuild"], true],
+    [["graph", "audit", "--save-baseline"], true],
+    [["graph", "impact", "pm-a"], false],
+    [["test", "pm-a", "--remove-index", "1"], true],
+    [["assurance"], false],
+    [["assurance", "derive"], false],
+    [["assurance", "derive", "--apply"], true],
+    [["assurance", "an-action-of-a-later-version"], true],
+    [["schema", "Spike"], true],
   ] as const)("classifies %j mutation capability as %s", (argv, expected) => {
     expect(isProjectMutatingInvocation(argv)).toBe(expected);
+  });
+
+  it("classifies the noun-first path of every command like its short name (pm-1o4d8t)", () => {
+    const forms = [[], ["x"], ["list"], ["set", "a", "b"], ["project", "set", "a", "b"], ["install", "x"], ["add-type", "x"], ["x", "text"], ["x", "--add", "y"], ["x", "--apply"], ["x", "--dry-run"]];
+    const different = PM_NAMESPACED_COMMAND_ALIASES.flatMap(({ alias, canonical }) =>
+      forms
+        .filter((form) => isProjectMutatingInvocation([...alias.split(" "), ...form]) !== isProjectMutatingInvocation(["--json", ...canonical.split(" "), ...form]))
+        .map((form) => [canonical, ...form].join(" ")),
+    );
+    expect(different).toEqual([]);
+    expect(isProjectMutatingInvocation(["workspace", "config", "set", "a", "b"])).toBe(true);
+    expect(isProjectMutatingInvocation(["item", "comments", "pm-a", "text"])).toBe(true);
+  });
+
+  it("has a write form for every core command that does not only read (pm-1o4d8t)", () => {
+    const forms = [["x"], ["x", "text"], ["x", "--add", "y"], ["x", "--apply"], ["apply"], ["set", "a", "b"], ["install"], ["snapshot", "create"], ["flush"], ["index", "--rebuild"], ["--auto-fix"]];
+    // A new command is missing here until someone decides: it belongs in this list only if it never changes a tracker.
+    expect(PM_CORE_COMMAND_NAMES.filter((name) => !forms.some((form) => isProjectMutatingInvocation([name, ...form]))).sort()).toEqual([
+      "activity", "aggregate", "context", "contracts", "ctx", "deps", "duplicates", "eval", "events", "get", "help", "history", "history-attest",
+      "list", "list-all", "list-blocked", "list-canceled", "list-closed", "list-draft", "list-in-progress", "list-open", "next", "search", "stats",
+    ]);
+  });
+
+  it("counts every published schema and assurance action as a write unless it only reads (pm-1o4d8t)", () => {
+    const writes = (command: string, actions: readonly string[]) => actions.filter((action) => isProjectMutatingInvocation([command, action, "x"]));
+    expect(writes("assurance", ASSURANCE_ACTIONS)).toEqual(["put", "remove", "run", "apply", "promote"]);
+    expect(SCHEMA_SUBCOMMANDS.filter((action) => !writes("schema", SCHEMA_SUBCOMMANDS).includes(action)).sort()).toEqual([
+      "list", "list-fields", "policies", "policy-check", "policy-presets", "show", "show-field", "show-status",
+    ]);
+    expect(writes("schema", PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS)).toEqual(PM_EXPECT_HASH_SCHEMA_SUBCOMMANDS);
   });
 
   it("discovers declared, installed, npm, pnpm, and yarn pins", async () => {
@@ -520,6 +582,33 @@ describe("project runtime compatibility", () => {
       expect(discoverTrackerProjectRuntime({ cwd: tmpdir(), path: tracker })).toMatchObject({ projectRoot: outer.root, pins: [{ version: "2099.1.1" }] });
       await writeFile(path.join(outer.root, "tools", "package.json"), "{}");
       expect(discoverTrackerProjectRuntime({ cwd: tmpdir(), path: tracker })).toEqual({ projectRoot: tracker, pins: [] });
+    });
+
+    it("follows a linked tracker to its own project, and falls back to the project that links it", async () => {
+      const pinned = await trackedProject("2099.1.1");
+      const free = await trackedProject();
+      const linking = async (content: string, target: string): Promise<string> => {
+        const root = await realpath(await project());
+        await writeFile(path.join(root, "package.json"), content);
+        await mkdir(path.join(root, ".agents"));
+        await symlink(target, path.join(root, ".agents", "pm"), "junction");
+        return root;
+      };
+      expect(discoverTrackerProjectRuntime({ cwd: await linking("{}", pinned.pmRoot) })).toMatchObject({ projectRoot: pinned.root, pins: [{ version: "2099.1.1" }] });
+      const pinnedLink = await linking(pin("2099.2.2"), free.pmRoot);
+      expect(discoverTrackerProjectRuntime({ cwd: pinnedLink })).toMatchObject({ projectRoot: pinnedLink, pins: [{ version: "2099.2.2" }] });
+      expect(discoverTrackerProjectRuntime({ cwd: await linking("{}", free.pmRoot) })).toEqual({ projectRoot: free.root, pins: [] });
+    });
+
+    it("guards the item format of a package's tracker with the pin of its repository (pm-rjcxnk)", async () => {
+      const repository = await realpath(await project());
+      await mkdir(path.join(repository, ".git"));
+      await writeFile(path.join(repository, "package.json"), pin("2026.10.9"));
+      const inner = await trackedProject(undefined, path.join(repository, "packages", "a"));
+      expect(() => assertTrackerItemFormatGuard(inner.pmRoot, 1)).not.toThrow();
+      expect(() => assertTrackerItemFormatGuard(inner.pmRoot, 2)).toThrow(expect.objectContaining({ context: expect.objectContaining({ code: "project_runtime_item_format_incompatible" }) }));
+      await writeFile(path.join(inner.root, "package.json"), pin("2026.12.28"));
+      expect(() => assertTrackerItemFormatGuard(inner.pmRoot, 2)).not.toThrow();
     });
 
     it("refuses only the pinned project through the packaged CLI, names the pin, and leaves its files alone", async () => {

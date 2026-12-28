@@ -66,6 +66,7 @@ import {
   buildResidualDynamicExtensionFlagHelp,
   buildCanonicalExtensionAliases,
   extensionFlagTakesValueForInvocation,
+  findInvokedExtensionFlag,
   buildDynamicExtensionCommandMetadataHelp,
   buildDynamicExtensionHelpOptionSummaries,
   collectDynamicExtensionFlagHelpByCommand,
@@ -543,6 +544,7 @@ describe("CLI main error helpers", () => {
             { long: "--count", value_type: "number" },
             { long: "--label", type: "string" },
             { long: "--token", required: true },
+            { long: "--from <tracker>", short: "-F", required: true },
           ],
         },
       ],
@@ -567,6 +569,10 @@ describe("CLI main error helpers", () => {
     expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "missing", "--source", descriptors)).toBeUndefined();
     expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "todos", "--count", descriptors)).toBe(true);
     expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "todos", "--token", descriptors)).toBe(true);
+    // A declaration with its value name inline is found by the plain flag, and by its short spelling.
+    for (const spelling of ["--from", "-F"]) {
+      expect(findInvokedExtensionFlag(["todos", "sync"], "todos", spelling, descriptors)).toEqual({ arity: "required", spellings: ["--from", "-F"] });
+    }
   });
 
   it("maps flattened aliases only within the same extension registration", () => {

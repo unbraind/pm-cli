@@ -229,6 +229,35 @@ function resolveCanonicalLooseOptionKey(
   return collectLooseOptionKeys(definition)[0] ?? null;
 }
 
+/** The handler key of every declaration. */
+function collectCanonicalLooseOptionKeys(definitions: ReadonlyArray<LooseCommandFlagDefinition>): Set<string> {
+  return new Set(definitions.map((definition) => resolveCanonicalLooseOptionKey(definition)).filter((key): key is string => key !== null));
+}
+
+/** The keys that supply a flag: a lower-cased short alias (`-S` -> `s`) never takes another flag's own key (`--s`). */
+function collectOwnedLooseOptionKeys(definition: LooseCommandFlagDefinition, canonicalKeys: ReadonlySet<string>): string[] {
+  const canonical = resolveCanonicalLooseOptionKey(definition);
+  return collectLooseOptionKeys(definition).filter((key) => key === canonical || !canonicalKeys.has(key));
+}
+
+/**
+ * Commander stores a flag that has only an uppercase short letter (`-S`) under
+ * `S`, while its handler key is `s`. Deliver the handler key as well, so the
+ * flag counts as supplied and is coerced like any other. A key that a second
+ * declaration also uses is left alone.
+ */
+export function deliverShortOnlyOptionKeys(options: Record<string, unknown>, definitions: ReadonlyArray<LooseCommandFlagDefinition>): void {
+  const handlerKeys = definitions.map((definition) => resolveCanonicalLooseOptionKey(definition));
+  for (const [index, { long, short }] of definitions.entries()) {
+    const handlerKey = handlerKeys[index];
+    if (long !== undefined || typeof short !== "string" || handlerKey === null) continue;
+    const stored = options[short.trim().slice(1)];
+    if (stored !== undefined && options[handlerKey] === undefined && handlerKeys.indexOf(handlerKey) === handlerKeys.lastIndexOf(handlerKey)) {
+      options[handlerKey] = stored;
+    }
+  }
+}
+
 function formatLooseOptionLabel(
   definition: LooseCommandFlagDefinition,
 ): string | null {
@@ -283,8 +312,9 @@ export function validateLooseCommandOptionsWithFlagDefinitions(
   const disabled = new Map<string, string>();
   const required: Array<{ keys: string[]; label: string; definition: LooseCommandFlagDefinition }> = [];
   const labels = collectRefusalListingLabels(definitions, listing);
+  const canonicalKeys = collectCanonicalLooseOptionKeys(definitions);
   for (const definition of definitions) {
-    const keys = collectLooseOptionKeys(definition);
+    const keys = collectOwnedLooseOptionKeys(definition, canonicalKeys);
     const normalizedLabel = formatLooseOptionLabel(definition);
     for (const key of keys) {
       allowed.add(key);
@@ -713,18 +743,11 @@ export function coerceLooseCommandOptionsWithFlagDefinitions(
   for (const [key, value] of Object.entries(options)) {
     coerced[key] = value;
   }
-  const canonicalKeys = new Set(
-    definitions
-      .map((definition) => resolveCanonicalLooseOptionKey(definition))
-      .filter((key): key is string => key !== null),
-  );
+  const canonicalKeys = collectCanonicalLooseOptionKeys(definitions);
   for (const definition of definitions) {
     const canonical = resolveCanonicalLooseOptionKey(definition);
     if (canonical) {
-      // A lower-cased short alias (`-S` -> `s`) never absorbs another flag's own key (`--s`).
-      const optionKeys = collectLooseOptionKeys(definition).filter(
-        (key) => key === canonical || !canonicalKeys.has(key),
-      );
+      const optionKeys = collectOwnedLooseOptionKeys(definition, canonicalKeys);
       coerceDefinedLooseOption(coerced, definition, canonical, optionKeys, occurrenceSource, commandPath);
     }
   }
@@ -1381,6 +1404,7 @@ function foldDirectOptionSpellings(
  * coercer the folded options take. Two spellings of one flag conflict only when they would deliver different
  * values (Greptile review: `[false]` and `false` are one list, `"true"` and `true` one boolean), and each spelling is
  * validated before either is discarded, so a second spelling never masks a strict refusal (Codex review round 16).
+ * Whether a required flag has a value is judged later, with every other flag of the call (GH-1927).
  */
 function deliverDirectOptionValue(
   definition: LooseCommandFlagDefinition,
@@ -1390,7 +1414,7 @@ function deliverDirectOptionValue(
   commandPath: string,
 ): unknown {
   const single = { [handlerKey]: value };
-  refuseDirectDeclarationViolations(single, [definition], commandPath);
+  refuseDirectDeclarationViolations(single, [{ ...definition, required: false }], commandPath);
   return coerceLooseCommandOptionsWithFlagDefinitions(single, [definition], recordDirectOptionOccurrences(single, index), commandPath)[handlerKey];
 }
 
@@ -1767,9 +1791,9 @@ export function orderArgvRepeatableSwitchOccurrences(
   const index = indexDeclaredArgvSpellings(definitions);
   const switches = [...new Set(index.values())].filter(isRepeatableSwitchArgvSpelling);
   if (switches.length === 0) return occurrenceSource;
-  const canonicalKeys = new Set(definitions.map((definition) => resolveCanonicalLooseOptionKey(definition)).filter((key): key is string => key !== null));
+  const canonicalKeys = collectCanonicalLooseOptionKeys(definitions);
   const keysOf = (declared: DeclaredArgvSpelling): string[] =>
-    collectLooseOptionKeys(declared.definition).filter((key) => key === declared.handlerKey || !canonicalKeys.has(key));
+    collectOwnedLooseOptionKeys(declared.definition, canonicalKeys);
   // The first declaration of a folded key owns it, as the first declaration of a spelling does.
   const foldedKeys = new Map([...switches].reverse().flatMap((declared) => keysOf(declared).map((key) => [key, declared] as const)));
   // Per switch, in argv order: Commander's value, or null for the slot of a loose occurrence.

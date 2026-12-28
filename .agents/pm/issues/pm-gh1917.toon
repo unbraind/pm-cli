@@ -6,7 +6,7 @@ status: in_progress
 priority: 1
 tags[4]: "area:cli",compatibility,"gh:1917",tracker-selection
 created_at: "2026-12-27T12:39:48.781Z"
-updated_at: "2026-12-28T10:22:04.105Z"
+updated_at: "2026-12-28T11:17:00.300Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#94b945b9e9dc3dd7808b5087"
 author: "harness:claude-code"
@@ -19,9 +19,10 @@ expected_result: "Only a change of the pinned project is refused, from whichever
 actual_result: "The pinned tracker is written from another folder, and an unpinned one is refused from the pinned folder."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-1eted6,related,"2026-12-27T12:39:48.781Z","harness:claude-code","cli:create:dep",detected
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-12-28T10:01:03.856Z","harness:claude-code","Implemented. The guard now finds the tracker as the command does (option, PM_PATH, discovery) and reads the pin of the project that owns it: the nearest folder with a pin from the tracker's workspace up to the root of the Git repository. Outside a repository only the workspace and the nearest folder with a package.json count, so a manifest in a home folder never governs a project that is not part of it.\n\nTwo effects besides the reported cases: a command that runs in a subfolder of a pinned project is guarded now, which it was not before, and a tracker in a package of a monorepo is guarded by the pin at the root of the repository. Reads take their warning from the same project.\n\nA tracker selection that cannot be read is left to the command, which refuses it before it writes.\n"
   "2026-12-28T10:22:04.105Z","harness:claude-code","The selection is read from the normalized arguments, as the command reads it. The first version took the raw ones, so `--pmPath`, `--pm_path` and `--PM-PATH` got past the guard, and of `--pm-path a --path b` it judged a while the command writes to b.\n\nControls: judging the current folder again fails three tests; looking above the repository, above the nearest manifest outside a repository, or only at the workspace fails one test each. The packaged CLI is run for all three ways of selection in both directions, and the files of the refused tracker are compared byte by byte.\n\nThe comparison of raw and normalized arguments also showed that the list of commands that write has gaps of its own. That is another defect with its own item, discovered from this one.\n"
+  "2026-12-28T11:17:00.300Z","harness:claude-code","The review of the first version found writes that still passed or were judged by the wrong folder. The guard now reads the canonical arguments, follows a linked tracker to its own project, treats an empty `--path=` as no selection, and judges `pm init` by the folder it is given. The gaps in the list of writing commands are recorded in pm-1o4d8t, the ones about folders in pm-rjcxnk; both are done in the same pull request.\n"
 files[5]{path,scope,note}:
   src/cli.ts,project,passes the project of the tracker
   src/cli/runtime-compatibility-boundary.ts,project,runs the guard before the tracker is resolved

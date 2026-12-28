@@ -16,6 +16,7 @@ import {
   type TrackerProjectRuntime,
 } from "../sdk/environment/project-runtime-compatibility.js";
 import { normalizeBootstrapInvocation, parseBootstrapGlobalOptions } from "../sdk/cli-bootstrap.js";
+import { resolveInitArgvTracker } from "../sdk/environment/init-target.js";
 
 /** Options for one early CLI compatibility check and deferred dispatch. */
 export interface RuntimeCompatibleCliOptions {
@@ -35,18 +36,23 @@ export interface RuntimeCompatibleCliOptions {
   writeError: (message: string) => void;
 }
 
+/** The project an invocation acts on, and its arguments in the spelling the command reads. */
+export type InvocationProject = Pick<TrackerProjectRuntime, "projectRoot"> & Partial<Pick<TrackerProjectRuntime, "pins">> & { argv: readonly string[] };
+
 /**
  * Find the project whose tracker an invocation acts on, with the selection the
- * command itself uses: the option in any accepted spelling, then PM_PATH, then
- * discovery from `cwd` (GH-1917). Arguments or a selection that cannot be read
- * are left to the command, which refuses them before it writes anything.
+ * command itself uses: the folder `pm init` is given, the option in any accepted
+ * spelling, then PM_PATH, then discovery from `cwd` (GH-1917). Arguments or a
+ * selection that cannot be read are left to the command, which refuses them
+ * before it writes anything.
  */
-export function resolveInvocationProject(cwd: string, argv: readonly string[]): TrackerProjectRuntime | { projectRoot: string } {
+export function resolveInvocationProject(cwd: string, argv: readonly string[]): InvocationProject {
   try {
-    const { path } = parseBootstrapGlobalOptions(normalizeBootstrapInvocation([...argv]).argv);
-    return discoverTrackerProjectRuntime({ cwd, path });
+    const canonical = normalizeBootstrapInvocation([...argv]).argv;
+    const { path } = parseBootstrapGlobalOptions(canonical);
+    return { ...discoverTrackerProjectRuntime({ cwd, path: resolveInitArgvTracker(cwd, canonical, path) ?? path }), argv: canonical };
   } catch {
-    return { projectRoot: cwd };
+    return { projectRoot: cwd, argv };
   }
 }
 

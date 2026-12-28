@@ -2,11 +2,13 @@ id: pm-1o4d8t
 title: The guard against an older pm takes noun-first commands and operand text for reads
 description: "isProjectMutatingInvocation knows only the short command names and the annotation options, so writes such as pm workspace config set or pm comments <id> text pass the guard."
 type: Issue
-status: open
+status: in_progress
 priority: 2
 tags[3]: "area:cli","area:sdk",runtime-compatibility
 created_at: "2026-12-28T10:20:44.301Z"
-updated_at: "2026-12-28T10:20:59.607Z"
+updated_at: "2026-12-28T11:17:47.638Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#94b945b9e9dc3dd7808b5087"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: "Every noun-first name has the same class as its short name; operand text of comments, notes and learnings counts as a write; an option in another accepted spelling before the command changes nothing about the class; a test takes the command list from the contracts and fails for a command without a class"
@@ -17,7 +19,28 @@ expected_result: Every write to a pinned project is refused by an older pm
 actual_result: Noun-first commands and operand text pass as reads
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1917,discovered_from,"2026-12-28T10:20:44.301Z","harness:claude-code","cli:create:dep",detected
-files[2]{path,scope,note}:
-  src/cli/runtime-compatibility-boundary.ts,project,classifier and its caller
-  src/sdk/environment/project-runtime-compatibility.ts,project,classifier and its caller
+comments[1]{created_at,author,text}:
+  "2026-12-28T11:16:54.592Z","harness:claude-code","Done together with pm-gh1917, because a gap in the list of writing commands lets an older pm change the pinned project all the same.\n\n- The CLI hands the guard the canonical arguments of the command, so `--pmPath`, `--PM_PATH` and `comment` are read as the command reads them.\n- `readInvocation` finds the command with the scanner the CLI uses, turns a noun-first path into its short name with `findPmNamespacedCommand`, and collects the operands. A command behind a leading `--` counts too.\n- Text after the item id makes `comments`, `notes` and `learnings` a write. Values of `--limit`, `--since` and `--event-type` are no operands.\n- `schema` and `assurance` list the actions that only read. Every other word counts as a write, so an action of a later version is guarded before anybody lists it. Before, `apply-preset`, all writing `policy-…` actions and all of `assurance` passed as reads.\n- `graph` writes with `--clear`, `--rebuild` and `--save-baseline`, `test` also with `--remove-index`.\n- `config global set` and everything with `--global` is no write to a project any more.\n\nChecks: 48,100 invocations have the same class before and after `normalizeBootstrapInvocation`, apart from five legacy spellings that only the CLI accepts. A test compares every noun-first path of the contracts with its short name, one lists the core commands that never write and fails for a new one, and one does the same for the published schema and assurance actions.\n"
+files[5]:
+  - path: src/cli/runtime-compatibility-boundary.ts
+    scope: project
+    note: classifier and its caller
+  - path: src/sdk/cli-bootstrap.ts
+    scope: project
+  - path: src/sdk/environment/project-runtime-compatibility.ts
+    scope: project
+    note: classifier and its caller
+  - path: tests/unit/cli/runtime-compatibility-boundary.spec.ts
+    scope: project
+  - path: tests/unit/sdk/project-runtime-compatibility.spec.ts
+    scope: project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/project-runtime-compatibility.spec.ts tests/unit/cli/runtime-compatibility-boundary.spec.ts,project,600,"harness:claude-code","2026-12-28T11:17:19.984Z",local_mutation,fix/package-author-reports-2026-12-28
+docs[1]{path,scope}:
+  docs/SDK_RUNTIME_BOUNDARIES.md,project
+contract_change:
+  api: isProjectMutatingInvocation and the guard of the CLI against an older pm
+  before: "Noun-first commands, text given as an operand, most schema policy actions and all assurance actions passed as reads; config global set and commands with --global counted as writes to the project"
+  after: "Noun-first and short names have the same class, text after the item id is a write, every schema or assurance action that is not known to read is a write, and global settings and the global package scope are no write to a project"
+  migrate: Run the writes that are refused now with the pm version the project pins; PM_ALLOW_STALE_CLI=1 still overrides the guard for one command
 body: "## Observed\n\n`isProjectMutatingInvocation` (`src/sdk/environment/project-runtime-compatibility.ts`) decides which invocations the guard against an older pm refuses. It judges several writes as reads, so an older pm can change a project that pins a newer one:\n\n- noun-first names: `pm workspace config set …`, `pm workspace init`, `pm workspace merge …`, `pm ops gc`, `pm ops reindex`, `pm ops normalize`, `pm ops test-all`, `pm calendar event …`, `pm calendar remind …`, `pm calendar meet …`, `pm context focus …`. The short names of the same commands are recognised.\n- the other way round, `pm item comments <id>`, `pm item files <id>` and similar reads count as writes, because `item` does.\n- text given as an operand: `pm comments <id> \"text\"`, `pm notes <id> \"text\"` and `pm learnings <id> \"text\"` add an entry, but only the options `--add`, `--delete`, `--edit`, `--file` and `--stdin` count.\n- a global option in another accepted spelling before the command, for example `pm --pmPath <tracker> create …`: the value is taken for the command.\n\nFound on 2026-12-28 by comparing the class of 48,230 invocations before and after `normalizeBootstrapInvocation`: 34 kinds differ.\n\n## Possible fix\n\nLet the CLI pass the normalized arguments, and let the classifier resolve a noun-first path with `findPmNamespacedCommand` before it looks up the command. Count an operand after the item id as a write for comments, notes and learnings. A test that takes the command list from the contracts keeps the classifier complete."

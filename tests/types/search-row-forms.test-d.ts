@@ -14,6 +14,7 @@ function same<Left, Right>(proof: Same<Left, Right>): void {
 
 declare const client: PmClient;
 declare const flag: boolean;
+declare const maybeFull: { full: true } | undefined;
 
 /** The three forms, as a package reads them. */
 async function readForms(): Promise<void> {
@@ -56,6 +57,26 @@ async function readForms(): Promise<void> {
   }
   const any: SearchResult = either;
   void any;
+
+  // Options that can be missing give the short form when they are.
+  for (const page of [await client.search("login", maybeFull), await search("login", maybeFull, {})]) {
+    for (const row of page.items) {
+      const title: string = "item" in row ? row.item.title : row.title;
+      void title;
+      // @ts-expect-error the row can be the short form, which has no nested item
+      void row.item;
+    }
+  }
+  void (await client.search<{ full: true }>("login"));
+  const forwarded: Parameters<typeof client.search> = ["login", { full: true }];
+  void forwarded;
+  // The spelling with an underscore selects the same rows and results.
+  const [included] = (await client.search("login", { full: true, output_include: "id" })).items;
+  // @ts-expect-error a selection of fields promises none
+  void included?.score.toFixed(2);
+  const session = await client.search("login", { output_session: "{}" });
+  // @ts-expect-error a row can be a reference to one that the session already read
+  void session.items[0]?.title.length;
 }
 
 same<SearchRowFor<Record<never, never>>, SearchCompactHit>(true);
@@ -71,6 +92,12 @@ same<SearchRowFor<Record<string, unknown>>, SearchResultItem>(true);
 same<SearchRowFor<any>, SearchResultItem>(true); // eslint-disable-line @typescript-eslint/no-explicit-any
 same<SearchRowFor<{ full: true; outputInclude: string }>, SearchResultItem>(true);
 same<SearchRowFor<{ full: true; outputInclude: undefined }>, SearchHit>(true);
+same<SearchRowFor<{ full: true; output_include: string }>, SearchResultItem>(true);
+same<SearchRowFor<{ full: true; output_include: undefined }>, SearchHit>(true);
+same<SearchRowFor<{ full: true } | undefined>, SearchHit | SearchCompactHit>(true);
+same<SearchRowFor<{ fields: unknown }>, Record<string, unknown> | SearchCompactHit>(true);
+same<SearchRowFor<{ full: false }>, SearchHit | SearchCompactHit>(true);
+same<SearchRowFor<{ full: false; compact: true }>, SearchCompactHit>(true);
 same<CoreRowFor<{ full: true }>, CoreHit>(true);
 same<CoreRowFor<object>, CoreCompactHit>(true);
 // The type names exactly the fields that the short form writes; `highlights` comes on request.

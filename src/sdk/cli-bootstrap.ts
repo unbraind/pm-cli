@@ -100,6 +100,12 @@ interface BootstrapGlobalParseState {
   outputValues: Map<string, string>;
 }
 
+/** Keep the value of an option. The last tracker selection wins, so an empty one erases the one before it. */
+function recordBootstrapValue(state: BootstrapGlobalParseState, flag: string, value: string): void {
+  if (value.length > 0) (OUTPUT_VALUE_FLAGS.has(flag) ? state.outputValues : state.pathValues).set(flag, value);
+  else if (flag === "--path" || flag === "--pm-path") state.pathValues.delete(flag);
+}
+
 /** Consume one bootstrap-global token and update the accumulated parse state. */
 function consumeBootstrapGlobalToken(
   argv: string[],
@@ -123,11 +129,8 @@ function consumeBootstrapGlobalToken(
   const value = inlineValue ?? (consumesValue ? argv[index + 1] : undefined);
   if (canonicalFlag === "--author") {
     state.author = value ?? "";
-  } else if (typeof value === "string" && value.length > 0) {
-    const target = OUTPUT_VALUE_FLAGS.has(canonicalFlag)
-      ? state.outputValues
-      : state.pathValues;
-    target.set(canonicalFlag, value);
+  } else if (typeof value === "string") {
+    recordBootstrapValue(state, canonicalFlag, value);
   }
   return consumesValue ? 2 : 1;
 }
@@ -198,6 +201,11 @@ export function parseBootstrapGlobalOptions(
         ? { author: state.author }
         : {}),
   };
+}
+
+/** Whether a global option reads the next token as its value; undefined for a token that is no global value option. */
+export function globalOptionTakesNextToken(token: string, next: string | undefined): boolean | undefined {
+  return GLOBAL_VALUE_CONSUMING_FLAGS.has(token) ? consumesBootstrapValue(token, next) : undefined;
 }
 
 /** Implements strip global bootstrap tokens for the public runtime surface of this module. */

@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[4]: agent-ux,"area:extensions","gh:1927",recovery
 created_at: "2026-12-28T09:53:09.943Z"
-updated_at: "2026-12-28T10:21:44.085Z"
+updated_at: "2026-12-28T11:17:16.800Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#94b945b9e9dc3dd7808b5087"
 author: "harness:claude-code"
@@ -20,15 +20,34 @@ actual_result: "One refusal per missing option, each with a retry that is refuse
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-f05lsg,related,"2026-12-28T09:53:09.943Z","harness:claude-code","cli:create:dep",detected
   pm-gh1727,related,"2026-12-28T09:53:09.943Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-28T09:57:47.584Z","harness:claude-code","Implemented: both validators collect every missing option before they refuse, and the new cli/runtime/missing-options-retry appends all of them to the caller's own command. Direct callers get flag and handler key of each one in details.missing. The command line does not print that list, because it only repeats the options there. A retry after a lone separator is correct as before: extension commands read options behind it too."
-files[6]{path,scope,note}:
-  src/cli/main.ts,project,calls it in repairInvocationRecovery
-  src/cli/runtime/missing-options-retry.ts,project,completes the suggested command
-  src/sdk/extension/command-options.ts,project,collects every missing option
-  tests/integration/extensions/direct-caller-option-contract.integration.spec.ts,project,direct callers
-  tests/unit/cli/runtime/missing-options-retry.spec.ts,project,suggested command
-  tests/unit/sdk/extension/command-options.spec.ts,project,both validators
+  "2026-12-28T11:16:57.120Z","harness:claude-code","A review of the first version found forms of a declaration for which the retry was still wrong. All of them are fixed:\n\n- a declaration with its value name inline (`--from <tracker>`) got no placeholder,\n- an empty entry the caller typed (`--ids=`, `-i \"\"`) stayed in the retry, and a strict list refuses it beside a real one,\n- the options were added after `--`, where nothing is an option,\n- the value of a global option with the name of a command (`--author report sync`) was taken for the command,\n- `--s` counted as the short spelling `-S` of a required flag, which was then not named,\n- a required flag with only an uppercase short letter could never be supplied: Commander stores it as `S`, the handler key is `s`. The handler gets both now, as the documentation promises for `s`,\n- a direct caller that spelled one empty list twice was told about one flag only.\n\nAn integration test runs the declarations through the packaged CLI and replays the retry.\n"
+files[9]:
+  - path: src/cli/extension-command-help.ts
+    scope: project
+  - path: src/cli/main.ts
+    scope: project
+    note: calls it in repairInvocationRecovery
+  - path: src/cli/runtime/invocation-options.ts
+    scope: project
+  - path: src/cli/runtime/missing-options-retry.ts
+    scope: project
+    note: completes the suggested command
+  - path: src/sdk/extension/command-options.ts
+    scope: project
+    note: collects every missing option
+  - path: tests/integration/extensions/direct-caller-option-contract.integration.spec.ts
+    scope: project
+    note: direct callers
+  - path: tests/unit/cli/cli-main-errors.spec.ts
+    scope: project
+  - path: tests/unit/cli/runtime/missing-options-retry.spec.ts
+    scope: project
+    note: suggested command
+  - path: tests/unit/sdk/extension/command-options.spec.ts
+    scope: project
+    note: both validators
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/cli/runtime/missing-options-retry.spec.ts tests/unit/sdk/extension/command-options.spec.ts tests/integration/extensions/direct-caller-option-contract.integration.spec.ts,project,240,"harness:claude-code","2026-12-28T10:21:44.052Z",local_mutation,fix/package-author-reports-2026-12-28
 docs[1]{path,scope,note}:

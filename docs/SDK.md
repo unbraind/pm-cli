@@ -3458,7 +3458,8 @@ for (const hit of full.items) console.log(hit.item.title, hit.item.deadline);
 ```
 
 When a boolean is known only at run time, the row can have either form, and
-`"item" in hit` tells them apart. `outputInclude` removes fields, so its rows have
+`"item" in hit` tells them apart. The same goes for options that can be
+`undefined`, which give the short form. `outputInclude` removes fields, so its rows have
 the general type `SearchResultItem`. A function that is generic over the options
 names its row type with `SearchRowFor<Options>`.
 
@@ -4435,7 +4436,9 @@ delivered to the registered positional arguments unchanged.
 
 A declared flag reaches the handler in `context.options` under one **handler
 key**: the long flag in camel case (`--status-filter` becomes `statusFilter`;
-a legacy underscore spelling such as `--include_history` keeps it). Every caller
+a legacy underscore spelling such as `--include_history` keeps it). A flag with
+only a short letter uses that letter in lower case (`-S` becomes `s`; argv also
+delivers `S`). Every caller
 gets the same key, defaults, and coercion, because CLI argv dispatch,
 `PmClient.run`, MCP tool calls, and `runRegisteredCommandForTest` share one
 definition-driven normalizer

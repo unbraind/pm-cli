@@ -32,6 +32,7 @@ import {
   type LooseCommandFlagDefinition,
   type LooseOptionRefusalListing,
   coerceLooseCommandOptionsWithFlagDefinitions,
+  deliverShortOnlyOptionKeys,
   collectExtensionFlagDefinitionsForCommand,
   collectLooseCommandOptionKeysForDefinitions,
   resolveExtensionFlagOptionKey,
@@ -280,6 +281,7 @@ function extractCommandScopedOptions(
     }
   }
   if (extensionFlagDefinitions.length > 0) {
+    deliverShortOnlyOptionKeys(scoped, extensionFlagDefinitions);
     const extensionOptionKeys = collectLooseCommandOptionKeysForDefinitions(extensionFlagDefinitions);
     const coreFlagDefinitions = resolveSubcommandFlagContractsForCommand(getCommandPath(command)).map((contract) => ({
       long: contract.flag,

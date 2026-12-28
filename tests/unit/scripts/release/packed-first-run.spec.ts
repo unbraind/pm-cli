@@ -14,7 +14,7 @@ import { parse } from "yaml";
 import { createScriptHarness } from "../../../helpers/scriptModule.js";
 import { withTempDir } from "../../../helpers/temp.js";
 import type * as FirstRunModule from "../../../../scripts/release/packed-first-run.mjs";
-import { collectTelemetryCompletion, readQuickstartCommands } from "../../../../scripts/release/packed-first-run.mjs";
+import { collectTelemetryCompletion, readDocumentedCommands, readQuickstartCommands } from "../../../../scripts/release/packed-first-run.mjs";
 
 describe("packed first run", () => {
   it("waits for completion across real delivery batches and rejects missing completion", async () => {
@@ -70,9 +70,10 @@ describe("packed first run", () => {
     const commands = readQuickstartCommands(
       await readFile("README.md", "utf8"),
     );
-    expect(commands.map((args: string[]) => args[0])).toEqual(["init", "create", "list", "claim", "update", "echo", "files", "test", "test", "close", "release"]);
+    expect(commands.map((args) => (Array.isArray(args) ? args[0] : args.file))).toEqual(["init", "create", "list", "claim", "update", "restore.test.mjs", "files", "test", "test", "close", "release"]);
     expect(commands[1]).toContain("Fix stale lock restore failure");
-    expect(commands[5]).toEqual(["echo", "require('node:assert').ok(true)", "restore.test.js"]);
+    // A module by its name, so the example works whatever type the reader's package.json declares.
+    expect(commands[5]).toEqual({ file: "restore.test.mjs", text: "import assert from 'node:assert'; assert.ok(true);" });
     expect(commands[7]).toEqual(["test", "<item-id>", "--add", "command=node --test,timeout_seconds=240"]);
   });
 
@@ -91,6 +92,12 @@ describe("packed first run", () => {
       "other init",
       "pm list",
       'pm init "broken',
+      "pm list (all)",
+      "pm list *",
+      "pm list # all",
+      "pm list {a,b}",
+      "pm list ~/tracker",
+      "pm list \\(all\\)",
     ]) {
       expect(() =>
         readQuickstartCommands(
@@ -103,6 +110,11 @@ describe("packed first run", () => {
         "## 60 Second Example\n```bash\npm init\npm create 'example'\npm list\n```",
       ),
     ).toEqual([["init"], ["create", "example"], ["list"]]);
+    // A command named echo stays a command, which pm then refuses; only the shell's echo writes a file.
+    expect(readDocumentedCommands("## A\n```bash\npm echo text file.md\necho \"text\" > file.md\n```", "## A")).toEqual([
+      ["echo", "text", "file.md"],
+      { file: "file.md", text: "text" },
+    ]);
   });
 
   it("requires all platform and runtime combinations to consume the same packed artifact", async () => {

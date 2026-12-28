@@ -89,8 +89,8 @@ pm create \
 pm list --status open --limit 10
 pm claim <item-id>
 pm update <item-id> --status in_progress --message "Start implementation"
-echo "require('node:assert').ok(true)" > restore.test.js
-pm files <item-id> --add path=restore.test.js
+echo "import assert from 'node:assert'; assert.ok(true);" > restore.test.mjs
+pm files <item-id> --add path=restore.test.mjs
 pm test <item-id> --add command="node --test",timeout_seconds=240
 pm test <item-id> --run --progress
 pm close <item-id> "Fixed stale lock retry path; linked test passed."

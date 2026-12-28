@@ -90,26 +90,32 @@ type OptionValue<Options, Key extends PropertyKey> = Key extends keyof Options
     : Options[Key]
   : undefined;
 
+/** Whether an option is certainly on. Unset is ruled out first: without `strictNullChecks` undefined also extends true. */
+type IsOn<Value> = [Value] extends [undefined] ? false : [Value] extends [true] ? true : false;
+
 /** Rows of the two fixed forms. A boolean known only at run time can select either. */
-type SearchFormRow<Full, Compact> = [Full] extends [true]
+type SearchFormRow<Full, Compact> = IsOn<Full> extends true
   ? SearchHit
-  : [Compact] extends [true]
+  : IsOn<Compact> extends true
     ? SearchCompactHit
     : [Full | Compact] extends [undefined]
       ? SearchCompactHit
       : SearchHit | SearchCompactHit;
 
+/** Whether an option of this type can be left out, also where nothing is known about it. */
+type MayBeUnset<Value> = unknown extends Value ? true : [Extract<Value, undefined>] extends [never] ? false : true;
+
 /**
  * Row type that the options of `PmClient.search` select (GH-1918): the short
  * form without a selection, {@link SearchHit} for `full: true`, and unknown
- * values for `fields`. `outputInclude` removes fields from any form, so its rows
- * promise none.
+ * values for `fields`. `outputInclude`, in either spelling, removes fields from
+ * any form, so its rows promise none.
  */
 export type SearchRowFor<Options> = Options extends unknown
-  ? [OptionValue<Options, "outputInclude">] extends [undefined]
+  ? [OptionValue<Options, "outputInclude"> | OptionValue<Options, "output_include">] extends [undefined]
     ? [OptionValue<Options, "fields">] extends [undefined]
       ? SearchFormRow<OptionValue<Options, "full">, OptionValue<Options, "compact">>
-      : undefined extends OptionValue<Options, "fields">
+      : MayBeUnset<OptionValue<Options, "fields">> extends true
         ? Record<string, unknown> | SearchFormRow<OptionValue<Options, "full">, OptionValue<Options, "compact">>
         : Record<string, unknown>
     : SearchResultItem

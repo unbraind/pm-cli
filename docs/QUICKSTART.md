@@ -123,9 +123,9 @@ Do not create a duplicate item until `context`, `search`, and list commands show
 ## Link Work Artifacts
 
 ```bash
-echo "require('node:assert').ok(true)" > restore.test.js
+echo "import assert from 'node:assert'; assert.ok(true);" > restore.test.mjs
 echo "Restore retries once after a stale lock." > RESTORE.md
-pm files <item-id> --add path=restore.test.js,note="implementation"
+pm files <item-id> --add path=restore.test.mjs,note="implementation"
 pm docs <item-id> --add path=RESTORE.md,note="design context"
 pm test <item-id> --add command="node --test",timeout_seconds=240
 ```

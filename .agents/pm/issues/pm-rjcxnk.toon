@@ -2,11 +2,13 @@ id: pm-rjcxnk
 title: The item format guard and pm init with a target folder read the version pin of the wrong folder
 description: "assertProjectRuntimeFormatGuard looks only at the tracker's own workspace, and the guard of the CLI judges the current folder when pm init names another one."
 type: Issue
-status: open
+status: in_progress
 priority: 3
 tags[3]: "area:cli","area:sdk",runtime-compatibility
 created_at: "2026-12-28T10:20:45.438Z"
-updated_at: "2026-12-28T10:21:00.405Z"
+updated_at: "2026-12-28T11:17:48.753Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#94b945b9e9dc3dd7808b5087"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: A guarded item format is refused when the pin at the repository root cannot read it; pm init with a target folder is judged by the pins of that folder; tests cover a monorepo and both directions of init
@@ -17,6 +19,37 @@ expected_result: Both read the pin of the project that owns the tracker
 actual_result: "One reads only the workspace, the other the current folder"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1917,discovered_from,"2026-12-28T10:20:45.438Z","harness:claude-code","cli:create:dep",detected
-files[1]{path,scope,note}:
-  src/sdk/environment/project-runtime-compatibility.ts,project,format guard
+comments[1]{created_at,author,text}:
+  "2026-12-28T11:16:56.175Z","harness:claude-code","Done together with pm-gh1917.\n\n- `assertTrackerItemFormatGuard(pmRoot, version)` asks `discoverTrackerProjectRuntime` for the project, and the four callers of the format guard use it. A pin at the root of a repository now protects the trackers of its packages.\n- `resolveInitArgvTracker` finds the tracker that the arguments of `pm init` select, with the function `runInit` itself uses. Both live in `src/sdk/environment/init-target.ts`, which does not load the init runtime, so the check at the start of the CLI stays light. It covers a path as operand, `--workspace <dir>` and `--workspace=<dir>`. A test compares the options that take a value with the ones Commander has registered.\n- A linked tracker is judged by the folder it leads to, and then by the one that holds the link.\n"
+files[10]:
+  - path: src/cli/runtime-compatibility-boundary.ts
+    scope: project
+  - path: src/core/store/item-store.ts
+    scope: project
+  - path: src/core/store/paths.ts
+    scope: project
+  - path: src/sdk/environment/init-target.ts
+    scope: project
+  - path: src/sdk/environment/project-runtime-compatibility.ts
+    scope: project
+    note: format guard
+  - path: src/sdk/init.ts
+    scope: project
+  - path: src/sdk/lifecycle/restore.ts
+    scope: project
+  - path: src/sdk/lifecycle/strict-create-routes.ts
+    scope: project
+  - path: tests/unit/cli/runtime-compatibility-boundary.spec.ts
+    scope: project
+  - path: tests/unit/sdk/project-runtime-compatibility.spec.ts
+    scope: project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/project-runtime-compatibility.spec.ts tests/unit/cli/runtime-compatibility-boundary.spec.ts,project,600,"harness:claude-code","2026-12-28T11:17:22.154Z",local_mutation,fix/package-author-reports-2026-12-28
+docs[1]{path,scope}:
+  docs/SDK_RUNTIME_BOUNDARIES.md,project
+contract_change:
+  api: the guard for item formats and the guard of the CLI for pm init
+  before: "The format guard read only the pin of the tracker's own workspace, and pm init with a target folder was judged by the pin of the current folder"
+  after: "Both use the project that discoverTrackerProjectRuntime finds for the tracker, so a pin at the root of a repository protects the trackers of its packages"
+  migrate: Raise the pm pin at the root of the repository before a package in it writes a newer item format
 body: "## Observed\n\nTwo places still look for the version pin of a project in one folder only, after GH-1917 made the guard at the start of the CLI look for the project that owns the tracker:\n\n- `assertProjectRuntimeFormatGuard` gets `resolveWorkspaceRoot(pmRoot)` from its four callers (`src/core/store/item-store.ts`, `stampRequiredItemFormat`, `src/sdk/lifecycle/restore.ts`, `src/sdk/lifecycle/strict-create-routes.ts`). A tracker in a package of a monorepo whose root pins an old pm gets items in a format that the pinned pm cannot refuse.\n- `pm init ../other` creates or changes the tracker of the other folder, but the guard judges the current folder, because the target is an operand and not a selection.\n\n## Possible fix\n\nGive the format guard the folder and pins of `discoverTrackerProjectRuntime`, and let the CLI take a path-like operand of `init` as the selection."

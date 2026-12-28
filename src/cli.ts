@@ -126,7 +126,6 @@ if (!printFastVersionIfRequested()) {
   await runRuntimeCompatibleCli({
     executingVersion,
     ...resolveInvocationProject(process.cwd(), invocationArgv),
-    argv: invocationArgv,
     allowStale: process.env.PM_ALLOW_STALE_CLI === "1",
     run: () =>
       runCliWithBundleIntegrity(

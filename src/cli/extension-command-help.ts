@@ -153,14 +153,22 @@ export function buildCanonicalExtensionAliases(
   return aliases;
 }
 
-/** Resolve whether a registered extension flag consumes a value. */
-export function extensionFlagTakesValueForInvocation(
-  invocationArgv: string[],
+/** How the invoked command declares one flag: whether it takes a value, and every spelling of it. */
+export interface InvokedExtensionFlag {
+  /** Whether the parser reads a value after the flag: always, only when one follows, or never. */
+  arity: ReturnType<typeof resolveExtensionFlagValueContract>["value_arity"];
+  /** Dashed spellings that supply the flag, the long one first. */
+  spellings: string[];
+}
+
+/** Find a flag by one of its spellings in the declaration of the invoked extension command. */
+export function findInvokedExtensionFlag(
+  invocationArgv: readonly string[],
   commandName: string | undefined,
-  normalizedMissing: string | undefined,
+  spelling: string | undefined,
   descriptors: ReadonlyMap<string, ExtensionCommandHelpDescriptor>,
-): boolean | undefined {
-  if (!commandName || !normalizedMissing) {
+): InvokedExtensionFlag | undefined {
+  if (!commandName || !spelling) {
     return undefined;
   }
   let descriptor: ExtensionCommandHelpDescriptor | undefined;
@@ -183,15 +191,23 @@ export function extensionFlagTakesValueForInvocation(
       }
     }
   }
-  const flag = descriptor?.flags.find(
-    (candidate) =>
-      candidate.long === normalizedMissing ||
-      candidate.short === normalizedMissing,
-  );
-  if (!flag) {
-    return undefined;
+  for (const flag of descriptor?.flags ?? []) {
+    // A declaration can carry its value name inline: `--from <tracker>`.
+    const spellings = [resolveExtensionLongFlagName(flag.long), flag.short?.trim()].filter((name): name is string => Boolean(name));
+    if (spellings.includes(spelling)) return { arity: resolveExtensionFlagValueContract(flag).value_arity, spellings };
   }
-  return resolveExtensionFlagArity(flag).takesValue;
+  return undefined;
+}
+
+/** Resolve whether a registered extension flag consumes a value. */
+export function extensionFlagTakesValueForInvocation(
+  invocationArgv: string[],
+  commandName: string | undefined,
+  normalizedMissing: string | undefined,
+  descriptors: ReadonlyMap<string, ExtensionCommandHelpDescriptor>,
+): boolean | undefined {
+  const flag = findInvokedExtensionFlag(invocationArgv, commandName, normalizedMissing, descriptors);
+  return flag === undefined ? undefined : flag.arity !== "none";
 }
 
 function toNonEmptyFlagString(value: unknown): string | null {

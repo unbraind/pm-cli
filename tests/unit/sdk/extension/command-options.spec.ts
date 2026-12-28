@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   coerceLooseCommandOptionsWithFlagDefinitions,
   collectExtensionFlagDefinitionsForCommand,
+  deliverShortOnlyOptionKeys,
   normalizeDirectExtensionCommandOptions,
   orderArgvRepeatableSwitchOccurrences,
   parseLooseCommandOptions,
@@ -408,6 +409,38 @@ describe("pm-gh1726 / pm-gh1727 direct-caller refusals carry the CLI codes", () 
     expect(typed).not.toHaveProperty("details");
     // A flag that cannot be accepted at all is refused before the missing ones, wherever it is declared.
     expect(refusal(direct({ target: ["a", "b"] }))).toMatchObject({ code: "extension_flag_value_invalid", flag: "--target" });
+  });
+
+  it("names every missing flag when a direct caller spells one empty list twice (GH-1927)", () => {
+    const listed = [{ long: "--tags", short: "-t", list: true, required: true }, { long: "--target", required: true }];
+    const call = (options: Record<string, unknown>) => () => normalizeDirectExtensionCommandOptions(options, listed, "demo brief");
+    for (const options of [{ tags: [], "-t": [] }, { tags: [], "-t": [""] }]) {
+      expect(refusal(call(options))).toMatchObject({ code: "missing_required_option", recovery: { missing: ["--tags", "--target"] } });
+    }
+    expect(refusal(call({ tags: [], "-t": ["a"], target: "x" }))).toMatchObject({ code: "extension_option_spelling_conflict" });
+    expect(call({ tags: ["a"], "-t": "a", target: "x" })()).toEqual({ tags: ["a"], target: "x" });
+  });
+
+  it("does not count another flag's own key as the short spelling of a required or disabled one (GH-1927)", () => {
+    const owner = { long: "--s" };
+    const check = (options: Record<string, unknown>, sortOrder: object) => () =>
+      validateLooseCommandOptionsWithFlagDefinitions(options, [owner, { long: "--sort-order", short: "-S", ...sortOrder }], "demo brief");
+    expect(refusal(check({ s: "x" }, { required: true }))).toMatchObject({ code: "missing_required_option", recovery: { missing: ["--sort-order"] } });
+    expect(check({ s: "x", sortOrder: "y" }, { required: true })).not.toThrow();
+    expect(check({ s: "x" }, { enabled: false })).not.toThrow();
+  });
+
+  it("delivers a flag with only an uppercase short letter under its handler key", () => {
+    const delivered = (options: Record<string, unknown>, ...declared: object[]): Record<string, unknown> => {
+      deliverShortOnlyOptionKeys(options, declared);
+      return options;
+    };
+    expect(delivered({ S: "x" }, { short: "-S" })).toEqual({ S: "x", s: "x" });
+    expect(delivered({ q: "x" }, { short: "-q" }, { long: "--other" })).toEqual({ q: "x" });
+    expect(delivered({}, { short: "-S" })).toEqual({});
+    // A key that belongs to another flag as well, or a flag with a long name, stays as Commander delivered it.
+    expect(delivered({ S: "x" }, { short: "-S" }, { short: "-s" })).toEqual({ S: "x" });
+    expect(delivered({ S: "x" }, { long: "--sort", short: "-S" }, { short: "--bad" }, { short: "-__proto__" })).toEqual({ S: "x" });
   });
 
   it("names the missing flag, its handler key and a retry; a required switch has no value placeholder", () => {
