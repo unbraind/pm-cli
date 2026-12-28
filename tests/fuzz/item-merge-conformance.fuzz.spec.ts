@@ -1,5 +1,5 @@
 /** Generated complete-document conformance for the declared item merge policies. */
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { serializeItemDocument } from "../../src/core/item/item-format.js";
 import {
@@ -32,8 +32,8 @@ describe("whole-document item merge conformance", () => {
     expect(ITEM_LATEST_TIMESTAMP_FIELDS).toEqual(["updated_at"]);
   });
 
-  it("compares scalar, body, union, and timestamp results across fixed N-branch permutations", () => {
-    fc.assert(fc.property(
+  it("compares scalar, body, union, and timestamp results across fixed N-branch permutations", async () => {
+    await fc.assert(fc.property(
       fc.uniqueArray(fc.stringMatching(/^[a-z]{1,12}$/), { minLength: 2, maxLength: 8 }),
       fc.boolean(),
       (values, equalTimestamps) => {
@@ -78,8 +78,8 @@ describe("whole-document item merge conformance", () => {
     ), { numRuns: 100, seed: 11092026 });
   });
 
-  it("checks declared directionality with independent scalar and body oracles", () => {
-    fc.assert(fc.property(
+  it("checks declared directionality with independent scalar and body oracles", async () => {
+    await fc.assert(fc.property(
       fc.uniqueArray(fc.stringMatching(/^[a-z]{1,12}$/), { minLength: 2, maxLength: 2 }),
       (values) => {
         const branches = values.map((value, index) => {
@@ -112,8 +112,8 @@ describe("whole-document item merge conformance", () => {
     ), { numRuns: 100, seed: 11092026 });
   });
 
-  it("preserves disjoint scalar edits, optional-field deletion, and body edits in both directions", () => {
-    fc.assert(fc.property(fc.string({ minLength: 1, maxLength: 80 }), (value) => {
+  it("preserves disjoint scalar edits, optional-field deletion, and body edits in both directions", async () => {
+    await fc.assert(fc.property(fc.string({ minLength: 1, maxLength: 80 }), (value) => {
       const ancestor = structuredClone(base);
       ancestor.metadata.assignee = "original-owner";
       const left = structuredClone(ancestor);

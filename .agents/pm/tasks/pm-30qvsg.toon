@@ -1,0 +1,19 @@
+id: pm-30qvsg
+title: Judge Greptile's structured review instead of its text in the review gate
+description: "The local Greptile review gate matches sentences in the printed text. Greptile 4 offers the review object as JSON, with status, skip reason and findings, so the verdict need not depend on wording, layout or saved settings."
+type: Task
+status: open
+priority: 3
+tags[3]: ci,greptile,release
+created_at: "2026-12-28T08:38:35.967Z"
+updated_at: "2026-12-28T08:48:00.262Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "The gate reads status, skipReason and findings from greptile review --json; it reports the number of findings with file and line; a skipped review, a failed call and findings are three different results; text that quotes one of Greptile's sentences cannot change the verdict; the test against the installed Greptile still covers every option"
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: "The gate's verdict follows from Greptile's review object, whatever the summary says and however the output is laid out"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-kxwn7o,discovered_from,"2026-12-28T08:38:35.967Z","harness:claude-code","cli:create:dep",detected
+body: "The review gate judges the text that `greptile review --agent` prints. It depends on two sentences and on the text layout, which it pins with `--layout comments`.\n\nGreptile 4 prints the exact review object with `--json`: `status`, `skipReason`, and `result.findings` with file, lines, severity, title and body. Reading that would make the verdict independent of wording, and would let the gate report the number of findings and where they are.\n\nKnown gap of the text form: a review without reviewable files that also prints default instructions is reported as a clean review, because the output then has one more section.\n\nAn error of Greptile (exit status other than 0) is a review that never ran, but the gate says \"reported review findings before exiting\". With the structured form it can say what happened and still block."

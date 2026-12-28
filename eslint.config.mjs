@@ -103,4 +103,14 @@ export default [
       "@typescript-eslint/no-unused-vars": ["error", UNUSED_VARS_OPTIONS],
     },
   },
+  {
+    files: ["tests/**/*.ts"],
+    rules: {
+      // Since fast-check 5 a property runs asynchronously, so a test that does not await it passes without checking anything (pm-kxwn7o).
+      "no-restricted-syntax": ["error", {
+        selector: "ExpressionStatement > CallExpression[callee.object.name='fc'][callee.property.name=/^(assert|check|sample|statistics)$/]",
+        message: "Await this fast-check call: it returns a promise, and the test passes without it.",
+      }],
+    },
+  },
 ];

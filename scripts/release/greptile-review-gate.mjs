@@ -21,8 +21,13 @@ import { commandFor, flagBool, flagString, parseFlags } from "./utils.mjs";
 const GREPTILE = commandFor("greptile");
 const DEFAULT_TIMEOUT_MS = 600000;
 const CLEAN_REVIEW_PATTERN = /no review comments\.?$/i;
+// Greptile 4 also ends a review that had no file to look at with the clean-review
+// sentence and exit status 0. This is then its entire output, so a review that
+// quotes these lines in its summary does not match.
+const NOTHING_REVIEWED_PATTERN =
+  /^(?:Review tier: [^\r\n]*\s+)?Greptile Summary\r?\nNo reviewable files found\.\r?\nNo review comments\.$/u;
 const REVIEW_UNAVAILABLE_PATTERN =
-  /^(?:error:\s*)?free_reviews_limit_reached\.?$/imu;
+  /^(?:error:\s*)?(?:free_reviews_limit_reached\.?$|you've used (?:all \d+ trial reviews?|your trial review limit) for this account\.)/imu;
 
 function parseGateOptions(argv) {
   const { flags } = parseFlags(argv);
@@ -76,6 +81,38 @@ function report(outputJson, payload, exitCode) {
   process.exitCode = exitCode;
 }
 
+/** Name the reason why Greptile judged nothing, or return undefined for a review that ran. */
+function findSkipReason(review, output, clean, timeoutMs) {
+  if (review.timedOut) return `greptile review timed out after ${timeoutMs}ms`;
+  if (review.status === 0) {
+    return clean && NOTHING_REVIEWED_PATTERN.test(review.stdout.trim())
+      ? "greptile found no reviewable files"
+      : undefined;
+  }
+  // Only a review that never ran says so on stderr and fails; a finished one can quote the same sentence.
+  if (REVIEW_UNAVAILABLE_PATTERN.test(review.stderr)) {
+    return "greptile free review quota exhausted";
+  }
+  return output.length === 0 || clean
+    ? `greptile review did not complete (exit ${review.status ?? "null"})`
+    : undefined;
+}
+
+/** Turn the finished Greptile process into the gate's result. */
+function judgeReview(review, timeoutMs) {
+  const output = `${review.stdout}\n${review.stderr}`.trim();
+  // Greptile writes the clean-review sentinel to stdout. Stderr can carry
+  // progress or warning text and must not turn a clean review into findings.
+  const clean = CLEAN_REVIEW_PATTERN.test(review.stdout.trim());
+  const skipReason = findSkipReason(review, output, clean, timeoutMs);
+  if (skipReason !== undefined) {
+    return { ok: true, skipped: true, reason: skipReason };
+  }
+  if (clean) return { ok: true, skipped: false, findings: 0, review: output };
+  const exit = review.status === 0 ? "" : ` before exiting ${review.status ?? "null"}`;
+  return { ok: false, skipped: false, reason: `greptile reported review findings${exit}`, review: output };
+}
+
 function main() {
   const options = parseGateOptions(process.argv.slice(2));
   if (options.help) {
@@ -105,85 +142,18 @@ function main() {
     return;
   }
 
-  const reviewArgs = ["review", "--agent"];
+  // A saved `review.layout` setting would change the text that is judged below.
+  const reviewArgs = ["review", "--agent", "--layout", "comments"];
   if (options.base.length > 0) {
-    // Greptile names the comparison base branch `--branch`; keep `--base` as the
-    // pm wrapper's compatibility alias while forwarding the native flag.
-    reviewArgs.push("--branch", options.base);
+    // Greptile 4 names the comparison branch `--target-branch` and refuses the
+    // `--branch` of earlier versions; this script keeps accepting both of its own names.
+    reviewArgs.push("--target-branch", options.base);
   }
-  const review = runGreptile(reviewArgs, options.timeoutMs);
-  const stdoutOutput = review.stdout.trim();
-  const output = `${review.stdout}\n${review.stderr}`.trim();
-  // Greptile writes the clean-review sentinel to stdout. Stderr can carry
-  // progress or warning text and must not turn a clean review into findings.
-  const clean = CLEAN_REVIEW_PATTERN.test(stdoutOutput);
-  if (review.timedOut) {
-    report(
-      options.outputJson,
-      {
-        ok: true,
-        skipped: true,
-        reason: `greptile review timed out after ${options.timeoutMs}ms`,
-      },
-      0,
-    );
-    return;
-  }
-  if (REVIEW_UNAVAILABLE_PATTERN.test(output)) {
-    report(
-      options.outputJson,
-      {
-        ok: true,
-        skipped: true,
-        reason: "greptile free review quota exhausted",
-      },
-      0,
-    );
-    return;
-  }
-  if (review.status !== 0) {
-    if (output.length === 0 || clean) {
-      report(
-        options.outputJson,
-        {
-          ok: true,
-          skipped: true,
-          reason: `greptile review did not complete (exit ${review.status ?? "null"})`,
-        },
-        0,
-      );
-      return;
-    }
-    report(
-      options.outputJson,
-      {
-        ok: false,
-        skipped: false,
-        reason: `greptile reported review findings before exiting ${review.status ?? "null"}`,
-        review: output,
-      },
-      options.reportOnly ? 0 : 1,
-    );
-    return;
-  }
-  if (clean) {
-    report(
-      options.outputJson,
-      { ok: true, skipped: false, findings: 0, review: output },
-      0,
-    );
-    return;
-  }
-  report(
-    options.outputJson,
-    {
-      ok: false,
-      skipped: false,
-      reason: "greptile reported review findings",
-      review: output,
-    },
-    options.reportOnly ? 0 : 1,
+  const verdict = judgeReview(
+    runGreptile(reviewArgs, options.timeoutMs),
+    options.timeoutMs,
   );
+  report(options.outputJson, verdict, verdict.ok || options.reportOnly ? 0 : 1);
 }
 
 main();

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { Command } from "commander";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { collectDuplicateCandidatePairs } from "../../../../src/sdk/query/duplicate-candidates.js";
 import { prepareSimilarityText, scorePreparedItemSimilarity } from "../../../../src/sdk/similarity-scoring.js";
 import { analyzeDuplicateItems } from "../../../../src/sdk/query.js";
@@ -34,8 +34,8 @@ describe("lossless duplicate prefix join", () => {
       } finally { output.mockRestore(); }
     });
   });
-  it("matches an exhaustive oracle across thresholds, Unicode, empty tokens and issue codes", () => {
-    fc.assert(fc.property(
+  it("matches an exhaustive oracle across thresholds, Unicode, empty tokens and issue codes", async () => {
+    await fc.assert(fc.property(
       fc.array(fc.array(fc.constantFrom("alpha", "beta", "gamma", "delta", "écho", "東京", "GH-12", "!", "?"), { maxLength: 12 }).map((words) => words.join(" ")), { maxLength: 35 }),
       fc.constantFrom(0, 0.1, 0.5, 0.8, 0.99, 1),
       (titles, threshold) => {

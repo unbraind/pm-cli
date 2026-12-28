@@ -224,6 +224,23 @@ function makeJsonResponse(payload: unknown): Response {
   } as unknown as Response;
 }
 
+/** Answers every embedding request with one small vector and refuses any other address. */
+function makeEmbeddingFetchMock() {
+  return vi.fn(async (url: unknown) => {
+    if (!String(url).includes("/v1/embeddings")) {
+      throw new Error(`Unexpected fetch target: ${String(url)}`);
+    }
+    return makeJsonResponse({ data: [{ index: 0, embedding: [0.1, 0.2] }] });
+  });
+}
+
+/** Fails every request the way an embedding provider does that never answers. */
+function makeTimingOutFetchMock() {
+  return vi.fn(async () => {
+    throw new Error("Embedding request timed out after 8000ms");
+  });
+}
+
 function makeEmbeddingAndVectorSearchFetch(options: {
   embedding?: number[];
   vectorResult: Array<{ id: string; score: number }>;
@@ -923,9 +940,7 @@ describe("runSearch", () => {
       tags: ["token"],
     });
 
-    const fetchMock = vi.fn(async () => {
-      throw new Error("Embedding request timed out after 8000ms");
-    });
+    const fetchMock = makeTimingOutFetchMock();
     const originalFetch = globalThis.fetch;
     globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
     try {
@@ -953,9 +968,7 @@ describe("runSearch", () => {
       tags: ["token"],
     });
 
-    const fetchMock = vi.fn(async () => {
-      throw new Error("Embedding request timed out after 8000ms");
-    });
+    const fetchMock = makeTimingOutFetchMock();
     const originalFetch = globalThis.fetch;
     globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
     try {
@@ -1286,12 +1299,7 @@ describe("runSearch", () => {
       query: () => [{ id: "pm-vector-adapter", score: 0.87 }],
     });
 
-    const fetchMock = vi.fn(async (url: unknown) => {
-      if (!String(url).includes("/v1/embeddings")) {
-        throw new Error(`Unexpected fetch target: ${String(url)}`);
-      }
-      return makeJsonResponse({ data: [{ index: 0, embedding: [0.1, 0.2] }] });
-    });
+    const fetchMock = makeEmbeddingFetchMock();
     const originalFetch = globalThis.fetch;
     globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
 
@@ -1323,12 +1331,7 @@ describe("runSearch", () => {
         vector_store: { adapter: "ext-vector" },
       }),
     );
-    const fetchMock = vi.fn(async (url: unknown) => {
-      if (!String(url).includes("/v1/embeddings")) {
-        throw new Error(`Unexpected fetch target: ${String(url)}`);
-      }
-      return makeJsonResponse({ data: [{ index: 0, embedding: [0.1, 0.2] }] });
-    });
+    const fetchMock = makeEmbeddingFetchMock();
     const originalFetch = globalThis.fetch;
     globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
     try {
@@ -1351,12 +1354,7 @@ describe("runSearch", () => {
       query: () => [],
     });
 
-    const fetchMock = vi.fn(async (url: unknown) => {
-      if (!String(url).includes("/v1/embeddings")) {
-        throw new Error(`Unexpected fetch target: ${String(url)}`);
-      }
-      return makeJsonResponse({ data: [{ index: 0, embedding: [0.1, 0.2] }] });
-    });
+    const fetchMock = makeEmbeddingFetchMock();
     const originalFetch = globalThis.fetch;
     globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
 
@@ -1401,12 +1399,7 @@ describe("runSearch", () => {
       query: () => [{ id: "pm-corpus-present", score: 0.87 }],
     });
 
-    const fetchMock = vi.fn(async (url: unknown) => {
-      if (!String(url).includes("/v1/embeddings")) {
-        throw new Error(`Unexpected fetch target: ${String(url)}`);
-      }
-      return makeJsonResponse({ data: [{ index: 0, embedding: [0.1, 0.2] }] });
-    });
+    const fetchMock = makeEmbeddingFetchMock();
     const originalFetch = globalThis.fetch;
     globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
 
