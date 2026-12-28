@@ -2,8 +2,16 @@
 
 ## Unreleased
 
+### Changed (SDK contract)
+
+- The item format guard and pm init with a target folder read the version pin of the wrong folder: The format guard read only the pin of the tracker's own workspace, pm init with a target folder was judged by the pin of the current folder alone, and a range such as 2099.1.x was no pin → The format guard uses the nearest folder that declares pm, up to the root of the repository; pm init is judged by the project of its target as well; a range without a full version counts with the lowest version it allows. Migrate: Raise the pm pin at the root of the repository before a package in it writes a newer item format, and replace a range that only allows versions older than 2026.8.31 ([pm-rjcxnk](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-rjcxnk.toon))
+- GH-1918: hits of client.search() have no usable type in the SDK, with or without full: Every row had the type SearchHit \| Record<string, unknown\>, so every field was unknown → The options decide the row type: SearchCompactHit without full and fields, SearchHit for full: true, Record<string, unknown\> for fields. Migrate: Read the fields directly and drop casts; an interface that merges with SearchHit has to extend it, because it is a type alias now ([pm-gh1918](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1918.toon))
+- GH-1917: the guard against an older pm reads the version pin from the current folder, not from the project of the selected tracker: The CLI read the version pin of the current folder → It reads the nearest pin from the workspace of the selected tracker up to the root of its Git repository, and the refusal names the file and the project; commands that write to the current folder (init, merge, changelog, package init) are still judged by that folder. Migrate: Nothing for a command at the root of its project; a command in a subfolder of a pinned project is guarded now, so run it with the pinned pm. Packages call discoverTrackerProjectRuntime({ cwd, path }) to find the same project ([pm-gh1917](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1917.toon))
+- GH-1927: an extension command with several missing required options names only the first, and its suggested retry fails again: recovery.missing and the message named the first missing option → They name every missing option, the suggested command holds a placeholder for each, and direct callers get details.missing with the flag and field of each. Migrate: Read every entry of recovery.missing; flag and field keep naming the first one ([pm-gh1927](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1927.toon))
+
 ### Fixed
 
+- GH-1914: the first example of README and quickstart links a test script that exists only in this repository ([pm-gh1914](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1914.toon))
 - A batch cannot be undone where another writer deletes or closes the blocker while its undo is stopped before a dependent that an earlier row changed ([pm-1z9zue](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-1z9zue.toon))
 - A read that fails for a moment while an item batch resumes starts its undo, which can leave the batch unsettled ([pm-6qfx5v](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6qfx5v.toon))
 
