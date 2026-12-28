@@ -42,7 +42,7 @@ export interface RuntimeCompatibleCliOptions {
  * discovery from `cwd` (GH-1917). Arguments or a selection that cannot be read
  * are left to the command, which refuses them before it writes anything. `pm
  * init` has no pins here, because only its parsed arguments tell which folder it
- * works on; `assertCommandTargetCompatibility` judges it then. `pm merge` serves
+ * works on; `assertInitTargetCompatibility` judges it then. `pm merge` serves
  * the Git checkout it runs in, so the current folder counts for it.
  */
 export function resolveInvocationProject(cwd: string, argv: readonly string[]): TrackerProjectRuntime | { projectRoot: string } {

@@ -23,7 +23,6 @@ import { RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH, resolveRuntimeFieldOptionSpellin
 import { ANNOTATION_OPTION_REFUSAL_CODE, repairAnnotationOptionRecovery } from "./runtime/annotation-option-retry.js";
 import { STRICT_CREATE_CLEAR_REFUSAL_REASON, repairStrictCreateClearRecovery } from "./runtime/strict-create-clear-retry.js";
 import { CLOSE_FIELDS_REFUSAL_CODE, repairCloseFieldsRecovery } from "./runtime/close-fields-retry.js";
-import { assertCommandTargetCompatibility } from "./runtime/command-target-compatibility.js";
 import { MISSING_OPTIONS_REFUSAL_CODE, repairMissingOptionsRecovery } from "./runtime/missing-options-retry.js";
 import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { applyInvocationAuthorOverride } from "../sdk/invocation-author.js";
@@ -1635,7 +1634,6 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     // The invocation as the user typed it, before any extension override rewrites it (pm-gh1576).
     const invocationStage = { args: [...commandArgs], path: bootstrapGlobalOptions.path };
     let commandOptions = extractCommandScopedOptions(actionCommand, commandArgs);
-    assertCommandTargetCompatibility(CLI_VERSION, { commandPath, args: commandArgs, options: commandOptions, path: bootstrapGlobalOptions.path });
     let globalOptions = { ...bootstrapGlobalOptions };
     const fallbackPmRoot = resolvePmRoot(process.cwd(), bootstrapGlobalOptions.path);
     const runtimeExtensions = await loadRuntimeReadDeclarations(actionCommand);

@@ -63,6 +63,15 @@ describe("retry of a refusal for missing required options (GH-1927)", () => {
   });
 
   it.each([
+    ["reads the option as a global one", ["workspace", "export"], "--format"],
+    ["refuses the completed command", ["history", "export"], "--id"],
+  ])("offers none, and keeps the refusal, where pm %s", (_case, argv, spelling) => {
+    const recovery = { missing: [spelling] };
+    const declared = { ...descriptor, command: argv.join(" "), flags: [{ long: spelling, value_type: "string" }] };
+    expect(repairMissingOptionsRecovery(argv, message, code, recovery, { descriptor: declared, end: 2 }, rootOptions)).toBe(recovery);
+  });
+
+  it.each([
     ["another refusal", message, "unknown_option", { missing: ["--id"] }],
     ["a refusal that already offers a retry", message, code, { missing: ["--id"], suggested_retry: "pm x" }],
     ["a refusal without a list of options", message, code, {}],

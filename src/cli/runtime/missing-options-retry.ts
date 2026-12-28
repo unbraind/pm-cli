@@ -81,6 +81,14 @@ export function repairMissingOptionsRecovery(
   const added = supplyMissingOptions(argv, missing, invoked, rootOptions);
   if (added === undefined) return recovery;
   const retry = [...argv.slice(0, invoked.end), ...added, ...argv.slice(invoked.end)];
-  if (normalizeBootstrapInvocation(retry).trace.some((event) => event.reason === "flag_typo")) return recovery;
-  return { ...recovery, suggested_retry: renderPmCommand(retry) };
+  return keepsAsWritten(retry, added) ? { ...recovery, suggested_retry: renderPmCommand(retry) } : recovery;
+}
+
+/** Whether pm hands added options to the command as they are, instead of reading them as another option or refusing them. */
+function keepsAsWritten(retry: readonly string[], added: readonly string[]): boolean {
+  try {
+    return `\0${normalizeBootstrapInvocation([...retry]).argv.join("\0")}\0`.includes(`\0${added.join("\0")}\0`);
+  } catch {
+    return false;
+  }
 }
