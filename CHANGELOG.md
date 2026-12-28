@@ -6,6 +6,11 @@
 
 - A read that fails for a moment while an item batch resumes starts its undo, which can leave the batch unsettled ([pm-6qfx5v](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-6qfx5v.toon))
 - A batch cannot be undone where another writer deletes or closes the blocker while its undo is stopped before a dependent that an earlier row changed ([pm-1z9zue](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-1z9zue.toon))
+
+## 2026.12.28 - 2026-12-28
+
+### Fixed
+
 - Undoing or resuming a batch overrides what another writer did to an unblocked item in six rare cases ([pm-f8r2kz](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-f8r2kz.toon))
 - A transaction with a shorter lock time takes over the lock of one that still runs ([pm-wisa26](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-wisa26.toon))
 - GH-1908: the SDK does not export process identity and owner liveness, so six packages rebuild them ([pm-gh1908](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1908.toon))
