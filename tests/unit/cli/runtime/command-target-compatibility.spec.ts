@@ -2,7 +2,7 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { assertInitTargetCompatibility, type InitTargetSelection } from "../../../../src/cli/runtime/command-target-compatibility.js";
+import { assertInitTargetCompatibility, assertRedirectedTrackerCompatibility, type InitTargetSelection } from "../../../../src/cli/runtime/command-target-compatibility.js";
 
 const refusal = expect.objectContaining({ context: expect.objectContaining({ code: "project_runtime_stale_mutation" }) });
 let pinned: string;
@@ -37,5 +37,21 @@ describe("the target of pm init (pm-rjcxnk)", () => {
     expect(judge(pinned, { workspace: path.join(free, "sub") })).not.toThrow();
     vi.stubEnv("PM_ALLOW_STALE_CLI", "1");
     expect(judge(pinned)).not.toThrow();
+  });
+});
+
+describe("a command that an extension sends to another tracker (pm-vo09ia)", () => {
+  it("is judged by the project of the tracker it reaches", () => {
+    vi.spyOn(process, "cwd").mockReturnValue(free);
+    const judgeRedirection = (typed: string | undefined, final: string | undefined, command = "create") => () =>
+      assertRedirectedTrackerCompatibility("2026.8.7", { typed, final, argv: [command] });
+    expect(judgeRedirection(undefined, pinned)).toThrow(refusal);
+    expect(judgeRedirection(free, pinned)).toThrow(refusal);
+    expect(judgeRedirection(pinned, free)).not.toThrow();
+    // A read may run there, and an unchanged selection was judged before dispatch.
+    expect(judgeRedirection(undefined, pinned, "list")).not.toThrow();
+    expect(judgeRedirection(pinned, pinned)).not.toThrow();
+    vi.stubEnv("PM_ALLOW_STALE_CLI", "1");
+    expect(judgeRedirection(undefined, pinned)).not.toThrow();
   });
 });
