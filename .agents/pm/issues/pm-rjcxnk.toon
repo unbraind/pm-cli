@@ -1,0 +1,22 @@
+id: pm-rjcxnk
+title: The item format guard and pm init with a target folder read the version pin of the wrong folder
+description: "assertProjectRuntimeFormatGuard looks only at the tracker's own workspace, and the guard of the CLI judges the current folder when pm init names another one."
+type: Issue
+status: open
+priority: 3
+tags[3]: "area:cli","area:sdk",runtime-compatibility
+created_at: "2026-12-28T10:20:45.438Z"
+updated_at: "2026-12-28T10:21:00.405Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: A guarded item format is refused when the pin at the repository root cannot read it; pm init with a target folder is judged by the pins of that folder; tests cover a monorepo and both directions of init
+parent: pm-doxj
+risk: low
+confidence: 90
+expected_result: Both read the pin of the project that owns the tracker
+actual_result: "One reads only the workspace, the other the current folder"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1917,discovered_from,"2026-12-28T10:20:45.438Z","harness:claude-code","cli:create:dep",detected
+files[1]{path,scope,note}:
+  src/sdk/environment/project-runtime-compatibility.ts,project,format guard
+body: "## Observed\n\nTwo places still look for the version pin of a project in one folder only, after GH-1917 made the guard at the start of the CLI look for the project that owns the tracker:\n\n- `assertProjectRuntimeFormatGuard` gets `resolveWorkspaceRoot(pmRoot)` from its four callers (`src/core/store/item-store.ts`, `stampRequiredItemFormat`, `src/sdk/lifecycle/restore.ts`, `src/sdk/lifecycle/strict-create-routes.ts`). A tracker in a package of a monorepo whose root pins an old pm gets items in a format that the pinned pm cannot refuse.\n- `pm init ../other` creates or changes the tracker of the other folder, but the guard judges the current folder, because the target is an operand and not a selection.\n\n## Possible fix\n\nGive the format guard the folder and pins of `discoverTrackerProjectRuntime`, and let the CLI take a path-like operand of `init` as the selection."

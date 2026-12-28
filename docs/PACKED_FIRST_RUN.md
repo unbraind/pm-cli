@@ -15,7 +15,8 @@ node scripts/release/packed-first-run.mjs /path/to/installed/@unbrained/pm-cli
 
 | Journey | Required observation |
 | --- | --- |
-| Installed README | Ordered init/create/list from `60 Second Example`; missing/reordered commands, unsupported expressions or unbalanced quotes fail. No shell execution. |
+| Installed README | Every command of `60 Second Example`, from init, create and list to a closed item; missing/reordered commands, unsupported expressions or unbalanced quotes fail. No shell execution: `echo "text" > file` writes the file. |
+| Installed quickstart | Every command of `Link Work Artifacts` in `docs/QUICKSTART.md`, for a second item. A link to a file that does not exist fails. |
 | Persistence | Each command returns nonempty output below 4,096 characters; the created item exists. |
 | Branch merge | Independent comments survive a real Git merge; reconciliation and strict history verification succeed. |
 | MCP | Initialization advertises the installed version. |

@@ -187,7 +187,7 @@
     "src/sdk/query/parsers.ts": 3,
     "src/sdk/query/search-contracts.ts": 13,
     "src/sdk/query/search.ts": 1,
-    "src/sdk/query/search/types.ts": 17,
+    "src/sdk/query/search/types.ts": 16,
     "src/sdk/runtime.ts": 1,
     "src/sdk/schema.ts": 169,
     "src/sdk/stats.ts": 4,

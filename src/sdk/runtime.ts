@@ -184,7 +184,8 @@ import { type ListOptions,type ListResult } from "./query/list.js";
 import { type NextOptions,type NextResult } from "./query/next.js";
 import {
   type SearchOptions,
-  type SearchResult
+  type SearchResult,
+  type SearchRowFor
 } from "./query/search.js";
 import {
   normalizeReadOutputIncludeModeOptions,validateReadOutputOptions,
@@ -579,6 +580,7 @@ export {
 
 export {
   runSearch,
+  type SearchCompactHit,
   type SearchCompactResult,
   type SearchHit,
   type SearchHitHighlight,
@@ -586,6 +588,7 @@ export {
   type SearchOptions,
   type SearchResult,
   type SearchResultItem,
+  type SearchRowFor,
   type SearchVerboseResult
 } from "./query/search.js";
 
@@ -1080,11 +1083,15 @@ export class PmClient {
   /** Return every status and full item row only after fail-closed corpus certification. */
   async listAllComplete(options: PmCompleteListOptions = {}): Promise<PmCompleteListResult> { return certifyCompleteListResult(await this.list(createCompleteListOptions(options)), options); }
 
-  /** Search items with the MCP/agent compact defaults. */
+  /**
+   * Search items with the MCP/agent compact defaults. The options decide the
+   * type of the rows: {@link SearchCompactHit}, {@link SearchHit} for
+   * `full: true`, unknown values for `fields`.
+   */
   search<Options extends ReadOptions<SearchOptions> = InitialReadOptions>(
     query: string,
     options: Options = {} as Options,
-  ): ReadPromise<SearchResult & PmReadOutputMetadata, Options> {
+  ): ReadPromise<SearchResult<SearchRowFor<Options>> & PmReadOutputMetadata, Options> {
     return this.runTyped("search", { query, options });
   }
 
@@ -2065,7 +2072,7 @@ export function search<
   query: string,
   options: Options = {} as Options,
   clientOptions: PmClientOptions = {},
-): ReadPromise<SearchResult & PmReadOutputMetadata, Options> {
+): ReadPromise<SearchResult<SearchRowFor<Options>> & PmReadOutputMetadata, Options> {
   return new PmClient(clientOptions).search(query, options);
 }
 

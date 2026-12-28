@@ -89,12 +89,15 @@ pm create \
 pm list --status open --limit 10
 pm claim <item-id>
 pm update <item-id> --status in_progress --message "Start implementation"
-pm files <item-id> --add path=src/core/lock/lock.ts
-pm test <item-id> --add command="node scripts/run-tests.mjs test -- tests/unit/lock.spec.ts",timeout_seconds=240
+echo "require('node:assert').ok(true)" > restore.test.js
+pm files <item-id> --add path=restore.test.js
+pm test <item-id> --add command="node --test",timeout_seconds=240
 pm test <item-id> --run --progress
 pm close <item-id> "Fixed stale lock retry path; linked test passed."
 pm release <item-id>
 ```
+
+This works as written in an empty folder; `<item-id>` is the id that `pm create` prints. Put the test command of your own project where `node --test` stands, for example `npm test`, `pytest` or `cargo test`.
 
 ## Agent Loop
 

@@ -34,7 +34,7 @@ You are a pm CLI verification subagent. Use native pm MCP tools for all pm opera
    ```
    Or run the project test command via Bash if no linked tests:
    ```bash
-   node scripts/run-tests.mjs test -- <target>
+   npm test -- <target>   # or the test command this project declares
    ```
 
 6. **Validate pm state** — `pm_validate`:

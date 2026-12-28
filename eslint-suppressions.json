@@ -168,7 +168,7 @@
   },
   "src/sdk/extension/command-options.ts": {
     "sonarjs/cognitive-complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "src/sdk/governance/health.ts": {

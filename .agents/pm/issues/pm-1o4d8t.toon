@@ -1,0 +1,23 @@
+id: pm-1o4d8t
+title: The guard against an older pm takes noun-first commands and operand text for reads
+description: "isProjectMutatingInvocation knows only the short command names and the annotation options, so writes such as pm workspace config set or pm comments <id> text pass the guard."
+type: Issue
+status: open
+priority: 2
+tags[3]: "area:cli","area:sdk",runtime-compatibility
+created_at: "2026-12-28T10:20:44.301Z"
+updated_at: "2026-12-28T10:20:59.607Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "Every noun-first name has the same class as its short name; operand text of comments, notes and learnings counts as a write; an option in another accepted spelling before the command changes nothing about the class; a test takes the command list from the contracts and fails for a command without a class"
+parent: pm-doxj
+risk: medium
+confidence: 95
+expected_result: Every write to a pinned project is refused by an older pm
+actual_result: Noun-first commands and operand text pass as reads
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1917,discovered_from,"2026-12-28T10:20:44.301Z","harness:claude-code","cli:create:dep",detected
+files[2]{path,scope,note}:
+  src/cli/runtime-compatibility-boundary.ts,project,classifier and its caller
+  src/sdk/environment/project-runtime-compatibility.ts,project,classifier and its caller
+body: "## Observed\n\n`isProjectMutatingInvocation` (`src/sdk/environment/project-runtime-compatibility.ts`) decides which invocations the guard against an older pm refuses. It judges several writes as reads, so an older pm can change a project that pins a newer one:\n\n- noun-first names: `pm workspace config set …`, `pm workspace init`, `pm workspace merge …`, `pm ops gc`, `pm ops reindex`, `pm ops normalize`, `pm ops test-all`, `pm calendar event …`, `pm calendar remind …`, `pm calendar meet …`, `pm context focus …`. The short names of the same commands are recognised.\n- the other way round, `pm item comments <id>`, `pm item files <id>` and similar reads count as writes, because `item` does.\n- text given as an operand: `pm comments <id> \"text\"`, `pm notes <id> \"text\"` and `pm learnings <id> \"text\"` add an entry, but only the options `--add`, `--delete`, `--edit`, `--file` and `--stdin` count.\n- a global option in another accepted spelling before the command, for example `pm --pmPath <tracker> create …`: the value is taken for the command.\n\nFound on 2026-12-28 by comparing the class of 48,230 invocations before and after `normalizeBootstrapInvocation`: 34 kinds differ.\n\n## Possible fix\n\nLet the CLI pass the normalized arguments, and let the classifier resolve a noun-first path with `findPmNamespacedCommand` before it looks up the command. Count an operand after the item id as a write for comments, notes and learnings. A test that takes the command list from the contracts keeps the classifier complete."

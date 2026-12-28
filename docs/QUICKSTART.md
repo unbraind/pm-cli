@@ -123,12 +123,14 @@ Do not create a duplicate item until `context`, `search`, and list commands show
 ## Link Work Artifacts
 
 ```bash
-pm files <item-id> --add path=src/core/lock/lock.ts,note="implementation"
-pm docs <item-id> --add path=docs/ARCHITECTURE.md,note="design context"
-pm test <item-id> --add command="node scripts/run-tests.mjs test -- tests/unit/lock.spec.ts",timeout_seconds=240
+echo "require('node:assert').ok(true)" > restore.test.js
+echo "Restore retries once after a stale lock." > RESTORE.md
+pm files <item-id> --add path=restore.test.js,note="implementation"
+pm docs <item-id> --add path=RESTORE.md,note="design context"
+pm test <item-id> --add command="node --test",timeout_seconds=240
 ```
 
-Use `node scripts/run-tests.mjs ...` for linked tests so tracker data is sandboxed.
+Put the test command of your own project where `node --test` stands, for example `npm test`, `pytest` or `cargo test`. `pm test --run` gives each linked test a temporary `PM_PATH` and `PM_GLOBAL_PATH`, so a test that calls `pm` never changes your tracker.
 
 ## Record Evidence and Close
 
@@ -139,11 +141,9 @@ pm close <item-id> "Acceptance criteria met; linked regression passed." --valida
 pm release <item-id>
 ```
 
-For broad readiness checks:
+Before you close broad work, run the whole test suite of your project and check the tracker:
 
 ```bash
-pnpm build
-node scripts/run-tests.mjs coverage
 pm validate --check-resolution --check-history-drift
 ```
 

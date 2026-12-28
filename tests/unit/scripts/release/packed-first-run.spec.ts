@@ -70,12 +70,10 @@ describe("packed first run", () => {
     const commands = readQuickstartCommands(
       await readFile("README.md", "utf8"),
     );
-    expect(commands.map((args: string[]) => args[0])).toEqual([
-      "init",
-      "create",
-      "list",
-    ]);
+    expect(commands.map((args: string[]) => args[0])).toEqual(["init", "create", "list", "claim", "update", "echo", "files", "test", "test", "close", "release"]);
     expect(commands[1]).toContain("Fix stale lock restore failure");
+    expect(commands[5]).toEqual(["echo", "require('node:assert').ok(true)", "restore.test.js"]);
+    expect(commands[7]).toEqual(["test", "<item-id>", "--add", "command=node --test,timeout_seconds=240"]);
   });
 
   it("refuses missing, reordered, and shell-bearing quickstarts", () => {
@@ -87,6 +85,9 @@ describe("packed first run", () => {
     );
     for (const command of [
       "pm init; evil",
+      "pm files <other>",
+      'echo "$HOME" > file',
+      'echo "text" > ../file',
       "other init",
       "pm list",
       'pm init "broken',
@@ -231,7 +232,10 @@ describe("packed first run", () => {
         merge_history: true,
         detached_telemetry: true,
       });
-      expect(receipt.steps).toHaveLength(3);
+      expect(receipt.steps.map((step: { command: string }) => step.command)).toEqual([
+        "init", "create", "list", "claim", "update", "files", "test", "test", "close", "release", // README
+        "files", "docs", "test", // quickstart, for a second item
+      ]);
       vi.resetModules();
       process.argv = process.argv.slice(0, 2);
       await expect(

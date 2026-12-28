@@ -309,14 +309,18 @@ export function validateLooseCommandOptionsWithFlagDefinitions(
       refuseDisabledExtensionOption(disabledLabel, commandPath);
     }
   }
-  for (const entry of required) {
-    const present = (key: string): boolean =>
-      Object.hasOwn(options, key) && (entry.definition.list !== true || hasLooseListEntries(entry.definition, options[key]));
-    if (!entry.keys.some(present)) {
-      // The first collected key is the canonical handler key (long flag first, else short).
-      refuseMissingRequiredExtensionOption(entry.definition, entry.keys[0] as string, entry.label, commandPath);
-    }
-  }
+  const missing = required.filter(
+    (entry) =>
+      !entry.keys.some(
+        (key) => Object.hasOwn(options, key) && (entry.definition.list !== true || hasLooseListEntries(entry.definition, options[key])),
+      ),
+  );
+  refuseMissingRequiredExtensionOptions(
+    // The first collected key is the canonical handler key (long flag first, else short).
+    missing.map(({ definition, keys, label }) => ({ definition, handlerKey: keys[0] as string, label })),
+    commandPath,
+    false,
+  );
 }
 
 /**
@@ -358,32 +362,48 @@ function refuseDisabledExtensionOption(label: string, commandPath: string): neve
   );
 }
 
-/**
- * Refuse a missing required flag with the code the CLI guidance has always
- * reported, so direct callers (`PmClient.run`, the test harness) no longer
- * have to match the English message (pm-gh1727). `field` is the handler key a
- * direct caller passes; `recovery.missing` names the flag for the CLI retry.
- */
-function refuseMissingRequiredExtensionOption(
-  definition: LooseCommandFlagDefinition,
-  handlerKey: string,
-  label: string,
-  commandPath: string,
-): never {
+/** A required flag an invocation did not supply: its declaration, the handler key a direct caller passes, and its label. */
+interface MissingExtensionOption {
+  definition: LooseCommandFlagDefinition;
+  handlerKey: string;
+  label: string;
+}
+
+/** Spell a flag as the CLI takes it: a switch alone, any other flag with its value placeholder. */
+function formatExtensionOptionUsage({ definition, label }: MissingExtensionOption): string {
   const value = resolveExtensionFlagValueContract(definition as Parameters<typeof resolveExtensionFlagValueContract>[0]);
-  const usage = value.value_arity === "none" ? label : value.value_arity === "optional" ? `${label} [${value.value_name}]` : `${label} <${value.value_name}>`;
+  if (value.value_arity === "none") return label;
+  return value.value_arity === "optional" ? `${label} [${value.value_name}]` : `${label} <${value.value_name}>`;
+}
+
+/**
+ * Refuse every missing required flag at once, with the code the CLI guidance
+ * has always reported, so direct callers (`PmClient.run`, the test harness) no
+ * longer have to match the English message (pm-gh1727), and no caller needs one
+ * attempt per flag (GH-1927). `flag` and `field` name the first one, where
+ * `field` is the handler key a direct caller passes, and `recovery.missing`
+ * lists the flags for the CLI retry. `handlerKeys` adds `details.missing`, which
+ * pairs flag and handler key of each one for a direct caller; argv callers do
+ * not need the keys. Returns when nothing is missing.
+ */
+function refuseMissingRequiredExtensionOptions(missing: readonly MissingExtensionOption[], commandPath: string, handlerKeys: boolean): void {
+  const [first] = missing;
+  if (first === undefined) return;
+  const usages = missing.map(formatExtensionOptionUsage);
+  const several = missing.length > 1;
   throw new PmCliError(
-    `Missing required option '${label}' for extension command '${commandPath}'.`,
+    `Missing required option${several ? "s" : ""} ${missing.map(({ label }) => `'${label}'`).join(", ")} for extension command '${commandPath}'.`,
     EXIT_CODE.USAGE,
     {
       code: "missing_required_option",
-      flag: label,
-      field: handlerKey,
-      required: `Pass ${usage}.`,
-      why: "The command declares this flag as required, so pm refuses the invocation before the extension handler runs.",
-      examples: [`pm ${commandPath} ${usage}`],
+      flag: first.label,
+      field: first.handlerKey,
+      required: `Pass ${usages.join(", ")}.`,
+      why: `The command declares ${several ? "these flags" : "this flag"} as required, so pm refuses the invocation before the extension handler runs.`,
+      examples: [`pm ${commandPath} ${usages.join(" ")}`],
       nextSteps: [`Run pm contracts --command ${commandPath} --flags-only --json to read each flag's sdk_option key.`],
-      recovery: { missing: [label] },
+      recovery: { missing: missing.map(({ label }) => label) },
+      ...(handlerKeys ? { details: { missing: missing.map(({ label, handlerKey }) => ({ flag: label, field: handlerKey })) } } : {}),
     },
   );
 }
@@ -1074,6 +1094,7 @@ function refuseDirectDeclarationViolations(
   definitions: ReadonlyArray<LooseCommandFlagDefinition>,
   commandPath: string,
 ): void {
+  const missing: MissingExtensionOption[] = [];
   for (const definition of definitions) {
     const handlerKey = resolveCanonicalLooseOptionKey(definition);
     if (handlerKey === null) continue;
@@ -1087,12 +1108,13 @@ function refuseDirectDeclarationViolations(
     // A list with no entries left after normalization ([], [""], [[]]) is zero occurrences (Greptile review).
     const present = supplied && (definition.list !== true || hasLooseListEntries(definition, value));
     if (definition.required === true && definition.enabled !== false && !present) {
-      refuseMissingRequiredExtensionOption(definition, handlerKey, label, commandPath);
+      missing.push({ definition, handlerKey, label });
     }
     if (definition.list !== true && Array.isArray(value)) {
       refuseDirectArrayForSingleValueFlag(label, commandPath);
     }
   }
+  refuseMissingRequiredExtensionOptions(missing, commandPath, true);
 }
 
 /** Refuse an array for a flag that takes one value: argv keeps the last occurrence, so it never delivers one (pm-gh1726). */

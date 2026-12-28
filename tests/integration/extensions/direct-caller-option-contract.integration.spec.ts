@@ -74,7 +74,7 @@ interface Refusal {
   field?: string;
   required?: string;
   examples?: string[];
-  recovery?: { missing?: string[] };
+  recovery?: { missing?: string[]; suggested_retry?: string };
   detail?: string;
   details?: { extension?: string; [key: string]: unknown };
 }
@@ -148,6 +148,21 @@ describe("direct-caller extension option contract", () => {
           examples: ["pm probe option --from-tracker <value>"],
           recovery: { missing: ["--from-tracker"] },
         });
+        // Two missing flags take one refusal, and its retry is complete: only the values are left to fill in (GH-1927).
+        for (const run of Object.values(callers)) {
+          expect(await directRefusal(() => run({}))).toMatchObject({
+            recovery: { missing: ["--from-tracker", "--tags"] },
+            details: { missing: [{ flag: "--from-tracker", field: "fromTracker" }, { flag: "--tags", field: "tags" }] },
+          });
+        }
+        const cliMissingBoth = await cliRefusal(context, ["probe", "option"]);
+        expect(cliMissingBoth.recovery).toMatchObject({
+          missing: ["--from-tracker", "--tags"],
+          suggested_retry: 'pm probe option --json --from-tracker "<value>" --tags "<value>"',
+        });
+        expect(cliMissingBoth).not.toHaveProperty("details");
+        const replayed = context.runCli(["probe", "option", "--json", "--from-tracker", "x", "--tags", "a"], { expectJson: true });
+        expect(replayed.code).toBe(0);
         expect(await cliRefusal(context, ["probe", "option", "--from-tracker", "x", "--tags", "a", "--legacy", "v"])).toMatchObject({
           code: "extension_option_disabled",
         });

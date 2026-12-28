@@ -1,0 +1,41 @@
+id: pm-gh1927
+title: "GH-1927: an extension command with several missing required options names only the first, and its suggested retry fails again"
+description: "An extension command refuses for its first missing required option only, so recovery.missing is incomplete and the suggested retry is refused again, once per option."
+type: Issue
+status: in_progress
+priority: 2
+tags[4]: agent-ux,"area:extensions","gh:1927",recovery
+created_at: "2026-12-28T09:53:09.943Z"
+updated_at: "2026-12-28T10:21:44.085Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#94b945b9e9dc3dd7808b5087"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "recovery.missing lists every missing required option of the command, on the CLI, for direct SDK callers and in the test harness; suggested_retry contains all of them, with a value placeholder only where the option takes a value, and running it with real values succeeds; a direct caller reads the handler key of each missing option; a command with one missing option keeps its message, flag and field; the SDK guide names the fields"
+parent: pm-doxj
+risk: low
+confidence: 95
+expected_result: "One refusal names every missing required option, and its suggested retry contains all of them"
+actual_result: "One refusal per missing option, each with a retry that is refused again"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-f05lsg,related,"2026-12-28T09:53:09.943Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1727,related,"2026-12-28T09:53:09.943Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-28T09:57:47.584Z","harness:claude-code","Implemented: both validators collect every missing option before they refuse, and the new cli/runtime/missing-options-retry appends all of them to the caller's own command. Direct callers get flag and handler key of each one in details.missing. The command line does not print that list, because it only repeats the options there. A retry after a lone separator is correct as before: extension commands read options behind it too."
+files[6]{path,scope,note}:
+  src/cli/main.ts,project,calls it in repairInvocationRecovery
+  src/cli/runtime/missing-options-retry.ts,project,completes the suggested command
+  src/sdk/extension/command-options.ts,project,collects every missing option
+  tests/integration/extensions/direct-caller-option-contract.integration.spec.ts,project,direct callers
+  tests/unit/cli/runtime/missing-options-retry.spec.ts,project,suggested command
+  tests/unit/sdk/extension/command-options.spec.ts,project,both validators
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/cli/runtime/missing-options-retry.spec.ts tests/unit/sdk/extension/command-options.spec.ts tests/integration/extensions/direct-caller-option-contract.integration.spec.ts,project,240,"harness:claude-code","2026-12-28T10:21:44.052Z",local_mutation,fix/package-author-reports-2026-12-28
+docs[1]{path,scope,note}:
+  docs/SDK.md,project,direct callers get the refusals
+contract_change:
+  api: the missing_required_option refusal of extension commands
+  before: recovery.missing and the message named the first missing option
+  after: "They name every missing option, the suggested command holds a placeholder for each, and direct callers get details.missing with the flag and field of each"
+  migrate: Read every entry of recovery.missing; flag and field keep naming the first one
+body: "Filed from GH-1927: https://github.com/unbraind/pm-cli/issues/1927\n\n## Observed\n\nAn extension command with five required options and none given names only the first one. `recovery.missing` holds one entry, and `suggested_retry` adds one option, so the retry is refused again for the next one. Reproduced on the build of 2026-12-28: a caller needs one attempt per required option. Direct callers (`PmClient.run`, MCP, the extension test harness) get the same one option in `flag` and `field`.\n\n## Where\n\n`validateLooseCommandOptionsWithFlagDefinitions` and `refuseDirectDeclarationViolations` in `src/sdk/extension/command-options.ts` stop at the first missing option. `resolveRecoverySuggestedRetry` in `src/cli/main.ts` adds only the first inferred option. Commands of pm itself declare at most one required option, and `pm create` already names all of them.\n\n## Direction\n\nCollect every missing option before refusing, pair each flag with its handler key for direct callers, and append all of them to the retry."

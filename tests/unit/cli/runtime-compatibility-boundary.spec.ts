@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { runRuntimeCompatibleCli } from "../../../src/cli/runtime-compatibility-boundary.js";
+import { resolveInvocationProject, runRuntimeCompatibleCli } from "../../../src/cli/runtime-compatibility-boundary.js";
 import { PmCliError } from "../../../src/sdk/runtime-primitives.js";
 
 const newerPin = {
@@ -121,6 +121,26 @@ describe("CLI runtime compatibility boundary", () => {
     } else {
       expect(rendered).toContain("cannot mutate a project pinned to newer pm");
       expect(rendered.trimStart()).not.toMatch(/^\{/u);
+    }
+  });
+
+  it("judges the project of the tracker the invocation names, and leaves an unreadable selection to the command", async () => {
+    const projectRoot = await realpath(await mkdtemp(path.join(tmpdir(), "pm-runtime-selection-")));
+    roots.push(projectRoot);
+    await writeFile(path.join(projectRoot, "package.json"), JSON.stringify(newerPin));
+    const pmRoot = path.join(projectRoot, ".agents", "pm");
+    expect(resolveInvocationProject(tmpdir(), ["--pm-path", pmRoot, "create"])).toMatchObject({ projectRoot, pins: [{ version: "2026.8.9" }] });
+    // Every spelling the command accepts, and the last selection when there are two.
+    for (const argv of [["create", `--path=${pmRoot}`], ["create", "--pmPath", pmRoot], ["create", "--PM_PATH", pmRoot], ["--pm-path", tmpdir(), "--path", pmRoot, "create"]]) {
+      expect(resolveInvocationProject(tmpdir(), argv), argv.join(" ")).toMatchObject({ projectRoot });
+    }
+    const working = vi.spyOn(path, "dirname").mockImplementation(() => {
+      throw new Error("unreadable");
+    });
+    try {
+      expect(resolveInvocationProject("/work", ["--pm-path", pmRoot, "create"])).toEqual({ projectRoot: "/work" });
+    } finally {
+      working.mockRestore();
     }
   });
 

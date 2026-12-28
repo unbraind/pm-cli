@@ -31,6 +31,16 @@ package-manager-neutral recovery action. SDK callers receive the same warning
 inside `ProjectRuntimeCompatibilityResult`. `PM_ALLOW_STALE_CLI=1` is the
 explicit, auditable emergency override.
 
+The pin that counts belongs to the tracker a command acts on, not to the folder
+it runs in. The CLI finds that tracker as every command does (`--pm-path`, then
+`PM_PATH`, then discovery) and takes the nearest folder with a pin, from the
+tracker's workspace up to the root of its Git repository. Outside a repository
+only the workspace and the nearest folder with a `package.json` count. Packages
+get the same answer from `discoverTrackerProjectRuntime({ cwd, path })`, whose
+result fits the options of `inspectProjectRuntimeCompatibility` and
+`assertProjectRuntimeCompatibility`. A refusal names the file with the pin and
+the project it protects in `required`, and the file in `context.path`.
+
 The boundary is bidirectional for history storage. A current runtime also
 refuses a mutation when any package declaration or lockfile pin cannot select a
 runtime that reads the writer epoch. Every manifest section is evaluated, so a

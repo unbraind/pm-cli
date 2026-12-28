@@ -383,6 +383,33 @@ describe("pm-gh1726 / pm-gh1727 direct-caller refusals carry the CLI codes", () 
   const direct = (options: Record<string, unknown>) => () => normalizeDirectExtensionCommandOptions(options, definitions, "demo brief");
   const valid = { target: "a", confirm: true, labels: ["x"] };
 
+  it("names every missing flag in one refusal, with its handler key for a direct caller only (GH-1927)", () => {
+    const all = {
+      message: "Missing required options '--target', '--confirm', '--labels' for extension command 'demo brief'.",
+      code: "missing_required_option",
+      flag: "--target",
+      field: "target",
+      required: "Pass --target <value>, --confirm, --labels <value>.",
+      examples: ["pm demo brief --target <value> --confirm --labels <value>"],
+      recovery: { missing: ["--target", "--confirm", "--labels"] },
+    };
+    expect(refusal(direct({ labels: [] }))).toMatchObject({
+      ...all,
+      details: {
+        missing: [
+          { flag: "--target", field: "target" },
+          { flag: "--confirm", field: "confirm" },
+          { flag: "--labels", field: "labels" },
+        ],
+      },
+    });
+    const typed = refusal(() => validateLooseCommandOptionsWithFlagDefinitions({ labels: "" }, definitions, "demo brief"));
+    expect(typed).toMatchObject(all);
+    expect(typed).not.toHaveProperty("details");
+    // A flag that cannot be accepted at all is refused before the missing ones, wherever it is declared.
+    expect(refusal(direct({ target: ["a", "b"] }))).toMatchObject({ code: "extension_flag_value_invalid", flag: "--target" });
+  });
+
   it("names the missing flag, its handler key and a retry; a required switch has no value placeholder", () => {
     expect(refusal(direct({ confirm: true, labels: ["x"] }))).toMatchObject({
       exitCode: 2,

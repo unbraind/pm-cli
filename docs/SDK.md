@@ -3438,6 +3438,30 @@ automation must fail instead of accepting omissions.
 Use `full: true` when an integration requires complete item metadata; the overload
 then returns `ListFullResult` without an assertion or cast.
 
+The options of `client.search(query, options)` decide the type of its rows the
+same way:
+
+| Options | Row type | Fields |
+| --- | --- | --- |
+| none, or `compact: true` | `SearchCompactHit` | `id`, `title`, `status`, `type`, `priority`, `updated_at`, `score`, `matched_fields` |
+| `full: true` | `SearchHit` | `item` (the whole item), `score`, `matched_fields` |
+| `fields: "id,score"` | `Record<string, unknown>` | the ones you name |
+
+`highlight: true` adds `highlights` (`field` and `snippet`) to both typed forms.
+
+```ts
+const { items } = await pm.search("login");
+for (const hit of items) console.log(hit.id, hit.title, hit.score.toFixed(1));
+
+const full = await pm.search("login", { full: true });
+for (const hit of full.items) console.log(hit.item.title, hit.item.deadline);
+```
+
+When a boolean is known only at run time, the row can have either form, and
+`"item" in hit` tells them apart. `outputInclude` removes fields, so its rows have
+the general type `SearchResultItem`. A function that is generic over the options
+names its row type with `SearchRowFor<Options>`.
+
 When correctness depends on the entire workspace rather than a page, use the
 certifying primitive instead of rebuilding these conditions at every call site:
 
@@ -4442,7 +4466,7 @@ tracker records excluded from npm). Match on the code, never the message:
 
 | Condition | Code | Structured fields |
 | --- | --- | --- |
-| A required flag is missing (an empty array counts as missing for a `list` flag) | `missing_required_option` | `flag`, `field` (the handler key), `recovery.missing` |
+| Required flags are missing (an empty array counts as missing for a `list` flag) | `missing_required_option` | `details.missing`: `flag` and `field` (the handler key) of each one; `recovery.missing`: every flag; `flag`, `field`: the first one |
 | A key is neither a declared spelling nor host-owned | `unknown_option` | `flag` (dashed form of the key) |
 | A disabled flag is supplied | `extension_option_disabled` | `flag` |
 | An array is passed to a flag that is not `list`/`repeatable`, or a strict value is malformed | `extension_flag_value_invalid` | `flag` |

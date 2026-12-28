@@ -2,11 +2,13 @@ id: pm-gh1914
 title: "GH-1914: the first example of README and quickstart links a test script that exists only in this repository"
 description: "The 60 second example in README.md, the quickstart and the agent guide link node scripts/run-tests.mjs and the file src/core/lock/lock.ts. Both exist only in this repository, so everyone who copies the example into a project of their own gets exit code 5 in the first minute, and the next line closes the item as tested."
 type: Issue
-status: open
+status: in_progress
 priority: 2
 tags[4]: agent-ux,docs,"gh:1914",onboarding
 created_at: "2026-12-27T06:52:47.879Z"
-updated_at: "2026-12-27T06:52:49.716Z"
+updated_at: "2026-12-28T10:22:05.672Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#94b945b9e9dc3dd7808b5087"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: Every command of the README example and of the quickstart section Link Work Artifacts succeeds in an empty folder with the packed CLI. One line says where the test command of the own project belongs. Commands of this repository stand only in contributor documents. A test runs the code block of the README in an empty folder.
@@ -20,10 +22,33 @@ actual_result: "pm test --run exits 5, because scripts/run-tests.mjs does not ex
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-surv,related,"2026-12-27T06:52:47.879Z","harness:claude-code","cli:create:dep",detected
   pm-xgcp18,related,"2026-12-27T06:52:47.879Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-27T06:52:49.716Z","harness:claude-code","Reproduced from the documents of the current build: README.md line 93, docs/QUICKSTART.md line 128 and docs/AGENT_GUIDE.md line 91 name a script that the package does not contain, and README.md line 92 and docs/QUICKSTART.md line 126 name a source file of this repository. The gate that would find such lines is pm-xgcp18, and pm-surv fixed the same command in the guidance that init writes.\n"
-files[3]{path,scope}:
-  README.md,project
-  docs/QUICKSTART.md,project
-  docs/AGENT_GUIDE.md,project
+  "2026-12-28T10:22:05.671Z","harness:claude-code","Implemented. The README example and the quickstart section \"Link Work Artifacts\" create one small test file, link it, and run it with `node --test`, which every reader of the page has. One line below each says where the test command of the own project belongs.\n\nThe packaged first-run check read only init, create and list. It now runs every command of both examples, from the installed package, on three systems in CI, and treats a link to a missing file as a failure. Controls with the old texts: the old README fails at the link, a README with only the old test command fails at the run, and the old quickstart fails at the link.\n\nAlso changed: the agent guide, the command reference, the testing page, the configuration page and the verification agent of the Claude plugin, which told users of other projects to run a script of this repository. Documents about a single feature keep the commands of this repository in their verification sections, because those address contributors.\n"
+files[6]:
+  - path: docs/AGENT_GUIDE.md
+    scope: project
+  - path: docs/QUICKSTART.md
+    scope: project
+  - path: plugins/pm-claude/agents/pm-verification-agent.md
+    scope: project
+    note: names the project's own test command
+  - path: README.md
+    scope: project
+    note: 60 Second Example
+  - path: scripts/release/packed-first-run.mjs
+    scope: project
+    note: runs both examples from the package
+  - path: tests/unit/scripts/release/packed-first-run.spec.ts
+    scope: project
+    note: parser and full run
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/scripts/release/packed-first-run.spec.ts,project,240,"harness:claude-code","2026-12-28T10:22:02.061Z",local_mutation,fix/package-author-reports-2026-12-28
+docs[6]{path,scope,note}:
+  docs/AGENT_GUIDE.md,project,canonical loop
+  docs/COMMANDS.md,project,linked tests
+  docs/CONFIGURATION.md,project,environment of tests
+  docs/PACKED_FIRST_RUN.md,project,what the check runs
+  docs/QUICKSTART.md,project,Link Work Artifacts
+  docs/TESTING.md,project,linked tests
 body: ""

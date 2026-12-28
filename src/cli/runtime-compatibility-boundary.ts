@@ -10,9 +10,12 @@ import {
 } from "./error-guidance.js";
 import {
   assertProjectRuntimeCompatibility,
+  discoverTrackerProjectRuntime,
   PmCliError,
+  type ProjectRuntimeVersionPin,
+  type TrackerProjectRuntime,
 } from "../sdk/environment/project-runtime-compatibility.js";
-import { parseBootstrapGlobalOptions } from "../sdk/cli-bootstrap.js";
+import { normalizeBootstrapInvocation, parseBootstrapGlobalOptions } from "../sdk/cli-bootstrap.js";
 
 /** Options for one early CLI compatibility check and deferred dispatch. */
 export interface RuntimeCompatibleCliOptions {
@@ -20,6 +23,8 @@ export interface RuntimeCompatibleCliOptions {
   executingVersion?: string;
   /** Project root whose local package and lock metadata governs mutation. */
   projectRoot: string;
+  /** Pins already discovered in that project. */
+  pins?: readonly ProjectRuntimeVersionPin[];
   /** CLI invocation arguments after the executable path. */
   argv: readonly string[];
   /** Explicit recovery override for one invocation. */
@@ -28,6 +33,21 @@ export interface RuntimeCompatibleCliOptions {
   run: () => Promise<void>;
   /** Error sink used by the executable transport. */
   writeError: (message: string) => void;
+}
+
+/**
+ * Find the project whose tracker an invocation acts on, with the selection the
+ * command itself uses: the option in any accepted spelling, then PM_PATH, then
+ * discovery from `cwd` (GH-1917). Arguments or a selection that cannot be read
+ * are left to the command, which refuses them before it writes anything.
+ */
+export function resolveInvocationProject(cwd: string, argv: readonly string[]): TrackerProjectRuntime | { projectRoot: string } {
+  try {
+    const { path } = parseBootstrapGlobalOptions(normalizeBootstrapInvocation([...argv]).argv);
+    return discoverTrackerProjectRuntime({ cwd, path });
+  } catch {
+    return { projectRoot: cwd };
+  }
 }
 
 /** Apply SDK compatibility/output policy, emitting structured read warnings only after successful dispatch. */
@@ -41,6 +61,7 @@ export async function runRuntimeCompatibleCli(
       const compatibility = assertProjectRuntimeCompatibility({
         executingVersion: options.executingVersion,
         projectRoot: options.projectRoot,
+        pins: options.pins,
         argv: options.argv,
         allowStale: options.allowStale,
       });

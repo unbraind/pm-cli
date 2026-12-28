@@ -88,8 +88,10 @@ pm append <item-id> --body "Implementation notes..."
 pm files <item-id> --add path=src/app.ts,note="entrypoint"
 pm files <item-id> --add src/app.ts --note "entrypoint"
 pm docs <item-id> --add path=docs/COMMANDS.md,note="public docs"
-pm test <item-id> --add command="node scripts/run-tests.mjs test -- tests/unit/app.spec.ts",timeout_seconds=240
+pm test <item-id> --add command="npm test -- app",timeout_seconds=240
 ```
+
+Link the test command of your own project; `npm test -- app` is an example.
 
 6. **Record progress**
 
@@ -103,8 +105,7 @@ pm learnings <item-id> --add "Durable lesson for future work."
 
 ```bash
 pm test <item-id> --run --progress
-node scripts/run-tests.mjs coverage
-pm comments <item-id> "Evidence: linked test and coverage passed."
+pm comments <item-id> "Evidence: linked test passed."
 pm close <item-id> "Acceptance criteria met; verification passed." --resolution "Delivered behavior" --expected "Required outcome" --actual "Verified outcome" --validate-close warn
 pm release <item-id>
 ```
@@ -311,7 +312,7 @@ Use these defaults unless the task requires otherwise:
 
 - Automatic supported-harness attribution for mutations; use `--author` only
   when an explicit override is required.
-- `node scripts/run-tests.mjs test` and `node scripts/run-tests.mjs coverage` for tests.
+- The test command that the project itself declares, linked with `pm test <id> --add` and run with `pm test <id> --run`.
 - `pm validate --check-resolution --check-history-drift` before closing broad work.
 - `pm history-redact <id> --dry-run` before rewriting sensitive history payloads, then rerun without `--dry-run` once scope is confirmed.
 - `pm history-repair <id> --dry-run` when `pm health` or `pm validate --check-history-drift` report drifted streams; it re-anchors the hash chain and reconciles with the on-disk item without touching item content. Rerun without `--dry-run` to apply.
