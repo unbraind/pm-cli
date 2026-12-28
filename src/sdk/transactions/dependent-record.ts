@@ -117,9 +117,10 @@ function lastRecordedIndex(history: readonly HistoryEntry[], { history_length: l
   return history[length - 1]?.ts === end ? length - 1 : history.map(({ ts }) => ts).lastIndexOf(end!);
 }
 
-/** The entry that was the last one when the receipt named the item, or nothing where none was or it is gone. */
-export function lastRecordedEntry(record: RecordedDependent, history: readonly HistoryEntry[]): HistoryEntry | undefined {
-  return history[lastRecordedIndex(history, record)];
+/** The entries from the one on that was the last when the receipt named the item, or none where that one is gone. */
+export function entriesFromRecorded(record: RecordedDependent, history: readonly HistoryEntry[]): readonly HistoryEntry[] {
+  const last = lastRecordedIndex(history, record);
+  return last < 0 ? [] : history.slice(last);
 }
 
 /**

@@ -2087,9 +2087,10 @@ without coupling tests to storage call counts.
 triggering the normal in-process compensation path. A step throws it where a
 read fails that can succeed later, and a crash-boundary test throws it from the
 transition observer. The rows of an item batch throw it for an I/O error of any
-read before they write, with that error as its `cause`, so the same call finishes
+read before their first command starts, with that error as its `cause`, so the same call finishes
 the batch once the file can be read ([pm-6qfx5v](../.agents/pm/issues/pm-6qfx5v.toon)).
-A damaged history and a refused precondition stay failures.
+A damaged history, a refused precondition and an error of the path itself, such as
+`ENAMETOOLONG`, stay failures.
 
 Extension commands receive the same coordinator as
 `context.sdk.commitWorkspaceTransaction(...)`, already bound to the invoking
@@ -2110,8 +2111,8 @@ blocker. The dependents that a closing row unblocked are a part of that row
 ([pm-22pvb2](../.agents/pm/issues/pm-22pvb2.toon)): its receipt names them in
 `dependents`, the history entry of each names the step, and undoing the row
 blocks them again once the item itself is as it was before the row. One that an earlier
-row of the batch had written goes back to what that row left in any case, because the undo
-of that row needs it ([pm-1z9zue](../.agents/pm/issues/pm-1z9zue.toon)). Where another writer changed
+row of the batch had written, and nobody else since, goes back to what that row left in
+any case, because the undo of that row needs it ([pm-1z9zue](../.agents/pm/issues/pm-1z9zue.toon)). Where another writer changed
 such a dependent meanwhile, only the fields that unblocking changed and nobody
 changed since return, and where another writer closed the item again, the
 dependents that this undo had blocked are unblocked again too. A batch that

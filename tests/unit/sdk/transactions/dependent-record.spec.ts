@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createHistoryEntry } from "../../../../src/core/history/history.js";
 import { resolveRuntimeStatusRegistry } from "../../../../src/core/schema/runtime-schema.js";
 import { SETTINGS_DEFAULTS } from "../../../../src/core/shared/constants.js";
-import { closesItem, describeDependent, isBlockedSince, isReplacedSince, judgeDependentProgress, waitsByReturn, wasClosed, type Closure, type DependentMark, type DependentProgress } from "../../../../src/sdk/transactions/dependent-record.js";
+import { closesItem, describeDependent, entriesFromRecorded, isBlockedSince, isReplacedSince, judgeDependentProgress, waitsByReturn, wasClosed, type Closure, type DependentMark, type DependentProgress } from "../../../../src/sdk/transactions/dependent-record.js";
 import type { HistoryEntry, ItemDocument, ItemMetadata } from "../../../../src/types/index.js";
 
 const [alpha, omega] = ["pm-alpha", "pm-omega"];
@@ -355,6 +355,13 @@ describe("how far a step got on a dependent (pm-22pvb2)", () => {
     const { schema } = SETTINGS_DEFAULTS;
     const statuses = resolveRuntimeStatusRegistry({ ...schema, statuses: schema.statuses.map((status) => (status.id === "closed" ? { ...status, aliases: ["done"] } : status)) });
     expect(closesItem({ ...leave([edits]).history[0]!, patch }, statuses)).toBe(expected);
+  });
+
+  it("names what was written from the recorded entry on, and nothing where that entry is gone", () => {
+    const { record, history } = leave([unblocks, edits]);
+    expect(entriesFromRecorded(record, history)).toEqual(history.slice(record.history_length - 1));
+    expect(entriesFromRecorded(record, history)).toHaveLength(3);
+    expect(entriesFromRecorded(record, history.slice(record.history_length))).toEqual([]);
   });
 
   it.each(["history_repair", "history_compact_baseline", "create", "import"])("tells by a history that begins with %s only whether the item was blocked at that time", (op) => {

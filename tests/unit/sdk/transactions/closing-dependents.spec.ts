@@ -21,6 +21,7 @@ import { readHistoryEntries } from "../../../../src/sdk/history-read.js";
 import { isRecordedDependent } from "../../../../src/sdk/transactions/dependent-record.js";
 import { readJournalFile, writeJournalFile } from "../../../helpers/transactionJournal.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
+import { deriveStepId } from "../../../../src/sdk/transactions/item-plan.js";
 
 /** What happens right before or after an item's history was read, or after a step's start was recorded, or before its undo is recorded. */
 const peer: { read?: (id: string) => Promise<void>; entriesReading?: (id: string) => Promise<void>; entriesRead?: (id: string) => Promise<void>; started?: () => Promise<void>; undone?: () => Promise<void> } = vi.hoisted(() => ({}));
@@ -426,22 +427,30 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
     });
   });
 
-  it.each<[string, (context: Context) => Promise<unknown>]>([
+  it.each((["gamma", "delta"] as const).flatMap((stopsAt) => ([
     ["deletes the closed item", ({ client }) => client.delete("alpha", { author: "peer", force: true })],
     ["closes it again", ({ client }) => client.close("alpha", "Done by a peer", { ...evidence, author: "peer", force: true })],
     ["stores another item at its id", (context) => replaceItem(context, "alpha", "open")],
-  ])("undoes the earlier rows of the dependents as well when a peer %s while the undo is stopped (pm-1z9zue)", async (_name, act) => {
+    ["closes it again, past a locked item,", async ({ client, pmPath }) => {
+      const release = await acquireLock(pmPath, "pm-gamma", 1800, "peer", false, false, 0);
+      await client.close("alpha", "Done by a peer", { ...evidence, author: "peer", force: true });
+      await release();
+    }],
+  ] satisfies [string, (context: Context) => Promise<unknown>][])
+    // A closure in between unblocks the item that was returned already, in the name of the peer, and the undo refuses to overwrite that.
+    .filter(([name]) => stopsAt === "gamma" || name !== "closes it again")
+    .map(([name, act]) => [name, stopsAt, act] as const)))("undoes the earlier rows of the dependents as well when a peer %s while the undo is stopped before the return of %s (pm-1z9zue)", async (_name, stopsAt, act) => {
     await withBlocked(async (context) => {
       await context.client.create({ id: "gamma", title: "Gamma", type: "Task" });
       const before = await readItem(context, "gamma");
       const waits = { status: "blocked", blockedBy: "pm-alpha", blockedReason: "Waits in the batch" };
       const rows: BulkItemMutation[] = [{ op: "update", id: "gamma", options: { title: "Gamma, edited", ...waits } }, { op: "create", id: "delta", options: { title: "Delta", type: "Task", ...waits } }, closings[0]![1], refused];
       const held: (() => Promise<void>)[] = [];
-      // The undo returns the dependents in reverse order, so it stops before the first of them.
+      // The undo returns the dependents in reverse order, so it stops before the first of them or after it.
       await expect(commit(context, rows, once("step_compensating", undefined, async () => {
-        held.push(await acquireLock(context.pmPath, "pm-gamma", 1800, "peer", false, false, 0));
+        held.push(await acquireLock(context.pmPath, `pm-${stopsAt}`, 1800, "peer", false, false, 0));
       }))).rejects.toMatchObject({ errors: [expect.anything(), { code: "lock_conflict" }] });
-      for (const id of ["alpha", "beta", "gamma", "delta"]) expect(await readItem(context, id), id).toMatchObject({ status: "open" });
+      for (const id of ["alpha", "beta", "gamma", "delta"]) expect(await readItem(context, id), id).toMatchObject({ status: id === "gamma" && stopsAt === "delta" ? "blocked" : "open" });
       for (const release of held) await release();
       await act(context);
       await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
@@ -450,6 +459,50 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
       expect(await readItem(context, "delta")).toMatchObject({ status: "closed" });
       // Only the closing row had written this one, and it has nothing to wait for now.
       expect(await readItem(context, "beta")).toMatchObject({ status: "open" });
+    });
+  });
+
+  it.each([["with a message of its own", undefined], ["with a message that names the batch", "bulk-item-transaction batch waiting for Alpha"]])("leaves a dependent open that a peer changed %s after the batch had, where the undo of its earlier row is refused anyway (pm-1z9zue)", async (_name, message) => {
+    await withBlocked(async (context) => {
+      const held: (() => Promise<void>)[] = [];
+      await expect(commit(context, [{ op: "update", id: "beta", options: { title: "Beta, edited" } }, closings[0]![1], refused], once("step_compensating", undefined, async () => {
+        held.push(await acquireLock(context.pmPath, "pm-beta", 1800, "peer", false, false, 0));
+      }))).rejects.toMatchObject({ errors: [expect.anything(), { code: "lock_conflict" }] });
+      for (const release of held) await release();
+      await context.client.update("beta", { title: "Beta of a peer", author: "peer", force: true, message });
+      await context.client.close("alpha", "Done by a peer", { ...evidence, author: "peer", force: true });
+      await expect(context.client.itemTransactions.abandon("batch", { reason: "Re-plan" })).rejects.toThrow();
+      expect(await readItem(context, "beta")).toMatchObject({ title: "Beta of a peer", status: "open" });
+    });
+  });
+
+  it("takes no write of an earlier batch with the same id for one of an earlier row (pm-1z9zue)", async () => {
+    await withBlocked(async (context) => {
+      await context.client.update("beta", { blockedBy: "none", status: "open" });
+      await commit(context, [{ op: "update", id: "beta", options: { status: "blocked", blockedBy: "pm-alpha", blockedReason: "Waits for Alpha" } }]);
+      await rm(journalPath(context));
+      const held: (() => Promise<void>)[] = [];
+      await expect(commit(context, [{ op: "create", id: "gamma", options: { title: "Gamma", type: "Task" } }, closings[0]![1], refused], once("step_compensating", undefined, async () => {
+        held.push(await acquireLock(context.pmPath, "pm-beta", 1800, "peer", false, false, 0));
+      }))).rejects.toMatchObject({ errors: [expect.anything(), { code: "lock_conflict" }] });
+      for (const release of held) await release();
+      await context.client.delete("alpha", { author: "peer", force: true });
+      await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
+      expect(await readItem(context, "beta")).toMatchObject({ status: "open" });
+    });
+  });
+
+  it("takes no message of a peer for a write of an earlier row (pm-1z9zue)", async () => {
+    await withBlocked(async (context) => {
+      await context.client.update("beta", { priority: "1", message: "bulk-item-transaction batch waiting for Alpha", author: "peer", force: true });
+      const held: (() => Promise<void>)[] = [];
+      await expect(commit(context, [{ op: "create", id: "gamma", options: { title: "Gamma", type: "Task" } }, closings[0]![1], refused], once("step_compensating", undefined, async () => {
+        held.push(await acquireLock(context.pmPath, "pm-beta", 1800, "peer", false, false, 0));
+      }))).rejects.toMatchObject({ errors: [expect.anything(), { code: "lock_conflict" }] });
+      for (const release of held) await release();
+      await context.client.delete("alpha", { author: "peer", force: true });
+      await context.client.itemTransactions.abandon("batch", { reason: "Re-plan" });
+      expect(await readItem(context, "beta")).toMatchObject({ priority: 1, status: "open" });
     });
   });
 
@@ -724,9 +777,12 @@ describe("the dependents that a closing row unblocks (pm-22pvb2)", () => {
     });
   });
 
-  it("undoes the rest where a peer has replaced a dependent whose history cannot be read (pm-f8r2kz)", async () => {
+  it.each<[string, BulkItemMutation[]]>([
+    ["first", []],
+    ["after another one", [{ op: "create", id: "gamma", options: { title: "Gamma", type: "Task" } }]],
+  ])("undoes the rest where the closing row comes %s and a peer has replaced a dependent whose history cannot be read (pm-f8r2kz)", async (_name, earlier) => {
     await withBlocked(async (context) => {
-      await expect(commit(context, [closings[0]![1], refused], once("step_applied", undefined, async () => {
+      await expect(commit(context, [...earlier, closings[0]![1], refused], once("step_applied", deriveStepId(closings[0]![1], earlier.length), async () => {
         await replaceItem(context, "beta", "open");
         peer.entriesReading = async (id) => { if (id === "pm-beta") throw failedRead(); };
       }))).rejects.toThrow("missing");
