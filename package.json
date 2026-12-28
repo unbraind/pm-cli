@@ -282,7 +282,7 @@
     }
   },
   "devDependencies": {
-    "@codspeed/vitest-plugin": "^6.1.0",
+    "@codspeed/vitest-plugin": "^6.1.1",
     "@eslint/js": "^10.0.1",
     "@modelcontextprotocol/ext-apps": "2.2.0",
     "@sentry/cli": "3.8.4",

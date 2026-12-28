@@ -26,7 +26,7 @@ overrides:
   zod: '>=4.6.6 <5.0.0'
 
 patchedDependencies:
-  '@codspeed/core@6.1.0': a24d575fca4ffcfffd040601bcd5f0aee1edc631208103a7b5f75e28c69f5b82
+  '@codspeed/core@6.1.1': 5ffc746c8438d07f75025de8f664b648429072f62d56f85f23a757d44d5b89c1
 
 importers:
 
@@ -58,8 +58,8 @@ importers:
         version: 2.9.1
     devDependencies:
       '@codspeed/vitest-plugin':
-        specifier: ^6.1.0
-        version: 6.1.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)(tinybench@6.2.4)(vite@7.3.8(@types/node@26.6.12)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))(vitest@5.1.2)
+        specifier: ^6.1.1
+        version: 6.1.1(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)(tinybench@6.2.4)(vite@7.3.8(@types/node@26.6.12)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))(vitest@5.1.2)
       '@eslint/js':
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.17.0(jiti@2.7.0)(supports-color@8.1.1))
@@ -356,11 +356,11 @@ packages:
   '@cacheable/utils@2.5.0':
     resolution: {integrity: sha512-buipgOVDkkPXNR5+xBpDw7Zk2n1EvU7qBJCNUcL7rhQ//kfpOXPAvQ511Os0vpLYJ1pZnvudNytkQt2hst3wqA==}
 
-  '@codspeed/core@6.1.0':
-    resolution: {integrity: sha512-lxFkexeuf6iOWUZmgCeuGSVgk0fKBbtnCVd3w3UWi3627/4t55FhA046LhFLzedCQUi6183s99DnM3/6TRjzHQ==}
+  '@codspeed/core@6.1.1':
+    resolution: {integrity: sha512-Lz9xqyeoHI2T7QoLjcJGFrKzyOJKzJM8/2kNRiCcMsqeLzntFpMXHj1No4efraWmdAG+6+7DZmKodrjh+9H6ng==}
 
-  '@codspeed/vitest-plugin@6.1.0':
-    resolution: {integrity: sha512-jYGZo8RSCIYD0G/+WWeZZUcQtGzz6Xl9gsdaElg9EQr5D99DbtDd2QxJYtA/9DWoWlXSP/EPR2OQR2UeHpYTSQ==}
+  '@codspeed/vitest-plugin@6.1.1':
+    resolution: {integrity: sha512-zzZGaUmpBgAypYbMyWtm79RkGKVgDlkNV5iOBUT8vKayvrdXm8XpfC4/FaTuydOhGBVbrpxIeneoY6fl00NkTg==}
     peerDependencies:
       tinybench: '>=2.9.0'
       vite: '>=7.3.8 <8.0.0'
@@ -2916,7 +2916,7 @@ snapshots:
       hashery: 1.5.1
       keyv: 5.6.0
 
-  '@codspeed/core@6.1.0(patch_hash=a24d575fca4ffcfffd040601bcd5f0aee1edc631208103a7b5f75e28c69f5b82)(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)':
+  '@codspeed/core@6.1.1(patch_hash=5ffc746c8438d07f75025de8f664b648429072f62d56f85f23a757d44d5b89c1)(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)':
     dependencies:
       axios: 1.22.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
       form-data: 4.0.6
@@ -2926,9 +2926,9 @@ snapshots:
       - debug
       - supports-color
 
-  '@codspeed/vitest-plugin@6.1.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)(tinybench@6.2.4)(vite@7.3.8(@types/node@26.6.12)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))(vitest@5.1.2)':
+  '@codspeed/vitest-plugin@6.1.1(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)(tinybench@6.2.4)(vite@7.3.8(@types/node@26.6.12)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))(vitest@5.1.2)':
     dependencies:
-      '@codspeed/core': 6.1.0(patch_hash=a24d575fca4ffcfffd040601bcd5f0aee1edc631208103a7b5f75e28c69f5b82)(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
+      '@codspeed/core': 6.1.1(patch_hash=5ffc746c8438d07f75025de8f664b648429072f62d56f85f23a757d44d5b89c1)(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
       tinybench: 6.2.4
       vite: 7.3.8(@types/node@26.6.12)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)
       vitest: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/coverage-v8@5.1.2)(vite@7.3.8(@types/node@26.6.12)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))

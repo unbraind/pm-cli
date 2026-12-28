@@ -32,13 +32,13 @@ describe("CodSpeed patched dependency runtime", () => {
       await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
       const address = server.address();
       if (address === null || typeof address === "string") throw new Error("Missing loopback listener address");
-      const moduleUrl = pathToFileURL(path.join(coreRoot, `dist/index.${entry}.js`)).href;
+      const moduleUrl = pathToFileURL(path.join(coreRoot, `dist/patched.${entry}.js`)).href;
       const childFile = path.join(root, "probe.mjs");
       await writeFile(childFile, [
         "import assert from 'node:assert/strict';",
         `import applicationAxios from ${JSON.stringify(pathToFileURL(entry === "cjs" ? coreRequire.resolve("axios") : path.join(path.dirname(coreRequire.resolve("axios/package.json")), "index.js")).href)};`,
         entry === "cjs"
-          ? `import { createRequire } from 'node:module'; const core = createRequire(import.meta.url)(${JSON.stringify(path.join(coreRoot, `dist/index.${entry}.js`))});`
+          ? `import { createRequire } from 'node:module'; const core = createRequire(import.meta.url)(${JSON.stringify(path.join(coreRoot, `dist/patched.${entry}.js`))});`
           : `import * as core from ${JSON.stringify(moduleUrl)};`,
         "applicationAxios.interceptors.request.use(config => { config.headers.set('X-Application-Client', 'intercepted'); return config; });",
         "applicationAxios.interceptors.response.use(response => response.data);",

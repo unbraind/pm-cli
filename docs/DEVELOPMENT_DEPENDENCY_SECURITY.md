@@ -345,29 +345,51 @@ resolved 11.0.9, which none of that day's three advisories affected. The
 ESLint and Stryker paths that load `minimatch` remain development-only, so
 no published package installed the affected version.
 
-## CodSpeed 6.1.0 patch
+## CodSpeed 6.1.1 patch
 
 CodSpeed's declared dependency previously resolved Axios 1.19.0, and both
 `@codspeed/core` bundles embedded Axios 1.4.0. Updating the declared dependency
 alone leaves those embedded implementations and their source-map contents
-intact. The pnpm override selects Axios 1.20.0 or a newer compatible 1.x
+intact. The pnpm override selects Axios 1.21.0 or a newer compatible 1.x
 release that satisfies the normal dependency cooldown. The exact-version
-patch in [the patch file](../patches/@codspeed__core@6.1.0.patch) replaces the
-embedded dependency section in both CJS and ESM entries with imports of the
-declared `axios` and `form-data` packages. Each entry creates its own Axios
+patch in [the patch file](../patches/@codspeed__core@6.1.1.patch) deletes both
+published bundles and their maps, and adds `dist/patched.cjs.js` and
+`dist/patched.es5.js` with their maps, to which the manifest points. They are the
+published bundles with the embedded dependency section replaced by imports of the
+declared `axios` and `form-data` packages, and with LF for the few CRLF line ends,
+which git would change in the patch file. Each entry creates its own Axios
 client and retains the cancellation constructor, preserving isolation from
 application request and response interceptors.
 
-The replacement boundary starts at `function bind$2(fn, thisArg)` and ends
-immediately before `var __defProp$3 = Object.defineProperty`. Only `axios` and
+The replacement boundary starts at the comment of `function bind$2(fn, thisArg)`
+and ends immediately before `var __defProp$3 = Object.defineProperty`. Only `axios` and
 `FormData$2` from that section are referenced by the retained code. The patch
 preserves the preceding and following benchmark code, declarations, export
-surface and native binaries. Each entry removes 19,201 embedded lines. Its map
-retains 5,293 mappings, removes 39,536 obsolete mappings, and reduces its source
-inventory from 131 to 21. The 6.1.0 port keeps the same boundary; upstream added
-four Node-version warning exports, so the runtime suite pins 30 exports. Remaining generated positions are shifted by the
+surface and native binaries. Each entry removes 24,715 embedded lines. Its map
+retains 5,358 mappings, removes 66,641 obsolete mappings, and reduces its source
+inventory from 154 to 21. Remaining generated positions are shifted by the
 replacement's line delta; their original source, line, column and names are
 preserved. Removed Axios, redirects, proxy and form-data sources are absent.
+
+The 6.1.1 port ([pm-fkmt7x](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-fkmt7x.toon) (repository-only tracker record excluded from npm)) keeps the
+boundary. Upstream still embeds Axios, now 1.21.0, and rebuilt the three native
+binaries, which gained `callgrindAddObjSkip`; the exports stay at 30. Three
+checks replace reading 49,000 deleted lines:
+
+- The removal is scripted. Before it wrote LF line ends and new file names, the
+  script turned the published 6.1.0 package into the bytes that were reviewed for
+  6.1.0. It is on the item.
+- It fails before it writes a bundle when a source of CodSpeed itself would be
+  removed from it or one of an embedded package would remain, and it compares
+  every kept mapping.
+- The hashes of the policy come from the published archive with this patch
+  applied, not from the installed copy. Its SHA-512 equals the lockfile's, and its
+  provenance statement names the release workflow of `CodSpeedHQ/codspeed-node` at
+  `v6.1.1`.
+
+The patch used to edit the bundles in place, which repeats every deleted line.
+pnpm deletes a file by its name alone, so the patch now has 2,078 lines instead of
+49,476 and shows the whole remaining code.
 Both maps end with a newline; the integrity policy records the installed bytes.
 
 [The integrity policy](../config/dependency-bundle-integrity.json) pins all twelve

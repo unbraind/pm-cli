@@ -68,7 +68,7 @@ describe("development dependency bundle admission", () => {
         await writeFile(target, original);
       }
       const incomplete = { ...policy, sha256: { ...policy.sha256 } };
-      delete incomplete.sha256["dist/index.es5.js.map"];
+      delete incomplete.sha256["dist/patched.es5.js.map"];
       await expect(verifyDevelopmentBundles(root, incomplete)).rejects.toThrow("Incomplete bundle integrity policy");
       for (const file of ["unreviewed.mjs", "dist/unreviewed.js", "dist/nested/unreviewed.js.map", "prebuilds/unreviewed.node", "node_modules/axios/index.js", "node_modules/.bin/unreviewed", "node_modules/.bin/nested/unreviewed.js", "node_modules/.bin/node-gyp-build.exe", "node_modules/.bin/nested/node-gyp-build"]) {
         const target = path.join(root, file);
@@ -92,9 +92,9 @@ describe("development dependency bundle admission", () => {
       await symlink(path.join(coreRoot, "node_modules/.bin/node-gyp-build"), shimAlias, "file");
       await expect(verifyDevelopmentBundles(root, policy)).rejects.toThrow("CodSpeed artifacts must be regular files");
       await unlink(shimAlias);
-      const bundle = path.join(root, "dist/index.cjs.js");
+      const bundle = path.join(root, "dist/patched.cjs.js");
       await unlink(bundle);
-      await symlink(path.join(coreRoot, "dist/index.cjs.js"), bundle, "file");
+      await symlink(path.join(coreRoot, "dist/patched.cjs.js"), bundle, "file");
       await expect(verifyDevelopmentBundles(root, policy)).rejects.toThrow("CodSpeed artifacts must be regular files");
       await unlink(bundle);
       await expect(verifyDevelopmentBundles(root, policy)).rejects.toThrow("Unexpected CodSpeed artifact inventory");

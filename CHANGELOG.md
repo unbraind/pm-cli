@@ -18,6 +18,7 @@
 
 ### Other
 
+- Move CodSpeed to 6.1.1 by porting the Axios removal patch ([pm-fkmt7x](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-fkmt7x.toon))
 - Merge the 2026-12-28 Dependabot updates in one PR: three actions, dev group, tar 8.1.12, Sentry 10.78.2, greptile 4, and fast-check 5 with awaited properties ([pm-kxwn7o](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-kxwn7o.toon))
 
 ## 2026.12.28 - 2026-12-28

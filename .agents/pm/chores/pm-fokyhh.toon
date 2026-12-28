@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[4]: codspeed,dependencies,peer-contract,testing
 created_at: "2026-09-04T16:26:03.878Z"
-updated_at: "2026-11-01T09:00:53.200Z"
+updated_at: "2026-12-28T18:09:17.201Z"
 closed_at: "2026-11-01T06:35:46.630Z"
 completed_at: "2026-11-01T06:35:46.630Z"
 author: "harness:codex"
@@ -18,7 +18,7 @@ confidence: high
 resolution: "Upgraded vitest and @vitest/coverage-v8 to 5.0.5 with @codspeed/vitest-plugin 6.1.0 and Stryker 10.1.1. Ported the reviewed CodSpeed Axios removal to @codspeed/core 6.1.0 and refreshed its integrity policy; the runtime suite pins 30 exports. Migrated the three benchmark files to the bench fixture without changing CodSpeed URIs. Adapted the two SDK exemplar entry specs to the clearMocks default. coverage-v8 5 counts 93 more branches: two unreachable fallbacks were restructured so TypeScript narrows, and seven real gaps got tests."
 expected_result: "Vitest 5 and coverage-v8 5 are adopted as a pair once CodSpeed accepts them, with every coverage, platform and packed-consumer gate green."
 actual_result: "Full fast suite 11,757 passed; exact coverage 100/100/100/100 with 55,557 of 55,557 branches; CodSpeed patch checker, runtime HTTP suite and walltime bench run pass; SDK mutation score 98.01 (345 killed, 7 equivalent); typecheck, ESLint, knip, docs/skills, tracker assurances and dependency advisories pass. Hosted cross-platform CI on PR 1646 head b5dace523 (run 41287142083) passed every job on Ubuntu, macOS and Windows, including all three Windows regression cohorts after re-running one verifier readiness timeout in unchanged code (recorded on pm-bj7rq0); CodSpeed measured all 11 benchmarks under their unchanged URIs. The nightly's two Linux full-suite shards move from end-of-life Node 25 to Node 26, which Vitest 5's engine range supports."
-dependencies[7]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[8]{id,kind,created_at,author,source_kind,author_source}:
   pm-n5ysuk,recurs_from,"2026-09-04T16:26:03.878Z","harness:codex","cli:create:dep",detected
   pm-yh6t,discovered_from,"2026-09-04T16:26:03.878Z","harness:codex","cli:create:dep",detected
   pm-iktual,related,"2026-10-02T21:10:05.907Z","harness:codex","cli:update:dep",detected
@@ -26,6 +26,7 @@ dependencies[7]{id,kind,created_at,author,source_kind,author_source}:
   pm-8g06ma,related,"2026-11-01T05:47:05.036Z","harness:claude-code","cli:update:dep",detected
   pm-r61juc,related,"2026-11-01T05:47:05.036Z","harness:claude-code","cli:update:dep",detected
   pm-bj7rq0,related,"2026-11-01T08:59:12.808Z","harness:claude-code","cli:update:dep",detected
+  pm-fkmt7x,related,"2026-12-28T18:09:16.834Z","harness:claude-code","cli:update:dep",detected
 comments[27]{created_at,author,text}:
   "2026-09-04T16:26:03.878Z","harness:codex","Duplicate-check evidence: complete all-status PM searches for Vitest 5, Vitest major, and CodSpeed peer compatibility found the closed compatible Vitest 4.1.11 refresh pm-n5ysuk and CodSpeed adoption pm-yh6t, but no owner for the 5.0.0 major. Live registry evidence on 2026-09-04: vitest 5.0.0 supports Node ^22.12 || ^24 || >=26, but mandatory @codspeed/vitest-plugin 5.7.1 declares peer vitest ^3.2 || ^4. This item remains open and unclaimed until that external peer contract is compatible."
   "2026-09-05T03:52:26.679Z","harness:codex","Live 2026-09-05 registry verification: latest CodSpeed plugin still accepts Vitest ^3.2 || ^4, excluding available Vitest and coverage-v8 5.0.0. No compatible wanted update exists. Keep the canonical migration open and unclaimed; do not bypass the mandatory performance gate peer contract."
@@ -61,28 +62,50 @@ notes[3]{created_at,author,text}:
 learnings[2]{created_at,author,text}:
   "2026-11-01T05:46:56.471Z","harness:claude-code","Vitest 5 changes the clearMocks default to true: calls a spy records while the module under test is imported (vi.hoisted spy + top-level import) are cleared before the test body runs. Under Vitest 4 the full fast suite relied on this in exactly two specs (the SDK exemplar entry success/usage specs); record import-time effects into a plain array instead of reading mock.calls."
   "2026-11-01T06:05:34.322Z","harness:claude-code","@vitest/coverage-v8 5 counts 93 more branches than 4.1.12 on the same tree (55,560 vs 55,467 on main's merged coverage summary), mostly short-circuit operands of ||/&&/?? chains. Nine were unexercised: two were unreachable defensive fallbacks (the discovery cursor offset after Number.isInteger, and the background worker summary that evaluateWorkerResult always sets), restructured so TypeScript narrows instead of carrying a dead '??' branch; seven were real test gaps (field-state assurance filters for null, empty-string, empty-list and present values; replication sets and waivers without an owner; non-number and absent cursor offsets), now tested. Expect the next major coverage provider to surface similar residue: compare totals against the last main summary before writing tests."
-files[21]{path,scope}:
-  .github/workflows/nightly.yml,project
-  benchmarks/bm25.bench.ts,project
-  benchmarks/pagination.bench.ts,project
-  benchmarks/text-normalization.bench.ts,project
-  config/defect-recurrence-policy.json,project
-  config/dependency-bundle-integrity.json,project
-  CONTRIBUTING.md,project
-  package.json,project
-  patches/@codspeed__core@6.1.0.patch,project
-  pnpm-lock.yaml,project
-  pnpm-workspace.yaml,project
-  src/core/test/background-runs.ts,project
-  src/sdk/mcp/discovery.ts,project
-  tests/integration/ci-workflow-contract.spec.ts,project
-  tests/integration/dependencies/codspeed-dependency-runtime.integration.spec.ts,project
-  tests/unit/scripts/release/surface-replication-gate.spec.ts,project
-  tests/unit/sdk/assurance.spec.ts,project
-  tests/unit/sdk/mcp/discovery.spec.ts,project
-  tests/unit/sdk/sdk-universal-tool-entry-success.spec.ts,project
-  tests/unit/sdk/sdk-universal-tool-entry-usage.spec.ts,project
-  vitest.bench.config.ts,project
+files[21]:
+  - path: .github/workflows/nightly.yml
+    scope: project
+  - path: benchmarks/bm25.bench.ts
+    scope: project
+  - path: benchmarks/pagination.bench.ts
+    scope: project
+  - path: benchmarks/text-normalization.bench.ts
+    scope: project
+  - path: config/defect-recurrence-policy.json
+    scope: project
+  - path: config/dependency-bundle-integrity.json
+    scope: project
+  - path: CONTRIBUTING.md
+    scope: project
+  - path: package.json
+    scope: project
+  - path: patches/@codspeed__core@6.1.1.patch
+    scope: project
+    note: ported to 6.1.1 by pm-fkmt7x
+  - path: pnpm-lock.yaml
+    scope: project
+  - path: pnpm-workspace.yaml
+    scope: project
+  - path: src/core/test/background-runs.ts
+    scope: project
+  - path: src/sdk/mcp/discovery.ts
+    scope: project
+  - path: tests/integration/ci-workflow-contract.spec.ts
+    scope: project
+  - path: tests/integration/dependencies/codspeed-dependency-runtime.integration.spec.ts
+    scope: project
+  - path: tests/unit/scripts/release/surface-replication-gate.spec.ts
+    scope: project
+  - path: tests/unit/sdk/assurance.spec.ts
+    scope: project
+  - path: tests/unit/sdk/mcp/discovery.spec.ts
+    scope: project
+  - path: tests/unit/sdk/sdk-universal-tool-entry-success.spec.ts
+    scope: project
+  - path: tests/unit/sdk/sdk-universal-tool-entry-usage.spec.ts
+    scope: project
+  - path: vitest.bench.config.ts
+    scope: project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/scripts/development-dependencies.spec.ts tests/integration/dependencies/codspeed-dependency-runtime.integration.spec.ts tests/unit/sdk/sdk-universal-tool-entry-success.spec.ts tests/unit/sdk/sdk-universal-tool-entry-usage.spec.ts tests/unit/sdk/assurance.spec.ts tests/unit/sdk/mcp/discovery.spec.ts tests/unit/scripts/release/surface-replication-gate.spec.ts tests/unit/commands/test/test-runs-command.spec.ts,project,"harness:claude-code","2026-11-01T06:24:02.414Z",local_mutation,chore/eligible-toolchain-and-bun-peers
 test_runs[3]:
