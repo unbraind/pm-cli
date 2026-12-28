@@ -3355,7 +3355,7 @@ const found = await pm.search("login", { mode: "keyword", limit: "500" }); // to
 Without a limit, a search returns `search.max_results` rows (50 by default), and
 `has_more` and `total` say that more matched. Semantic and hybrid search rank
 the nearest items, so their `total` counts the candidates they ranked. A page
-that a cursor continues does not repeat `total`.
+that `after` continues does not repeat `total`.
 
 Command output and MCP answers are different: an agent reads them, so they keep
 the [default output budget](READ_OUTPUT_CONTRACTS.md#precedence-and-compatibility)
@@ -3381,8 +3381,10 @@ for (;;) {
 `resolvePmCommandOutputBudget("list", { generateFallback: true })` from
 `@unbrained/pm-cli/sdk/contracts` gives the budget that the command line uses.
 
-A package command follows the same rule. What it reads through its `sdk` is
-complete, and the host applies the budget to what the command returns.
+A package command follows the same rule: what it reads through its `sdk` is
+complete. The host applies the budget to what the command returns when the
+command declares [`read_output`](#minimal-command-extension). Declare it for a
+command that hands rows on, because without it the answer is not cut.
 
 Migration note: up to 2026.12.28 these reads applied the agent budget of about
 4,000 tokens without being asked. A listing stopped after roughly a hundred rows

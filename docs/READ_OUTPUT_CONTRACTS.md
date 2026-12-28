@@ -578,7 +578,8 @@ answers. A read that a program makes through `PmClient` or `runAction` has none
 unless the call names one, so it is complete up to its own limit
 ([pm-gh1916](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1916.toon);
 tracker record excluded from npm). This includes a client inside a package
-command; the host bounds what that command returns. See
+command. The host bounds what that command returns when it declares
+`read_output`. See
 [complete and budgeted reads](SDK.md#complete-and-budgeted-reads).
 
 Completeness spellings preserve their established promise. `pm list-all` and

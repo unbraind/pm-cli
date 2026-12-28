@@ -1,0 +1,25 @@
+id: pm-gh1932
+title: "GH-1932: scanMutationSecrets takes far longer for an object than for the same content as one text"
+description: "The secret check of a payload pays a fixed cost for every text in it, even for a short one such as open. An object with 16 texts takes many times as long as its JSON as one text, so a package that checks every item of a large tracker waits for seconds."
+type: Issue
+status: open
+priority: 2
+tags[4]: "gh:1932",performance,sdk,secret-guard
+created_at: "2026-12-28T23:46:59.596Z"
+updated_at: "2026-12-28T23:47:10.915Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "The time for an object is at most three times that of its JSON as one text, measured with the example of the report; the findings, their order, paths and locations are the same as before on the whole test corpus and on generated payloads; a benchmark or a cost test keeps the ratio"
+parent: pm-doxj
+risk: medium
+confidence: 85
+severity: medium
+expected_result: "The cost follows the amount of text, not the number of texts"
+actual_result: "Each text costs about 0.13 ms, so an object takes about 15 times as long"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-3fbj1f,related,"2026-12-28T23:46:59.596Z","harness:claude-code","cli:create:dep",detected
+notes[1]{created_at,author,text}:
+  "2026-12-28T23:47:10.915Z","harness:claude-code","Reproduced on the build of 2026-12-29 with the example of the report: 1,131 to 1,572 ms for the objects, 97 to 107 ms for one text each, 555 to 696 ms for the word open checked 16,000 times. So more than half of the cost is a fixed price per text."
+files[1]{path,scope,note}:
+  src/sdk/mutation-guard.ts,project,walk and rules
+body: "Filed from GH-1932: https://github.com/unbraind/pm-cli/issues/1932\n\n## Observed\n\nThe report measured 2,000 to 2,200 ms for 1,000 items with 16 texts each, and 135 ms for the same items as one JSON text each. The cost is about 0.13 ms per text, also for `open`.\n\n## Where\n\n`scanMutationSecrets` in `src/sdk/mutation-guard.ts` walks the payload and runs the text rules on each string and on each property name.\n\n## Direction\n\n- Skip the rules that a short text cannot satisfy, by the length and characters each rule needs.\n- Scanning one joined text first is only safe as a filter if it can never miss what the walk finds. A member rule depends on the property name next to its value, a text can be escaped in JSON, and a finding can end at the border of a text. The faster path has to prove equal findings on the corpus of the secret guard before it decides anything.\n\n## Until then\n\nA caller can scan `JSON.stringify(item)` as a hint, but not as a replacement for the check of the object."

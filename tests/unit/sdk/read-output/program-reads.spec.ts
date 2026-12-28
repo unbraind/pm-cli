@@ -99,17 +99,20 @@ describe("a read of a program (GH-1916)", () => {
     });
   });
 
-  it("is complete inside a package command too, while the host bounds what the command returns", async () => {
+  it("is complete inside a package command too, while the host bounds the answer of a command that declares read_output", async () => {
     await withLargeTracker(async (_client, context) => {
       const folder = path.join(context.pmPath, "extensions", "reader");
       await mkdir(folder, { recursive: true });
       await writeFile(path.join(folder, "manifest.json"), JSON.stringify({ name: "reader", version: "1.0.0", entry: "index.js", capabilities: ["commands"] }));
-      await writeFile(path.join(folder, "index.js"), `export default { activate(api) { api.registerCommand({ name: "reader rows", action: "reader-rows", description: "Counts rows.", run: async ({ sdk }) => { const page = await sdk.client.list(); return { read: page.items.length, items: page.items }; } }); } };\n`);
+      await writeFile(path.join(folder, "index.js"), `export default { activate(api) { const run = async ({ sdk }) => { const page = await sdk.client.list(); return { read: page.items.length, items: page.items }; }; api.registerCommand({ name: "reader rows", action: "reader-rows", description: "Hands rows on.", read_output: { row_keys: ["items"] }, run }); api.registerCommand({ name: "reader all", action: "reader-all", description: "Hands rows on without a budget.", run }); } };\n`);
       const shown = await context.runCliInProcess(["reader", "rows", "--json"], { expectJson: true });
       expect(shown.code, shown.stderr).toBe(0);
       expect(shown.json).toMatchObject({ read: ROWS });
-      expect((shown.json as Page).items.length).toBeLessThanOrEqual(ROWS);
-      expect(await callTool(context, "pm_run", { action: "reader-rows" })).toMatchObject({ read: ROWS });
+      expect((shown.json as Page).items.length).toBeLessThan(ROWS);
+      const answer = await callTool(context, "pm_run", { action: "reader-rows" });
+      expect(answer).toMatchObject({ read: ROWS });
+      expect(answer.items.length).toBeLessThan(ROWS);
+      expect((await callTool(context, "pm_run", { action: "reader-all" })).items).toHaveLength(ROWS);
     });
   }, 60_000);
 });

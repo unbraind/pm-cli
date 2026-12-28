@@ -140,9 +140,10 @@ interface SearchResultBase<Row> extends Partial<PmReadOutputMetadata> {
   /**
    * Hits that matched after filters and score threshold, before the row limit,
    * an output limit or a budget cut the page. A semantic or hybrid search counts
-   * the candidates it ranked. `count` is the number of rows delivered. Absent on
-   * a page that a cursor continues. A `limit` of 0 can skip the match and then
-   * names none; ask with `count` instead (GH-181, GH-1916).
+   * the candidates it ranked. `count` is the number of rows on the page, or this
+   * total when only the count was asked. Absent on a page that `after`
+   * continues. A `limit` of 0 can skip the match and then names none; ask with
+   * `count` instead (GH-181, GH-1916).
    */
   total?: number;
   /** Whether additional ranked hits remain after this page. */

@@ -54,6 +54,12 @@ describe("adding a relation that is stored", () => {
     expect(addDependencies([foreign[0]!], [row("global", { id: "CASE", ...later })])).toEqual([foreign[0]]);
   });
 
+  it("finds a row that is stored under an older spelling of the kind", () => {
+    const stored = [row(undefined, { kind: "depends_on" }), row(undefined, { kind: "depends_on", ...later }), row(undefined, { kind: "custom" })];
+    expect(addDependencies(stored, [row("cli:update:dep")])).toEqual([stored[0], stored[2]]);
+    expect(addDependencies(stored, [row("cli:update:dep", { kind: "custom" })])).toEqual(stored);
+  });
+
   it("leaves every row in its place, so a request that is repeated changes nothing", () => {
     const stored = [row("import"), row("import", { id: "pm-b" }), row("import", later)];
     expect(addDependencies(stored, [row("import")])).toEqual(stored);
@@ -117,6 +123,10 @@ describe("the write paths", () => {
       expect(await update("pm-target", "id=pm-target,kind=related,source_kind=import")).toEqual(["cli:update:dep"]);
       expect(await update("id=pm-target,kind=related,source_kind=import", "id=pm-target,source_kind=cli:update:dep")).toEqual(["import"]);
       expect(await update("pm-target", "pm-target")).toEqual([]);
+      // An addition that a stored row already covers is no match for a selector.
+      await client.update("pm-holder", { dep: ["id=pm-target,kind=related,author=bob"] });
+      await expect(client.update("pm-holder", { title: "Changed", dep: ["pm-target"], depRemove: ["id=pm-target,kind=related,author=alice"] })).rejects.toMatchObject({ code: "dependency_remove_no_match" });
+      expect((await client.get("pm-holder")).item).toMatchObject({ title: "Holder" });
     });
   });
 

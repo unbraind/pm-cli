@@ -8,14 +8,20 @@
  */
 import { dependencyProvenanceKey, dependencyTargetKey, isExternalDependencyReference, statedDependencySourceKind } from "../../core/item/dependency-reference.js";
 import type { Dependency } from "../../types/index.js";
+import { resolveCanonicalRelationshipKind } from "../relationships.js";
 
 /** Rows a `--blocked-by` scalar write derives. Clearing the scalar removes them, so they are no relation of their own. */
 export const SCALAR_DERIVED_BLOCKED_BY_SOURCE_KINDS: ReadonlySet<string> = new Set(["cli:create:blocked_by", "cli:update:blocked_by"]);
 
+/** The kind that a stored spelling, such as the older `depends_on`, stands for. */
+function canonicalKind({ kind }: Dependency): string {
+  return resolveCanonicalRelationshipKind(kind) ?? kind;
+}
+
 /** Whether two rows name one target with one kind. A foreign id is found in any case, a locator such as a URL only in its own. */
 function sameTarget(left: Dependency, right: Dependency): boolean {
   const [stored, stated] = [left, right].map(({ id, source_kind }) => dependencyTargetKey(id, source_kind)) as [string, string];
-  return left.kind === right.kind && (stored === stated || (!isExternalDependencyReference(left.id) && stored.toLowerCase() === stated.toLowerCase()));
+  return canonicalKind(left) === canonicalKind(right) && (stored === stated || (!isExternalDependencyReference(left.id) && stored.toLowerCase() === stated.toLowerCase()));
 }
 
 /** Whether clearing the blocked_by scalar may remove this row, because the scalar wrote it. */
