@@ -1,0 +1,24 @@
+id: pm-4164wr
+title: "Settings, packages, changelog and merge are judged by the version pin of the current folder, not of the project they change"
+description: Eight commands that can write outside the selected tracker keep the old rule of the guard against an older pm.
+type: Issue
+status: open
+priority: 3
+tags[2]: "area:cli",runtime-compatibility
+created_at: "2026-12-28T14:43:21.003Z"
+updated_at: "2026-12-28T14:43:21.003Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "Each of the eight commands is refused when a project it writes to pins a newer pm, from any folder; a write to global settings is refused by no project; a pinned project that the command does not touch never refuses it; the packaged CLI is tested in both directions for every row of the table"
+parent: pm-doxj
+risk: medium
+confidence: 85
+expected_result: Each command is judged by the pins of the folders it writes to
+actual_result: "They are judged by the current folder, whatever they change"
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-1o4d8t,related,"2026-12-28T14:43:21.003Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1917,discovered_from,"2026-12-28T14:43:21.003Z","harness:claude-code","cli:create:dep",detected
+  pm-rjcxnk,related,"2026-12-28T14:43:21.003Z","harness:claude-code","cli:create:dep",detected
+files[1]{path,scope,note}:
+  src/cli/runtime-compatibility-boundary.ts,project,CURRENT_FOLDER_COMMANDS
+body: "Found while pm-gh1917 was reviewed. That change made the project of the selected tracker count for the guard against an older pm. Eight commands keep the old rule, because they can also write elsewhere.\n\n## Observed\n\n`init`, `merge`, `changelog`, `config`, `package` (also `extension`), `install`, `upgrade` and `telemetry` are judged by the pin of the current folder. From an unpinned folder, `pm --pm-path <pinned> config set …`, `package install` and `merge install` change a project whose pin forbids it; from a pinned one they are refused although they work on another project. For `init` the target counts as well since pm-rjcxnk.\n\n## Why one rule for all of them is wrong\n\nEach attempt to judge them by the selected tracker opened a gap that the old rule does not have:\n\n| Form | Writes to |\n| --- | --- |\n| `merge install` | Git configuration and `.gitattributes` of the checkout; in a linked test the source checkout, not the selected sandbox |\n| `changelog generate`, `package describe --output` | a file relative to the current folder |\n| `package init`, `--scaffold` | the current folder |\n| `config global set`, `config set telemetry-tracking`, installs with global scope | the global folder, no project at all |\n| `config project set`, installs with project scope | the selected tracker |\n\n## Direction\n\nLet each command report the folders it will write to after its arguments are parsed, as `assertInitTargetCompatibility` does for `init`, and judge each of them. A list of argument forms at the start of the CLI does not work: a value such as `--title --output` looks like an option there."

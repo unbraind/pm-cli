@@ -144,18 +144,18 @@ describe("CLI runtime compatibility boundary", () => {
     }
   });
 
-  it("judges a command that writes to the current folder by it, whatever tracker is selected (pm-rjcxnk)", async () => {
+  it("judges commands that can write elsewhere by the current folder, whatever tracker is selected (pm-rjcxnk)", async () => {
     const pinned = await realpath(await mkdtemp(path.join(tmpdir(), "pm-runtime-init-")));
     roots.push(pinned);
     await writeFile(path.join(pinned, "package.json"), JSON.stringify(newerPin));
     vi.stubEnv("PM_PATH", "");
     try {
-      for (const argv of [["init"], ["workspace", "init", "t-"], ["--author", "init", "init"], ["--json", "workspace", "--quiet", "init"], ["init", "--pm-path", tmpdir()], ["merge", "install", "--pm-path", tmpdir()], ["merge", "--stage", "reconcile"], ["--path", tmpdir(), "merge"], ["--path", tmpdir(), "package", "init", "./starter"], ["extension", "--json", "init", "x", "--path", tmpdir()], ["package", "--scaffold", "x", "--path", tmpdir()], ["--path", tmpdir(), "changelog", "generate"], ["package", "describe", "x", "--markdown", "--output=x.md", "--path", tmpdir()]]) {
-        expect(resolveInvocationProject(pinned, argv), argv.join(" ")).toEqual({ projectRoot: pinned });
+      for (const argv of [["init"], ["workspace", "init", "t-"], ["--author", "create", "init"], ["merge", "install"], ["changelog", "generate"], ["config", "global", "set", "x"], ["package", "init", "./starter"], ["--", "package", "init", "x"], ["packages", "install"], ["extension", "--json", "init", "x"], ["install", "calendar"], ["upgrade"], ["telemetry", "clear"]]) {
+        expect(resolveInvocationProject(pinned, ["--path", tmpdir(), ...argv]), argv.join(" ")).toEqual({ projectRoot: pinned });
       }
-      // The word init elsewhere is no init command.
-      for (const argv of [["list", "init"], ["package", "install", "x"], ["--author", "init", "create"], ["--json"], ["--"], ["--", "create"]]) {
-        expect(resolveInvocationProject(pinned, argv), argv.join(" ")).toMatchObject({ projectRoot: pinned, pins: [{ version: "2026.8.9" }] });
+      // The names elsewhere are no such command.
+      for (const argv of [["list", "init"], ["--author", "init", "create"], ["update", "pm-a", "--title", "--output"], ["--json"], ["--"], ["--", "create"]]) {
+        expect(resolveInvocationProject(tmpdir(), ["--path", pinned, ...argv]), argv.join(" ")).toMatchObject({ projectRoot: pinned, pins: [{ version: "2026.8.9" }] });
       }
       // The last selection wins, also when it is empty.
       expect(resolveInvocationProject(tmpdir(), ["--path", pinned, "create", "--path="])).toMatchObject({ pins: [] });

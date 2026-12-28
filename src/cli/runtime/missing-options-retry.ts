@@ -7,7 +7,7 @@
  */
 import type { PmCliErrorRecoveryPayload } from "../../sdk/runtime-primitives.js";
 import { normalizeBootstrapInvocation } from "../../sdk/cli-bootstrap.js";
-import { renderPmCommand } from "../argv-utils.js";
+import { isCopyableRetryArgv, renderPmCommand } from "../argv-utils.js";
 import { findDeclaredExtensionFlag, type InvokedExtensionCommand } from "../extension-command-help.js";
 
 /** The refusal of a command that misses required options. */
@@ -81,7 +81,10 @@ export function repairMissingOptionsRecovery(
   const added = supplyMissingOptions(argv, missing, invoked, parentOptions);
   if (added === undefined) return recovery;
   const retry = [...argv.slice(0, invoked.end), ...added, ...argv.slice(invoked.end)];
-  return keepsAsWritten(retry, added) ? { ...recovery, suggested_retry: renderPmCommand(retry) } : recovery;
+  if (!keepsAsWritten(retry, added)) return recovery;
+  // A shell line that cannot carry every byte the caller typed would change it, so the arguments stand alone then.
+  const isCopyable = isCopyableRetryArgv(retry.map((token) => (token === "<value>" ? "value" : token)));
+  return { ...recovery, ...(isCopyable ? { suggested_retry: renderPmCommand(retry) } : { suggested_retry_args: retry }) };
 }
 
 /** Whether pm hands added options to the command as they are, instead of reading them as another option or refusing them. */

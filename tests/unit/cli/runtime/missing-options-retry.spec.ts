@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ExtensionCommandHelpDescriptor, InvokedExtensionCommand } from "../../../../src/cli/extension-command-help.js";
 import { repairMissingOptionsRecovery } from "../../../../src/cli/runtime/missing-options-retry.js";
 
@@ -80,6 +80,20 @@ describe("retry of a refusal for missing required options (GH-1927)", () => {
     ["a refusal of a command that the handler ran itself", "Command failed in extension handler (gloss): missing", code, { missing: ["--id"] }],
   ])("leaves %s as it is", (_case, text, refusalCode, recovery) => {
     expect(repairMissingOptionsRecovery(["gloss", "add"], text, refusalCode, recovery, invoked(2), parentOptions)).toBe(recovery);
+  });
+
+  it("gives the arguments alone where a shell line would change what the caller typed", () => {
+    vi.stubEnv("PM_COMMAND_SHELL", "cmd");
+    try {
+      const recovery = { missing: ["--id"] };
+      expect(repairMissingOptionsRecovery(["gloss", "add", "two\nlines"], message, code, recovery, invoked(2), parentOptions)).toEqual({
+        ...recovery,
+        suggested_retry_args: ["gloss", "add", "--id", "<value>", "two\nlines"],
+      });
+      expect(retry(["gloss", "add", "one"], 2, "--id")).toContain("--id");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("offers none where a command below the found one may have run", () => {

@@ -144,8 +144,10 @@ describe("direct-caller extension option contract", () => {
       const shared = refuse(["build", "run", "spec"]).recovery;
       expect(shared.missing).toEqual(["--cache"]);
       expect(shared).not.toHaveProperty("suggested_retry");
-      // The options stand behind the command that ran, also with a global one between its words.
-      expect(refuse(["probe", "--quiet", "edge", "tail"]).recovery.suggested_retry).toBe(`pm --json probe --quiet edge ${all} tail`);
+      // With something between the words of the command, its end is not certain.
+      const parted = refuse(["probe", "--author", "edge", "edge", "tail"]).recovery;
+      expect(parted.missing).toEqual(["--from", "--ids", "-S"]);
+      expect(parted).not.toHaveProperty("suggested_retry");
       // An empty list is there but holds nothing: only the caller can replace it, so no retry repeats it.
       const emptied = refuse(["probe", "edge", "-S", "up", "-i", ""]).recovery;
       expect(emptied.missing).toEqual(["--from", "--ids"]);

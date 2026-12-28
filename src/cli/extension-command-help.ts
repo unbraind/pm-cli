@@ -160,19 +160,15 @@ export interface InvokedExtensionCommand {
   descriptor: ExtensionCommandHelpDescriptor;
   /** Index of the first token after the command's path. */
   end: number;
-  /** Whether the name of a command below this one follows, so that the parser may have run that one. */
+  /** Whether the parser may have run another command, because the words of a longer one follow with something between them. */
   isAmbiguous: boolean;
 }
 
-/** Match the words of a command from a token on, with options between them as the parser allows; the index behind the last one. */
-function matchCommandPath(argv: readonly string[], start: number, words: readonly string[]): number | undefined {
-  let index = start;
-  for (const word of words) {
-    while (index > start && argv[index]?.startsWith("-") && argv[index] !== "--") index += 1;
-    if (argv[index] !== word) return undefined;
-    index += 1;
-  }
-  return index;
+/** Whether every word stands among the tokens in that order, whatever stands between them. */
+function holdsInOrder(tokens: readonly string[], words: readonly string[]): boolean {
+  let found = 0;
+  for (const token of tokens) if (token === words[found]) found += 1;
+  return found === words.length;
 }
 
 /**
@@ -186,15 +182,15 @@ export function findInvokedExtensionCommand(
 ): InvokedExtensionCommand | undefined {
   const start = findBootstrapCommandTokenIndex([...invocationArgv]);
   if (start === undefined) return undefined;
-  let invoked: { path: string; descriptor: ExtensionCommandHelpDescriptor; end: number } | undefined;
-  for (const [path, descriptor] of descriptors) {
-    const end = matchCommandPath(invocationArgv, start, path.split(" "));
-    if (end !== undefined && end > (invoked?.end ?? start)) invoked = { path, descriptor, end };
-  }
-  if (invoked === undefined) return undefined;
-  const { path, descriptor, end } = invoked;
-  const below = [...descriptors.keys()].filter((name) => name.startsWith(`${path} `)).map((name) => name.slice(path.length + 1).split(" ", 1)[0]);
-  return { descriptor, end, isAmbiguous: invocationArgv.slice(end).some((token) => below.includes(token)) };
+  const tokens = invocationArgv.slice(start);
+  const candidates = [...descriptors]
+    .map(([path, descriptor]) => ({ words: path.split(" "), descriptor }))
+    .filter(({ words }) => words[0] === tokens[0] && holdsInOrder(tokens, words))
+    .sort((left, right) => right.words.length - left.words.length);
+  if (candidates.length === 0) return undefined;
+  const adjacent = candidates.find(({ words }) => words.every((word, index) => tokens[index] === word));
+  const { words, descriptor } = adjacent ?? candidates[0];
+  return { descriptor, end: start + words.length, isAmbiguous: words.length < candidates[0].words.length || adjacent === undefined };
 }
 
 /** How a command declares one flag: how it is used, and every spelling of it. */

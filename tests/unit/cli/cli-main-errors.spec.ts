@@ -574,15 +574,16 @@ describe("CLI main error helpers", () => {
     // A declaration with its value name inline is found by the plain flag, and by its short spelling.
     const { descriptor, end } = findInvokedExtensionCommand(["--author", "todos", "todos", "sync", "todos"], descriptors)!;
     expect(end).toBe(4);
-    // The parser also reads options between the words of a command. Behind a terminator, or a value it cannot tell
-    // from a word, the command below may have run.
+    // With something between the words of a longer command, the parser may have run that one.
     const nested = new Map(["build", "build run", "build run all"].map((command) => [command, { ...descriptor, command }]));
     const invoked = (...argv: string[]) => { const found = findInvokedExtensionCommand(argv, nested); return found && [found.descriptor.command, found.end, found.isAmbiguous]; };
-    expect(invoked("build", "--json", "run", "spec")).toEqual(["build run", 3, false]);
+    expect(invoked("build", "run", "spec")).toEqual(["build run", 2, false]);
+    expect(invoked("build", "--json", "run", "spec")).toEqual(["build", 1, true]);
     expect(invoked("build", "spec")).toEqual(["build", 1, false]);
     expect(invoked("build", "--", "run")).toEqual(["build", 1, true]);
     expect(invoked("build", "--cache", "x", "run")).toEqual(["build", 1, true]);
     expect(invoked("build", "run", "--cache", "x", "all")).toEqual(["build run", 2, true]);
+    expect(findInvokedExtensionCommand(["build", "--path", "run", "run"], new Map([["build run", descriptor]]))).toMatchObject({ isAmbiguous: true });
     expect(invoked("--json")).toBeUndefined();
     expect(invoked("list", "build")).toBeUndefined();
     for (const spelling of ["--from", "-F"]) {

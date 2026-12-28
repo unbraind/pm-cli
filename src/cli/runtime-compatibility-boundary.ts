@@ -16,7 +16,7 @@ import {
   type TrackerProjectRuntime,
 } from "../sdk/environment/project-runtime-compatibility.js";
 import { resolvePmCommandOperation } from "../sdk/cli-contracts/command-aliases.js";
-import { normalizeBootstrapInvocation, parseBootstrapCommandPathName, parseBootstrapGlobalOptions } from "../sdk/cli-bootstrap.js";
+import { normalizeBootstrapInvocation, parseBootstrapCommandPathName, parseBootstrapGlobalOptions, removeLeadingCommandTerminator } from "../sdk/cli-bootstrap.js";
 
 /** Options for one early CLI compatibility check and deferred dispatch. */
 export interface RuntimeCompatibleCliOptions {
@@ -37,30 +37,25 @@ export interface RuntimeCompatibleCliOptions {
 }
 
 /**
- * Whether a command writes to the folder it runs in: `init` and `merge` change its
- * Git checkout, `changelog` and `--output` write a file there, and `package init`
- * puts the starter files of a package there.
+ * Commands that can write somewhere else than to the selected tracker: to the Git
+ * checkout or a file of the current folder, to global settings, or to installed
+ * packages. The current folder counts for them, whatever tracker is selected.
  */
-function writesToCurrentFolder(operation: string, argv: readonly string[]): boolean {
-  const isPackageCommand = /^(?:extension|packages?)\b/u.test(operation);
-  const target = isPackageCommand ? /^(?:--output|(?:--)?(?:init|scaffold))(?:=|$)/u : /^--output(?:=|$)/u;
-  return /^(?:init|merge|changelog)\b/u.test(operation) || argv.some((token) => target.test(token));
-}
+const CURRENT_FOLDER_COMMANDS = /^(?:changelog|config|extension|init|install|merge|packages?|telemetry|upgrade)(?: |$)/u;
 
 /**
  * Find the project whose tracker an invocation acts on, with the selection the
  * command itself uses: the option in any accepted spelling, then PM_PATH, then
  * discovery from `cwd` (GH-1917). Arguments or a selection that cannot be read
- * are left to the command, which refuses them before it writes anything. A
- * command that writes to the current folder is judged by it, whatever tracker is
- * selected. `assertInitTargetCompatibility` judges the target of `pm init` too,
- * once its arguments are parsed.
+ * are left to the command, which refuses them before it writes anything. The
+ * commands that can write elsewhere are judged by `cwd`, and the target of `pm
+ * init` by `assertInitTargetCompatibility` too, once its arguments are parsed.
  */
 export function resolveInvocationProject(cwd: string, argv: readonly string[]): TrackerProjectRuntime | { projectRoot: string } {
   try {
-    const canonical = normalizeBootstrapInvocation([...argv]).argv;
+    const canonical = removeLeadingCommandTerminator(normalizeBootstrapInvocation([...argv]).argv);
     const operation = resolvePmCommandOperation(parseBootstrapCommandPathName(canonical) ?? "");
-    if (writesToCurrentFolder(operation, canonical)) return { projectRoot: cwd };
+    if (CURRENT_FOLDER_COMMANDS.test(operation)) return { projectRoot: cwd };
     return discoverTrackerProjectRuntime({ cwd, path: parseBootstrapGlobalOptions(canonical).path });
   } catch {
     return { projectRoot: cwd };

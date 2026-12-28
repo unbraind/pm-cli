@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: agent-ux,"area:extensions","gh:1927",recovery
 created_at: "2026-12-28T09:53:09.943Z"
-updated_at: "2026-12-28T14:17:01.343Z"
+updated_at: "2026-12-28T14:43:26.348Z"
 closed_at: "2026-12-28T14:11:35.518Z"
 completed_at: "2026-12-28T14:11:35.518Z"
 author: "harness:claude-code"
@@ -34,7 +34,8 @@ comments[4]:
     edited_at: "2026-12-28T12:34:14.595Z"
   - created_at: "2026-12-28T14:17:01.343Z"
     author: "harness:claude-code"
-    text: "Later reviews added three conditions for the retry, each as one rule instead of a list of cases:\n\n- pm normalizes the completed command itself, and the added options have to come out as they went in. That covers flags that pm reads as another one (`--format`) and commands it would refuse (`pm history export --id`), and the refusal for the missing options stays in both cases.\n- No command above the invoked one declares the option. Commander reads it there first, where an optional value can take the operand behind it.\n- The command is looked up as the parser does it, with options between its words (`pm build --json run`). Where the name of a command below the found one still follows, there is no retry.\n\nAn undeclared `--all` or `--explain` is refused before the missing options are named, so no retry repeats it.\n"
+    text: "Later reviews added four conditions for the retry, each as one rule instead of a list of cases:\n\n- pm normalizes the completed command itself, and the added options have to come out as they went in. That covers flags that pm reads as another one (`--format`) and commands it would refuse (`pm history export --id`), and the refusal for the missing options stays in both cases.\n- No command above the invoked one declares the option. Commander reads it there first, where an optional value can take the operand behind it.\n- The words of the command stand directly behind each other. With an option between them (`pm build --json run`) its end is not certain, so there is no retry. The same holds where the words of a longer command follow.\n- A shell line can carry the arguments unchanged. Otherwise the refusal holds them as `suggested_retry_args` alone.\n\nAn undeclared `--all` or `--explain` is refused before the missing options are named, so no retry repeats it."
+    edited_at: "2026-12-28T14:43:26.348Z"
 files[9]:
   - path: src/cli/extension-command-help.ts
     scope: project

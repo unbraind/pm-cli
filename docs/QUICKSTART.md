@@ -122,6 +122,8 @@ Do not create a duplicate item until `context`, `search`, and list commands show
 
 ## Link Work Artifacts
 
+The first two lines create example files. Leave them out where files with these names exist, and link files of your own project instead.
+
 ```bash
 echo "import assert from 'node:assert'; assert.ok(true);" > restore.test.mjs
 echo "Restore retries once after a stale lock." > RESTORE.md
