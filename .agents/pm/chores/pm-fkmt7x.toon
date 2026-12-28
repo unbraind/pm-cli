@@ -2,19 +2,49 @@ id: pm-fkmt7x
 title: Move CodSpeed to 6.1.1 by porting the Axios removal patch
 description: "Dependabot cannot update @codspeed/vitest-plugin to 6.1.1: the workspace patches @codspeed/core 6.1.0 by exact version, so every weekly npm run ends in a dependency_file_not_resolvable error. Port the reviewed patch and its integrity policy to 6.1.1, or drop it if upstream no longer bundles Axios."
 type: Chore
-status: open
+status: closed
 priority: 3
 tags[2]: "area:quality",dependencies
 created_at: "2026-12-22T17:30:12.075Z"
-updated_at: "2026-12-24T02:03:04.259Z"
+updated_at: "2026-12-28T18:40:17.190Z"
+closed_at: "2026-12-28T18:09:20.499Z"
+completed_at: "2026-12-28T18:09:20.499Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: @codspeed/vitest-plugin and @codspeed/core resolve to 6.1.1 with the Axios removal still proven by the runtime suite; the Dependabot npm run no longer fails on it
 parent: pm-doxj
 risk: low
 confidence: medium
+resolution: "The removal of the embedded Axios and form-data was scripted, proven on the reviewed 6.1.0 files, and run on 6.1.1. The patch deletes the published bundles by name and adds the shortened ones under new names, so it has 2,078 lines instead of 49,476. Lockfile, workspace patch entry, integrity policy, inventory rule and the security document follow."
 expected_result: The CodSpeed packages move to 6.1.1 and Dependabot's npm run succeeds
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-fokyhh,related,"2026-12-24T02:03:04.027Z","harness:claude-code","cli:update:dep",detected
   pm-r61juc,related,"2026-12-24T02:03:04.027Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text,edited_at}:
+  "2026-12-28T18:08:04.767Z","harness:claude-code","The removal is scripted, so the next version needs no manual editing. Steps:\n\n1. `npm pack @codspeed/core@<version>`, unpack it twice as `old` and `new`, and compare the SHA-512 of the archive with the lockfile and the provenance statement of the registry.\n2. Run the script below on `new`, with the path of `dist/sourcemap-codec.mjs` of `@jridgewell/sourcemap-codec` as second argument. It writes the shortened bundles as `dist/patched.*`, deletes the published ones and changes the manifest. It stops when a source of CodSpeed itself would be removed or one of the embedded packages would remain, and it compares every kept mapping with the original.\n3. `git diff --no-index --no-renames --irreversible-delete old new`, take `old/` and `new/` out of the paths, and save it as the patch file. The flag names a deleted file without repeating its content, which pnpm accepts. A patch with the deleted lines had 49,476 lines and set off the secrets check with examples from the comments of Axios.\n4. Update `pnpm-workspace.yaml`, the version range, the lockfile and `config/dependency-bundle-integrity.json`. Take the hashes from `new`, not from the installed copy.\n5. Run `scripts/check-development-dependencies.mjs` and `tests/integration/dependencies`.\n\nProof for the removal: an earlier form of the script edited the bundles in place. On the published 6.1.0 it gave the same four files that were reviewed for 6.1.0, byte for byte. This form does the same removal, and then writes LF line ends and the new file names.\n\n```js\n// Remove the inlined Axios and form-data region from the published CodSpeed bundles and their maps.\nimport { readFileSync, rmSync, writeFileSync } from \"node:fs\"; import { pathToFileURL } from \"node:url\";\nconst [root, codec] = process.argv.slice(2), dist = `${root}/dist`;\nconst { decode, encode } = await import(pathToFileURL(codec).href);\nconst added = { cjs: [\"var axiosLibrary = require('axios');\", \"var axios = axiosLibrary.create();\", \"axios.CancelToken = axiosLibrary.CancelToken;\", \"var FormData$2 = require('form-data');\"], es5: [\"import axiosLibrary from 'axios';\", \"var axios = axiosLibrary.create();\", \"axios.CancelToken = axiosLibrary.CancelToken;\", \"import FormData$2 from 'form-data';\"] };\nfor (const f of [\"cjs\", \"es5\"]) {\n  const lines = readFileSync(`${dist}/index.${f}.js`, \"utf8\").split(\"\\n\"), map = JSON.parse(readFileSync(`${dist}/index.${f}.js.map`, \"utf8\"));\n  const bind = lines.findIndex((l) => /^function bind\\$2\\(fn, thisArg\\)/u.test(l));\n  let start = bind; while (!(lines[start - 1] === \"\" && lines[start - 2] === \"}\")) start -= 1;\n  const api = lines.findIndex((l) => /^class ApiError /u.test(l));\n  let end = api; while (lines[end - 1] !== \"\") end -= 1; // blank line before the class helpers stays\n  end -= 1;\n  const mappings = decode(map.mappings), foreign = (s) => /node_modules\\/\\.pnpm\\/(?!stack-trace@)/u.test(s) || s.startsWith(\"\\0\");\n  const removed = mappings.slice(start, end), kept = [...mappings.slice(0, start), ...added[f].map(() => []), ...mappings.slice(end)];\n  const own = (segments) => new Set(segments.flat().filter((s) => s.length > 1).map((s) => map.sources[s[1]]));\n  const lost = [...own(removed)].filter((s) => !foreign(s)), stray = [...own(kept)].filter(foreign);\n  console.log(f, { start: start + 1, end, removedLines: end - start, first: lines[start], last: lines[end - 1], lost, stray });\n  if (lost.length || stray.length) throw new Error(`index.${f}.js: the boundary is wrong, discard the folder`);\n  const sourceIds = [...new Set(kept.flat().filter((s) => s.length > 1).map((s) => s[1]))].sort((a, b) => a - b), nameIds = [...new Set(kept.flat().filter((s) => s.length > 4).map((s) => s[4]))].sort((a, b) => a - b);\n  const segments = kept.map((line) => line.map((s) => (s.length === 1 ? s : [s[0], sourceIds.indexOf(s[1]), s[2], s[3], ...(s.length > 4 ? [nameIds.indexOf(s[4])] : [])])));\n  const out = { ...map, sources: sourceIds.map((i) => map.sources[i]), sourcesContent: sourceIds.map((i) => map.sourcesContent[i]), names: nameIds.map((i) => map.names[i]), mappings: encode(segments), ...(map.x_google_ignoreList ? { x_google_ignoreList: map.x_google_ignoreList.map((i) => sourceIds.indexOf(i)).filter((i) => i >= 0) } : {}) };\n  // Independent check: every kept segment of the original maps to the same place in the result.\n  const again = decode(out.mappings), shift = added[f].length - (end - start); let checked = 0;\n  mappings.forEach((line, i) => { if (i >= start && i < end) return; const target = again[i < start ? i : i + shift]; line.forEach((s, k) => { const t = target[k]; if (s[0] !== t[0] || (s.length > 1 && (map.sources[s[1]] !== out.sources[t[1]] || s[2] !== t[2] || s[3] !== t[3] || map.names[s[4]] !== out.names[t[4]]))) throw new Error(`map differs at ${i}:${k}`); checked += 1; }); });\n  console.log(f, \"sources\", map.sources.length, \"->\", out.sources.length, \"names\", map.names.length, \"->\", out.names.length, \"segments checked\", checked, \"ignore\", out.x_google_ignoreList);\n  const code = [...lines.slice(0, start), ...added[f], ...lines.slice(end)].join(\"\\n\").replace(`sourceMappingURL=index.${f}`, `sourceMappingURL=patched.${f}`).replaceAll(\"\\r\\n\", \"\\n\"); // git would change CRLF in the patch file\n  writeFileSync(`${dist}/patched.${f}.js`, `${code.trimEnd()}\\n`);\n  writeFileSync(`${dist}/patched.${f}.js.map`, `${JSON.stringify({ ...out, file: `patched.${f}.js` })}\\n`);\n  for (const file of [`index.${f}.js`, `index.${f}.js.map`]) rmSync(`${dist}/${file}`);\n  writeFileSync(`${root}/package.json`, readFileSync(`${root}/package.json`, \"utf8\").replace(`dist/index.${f}.js`, `dist/patched.${f}.js`));\n}\n```","2026-12-28T18:40:16.221Z"
+files[7]{path,scope,note}:
+  config/dependency-bundle-integrity.json,project,hashes of the installed files
+  package.json,project,version range
+  patches/@codspeed__core@6.1.1.patch,project,removal of the embedded Axios
+  pnpm-workspace.yaml,project,version of the patch
+  scripts/check-development-dependencies.mjs,project,inventory of the package
+  tests/integration/dependencies/codspeed-dependency-runtime.integration.spec.ts,project,runtime of both entries
+  tests/unit/scripts/development-dependencies.spec.ts,project,controls for the policy
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/integration/dependencies tests/unit/scripts/development-dependencies.spec.ts,project,240,"harness:claude-code","2026-12-28T18:08:06.891Z",local_mutation,chore/codspeed-6.1.1-2026-12-28
+test_runs[1]:
+  - run_id: test-local-my7lbu4u-c14gvo
+    kind: test
+    status: passed
+    started_at: "2026-12-28T18:08:07.566Z"
+    finished_at: "2026-12-28T18:08:16.974Z"
+    recorded_at: "2026-12-28T18:08:16.974Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/integration/dependencies tests/unit/scripts/development-dependencies.spec.ts,schema,schema,source,local_source_ref
+docs[1]{path,scope,note}:
+  docs/DEVELOPMENT_DEPENDENCY_SECURITY.md,project,section on the patch
+close_reason: "CodSpeed resolves to 6.1.1, with the embedded Axios removed by the ported patch"
 body: ""

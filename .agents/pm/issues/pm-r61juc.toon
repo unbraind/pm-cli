@@ -6,7 +6,7 @@ status: closed
 priority: 0
 tags[1]: security
 created_at: "2026-10-02T06:33:46.098Z"
-updated_at: "2026-11-01T06:31:41.742Z"
+updated_at: "2026-12-28T18:09:19.682Z"
 closed_at: "2026-10-03T04:08:20.640Z"
 completed_at: "2026-10-03T04:08:20.640Z"
 author: "harness:codex"
@@ -19,7 +19,7 @@ release: v2026.10.3
 resolution: "Removed embedded vulnerable HTTP clients and obsolete map sources while preserving native bytes and dedicated-client isolation. Required gates audit all dependencies and admit only exact owned hashes plus complete regular-file shell/CMD/PowerShell programs, accepting actual PATHEXT suffix spelling and refusing unsafe paths."
 expected_result: "Preserved CodSpeed runtime contracts, no dependency advisories, exact artifacts and complete launchers, real negative controls, and unchanged source/quality/graph thresholds."
 actual_result: "Real pre-fix missing-launcher and unsafe-root controls fail before correction and pass afterward; 45 focused security/workflow cases pass as test-local-muru05yu-1rmg6a. Typed verification cites the renewed complete canonical execution test-local-murutkzl-pv12k5 under the glob owner; direct exact-count receipt test-local-muruupmh-3atz3n records statements 66498/66498, branches 50861/50861, functions 13743/13743 and lines 63411/63411. Full/prod audits, all static components, mutation, secrets and renewed temporary Node/Bun/packed acceptance pass. Exact-head native Windows/review and merged-main Scorecard retirement remain the landing gate; immutable next-eligible daily registry publication is separately tracked."
-dependencies[8]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[9]{id,kind,created_at,author,source_kind,author_source}:
   pm-7wmq,discovered_from,"2026-10-02T06:35:13.717Z","harness:codex","cli:update:dep",detected
   pm-cbzvgn,discovered_from,"2026-10-02T06:35:13.717Z","harness:codex","cli:update:dep",detected
   pm-gh1364,discovered_from,"2026-10-02T06:35:13.717Z","harness:codex","cli:update:dep",detected
@@ -28,6 +28,7 @@ dependencies[8]{id,kind,created_at,author,source_kind,author_source}:
   pm-iktual,verifies,"2026-10-02T20:57:56.198Z","harness:codex","cli:update:dep",detected
   pm-fnx3np,verifies,"2026-10-03T03:51:30.144Z","harness:codex","evidence:complete-source-test-local-murutkzl-pv12k5",detected
   pm-fokyhh,related,"2026-11-01T06:31:36.090Z","harness:claude-code","cli:update:dep",detected
+  pm-fkmt7x,related,"2026-12-28T18:09:19.398Z","harness:claude-code","cli:update:dep",detected
 comments[40]:
   - created_at: "2026-10-02T06:33:46.098Z"
     author: "harness:codex"
@@ -160,30 +161,54 @@ learnings[5]{created_at,author,text}:
   "2026-10-02T22:27:26.037Z","harness:codex","Expression exceptions must account for JavaScript comment delimiters and all four line terminators without consuming later code. Separate genuine acceptance controls from continued-expression detection controls in both SDK and repository consumers. Canonical reopening also clears prior terminal expectations; restate active expected behavior through the CLI before strict tracker validation, and retain failed attempts as evidence."
   "2026-10-03T02:41:23.055Z","harness:codex",Generated executable shims are programs whose complete bytes and dependency targets must be admitted. An allowlisted filename or matching target marker cannot authorize an altered payload. Keep POSIX CMD and PowerShell templates as reviewed data with preserved licensing and exercise actual pnpm installations on native Windows as well as POSIX. When Node and npm come from separate installations expose the actual npm package through NODE_PATH for packed SDK acceptance instead of weakening the test.
   "2026-10-03T04:04:40.434Z","harness:codex","Windows CMD launcher suffix spelling is controlled by cmd-extension/PATHEXT, not a guaranteed lowercase .cmd. Fold only format lookup while preserving the actual flat filename and whole program. Exact owned-file hashes also need a mandatory complete generated-launcher inventory; absence is an admission failure, and ordinary installation spaces must stay usable while shell interpolation characters fail closed."
-files[23]{path,scope}:
-  .agents/pm/extensions/.managed-extensions.json,project
-  .github/workflows/ci.yml,project
-  .github/workflows/release.yml,project
-  .github/workflows/security.yml,project
-  config/codspeed-shims/cmd.txt,project
-  config/codspeed-shims/LICENSE.txt,project
-  config/codspeed-shims/ps1.txt,project
-  config/codspeed-shims/sh.txt,project
-  config/dependency-bundle-integrity.json,project
-  package.json,project
-  patches/@codspeed__core@6.1.0.patch,project
-  pnpm-lock.yaml,project
-  pnpm-workspace.yaml,project
-  scripts/check-development-dependencies.mjs,project
-  scripts/release/gate-registry.json,project
-  scripts/release/gate-registry.mjs,project
-  src/core/shared/secret-rules.ts,project
-  tests/helpers/releaseContracts.ts,project
-  tests/integration/ci-workflow-contract.spec.ts,project
-  tests/integration/dependencies/codspeed-dependency-runtime.integration.spec.ts,project
-  tests/integration/release-automation-contract.spec.ts,project
-  tests/unit/scripts/development-dependencies.spec.ts,project
-  tests/unit/sdk/security/secret-policy-parity.spec.ts,project
+files[23]:
+  - path: .agents/pm/extensions/.managed-extensions.json
+    scope: project
+  - path: .github/workflows/ci.yml
+    scope: project
+  - path: .github/workflows/release.yml
+    scope: project
+  - path: .github/workflows/security.yml
+    scope: project
+  - path: config/codspeed-shims/cmd.txt
+    scope: project
+  - path: config/codspeed-shims/LICENSE.txt
+    scope: project
+  - path: config/codspeed-shims/ps1.txt
+    scope: project
+  - path: config/codspeed-shims/sh.txt
+    scope: project
+  - path: config/dependency-bundle-integrity.json
+    scope: project
+  - path: package.json
+    scope: project
+  - path: patches/@codspeed__core@6.1.1.patch
+    scope: project
+    note: ported to 6.1.1 by pm-fkmt7x
+  - path: pnpm-lock.yaml
+    scope: project
+  - path: pnpm-workspace.yaml
+    scope: project
+  - path: scripts/check-development-dependencies.mjs
+    scope: project
+  - path: scripts/release/gate-registry.json
+    scope: project
+  - path: scripts/release/gate-registry.mjs
+    scope: project
+  - path: src/core/shared/secret-rules.ts
+    scope: project
+  - path: tests/helpers/releaseContracts.ts
+    scope: project
+  - path: tests/integration/ci-workflow-contract.spec.ts
+    scope: project
+  - path: tests/integration/dependencies/codspeed-dependency-runtime.integration.spec.ts
+    scope: project
+  - path: tests/integration/release-automation-contract.spec.ts
+    scope: project
+  - path: tests/unit/scripts/development-dependencies.spec.ts
+    scope: project
+  - path: tests/unit/sdk/security/secret-policy-parity.spec.ts
+    scope: project
 tests[4]:
   - command: node scripts/run-tests.mjs test -- tests/unit/scripts/development-dependencies.spec.ts tests/integration/dependencies/codspeed-dependency-runtime.integration.spec.ts tests/integration/release-automation-contract.spec.ts tests/integration/ci-workflow-contract.spec.ts
     scope: project

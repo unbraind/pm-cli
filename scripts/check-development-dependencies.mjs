@@ -10,9 +10,9 @@ import { fileURLToPath } from "node:url";
 
 const REQUIRED_FILES = [
   "LICENSE", "README.md", "package.json",
-  "dist/index.cjs.js", "dist/index.cjs.js.map",
+  "dist/patched.cjs.js", "dist/patched.cjs.js.map",
   "dist/index.d.ts", "dist/index.d.ts.map",
-  "dist/index.es5.js", "dist/index.es5.js.map",
+  "dist/patched.es5.js", "dist/patched.es5.js.map",
   "prebuilds/darwin-arm64/node.napi.node",
   "prebuilds/linux-arm64/node.napi.node", "prebuilds/linux-x64/node.napi.node",
 ];

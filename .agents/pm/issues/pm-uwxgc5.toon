@@ -6,7 +6,7 @@ status: open
 priority: 3
 tags[4]: "area:cli","area:sdk",developer-experience,error-guidance
 created_at: "2026-12-28T15:48:29.803Z"
-updated_at: "2026-12-28T15:48:29.803Z"
+updated_at: "2026-12-28T18:08:04.150Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: A create in strict mode that misses a required option of a package and --type names both in one refusal and its suggested retry holds a placeholder for each; the same for the policies of a type; a test runs the suggested command after filling it in; a refusal that misses only one of the two kinds is unchanged
@@ -18,6 +18,8 @@ actual_result: "The first refusal names the option of the package, the second on
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-24v8le,related,"2026-12-28T15:48:29.803Z","harness:claude-code","cli:create:dep",detected
   pm-gh1927,discovered_from,"2026-12-28T15:48:29.803Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-28T18:08:04.150Z","harness:claude-code","The same happens with an operand that the command does not take. For an importer that declares no arguments and a required `--input`, `pm csv import data.csv` is answered with a suggestion that keeps `data.csv`. Filled in, it is refused with \"Too many arguments\". Releases before pm-gh1927 suggest the same for a long option; since then an option with a short letter alone gets a suggestion as well. The arity of the command is declared, so one refusal could name both.\n"
 files[2]{path,scope,note}:
   src/cli/runtime/invocation-options.ts,project,check of the options of packages
   src/cli/runtime/missing-options-retry.ts,project,suggested retry
