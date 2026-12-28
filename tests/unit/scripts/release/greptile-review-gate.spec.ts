@@ -120,6 +120,25 @@ describe("scripts/release/greptile-review-gate", () => {
     expect(process.exitCode).toBe(0);
   });
 
+  it.each([
+    ["a finished review quotes the sentence", { status: 0, stdout: "error: you've used all 50 trial reviews for this account.\n1. P1 bug here", stderr: "" }],
+    ["a finished review prints it as a notice", { status: 0, stdout: "1. P1 bug here", stderr: "error: free_reviews_limit_reached." }],
+    ["a failed review quotes it in a finding", { status: 1, stdout: "error: free_reviews_limit_reached.\n1. P1 bug here", stderr: "" }],
+  ])("keeps the findings when %s", async (_case, review) => {
+    mockSpawn(
+      () => ({ status: 0, stdout: "signed in", stderr: "" }),
+      () => review,
+    );
+    const writeSpy = vi
+      .spyOn(process.stdout, "write")
+      .mockImplementation(() => true);
+    await runGate(["--json"], "greptileQuotedLimit");
+    const payload = JSON.parse(String(writeSpy.mock.calls.at(-1)?.[0] ?? "{}"));
+    expect(payload).toMatchObject({ ok: false, skipped: false });
+    expect(payload.review).toContain("P1 bug here");
+    expect(process.exitCode).toBe(1);
+  });
+
   it("uses the default timeout when --timeout-ms is invalid", async () => {
     const spawnSync = mockSpawn(
       () => ({ status: 0, stdout: "signed in", stderr: "" }),

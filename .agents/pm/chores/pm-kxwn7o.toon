@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[3]: ci,dependabot,deps
 created_at: "2026-12-28T05:47:11.996Z"
-updated_at: "2026-12-28T06:36:09.459Z"
+updated_at: "2026-12-28T06:55:42.981Z"
 closed_at: "2026-12-28T06:36:09.302Z"
 completed_at: "2026-12-28T06:36:09.302Z"
 author: "harness:claude-code"
@@ -22,10 +22,11 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-geconx,related,"2026-12-28T05:47:11.996Z","harness:claude-code","cli:create:dep",detected
   pm-greptile370,related,"2026-12-28T06:17:24.504Z","harness:claude-code","cli:update:dep",detected
   pm-kpoj19,related,"2026-12-28T06:17:24.504Z","harness:claude-code","cli:update:dep",detected
-comments[3]{created_at,author,text}:
+comments[4]{created_at,author,text}:
   "2026-12-28T06:17:34.898Z","harness:claude-code","What the five updates needed beyond the version numbers (Dependabot PRs #1921 to #1925):\n\n- Actions (#1921): the workflow contract spec pins each action by commit, so its three SHAs moved with the workflows. Inputs we pass are unchanged in all three releases.\n- Development group (#1922): jscpd 5.4.4 finds three real clones that 5.4.3 missed, in the close and search command specs. Shared helpers replace the copies; the threshold stays at zero.\n- Production group (#1923): runtime-dependencies.json was applied again after the install (34 packages).\n- Greptile 4 (#1924): `greptile review --branch` is gone, and `--target-branch` replaces it. The review gate still passed the old name, so it would have failed with a base branch. No hosted check runs that command, so all checks on the Dependabot PR were green. The gate also took the current sentence for a used-up quota (\"you've used all N trial reviews for this account\") for review findings; it is now a skip like the earlier one.\n- fast-check 5 (#1925): properties and assertions are asynchronous and the default import is gone. All 12 assertions in five specs are awaited now. An assertion that is not awaited passes without checking anything, so ESLint refuses one in tests.\n\nProof: with every property made false on purpose, all 12 tests fail. With every await removed, ESLint reports all 12 places. The lockfile holds exactly the packages of the five Dependabot PRs, each at least seven days old; greptile 4.1.0 is younger and was left out.\n"
   "2026-12-28T06:18:03.568Z","harness:claude-code","A new test in the review gate spec asks the installed Greptile whether it knows every option the gate passes: it appends an option that does not exist and expects Greptile to name that one. With the old `--branch` it fails and names `--branch`, so the next removed option turns a Dependabot PR red.\n"
   "2026-12-28T06:36:00.923Z","harness:claude-code","Verification on the final state: the whole suite (16,921 tests) passed except the test that pins the Sentry version on purpose. That pin moved to 10.78.2 only after the packed consumer smoke had passed for npx and bunx, and after a separate strict consumer without skipLibCheck had type-checked against the packed package. Stryker 10.2 scores the two mutated SDK modules with 356 killed and 7 equivalent mutants and no unexplained survivor.\n"
+  "2026-12-28T06:55:42.296Z","harness:claude-code","The reviews of PR #1926 found two mistakes in this batch, both fixed in it:\n\n- The TruffleHog commit had moved to 3.100.2, but the separate `with.version` still selected scanner 3.100.1, so CI would have kept running the old scanner. Both name 3.100.2 now, and the workflow contract compares the release in the commit's comment with the selected scanner.\n- The new quota sentence was also recognized in a finished review that merely quotes it, which would have skipped real findings. The gate now looks for it only on stderr of a review that failed.\n"
 files[10]{path,scope,note}:
   .github/workflows/codspeed.yml,project,Dependency updates of 2026-12-28
   .github/workflows/release.yml,project,Dependency updates of 2026-12-28
@@ -39,5 +40,7 @@ files[10]{path,scope,note}:
   tests/unit/scripts/release/greptile-review-gate.spec.ts,project,Specs that the updates changed
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/fuzz tests/unit/sdk/context-relevance.spec.ts tests/unit/sdk/context/duplicate-candidates.spec.ts tests/unit/sdk/output/table-rows.spec.ts tests/unit/scripts/release/greptile-review-gate.spec.ts tests/integration/ci-workflow-contract.spec.ts,project,600,"harness:claude-code","2026-12-28T06:17:36.610Z",local_mutation,chore/dependencies-2026-12-28
+docs[1]{path,scope}:
+  docs/DEVELOPMENT_DEPENDENCY_SECURITY.md,project
 close_reason: "The updates of Dependabot PRs 1921 to 1925 are in one branch, with the code that Greptile 4, fast-check 5 and jscpd 5.4.4 needed"
 body: ""

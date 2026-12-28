@@ -129,7 +129,8 @@ function main() {
     );
     return;
   }
-  if (REVIEW_UNAVAILABLE_PATTERN.test(output)) {
+  // Only a review that never ran says so on stderr and fails; a finished one can quote the same sentence.
+  if (review.status !== 0 && REVIEW_UNAVAILABLE_PATTERN.test(review.stderr)) {
     report(
       options.outputJson,
       {

@@ -140,10 +140,11 @@ includes development dependencies in its required repository scan.
 
 Composite action refs and their executed tool versions need separate review.
 [pm-38w3ii](../.agents/pm/chores/pm-38w3ii.toon) pins TruffleHog's action
-commit and explicitly selects scanner version `3.98.0`; the action otherwise
-defaults to the `latest` image. The workflow contract checks both values on
-every TruffleHog step. Recheck the action's executable selectors when renewing
-its commit pin.
+commit and explicitly selects the scanner version; the action otherwise
+defaults to the `latest` image. Dependabot moves only the commit, so set
+`with.version` to the same release by hand. The workflow contract checks both
+values on every TruffleHog step and that they name the same release. Recheck
+the action's executable selectors when renewing its commit pin.
 
 ## Vitest mocker advisory pair
 

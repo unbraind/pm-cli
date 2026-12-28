@@ -2026,8 +2026,12 @@ describe("GitHub workflow contract", () => {
     expect(scanners.length).toBeGreaterThan(0);
     for (const scanner of scanners) {
       expect(scanner.uses).toBe("trufflesecurity/trufflehog@1b6c76a75e7c73c7b84fab503cc15fe4d3b1a821");
-      expect(scanner.with?.version).toBe("3.100.1");
+      expect(scanner.with?.version).toBe("3.100.2");
     }
+    // The action's commit and the scanner it runs are renewed together: an update that moves only the commit keeps running the old scanner.
+    expect(
+      [...securityWorkflow.matchAll(/trufflesecurity\/trufflehog@[0-9a-f]{40} # v(\S+)/gu)].map(([, version]) => version),
+    ).toEqual(scanners.map((scanner) => scanner.with?.version));
     const trivyStep = securitySteps.find(({ name }) => name === "Trivy repository scan");
     expect(trivyStep?.env).toEqual({ TRIVY_INCLUDE_DEV_DEPS: "true" });
     expect(truffleHogExclusions).toEqual([
