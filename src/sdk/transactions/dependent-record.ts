@@ -117,6 +117,12 @@ function lastRecordedIndex(history: readonly HistoryEntry[], { history_length: l
   return history[length - 1]?.ts === end ? length - 1 : history.map(({ ts }) => ts).lastIndexOf(end!);
 }
 
+/** The entries from the one on that was the last when the receipt named the item, or none where that one is gone. */
+export function entriesFromRecorded(record: RecordedDependent, history: readonly HistoryEntry[]): readonly HistoryEntry[] {
+  const last = lastRecordedIndex(history, record);
+  return last < 0 ? [] : history.slice(last);
+}
+
 /**
  * The entries of the item an id holds now. A create or import that brings a
  * deleted item's tombstone back to life starts a new item at the same id

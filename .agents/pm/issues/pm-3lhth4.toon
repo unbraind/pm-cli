@@ -6,7 +6,7 @@ status: open
 priority: 1
 tags[6]: "area:observability","area:sdk","area:storage",error-taxonomy,gate,recurrence
 created_at: "2026-08-08T08:00:22.880Z"
-updated_at: "2026-12-21T09:12:43.783Z"
+updated_at: "2026-12-28T03:05:26.224Z"
 author: "harness:claude-code"
 estimated_minutes: 300
 acceptance_criteria: "One shared primitive translates host filesystem and resource errno faults into declared PmCliError refusals with a bounded operation label, recovery guidance, and no path disclosure; Every awaited filesystem call site in core and sdk either routes through that primitive or carries a recorded waiver naming why the raw fault is correct; A CI gate fails when a new unguarded filesystem call site is added, so the family cannot silently regrow; The declared codes resolve in the generated error catalog, and a negative control proves a non-errno fault still propagates as a defect rather than being swallowed as environment noise"
@@ -14,7 +14,7 @@ parent: pm-o2kc
 risk: medium
 confidence: high
 expected_result: "Every host filesystem fault at any awaited call site becomes a declared refusal with recovery guidance and no path disclosure, and a gate catches a new raw fault before it ships."
-dependencies[11]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[12]{id,kind,created_at,author,source_kind,author_source}:
   pm-1qkivy,related,"2026-08-08T08:00:22.880Z","harness:claude-code","cli:create:dep",detected
   pm-4odf0c,discovered_from,"2026-08-08T08:00:22.880Z","harness:claude-code","cli:create:dep",detected
   pm-f05lsg,related,"2026-08-08T08:00:22.880Z","harness:claude-code","cli:create:dep",detected
@@ -26,7 +26,8 @@ dependencies[11]{id,kind,created_at,author,source_kind,author_source}:
   pm-y4kovm,verifies,"2026-08-28T17:00:10.791Z","harness:codex","cli:update:dep",detected
   pm-4odf0c,recurs_from,"2026-09-06T04:59:23.511Z","harness:codex","cli:update:dep",detected
   pm-p5u6,related,"2026-10-04T09:25:55.570Z","harness:codex","cli:update:dep",detected
-comments[41]:
+  pm-6qfx5v,related,"2026-12-28T03:05:24.584Z","harness:claude-code","cli:update:dep",detected
+comments[42]:
   - created_at: "2026-08-08T10:32:51.895Z"
     author: "harness:codex"
     text: "Partial tranche evidence 2026-08-08: added the public path-redacted host errno classifier/translator/async boundary for EACCES, EDQUOT, EMFILE, ENFILE, ENOMEM, ENOSPC, EPERM, and EROFS; snapshot create/restore now consume it while preserving published snapshot error codes. Generated catalog, negative controls, 22/22 linked tests, security scan, and exact full coverage pass. Acceptance is not complete: the remaining awaited filesystem sites still need routing or explicit waivers and a CI recurrence gate. Returning this item to open and releasing the claim rather than claiming whole-repo completion."
@@ -151,6 +152,9 @@ comments[41]:
   - created_at: "2026-12-21T09:12:43.781Z"
     author: "harness:claude-code"
     text: "Recurrence evidence 2026-12-21: Sentry PM-CLI-46 (2 events) and PM-CLI-47 (1 event), first seen 07:26Z, are EACCES 'permission denied, mkdir' from pm-cli 2026.5.24 on an external Ubuntu 22.04 / Node 20 pod, one in runInit and one in runExtension. The release gate classes both as legacyPreContract (producer older than 2026.8.7), so they do not block a cut. The init site still reproduces on the current build (2026.12.20 source): pm init in a non-writable directory exits 1 with code unknown_error and the raw EACCES detail, which names the local path. That is an uncaught error Sentry would record against the current release. By contrast, pm package install --global into a non-writable PM_GLOBAL_PATH already refuses with host_environment_permission_fault. The init mkdir is one concrete call site for this item's shared primitive."
+  - created_at: "2026-12-28T03:05:26.224Z"
+    author: "harness:claude-code"
+    text: "Two boundaries where a host fault is not escaped but swallowed, found while every file read of a resumed item batch was made to fail once with EIO (pm-6qfx5v):\n\n- `pathExists` in src/core/fs/fs-utils.ts returns false for every error of `fs.access`. An EIO or EACCES on settings.json is then reported as \"Tracker is not initialized\", and one on an item file as \"Item not found\".\n- `readSettingsWithMetadata` answers a failed read of settings.json with the defaults and a warning. A batch in a workspace with its own id prefix then refuses with a changed prefix, which nobody changed.\n\nFor a batch that resumes, both count as an answer, so the undo starts, although the same call would succeed later. Other reads before a row writes pause the batch since pm-6qfx5v.\n\nA constraint for the shared translation: a batch tells a failed read from a refusal by the `syscall` and `code` of the raw error (`isFailedRead` in src/sdk/item-transaction.ts). Where such errors become a declared refusal, that check has to recognize the refusal as well, or a failed read starts the undo again.\n"
 learnings[2]{created_at,author,text}:
   "2026-08-17T02:30:00.618Z","harness:codex","Node can surface Linux quota exhaustion as code='Unknown system error -122' with errno=-122; portable host-boundary classification must normalize declared numeric node:os.constants.errno values rather than guess numeric literals."
   "2026-08-17T05:06:05.230Z","harness:codex","node:os.constants.errno is platform-specific: EDQUOT is declared on Linux but absent on Windows. Numeric errno tests must choose a locally declared equivalent while retaining the Linux EDQUOT path where available, and lookup tables must filter missing runtime constants before constructing numeric maps."

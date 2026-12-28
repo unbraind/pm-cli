@@ -1,0 +1,23 @@
+id: pm-yyli6m
+title: A batch stays stuck where another writer closes the blocker after its undo has returned the first of several waiting items
+description: "Where the undo of a batch stops after it has returned the first of several waiting items, and another writer closes their blocker then, that closure unblocks the returned item and the undo of the earlier row refuses for good."
+type: Issue
+status: open
+priority: 3
+tags[3]: crash-consistency,sdk,transactions
+created_at: "2026-12-28T03:41:48.011Z"
+updated_at: "2026-12-28T04:57:25.388Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: The sequence in the body settles with abandon and with the same call; a change that somebody made on purpose is still never overwritten; the combination that the spec leaves out is covered
+parent: pm-doxj
+risk: low
+confidence: high
+expected_result: "The undo settles, and the item that waited has the state it had before the batch or stays open"
+actual_result: The undo of the earlier row refuses with transaction_partial_mutation on every attempt
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-1z9zue,discovered_from,"2026-12-28T03:41:48.011Z","harness:claude-code","cli:create:dep",detected
+  pm-2jzw1c,related,"2026-12-28T03:41:48.011Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-28T04:57:25.388Z","harness:claude-code","A second end of the same sequence, found in the review of the change for pm-1z9zue: an item that waited for the blocker already before the batch, and of which an earlier row changed only the title. Where another writer closes the blocker again while the undo is stopped, the undo gives the item its state from before the batch, which includes the wait. The batch settles, but the item waits for an item that is closed, and nothing unblocks it.\n\nA solution for both: once the last row that wrote the item is undone, judge its wait against the blocker as it is then, and unblock the item where that blocker was closed after the batch had started.\n"
+body: "A batch changes two items that wait for a third one, closes that one, and then fails. Its undo returns the waiting items one after the other. Where it stops after the first of them (the second is locked, or the process ends) and another writer closes the third item again before the undo goes on, that closure unblocks the item that waits again already. The history entry is in the name of the other writer.\n\nThe undo of the row that had changed the item then finds a foreign entry after its own and refuses with `transaction_partial_mutation`. Every later attempt refuses as well, so the batch stays in `compensating`.\n\nSequence:\n\n1. Row 1 changes Gamma, which waits for Alpha. Row 2 creates Delta, which waits for Alpha. Row 3 closes Alpha. Row 4 fails.\n2. The undo reopens Alpha, returns Gamma, and stops at the lock of Delta.\n3. Another writer closes Alpha. That closure unblocks Gamma.\n4. `abandon` or the same call refuses at row 1.\n\nThe case where the undo stops before the first return is settled since pm-1z9zue. To solve this one, the undo has to recognize an entry that only a closure wrote (the note and the fields of an automatic unblocking), or return all items under one hold of their locks.\n\n`tests/unit/sdk/transactions/closing-dependents.spec.ts` leaves out exactly this combination, with a comment."

@@ -31,7 +31,7 @@ import { historyVersionOffset } from "../core/history/version-address.js";
 import { indexBlockedByIds } from "../core/item/actionability.js";
 import { EXPLICIT_ITEM_ID_PATTERN, normalizeItemId, normalizePrefix, normalizeRawItemId } from "../core/item/id.js";
 import { isPlaceholderReferenceToken } from "../core/item/parent-reference-policy.js";
-import { isConfigurationOnlySettingsRead, readSettings } from "../core/store/settings.js";
+import { isConfigurationOnlySettingsRead, isSettingsReadFallback, readSettings } from "../core/store/settings.js";
 import { DEFAULT_RUNTIME_SCHEMA_FILE_PATHS, filePathForSchemaSection, loadRuntimeSchemaFromOptionalFiles, normalizeRuntimeSchemaSettings, resolveRuntimeStatusRegistry, type RuntimeStatusRegistry } from "../core/schema/runtime-schema.js";
 import { isCloseStatus } from "../core/item/status.js";
 import type { CloseCompletionReceipt, CloseOperationResult, ReleasedClaimReceipt } from "./lifecycle-policy.js";
@@ -50,7 +50,7 @@ import { stableUpsertValue, type ItemMutationUpsertCandidate } from "./structure
 import { assertMutationOptionValueTypes } from "./lifecycle/mutation-option-validation.js";
 import { readHistoryEntries, verifyHistoryEntries } from "./history-read.js";
 import { readHistorySnapshot } from "../core/history/read.js";
-import { closesItem, currentIncarnation, describeDependent, isBlockedAsRecorded, isBlockedSince, isBlockedStatus, isRecordedDependent, isReplacedSince, judgeDependentProgress, returnBlockedFields, waitsByReturn, wasClosed, type Closure, type DependentMark, type DependentProgress, type RecordedDependent } from "./transactions/dependent-record.js";
+import { closesItem, currentIncarnation, describeDependent, isBlockedAsRecorded, isBlockedSince, isBlockedStatus, isRecordedDependent, isReplacedSince, entriesFromRecorded, judgeDependentProgress, returnBlockedFields, waitsByReturn, wasClosed, type Closure, type DependentMark, type DependentProgress, type RecordedDependent } from "./transactions/dependent-record.js";
 import { applyItemFinalization, assertValidItemFinalization, isJournalValue } from "./transactions/item-finalization.js";
 import { assertPlannedCloseReasons } from "./transactions/planned-close-reasons.js";
 import { deriveOutcomeKey, deriveStepId, matchPlanRows, parseItemTransactionPlan, readItemRecoveryData, type ItemTransactionPlan, type ItemTransactionPlanMatch } from "./transactions/item-plan.js";
@@ -315,6 +315,10 @@ interface BulkMutationStepConfig {
    */
   legacyIdentity: { value: boolean };
   uniqueIndex: UniqueKeyIndex;
+  /** The history markers of the rows before this one, by which an undo knows what they wrote. */
+  earlierRows: () => readonly string[];
+  /** Whether a command of the row has started, after which a failure can have left something behind. */
+  phase: { isWriting: boolean };
   /** Collect the lifecycle's advisory facts when running a disposable preview. */
   onCreateWarnings?: (id: string, warnings: readonly string[]) => void;
   /**
@@ -325,6 +329,9 @@ interface BulkMutationStepConfig {
    */
   onTarget?: (storageId: string) => void;
 }
+
+/** What the rows of a batch share. */
+type BatchStepConfig = Omit<BulkMutationStepConfig, "earlierRows" | "phase">;
 
 /** One atomic item update inside a bulk mutation batch. */
 export interface BulkItemUpdateMutation {
@@ -625,9 +632,12 @@ function bulkHistoryMarker(
  * Extensions start and stop outside, so what they write then is their own. A
  * finalization, which bypasses action dispatch, gets their scope from here.
  */
-async function writeAsStep<T>(config: { pmRoot: string; transactionId: string }, stepId: string, itemId: string, write: () => Promise<T>, dependents?: DependentRecorder): Promise<T> {
+async function writeAsStep<T>(config: Pick<BulkMutationStepConfig, "pmRoot" | "transactionId" | "phase">, stepId: string, itemId: string, write: () => Promise<T>, dependents?: DependentRecorder): Promise<T> {
   const step = { pmRoot: config.pmRoot, itemId, marker: bulkHistoryMarker(config.transactionId, stepId, "apply"), dependents };
-  return runInActiveExtensionScope(config.pmRoot, () => withTransactionStepMutation(step, write));
+  return runInActiveExtensionScope(config.pmRoot, () => withTransactionStepMutation(step, () => {
+    config.phase.isWriting = true;
+    return write();
+  }));
 }
 
 /** The second argument of a step's `apply`, which replaces what its start captured. */
@@ -635,6 +645,36 @@ type Recapture = Parameters<WorkspaceTransactionStep["apply"]>[1];
 
 /** Fingerprint a history, so that a later reader can tell whether it still begins with these entries. */
 const startOf = (history: readonly HistoryEntry[]) => ({ target_history_hash: hashHistoryStream(history), target_history_length: history.length });
+
+/** The interruption for a read that failed outside the tracker, which can succeed when the same call runs again. */
+const interruptedRead = (what: string, cause: unknown): WorkspaceTransactionInterruptedError =>
+  Object.assign(new WorkspaceTransactionInterruptedError(`Workspace transaction interrupted: ${what} could not be read (${(cause as Error).message}). Run the same operation again to finish it.`), { cause });
+
+/** The system calls of a read. The removal of a damaged index, which a read can do on the side, is none. */
+const READ_CALLS = new Set(["access", "close", "fstat", "lstat", "open", "opendir", "read", "realpath", "scandir", "stat"]);
+
+/** I/O errors of the path itself, which the same call meets again. */
+const PATH_ERRORS = new Set(["ENAMETOOLONG", "EINVAL", "ENOTDIR", "EISDIR", "ELOOP"]);
+
+/** Whether what was thrown, which can be anything, says that a file could not be read this time. */
+function isFailedRead(error: unknown): error is Error {
+  const { syscall, code } = Object(error) as NodeJS.ErrnoException;
+  return READ_CALLS.has(String(syscall)) && !PATH_ERRORS.has(String(code));
+}
+
+/**
+ * Run a part of a row. A read that fails before a command of the row starts
+ * tells nothing about the batch, and an undo for it can be refused for good
+ * where another writer changed an item since, so it interrupts the transaction
+ * (pm-6qfx5v). Every other error is an answer and stays a failure.
+ */
+async function runRowPart<T>(phase: BulkMutationStepConfig["phase"], id: string, part: () => Promise<T>): Promise<T> {
+  try {
+    return await part();
+  } catch (error: unknown) {
+    throw !phase.isWriting && isFailedRead(error) ? interruptedRead(`a file that the row for ${id} needs`, error) : error;
+  }
+}
 
 /** Entries with the paths of the older layout as the current one spells them. */
 const inCurrentLayout = (history: readonly HistoryEntry[]): HistoryEntry[] => history.map((entry) => ({ ...entry, patch: normalizeReplayPatchOps(entry.patch) }));
@@ -647,8 +687,7 @@ const inCurrentLayout = (history: readonly HistoryEntry[]): HistoryEntry[] => hi
 async function readDependentHistory(pmRoot: string, id: string): Promise<HistoryEntry[]> {
   const history = await readHistoryEntries(getHistoryPath(pmRoot, id), id).catch((error: unknown) => {
     if (error instanceof PmCliError) return [];
-    const { message } = error as Error;
-    throw Object.assign(new WorkspaceTransactionInterruptedError(`Workspace transaction interrupted: the history of ${id} could not be read (${message}). Run the same operation again to finish it.`), { cause: error });
+    throw interruptedRead(`the history of ${id}`, error);
   });
   return inCurrentLayout(history);
 }
@@ -1049,10 +1088,12 @@ function readRestoreReceipt(data: WorkspaceTransactionJsonValue | undefined, tra
  * Idempotently restore an item to its captured pre-mutation version, and then
  * the dependents that its closure unblocked. A dependent waits again only for
  * an item that is as the row found it, open or closed: blocked first, it would
- * stay so for good where another writer's closure keeps the item closed.
+ * stay so for good where another writer's closure keeps the item closed. One
+ * that an earlier row of the batch left returns in any case, because the undo of
+ * that row needs what it left (pm-1z9zue).
  */
 async function compensateByRestore(
-  config: { pmRoot: string; author: string; transactionId: string },
+  config: Pick<BulkMutationStepConfig, "pmRoot" | "author" | "transactionId" | "earlierRows">,
   itemId: string,
   stepId: string,
   data: WorkspaceTransactionJsonValue | undefined,
@@ -1077,9 +1118,37 @@ async function compensateByRestore(
   // Nobody waited for another item that a peer created at its id after the row had started.
   const history = await readHistory();
   const isReplaced = history.length - currentIncarnation(history).length > start;
-  if (!isReplaced && await isAsFound() === true) for (const dependent of [...dependents].reverse()) await returnDependent(config, itemId, stepId, recordedId, dependent);
+  const waitsAgain = !isReplaced && await isAsFound() === true;
+  const earlierRows = config.earlierRows();
+  const loose: RecordedDependent[] = [];
+  for (const dependent of [...dependents].reverse()) {
+    const isLeft = await isLeftByRow(config, earlierRows, dependent);
+    if (!isLeft) loose.push(dependent);
+    if (isLeft || waitsAgain) await returnDependent(config, itemId, stepId, recordedId, dependent);
+  }
   // A peer can close the item again meanwhile. Its closure misses a dependent that returns after it, which this one unblocks.
-  if (await isAsFound() === false) await unblockReturnedDependents(config, stepId, recordedId, dependents);
+  if (await isAsFound() === false) await unblockReturnedDependents(config, stepId, recordedId, loose.reverse());
+}
+
+/**
+ * Whether the undo of an earlier row of the batch needs a dependent as the
+ * closing row recorded it: that row wrote the recorded state, by the
+ * attribution that only the engine gives, and nobody else has changed the item
+ * since, which refuses the undo of that row anyway.
+ */
+async function isLeftByRow({ pmRoot, transactionId }: { pmRoot: string; transactionId: string }, earlierRows: readonly string[], record: RecordedDependent): Promise<boolean> {
+  if (earlierRows.length === 0) return false;
+  // The history of another item that took its id says nothing, and may not be readable.
+  const item = await readExactItemSnapshot(pmRoot, record.target_id);
+  if (item?.document.metadata.created_at !== record.created_at) return false;
+  const entries = entriesFromRecorded(record, await readDependentHistory(pmRoot, record.target_id));
+  return earlierRows.includes(String(entries[0]?.context?.item_transaction_step)) && entries.every((entry) => isAttributedEntry(entry, transactionId));
+}
+
+/** Whether the engine attributes an entry to a batch, as a write or as an undo. A peer can choose a message, but not this. */
+function isAttributedEntry({ context }: HistoryEntry, transactionId: string): boolean {
+  const undo = context?.transaction_compensation as { transaction_id?: unknown } | undefined;
+  return undo?.transaction_id === transactionId || String(context?.item_transaction_step).startsWith(`bulk-item-transaction ${transactionId} `);
 }
 
 /** Restore the item of a row, unless nothing of the row is left on it. */
@@ -1490,10 +1559,15 @@ function idPrefixChangedError(pmRoot: string, transactionId: string, recorded: s
  * land on an identity the step never inspected.
  */
 async function assertBatchIdPrefix(config: BulkMutationStepConfig): Promise<void> {
-  const current = normalizePrefix((await readSettings(config.pmRoot)).id_prefix);
+  const settings = await readSettings(config.pmRoot);
+  const current = normalizePrefix(settings.id_prefix);
   // Commit and preview record the prefix before any step applies; only legacy recovery lacks one, and recovery never applies.
   // Only a commit can meet a change here: nothing writes a preview's staged copy, so config.pmRoot is the caller's tracker.
-  if (current !== normalizePrefix(config.idPrefix)) throw idPrefixChangedError(config.pmRoot, config.transactionId, config.idPrefix!, current);
+  if (current === normalizePrefix(config.idPrefix)) return;
+  // Settings that cannot be read answer with the defaults, whose prefix nobody chose.
+  throw isSettingsReadFallback(settings)
+    ? interruptedRead("the settings", new Error("they are damaged or not accessible"))
+    : idPrefixChangedError(config.pmRoot, config.transactionId, config.idPrefix!, current);
 }
 
 /**
@@ -1594,6 +1668,7 @@ async function reapplyCompensatedCreate(config: BulkMutationStepConfig, id: stri
   const refuse = () => createReservedError(config, proof, stepId);
   // Inspection judged an earlier read; a writer that landed since is refused here and again under the lock.
   if (!isReappliableCompensatedCreate(config, proof, stepId)) throw refuse();
+  config.phase.isWriting = true;
   // The restore resolves exactly the proven id, so no item answering to another spelling of it stands in for it.
   const restored = await runWithItemMutationPrecondition({ pmRoot: config.pmRoot, id, validate: (document) => assertOwnedUnderLock(document, refuse) }, () => runWithExactItemLookup(config.pmRoot, id, () => restore(id, String(historyVersionOffset(history) + 1), {
     author: config.author,
@@ -2310,17 +2385,24 @@ function buildReleaseStep(
 
 /** Convert one validated bulk mutation into its workspace-transaction step. */
 function buildStepForMutation(
-  config: BulkMutationStepConfig,
-  mutation: BulkItemMutation,
+  config: BatchStepConfig,
+  mutations: readonly BulkItemMutation[],
   index: number,
 ): WorkspaceTransactionStep {
+  const mutation = mutations[index]!;
   const stepId = deriveStepId(mutation, index);
-  const planned = buildPlannedStep(config, mutation, stepId);
+  const earlierRows = () => mutations.slice(0, index).map((earlier, position) => bulkHistoryMarker(config.transactionId, deriveStepId(earlier, position), "apply"));
+  const phase = { isWriting: false };
+  const run = <T>(part: () => Promise<T>): Promise<T> => runRowPart(phase, mutation.id, part);
+  const planned = buildPlannedStep({ ...config, earlierRows, phase }, mutation, stepId);
   // A journaled result proves that a row finished and names the item it reached, whatever a later row or another writer
   // made of either since. A create proves itself by the history of its item, which its inspection also registers.
-  const step: WorkspaceTransactionStep = mutation.op === "create" ? planned : {
+  const isProven = (recorded: WorkspaceTransactionJsonValue | undefined) => mutation.op !== "create" && recorded !== undefined;
+  const step: WorkspaceTransactionStep = {
     ...planned,
-    inspect: (recorded, captured) => recorded === undefined ? planned.inspect(undefined, captured) : Promise.resolve({ state: "applied", result: recorded }),
+    inspect: (recorded, captured) => isProven(recorded) ? Promise.resolve({ state: "applied", result: recorded }) : run(() => planned.inspect(undefined, captured)),
+    prepareCompensation: planned.prepareCompensation && ((captured) => run(async () => planned.prepareCompensation!(captured))),
+    apply: (captured, recapture) => run(() => planned.apply(captured, recapture)),
   };
   // Only steps built here from the plan may claim a rollback exemption while the coordinator compensates them.
   coordinatorOwnedSteps.set(step, {
@@ -2768,11 +2850,11 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
       // The staged copy passed the special-file guards, and reading it runs no source hooks.
       const idPrefix = normalizePrefix((await readSettings(stagedRoot)).id_prefix);
       const legacyIdentity = { value: false };
-      const config: BulkMutationStepConfig = { ...identity, pmRoot: stagedRoot, createCompensation, createConflict, idPrefix, legacyIdentity, uniqueIndex: createUniqueKeyIndex(stagedRoot) };
+      const config: BatchStepConfig = { ...identity, pmRoot: stagedRoot, createCompensation, createConflict, idPrefix, legacyIdentity, uniqueIndex: createUniqueKeyIndex(stagedRoot) };
       const steps = mutations.map((mutation, index) => {
         const step = buildStepForMutation({ ...config, onCreateWarnings: (id, messages) => {
           if (messages.length > 0) warnings.push({ index, id, op: "create", warnings: messages });
-        }, onTarget: (storageId) => { storageIds.set(index, storageId); } }, mutation, index);
+        }, onTarget: (storageId) => { storageIds.set(index, storageId); } }, mutations, index);
         const staged: WorkspaceTransactionStep = {
           ...step,
           inspect: (recorded, captured) => validateMutationOperation(mutation, index, async () => {
@@ -2942,7 +3024,7 @@ async function commitBatch(
   const idPrefix = normalizePrefix(settings.id_prefix);
   await assertFreshBatchCloseReasons(identity, mutations, settings);
   const legacyIdentity = { value: false };
-  const stepConfig: BulkMutationStepConfig = {
+  const stepConfig: BatchStepConfig = {
     ...identity,
     createCompensation,
     createConflict,
@@ -2952,8 +3034,8 @@ async function commitBatch(
   };
   const committed = await commitWorkspaceTransaction({
     ...identity,
-    steps: mutations.map((mutation, index) => {
-      const step = buildStepForMutation(stepConfig, mutation, index);
+    steps: mutations.map((_mutation, index) => {
+      const step = buildStepForMutation(stepConfig, mutations, index);
       // Every step is inspected before one writes, and none for a committed journal.
       return replayOnly === undefined ? step : { ...step, inspect: () => Promise.reject(replayOnly()) };
     }),
@@ -3158,8 +3240,8 @@ function recoveryItemSteps(options: AbandonItemTransactionOptions, journal: Work
   const mutations = recorded.mutations as BulkItemMutation[];
   assertValidBulkMutations(mutations);
   // Created items are located under the prefix the batch recorded, not whatever the workspace uses now.
-  const config: BulkMutationStepConfig = { ...options, createCompensation: recorded.createCompensation, createConflict: recorded.createConflict, ...(recorded.idPrefix === undefined ? {} : { idPrefix: recorded.idPrefix }), legacyIdentity: { value: recorded.idPrefix === undefined }, uniqueIndex: createUniqueKeyIndex(options.pmRoot) };
-  return mutations.map((mutation, index) => buildStepForMutation(config, mutation, index));
+  const config: BatchStepConfig = { ...options, createCompensation: recorded.createCompensation, createConflict: recorded.createConflict, ...(recorded.idPrefix === undefined ? {} : { idPrefix: recorded.idPrefix }), legacyIdentity: { value: recorded.idPrefix === undefined }, uniqueIndex: createUniqueKeyIndex(options.pmRoot) };
+  return mutations.map((_mutation, index) => buildStepForMutation(config, mutations, index));
 }
 
 /** Guardedly compensate an interrupted batch and retire its identity, optionally naming a fresh replacement. */
