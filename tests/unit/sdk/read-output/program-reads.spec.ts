@@ -118,7 +118,7 @@ describe("a form that is switched off (pm-i3th24)", () => {
   it("leaves the short rows in place on list and search, for a program, MCP and an intent", async () => {
     await withTempPmPath(async (context) => {
       const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
-      await client.create({ title: "Row", type: "Task", description: "Shown in full rows only", createMode: "progressive" } as never);
+      await client.create({ title: "Row", type: "Task", description: "Shown in full rows only", body: "The body", createMode: "progressive" } as never);
       const row = async (read: Promise<unknown>) => JSON.stringify((await read as Page).items[0]!);
       const reads: Array<[string, (options: Record<string, unknown>) => Promise<unknown>]> = [
         ["list", (options) => client.list(options)],
@@ -136,6 +136,11 @@ describe("a form that is switched off (pm-i3th24)", () => {
         expect(await row(read({ compact: false })), `${name} without the short form`).toEqual(full);
       }
       expect(await row(client.list({ includeBody: false }))).toEqual(await row(client.list()));
+      for (const options of [{}, { full: false }, { brief: false }]) expect(await row(client.list({ for: "triage", includeBody: true, ...options }))).toContain('"body":"The body"');
+      // A limit of 0 matches nothing, so it names no total; count does.
+      expect(await client.search("Row", { mode: "keyword", limit: "0" })).not.toHaveProperty("total");
+      expect(await client.search("Row", { mode: "keyword", limit: "0", count: true })).toMatchObject({ total: 1 });
+      expect(await client.search("Absent", { mode: "keyword" })).toMatchObject({ count: 0, total: 0 });
     });
   }, 30_000);
 

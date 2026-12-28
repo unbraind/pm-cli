@@ -2426,20 +2426,13 @@ function applyDependencyMutations(
     return;
   }
   const storedDependencies = context.clearItemMetadataKeys.has("dependencies") ? [] : (document.metadata.dependencies ?? []);
-  let nextDependencies = addDependencies(storedDependencies, context.dependencyUpdates.additions);
+  const { additions } = context.dependencyUpdates;
   if (context.dependencyRemovals.length > 0) {
-    assertDependencyRemovalSelectorsMatch(
-      nextDependencies,
-      context.dependencyRemovals,
-      document.metadata.id,
-    );
-    nextDependencies = nextDependencies.filter(
-      (entry) =>
-        !context.dependencyRemovals.some((selector) =>
-          matchesDependencySelector(entry, selector),
-        ),
-    );
+    assertDependencyRemovalSelectorsMatch([...storedDependencies, ...additions], context.dependencyRemovals, document.metadata.id);
   }
+  // A row this request removes does not stand for one that it adds.
+  const isKept = (entry: Dependency): boolean => !context.dependencyRemovals.some((selector) => matchesDependencySelector(entry, selector));
+  const nextDependencies = addDependencies(storedDependencies.filter(isKept), additions.filter(isKept));
   if (nextDependencies.length === 0) {
     delete document.metadata.dependencies;
   } else {

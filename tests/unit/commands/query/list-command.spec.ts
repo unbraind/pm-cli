@@ -1,3 +1,4 @@
+import { READ_CALLED_BY_PROGRAM } from "../../../../src/sdk/read-output/provenance.js";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -240,6 +241,8 @@ describe("runList", () => {
     expect(listInternals.resolveListPageLimit({}, 9_999)).toBeUndefined();
     expect(listInternals.resolveListPageLimit({}, 10_000)).toBe(20);
     expect(listInternals.resolveListPageLimit({ limit: "7" }, 10_000)).toBe(7);
+    // The short page of a large tracker is for an agent; a program gets every row (GH-1916).
+    expect(listInternals.resolveListPageLimit({ [READ_CALLED_BY_PROGRAM]: true } as never, 10_000)).toBeUndefined();
     expect(listInternals.parseFieldSelectors("id,item.title,id")).toEqual([
       "id",
       "item.title",

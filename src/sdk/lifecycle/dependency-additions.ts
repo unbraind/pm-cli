@@ -6,7 +6,7 @@
  * command wrote it, so it never makes a second relation. A source the caller
  * states does: such rows stand beside the others, one per author and date.
  */
-import { dependencyProvenanceKey, isExternalDependencySourceKind, statedDependencySourceKind } from "../../core/item/dependency-reference.js";
+import { dependencyProvenanceKey, dependencyTargetKey, statedDependencySourceKind } from "../../core/item/dependency-reference.js";
 import type { Dependency } from "../../types/index.js";
 
 /** Rows a `--blocked-by` scalar write derives. Clearing the scalar removes them, so they are no relation of their own. */
@@ -14,7 +14,7 @@ export const SCALAR_DERIVED_BLOCKED_BY_SOURCE_KINDS: ReadonlySet<string> = new S
 
 /** Whether two rows name one target with one kind. */
 function sameTarget(left: Dependency, right: Dependency): boolean {
-  return left.kind === right.kind && left.id.trim().toLowerCase() === right.id.trim().toLowerCase();
+  return left.kind === right.kind && dependencyTargetKey(left.id, left.source_kind) === dependencyTargetKey(right.id, right.source_kind);
 }
 
 /** Whether clearing the blocked_by scalar may remove this row, because the scalar wrote it. */
@@ -45,21 +45,24 @@ function distinctRows(stored: readonly Dependency[]): Dependency[] {
 /**
  * The rows after one addition. An addition that repeats a stored relation adds
  * nothing and removes stored repeats of it. Without a source of its own it
- * finds the relation under any local source.
+ * finds a stored relation under any source. Rows of one request that state a
+ * source stay apart when they also state another author or date.
  */
-function addDependency(rows: readonly Dependency[], addition: Dependency): Dependency[] {
+function addDependency(rows: readonly Dependency[], addition: Dependency, stored: ReadonlySet<Dependency>): Dependency[] {
   const source = statedDependencySourceKind(addition.source_kind);
   const isSameRelation = (row: Dependency): boolean => sameTarget(row, addition) && statedDependencySourceKind(row.source_kind) === source;
   const [first, ...repeats] = rows.filter(isSameRelation);
   if (first === undefined) {
-    const isStored = source === undefined && rows.some((row) => sameTarget(row, addition) && !isExternalDependencySourceKind(row.source_kind));
+    const isStored = source === undefined && rows.some((row) => stored.has(row) && sameTarget(row, addition));
     return isStored ? [...rows] : [...rows, addition];
   }
-  const kept = source === undefined ? [mergedRow([first, ...repeats], addition)] : distinctRows([first, ...repeats]);
+  const stated = stored.has(first) ? [first, ...repeats] : [first, ...repeats, addition];
+  const kept = source === undefined ? [mergedRow([first, ...repeats], addition)] : distinctRows(stated);
   return rows.flatMap((row) => (row === first ? kept : isSameRelation(row) ? [] : [row]));
 }
 
-/** Add relations in order, each one stored once per source the caller states. */
+/** Add the relations of one request in order to the stored ones. */
 export function addDependencies(current: readonly Dependency[], additions: readonly Dependency[]): Dependency[] {
-  return additions.reduce<Dependency[]>(addDependency, [...current]);
+  const stored = new Set(current);
+  return additions.reduce<Dependency[]>((rows, addition) => addDependency(rows, addition, stored), [...current]);
 }

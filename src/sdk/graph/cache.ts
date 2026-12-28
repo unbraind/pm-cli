@@ -12,6 +12,7 @@
  * churn (bodies, comments) does not enter the digest at all. Every lookup
  * reports hit/miss observability so envelopes can explain their freshness.
  */
+import { dependencyProvenanceKey, statedDependencySourceKind } from "../../core/item/dependency-reference.js";
 import { createHash } from "node:crypto";
 import { stableStringify } from "../../core/shared/serialization.js";
 import type { Dependency, ItemStatus } from "../../types/index.js";
@@ -54,9 +55,11 @@ function fingerprintLine(
       if (typeof rawDependency !== "object" || rawDependency === null)
         return "";
       const dependency = rawDependency as Partial<Dependency>;
+      // Provenance tells rows with a stated source apart, so it decides which rows the audit reports as repeats.
+      const provenance = statedDependencySourceKind(dependency.source_kind) === undefined ? "" : `:${dependencyProvenanceKey(dependency)}`;
       return `${typeof dependency.kind === "string" ? dependency.kind : "related"}:${
         typeof dependency.id === "string" ? dependency.id : ""
-      }`;
+      }${provenance}`;
     })
     .sort()
     .join(",");

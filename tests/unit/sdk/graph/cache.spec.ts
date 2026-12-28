@@ -75,6 +75,10 @@ describe("computeWorkspaceGraphFingerprint", () => {
     );
     fingerprints.add(computeWorkspaceGraphFingerprint(base));
     expect(fingerprints.size).toBe(variants.length + 1);
+    // The audit tells rows with a stated source apart by their provenance, and no others (GH-1928).
+    const sourced = (row: Record<string, string>) => computeWorkspaceGraphFingerprint([item("pm-a", { dependencies: [{ id: "pm-c", kind: "related", ...row }] })] as never);
+    expect(new Set([{}, { source_kind: "import" }, { source_kind: "import", author: "a" }, { source_kind: "import", created_at: "2026-01-01" }].map(sourced)).size).toBe(4);
+    expect(sourced({ source_kind: "cli:create:dep", author: "a" })).toBe(sourced({}));
     expect(
       computeWorkspaceGraphFingerprint([
         item("pm-a", { type: " Task " }),

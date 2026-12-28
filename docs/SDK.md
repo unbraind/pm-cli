@@ -3349,8 +3349,13 @@ and `client.get(id)` returns the item with its whole body.
 ```ts
 const { items, total } = await pm.list({ status: "all" }); // every item
 const page = await pm.list({ limit: "50" }); // 50 rows, total and next_cursor
-const found = await pm.search("login", { limit: "500" }); // total counts every match
+const found = await pm.search("login", { mode: "keyword", limit: "500" }); // total counts every match
 ```
+
+Without a limit, a search returns `search.max_results` rows (50 by default), and
+`has_more` and `total` say that more matched. Semantic and hybrid search rank
+the nearest items, so their `total` counts the candidates they ranked. A page
+that a cursor continues does not repeat `total`.
 
 Command output and MCP answers are different: an agent reads them, so they keep
 the [default output budget](READ_OUTPUT_CONTRACTS.md#precedence-and-compatibility)
@@ -3366,7 +3371,7 @@ let next = {};
 for (;;) {
   const page = await pm.list({ status: "all", outputBudget, ...next });
   if (isReadOutputBudgetExceeded(page)) throw new Error("The budget is too small for one row");
-  show(page.items); // page.total counts every matching item
+  show(page.items); // the first page has the total of all matching items
   if (!page.next_cursor) break;
   next = page.continuation_kind === "output_cursor"
     ? { outputCursor: page.next_cursor }
@@ -3379,10 +3384,11 @@ complete, and the host applies the budget to what the command returns.
 
 Migration note: up to 2026.12.28 these reads applied the agent budget of about
 4,000 tokens without being asked. A listing stopped after roughly a hundred rows
-and an item with a long body was withheld. Code that asked for
+and an item with a long body was withheld. A tracker of 10,000 items or more
+gave 20 rows. Code that asked for
 `outputBudget: "unbounded"` or `noTruncate: true` to avoid that keeps working.
-Code that relied on the small answer passes `outputBudget`. A search result now
-always has `total`; before, it was missing when no row was left out. Tracked by
+Code that relied on the small answer passes `outputBudget`. The first
+page of a search now names `total` also when no row was left out. Tracked by
 [pm-gh1916](../.agents/pm/issues/pm-gh1916.toon).
 
 ### Query execution
@@ -5825,7 +5831,9 @@ and the bulk paths share the rule
 ([pm-gh1931](../.agents/pm/issues/pm-gh1931.toon)): an item that is created in
 or moves to such a status stores the given `completedAt`, or the time of the
 write. A move between two done statuses keeps the time, and a move to canceled
-or back to active work clears it.
+or back to active work clears it. Repeating a status dates nothing, so an older
+item in a custom done status without a time stays without one until a caller
+states it.
 
 Migration note: up to 2026.12.28 `update` accepted `completedAt` for a canceled
 item, and `create` refused it for a custom done status. `update` now refuses the
@@ -5835,8 +5843,9 @@ editable.
 
 `planCompletedAtBackfill(items, historyById, statuses)` returns only
 legacy items whose latest transition into one of the given statuses is proven
-by a valid history event. Pass the done statuses of the workspace
-(`terminal_done_statuses`), since only those take the correction. It never
+by a valid history event. Pass the done statuses of the workspace, since only
+those take the correction: `new Set([registry.close_status,
+...registry.terminal_done_statuses])`. It never
 guesses from `updated_at`; items without
 history evidence stay explicitly absent. Apply returned candidates through the
 normal typed `update` action with `completedAt` so every correction writes item

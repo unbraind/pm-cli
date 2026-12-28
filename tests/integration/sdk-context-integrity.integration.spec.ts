@@ -85,7 +85,7 @@ describe("SDK context integrity transports", () => {
         description: "withheld description",
       });
       const cli = context.runCli(
-        ["get", id, "--output-include", "id,title", "--output-format", "json"],
+        ["get", id, "--output-include", "id,title", "--output-format", "json", "--output-budget", "6000"],
         { expectJson: true },
       );
       expect(cli.code).toBe(0);
@@ -95,6 +95,7 @@ describe("SDK context integrity transports", () => {
         path: context.pmPath,
         outputInclude: "id,title",
         outputFormat: "json",
+        outputBudget: 6000,
       });
 
       expect(cli.json).toMatchObject({

@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[4]: "area:mcp","area:sdk",context-cost,developer-experience
 created_at: "2026-12-28T10:07:59.930Z"
-updated_at: "2026-12-28T22:24:30.841Z"
+updated_at: "2026-12-28T23:00:33.647Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#e5946955c7d1d494a4f1c55e"
 author: "harness:claude-code"
@@ -20,9 +20,11 @@ actual_result: "full: false returns every field of each item"
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1836,related,"2026-12-28T10:07:59.930Z","harness:claude-code","cli:create:dep",detected
   pm-gh1918,discovered_from,"2026-12-28T10:07:59.930Z","harness:claude-code","cli:create:dep",detected
-files[2]{path,scope,note}:
+files[4]{path,scope,note}:
   src/sdk/context-intent-contracts.ts,project,the same default with an intent
+  src/sdk/query/row-form.ts,project,whether a read leaves the form of its rows to the default
   src/sdk/runtime/actions.ts,project,compact default of list and search
+  tests/unit/sdk/read-output/program-reads.spec.ts,project,full false and brief false
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref},note}:
   node scripts/run-tests.mjs test -- tests/unit/sdk/read-output/program-reads.spec.ts,project,300,"harness:claude-code","2026-12-28T22:24:29.818Z",local_mutation,fix/sdk-complete-listings-done-time-relation-identity,full false and brief false keep the short rows
 docs[1]{path,scope,note}:

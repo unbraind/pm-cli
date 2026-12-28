@@ -83,6 +83,22 @@ describe("a move between statuses", () => {
     });
   });
 
+  it("dates only a real move into a done status: not a repeated one, and anew when a canceled item held an older time", async () => {
+    await withAcceptedStatus(async (client, { pmPath }) => {
+      const change = async (id: string, edit: (metadata: ItemMetadata) => void) => mutateItem({ pmRoot: pmPath, settings: await readSettings(pmPath), id, op: "update", author: "holder", mutate: ({ metadata }) => { edit(metadata); return { changedFields: ["completed_at"] }; } });
+      const { id: legacy } = await create(client, { status: "accepted", closeReason: "Done" });
+      await change(legacy, (metadata) => { delete metadata.completed_at; });
+      expect((await client.update(legacy, { status: "accepted" })).changed_fields).toEqual([]);
+      expect(await read(client, legacy)).not.toHaveProperty("completed_at");
+
+      const { id: canceled } = await create(client, { status: "canceled", closeReason: "No" });
+      await change(canceled, (metadata) => { metadata.completed_at = day; });
+      const accepted = (await client.update(canceled, { status: "accepted", closeReason: "Done" })).item.completed_at;
+      expect(accepted).not.toBe(day);
+      expect((await client.close(canceled, "Shipped")).item.completed_at).toBe(accepted);
+    });
+  });
+
   it("carries an item of a done status through export and import data without losing its day", async () => {
     await withAcceptedStatus(async (client) => {
       const source = await create(client, { status: "accepted", closeReason: "Done", completedAt: day });
@@ -106,5 +122,10 @@ describe("the rule itself", () => {
     expect(settleCompletionTime(item, "open", registry, day)).toBe(true);
     expect(item.completed_at).toBe(day);
     expect(settleCompletionTime(item, "closed", registry, "2026-03-03T00:00:00.000Z")).toBe(false);
+    // A closed item without any time is dated together with its closing time.
+    const undated = { status: "closed", closed_at: day } as ItemMetadata;
+    expect(settleCompletionTime(undated, "closed", registry, "2026-03-03T00:00:00.000Z")).toBe(false);
+    expect(settleCompletionTime(undated, "closed", registry, day)).toBe(true);
+    expect(undated.completed_at).toBe(day);
   });
 });

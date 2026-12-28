@@ -17,10 +17,9 @@ import {
 import { runComments } from "../comments.js";
 import { runConfig } from "../config.js";
 import {
-  applyContextIntentProjection,
-  isSwitchOff,
-  leavesRowFormToDefault
+  applyContextIntentProjection
 } from "../context-intent-contracts.js";
+import { isSwitchOff, leavesRowFormToDefault } from "../query/row-form.js";
 import { runDeps } from "../dependencies.js";
 import { resolveFilesActionRoute } from "./files-route.js";
 import { runDocs } from "../docs.js";

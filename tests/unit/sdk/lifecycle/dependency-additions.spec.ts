@@ -42,6 +42,14 @@ describe("adding a relation that is stored", () => {
     }
   });
 
+  it("keeps rows of one request apart that state a source and another author, and every external locator in its own case", () => {
+    const added = [row("import"), row("import"), row("import", { author: "second" }), row("cli:create:dep"), row("cli:create:dep", later)];
+    expect(addDependencies([], added)).toEqual([row("import"), row("import", { author: "second" }), row("cli:create:dep")]);
+    expect(addDependencies([], [...added].reverse())).toHaveLength(3);
+    const sites = ["https://example.com/A", "https://example.com/a"].flatMap((id) => [row("external", { id }), row("cli:create:dep", { id })]);
+    expect(addDependencies([], [...sites, ...sites])).toEqual(sites);
+  });
+
   it("removes stored repeats of the relation it states and keeps the first row, and leaves every other row", () => {
     const other = [row("cli:create:dep", { id: "pm-b" }), row("cli:update:dep", { id: "pm-b", ...later })];
     const imported = [row("import"), row("Import", { author: "FIRST", created_at: "2026-01-01T01:00:00+01:00" }), row("import", later)];
@@ -89,6 +97,18 @@ describe("the write paths", () => {
     });
   });
 
+  it("store a relation that the same update also removes under another source", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const client = new PmClient({ pmRoot: pmPath, author: "holder" });
+      await client.create({ id: "target", title: "Target", type: "Task", createMode: "progressive" } as never);
+      await client.create({ id: "holder", title: "Holder", type: "Task", dep: ["id=target,kind=related,source_kind=import"], createMode: "progressive" } as never);
+      const update = async (dep: string, depRemove: string) => ((await client.update("pm-holder", { dep: [dep], depRemove: [depRemove] }), await client.get("pm-holder", { full: true })).item.dependencies ?? []).map(({ source_kind }) => source_kind);
+      expect(await update("pm-target", "id=pm-target,kind=related,source_kind=import")).toEqual(["cli:update:dep"]);
+      expect(await update("id=pm-target,kind=related,source_kind=import", "id=pm-target,source_kind=cli:update:dep")).toEqual(["import"]);
+      expect(await update("pm-target", "pm-target")).toEqual([]);
+    });
+  });
+
   it("keeps a blocker that is also stated by itself when the scalar that named it is cleared", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const client = new PmClient({ pmRoot: pmPath, author: "holder" });
@@ -121,6 +141,12 @@ describe("the write paths", () => {
       await runCliInProcess(["update", "pm-holder", "--dep", "id=pm-target,kind=related", "--dep", "id=pm-target,kind=related,source_kind=import", "--json"], { expectJson: true });
       expect(await findings()).toEqual([]);
       expect((await client.get("pm-holder", { full: true })).item.dependencies?.map(({ author }) => author)).toEqual(["first", "third", "fourth"]);
+
+      // The target can be gone; the check then names the switch that the command needs.
+      await writeFile(file, (await readFile(file, "utf8")).replaceAll("pm-target", "pm-gone").replaceAll('third,"import"', 'fourth,"import"').replaceAll("2026-01-03", "2026-01-04").replaceAll("third,import", "fourth,import"));
+      expect(JSON.stringify(await findings())).toContain("--allow-unresolved-deps when the target no longer exists");
+      await runCliInProcess(["update", "pm-holder", "--dep", "id=pm-gone,kind=related,source_kind=import", "--allow-unresolved-deps", "--json"], { expectJson: true });
+      expect(await findings()).toEqual([]);
     });
   });
 });

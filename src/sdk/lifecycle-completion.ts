@@ -141,8 +141,9 @@ export function resolveCompletionTimestamp(
 
 /**
  * Plan only backfills proven by a transition into one of the given statuses.
- * Pass the done statuses of the workspace (`terminal_done_statuses`): an update
- * refuses a completion time for any other status, canceled included (GH-1931).
+ * Pass the close status and the `terminal_done_statuses` of the workspace: an
+ * update refuses a completion time for any other status, canceled included
+ * (GH-1931).
  */
 export function planCompletedAtBackfill(
   items: readonly ItemMetadata[],

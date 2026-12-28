@@ -49,9 +49,9 @@ function emptySearchResult(
   countOnly: boolean,
   modeSource: SearchModeSource,
 ): SearchResult {
-  // Every search names its total; a count-only query that matches nothing
-  // carries the same shape as the non-empty path.
-  const countExtras = { total: 0, ...(countOnly ? { count_only: true } : {}) };
+  // A search over no items names its total like any other. With a limit of 0
+  // nothing was matched, so there is no total to name.
+  const countExtras = { ...(countOnly || Number(options.limit ?? 1) !== 0 ? { total: 0 } : {}), ...(countOnly ? { count_only: true } : {}) };
   const compactSummaryMode =
     projection.mode === "compact" && options.compact === true;
   if (compactSummaryMode) {

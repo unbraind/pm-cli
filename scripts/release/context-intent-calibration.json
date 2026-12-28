@@ -36,21 +36,21 @@
           "degradation": "bounded_ranked_rows"
         },
         "search": {
-          "delivered_bytes": 1157,
+          "delivered_bytes": 1167,
           "delivered_rows": 2,
           "declared_tokens": 1800,
-          "measured_tokens": 290,
+          "measured_tokens": 292,
           "degradation": "bounded_ranked_rows"
         }
       },
       "session_orientation": {
         "command_count": 5,
         "token_budget": 20000,
-        "spent_tokens": 3518,
-        "remaining_tokens": 16482,
+        "spent_tokens": 3521,
+        "remaining_tokens": 16479,
         "seen_item_count": 2,
         "suppressed_repeat_count": 4,
-        "delivered_bytes": 14067
+        "delivered_bytes": 14077
       }
     },
     {
@@ -105,20 +105,20 @@
         "list": {
           "rows": 2243,
           "pages": 34,
-          "bytes_per_row": 172.69,
-          "optimized_walk_bytes": 387335,
-          "repeated_metadata_control_bytes": 429905,
+          "bytes_per_row": 172.92,
+          "optimized_walk_bytes": 387864,
+          "repeated_metadata_control_bytes": 429906,
           "unbounded_single_call_bytes": 1752457,
-          "optimized_to_unbounded_ratio": 0.221
+          "optimized_to_unbounded_ratio": 0.2213
         },
         "search": {
           "rows": 2243,
           "pages": 71,
-          "bytes_per_row": 201.86,
-          "optimized_walk_bytes": 452766,
-          "repeated_metadata_control_bytes": 506316,
-          "unbounded_single_call_bytes": 1890515,
-          "optimized_to_unbounded_ratio": 0.2395
+          "bytes_per_row": 202.36,
+          "optimized_walk_bytes": 453887,
+          "repeated_metadata_control_bytes": 506317,
+          "unbounded_single_call_bytes": 1890528,
+          "optimized_to_unbounded_ratio": 0.2401
         }
       }
     }

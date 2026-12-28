@@ -4,6 +4,7 @@
  * Declares composable, intent-scoped read projections for core commands,
  * workspace configuration, and packages.
  */
+import { isSwitchOff, leavesRowFormToDefault } from "./query/row-form.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { attachExtensionReadOutputRows, nativeHandlerRuns, readOutputPageIsNative, resolveExtensionOutputCommand } from "./read-output/extension.js";
 import { quoteCommandArg, renderPmCommand } from "./command-line.js";
@@ -441,22 +442,6 @@ function applyIntentRowLimit(
   return effectiveLimit;
 }
 
-/** Whether a switch that asks for a larger answer is off: omitted, null or `false`. */
-export function isSwitchOff(value: unknown): boolean {
-  return (value ?? false) === false;
-}
-
-/**
- * Whether a list or search leaves the form of its rows to the default. A
- * computed `full: false` asks for no form, like an omitted option.
- * `compact: false` declines the short default itself, so it keeps selecting
- * the full rows (pm-i3th24). A list also has the form `brief`; a search does
- * not, so its callers do not ask about it.
- */
-export function leavesRowFormToDefault(options: Readonly<Record<string, unknown>>): boolean {
-  return options.compact === undefined && options.fields === undefined && isSwitchOff(options.full);
-}
-
 const CONTEXT_INTENT_DEFAULT_APPLIERS: Readonly<
   Record<
     BuiltInContextIntentCommand,
@@ -502,8 +487,7 @@ const CONTEXT_INTENT_DEFAULT_APPLIERS: Readonly<
   },
   list: (projected, contract, explicitTokenBudget, canonical) => {
     if (leavesRowFormToDefault(projected) && isSwitchOff(projected.brief)) {
-      projected.fields =
-        "id,title,status,type,priority,parent,assignee,risk,blocked_by";
+      projected.fields = `id,title,status,type,priority,parent,assignee,risk,blocked_by${isSwitchOff(projected.includeBody) ? "" : ",body"}`;
     }
     const tokenBudget = resolveEffectiveIntentTokenBudget(
       canonical,

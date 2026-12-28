@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[4]: "area:cli","area:sdk","gh:1928",graph
 created_at: "2026-12-28T12:59:02.901Z"
-updated_at: "2026-12-28T22:24:42.158Z"
+updated_at: "2026-12-28T23:02:51.374Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#e5946955c7d1d494a4f1c55e"
 author: "harness:claude-code"
@@ -24,14 +24,16 @@ dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-vk7zek,related,"2026-12-28T22:24:40.919Z","harness:claude-code","cli:update:dep",detected
 notes[1]{created_at,author,text}:
   "2026-12-28T22:24:40.047Z","harness:claude-code","A row with a source that the caller stated keeps the older contract from pm-rggtvd and pm-vk7zek: rows that differ in author or date stay apart. Only sources that pm names itself are left out of the identity. The graph check uses the same identity, so every row it reports is removed by the command it names."
-learnings[1]{created_at,author,text}:
+learnings[2]{created_at,author,text}:
   "2026-12-28T22:24:42.158Z","harness:claude-code",The first version merged rows by stated source and removed rows of other authors; an existing test caught it. Read the older contract of a row before giving it a new identity.
-files[5]{path,scope,note}:
+  "2026-12-28T23:02:51.374Z","harness:claude-code","An independent review found three ways the shared rule could lose a relation: two authors in one create, an addition that a removed row stood for, and URLs that differ in case only. A rule that merges rows needs a test for each thing it must not merge."
+files[6]{path,scope,note}:
   src/core/item/dependency-reference.ts,project,stated source and provenance key
   src/sdk/graph/assembly.ts,project,same identity in the graph check
   src/sdk/lifecycle/create.ts,project,default source
   src/sdk/lifecycle/dependency-additions.ts,project,one rule for stating a relation
   src/sdk/lifecycle/update.ts,project,default source and comparison of rows
+  tests/unit/sdk/lifecycle/dependency-additions.spec.ts,project,one row per relation
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref},note}:
   node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/dependency-additions.spec.ts,project,300,"harness:claude-code","2026-12-28T22:24:35.559Z",local_mutation,fix/sdk-complete-listings-done-time-relation-identity,both orders and bulk and the named remedy
 docs[1]{path,scope,note}:

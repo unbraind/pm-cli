@@ -9,7 +9,7 @@
  * endpoints as placeholder nodes so bounded traversals can explain absent work
  * instead of silently dropping it.
  */
-import { dependencyProvenanceKey, statedDependencySourceKind } from "../../core/item/dependency-reference.js";
+import { dependencyProvenanceKey, dependencyTargetKey, statedDependencySourceKind } from "../../core/item/dependency-reference.js";
 import type { Dependency, ItemStatus } from "../../types/index.js";
 import {
   RelationshipGraph,
@@ -110,16 +110,6 @@ function isExternalGraphReference(
   );
 }
 
-/** Build a namespace-aware reference identity: local ids are case-folded while external locators retain case. */
-function dependencyReferenceIdentityKey(
-  target: string,
-  sourceKind?: string,
-): string {
-  return isExternalGraphReference(target, sourceKind)
-    ? `external\u0000${target}`
-    : `local\u0000${target.toLowerCase()}`;
-}
-
 /** Resolve one normalized edge target through the namespace selected by its provenance. */
 function resolveGraphReferenceTarget(
   target: string,
@@ -199,7 +189,7 @@ function countDependencyRowIdentities(
         ? legacyDependency.kind
         : "related";
     const source = statedDependencySourceKind(legacyDependency.source_kind);
-    const key = `${kind}\u0000${dependencyReferenceIdentityKey(target, legacyDependency.source_kind)}\u0000${source === undefined ? "" : dependencyProvenanceKey(legacyDependency)}`;
+    const key = `${kind}\u0000${dependencyTargetKey(target, legacyDependency.source_kind)}\u0000${source === undefined ? "" : dependencyProvenanceKey(legacyDependency)}`;
     const existing = occurrences.get(key);
     if (existing) existing.count += 1;
     else occurrences.set(key, { target_id: target, kind, source_kind: source, count: 1 });
@@ -264,8 +254,8 @@ function decodeOrderingStorageContradiction(
   const target = normalizeDependencyReferenceTarget(dependency.id);
   if (
     !target ||
-    dependencyReferenceIdentityKey(target, dependency.source_kind) !==
-      dependencyReferenceIdentityKey(blocker)
+    dependencyTargetKey(target, dependency.source_kind) !==
+      dependencyTargetKey(blocker)
   )
     return undefined;
   const definition = registry.resolve(

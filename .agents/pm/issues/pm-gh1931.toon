@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[4]: "area:cli","area:sdk","gh:1931",lifecycle
 created_at: "2026-12-28T20:01:28.577Z"
-updated_at: "2026-12-28T22:24:39.350Z"
+updated_at: "2026-12-28T23:00:35.000Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#e5946955c7d1d494a4f1c55e"
 author: "harness:claude-code"
@@ -23,13 +23,14 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1904,related,"2026-12-28T22:24:38.954Z","harness:claude-code","cli:update:dep",detected
 notes[1]{created_at,author,text}:
   "2026-12-28T22:24:38.280Z","harness:claude-code","Closing an item in a custom done status keeps its completion time, because the work was done then. The rule from pm-gh1904 still drops what a cancellation stored. A time that an earlier release stored on a canceled item stays readable and the item stays editable."
-files[6]{path,scope,note}:
+files[7]{path,scope,note}:
   src/core/item/status.ts,project,isDoneStatus
   src/sdk/lifecycle-completion.ts,project,reader and backfill of the completion time
   src/sdk/lifecycle/close.ts,project,closing done work keeps its day
   src/sdk/lifecycle/completion-time.ts,project,the one rule for completion times
   src/sdk/lifecycle/create.ts,project,rule for the create status
   src/sdk/lifecycle/update.ts,project,rule for terminal items and the times of a transition
+  tests/unit/sdk/lifecycle/completion-time.spec.ts,project,the rule in every write path
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref},note}:
   node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/completion-time.spec.ts,project,300,"harness:claude-code","2026-12-28T22:24:33.163Z",local_mutation,fix/sdk-complete-listings-done-time-relation-identity,create and update and bulk and batch
 docs[2]{path,scope,note}:
