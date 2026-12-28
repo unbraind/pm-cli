@@ -514,17 +514,22 @@ describe("runInit", () => {
     }
   });
 
-  it("configures the checkout whose root is the tracker, not the repository around it (pm-rjcxnk)", async () => {
+  it.each(["option", "variable"])("configures the checkout whose root is the tracker, not the repository around it, selected with the %s (pm-rjcxnk)", async (selection) => {
     const outer = await mkdtemp(path.join(os.tmpdir(), "pm-init-nested-checkout-"));
     try {
       const child = path.join(outer, "child");
       await mkdir(child);
       for (const cwd of [outer, child]) execFileSync("git", ["init", "--quiet"], { cwd });
-      await runInit("pm", { path: child }, { defaults: true, force: true });
+      if (selection === "option") await runInit("pm", { path: child }, { defaults: true, force: true });
+      else {
+        vi.stubEnv("PM_PATH", child);
+        expect((await runInit("pm", {}, { defaults: true, force: true })).target).not.toHaveProperty("workspace_root");
+      }
       expect(await readFile(path.join(child, ".gitattributes"), "utf8")).toContain("merge=");
       expect(execFileSync("git", ["status", "--porcelain", "--", ".gitignore", ".gitattributes"], { cwd: outer, encoding: "utf8" })).toBe("");
       expect(execFileSync("git", ["config", "--local", "--list"], { cwd: outer, encoding: "utf8" })).not.toContain("merge.");
     } finally {
+      vi.unstubAllEnvs();
       await rm(outer, { recursive: true, force: true });
     }
   });

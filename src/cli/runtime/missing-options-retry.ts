@@ -18,6 +18,11 @@ function foldOptionName(token: string): string {
   return token.split("=", 1)[0].replaceAll(/[-_]/gu, "").toLowerCase();
 }
 
+/** The value an option sets: `--no-pager` and `--pager` set the same one. */
+function foldOptionKey(spelling: string): string {
+  return foldOptionName(spelling.replace(/^--no-/u, "--"));
+}
+
 /** Whether a token can spell a flag in any form the parsers read: alone, with `=`, or as one letter of a short group. */
 function canSpell(token: string, spelling: string): boolean {
   if (!token.startsWith("-")) return false;
@@ -43,7 +48,7 @@ function supplyMissingOptions(argv: readonly string[], missing: readonly string[
   for (const spelling of missing) {
     const flag = findDeclaredExtensionFlag(invoked.descriptor, spelling);
     if (flag === undefined || !flag.isPlain || argv.some((token) => flag.spellings.some((name) => canSpell(token, name)))) return undefined;
-    if (rootOptions.some(({ short, long }) => spelling === short || spelling === long)) return undefined;
+    if (rootOptions.some(({ short, long }) => spelling === short || (long !== undefined && foldOptionKey(spelling) === foldOptionKey(long)))) return undefined;
     added.push(...(flag.takesValue ? [spelling, "<value>"] : [spelling]));
   }
   return added;

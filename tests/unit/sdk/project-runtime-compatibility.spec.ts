@@ -651,6 +651,8 @@ describe("project runtime compatibility", () => {
       const created = run(pinned.root, ["init", "--defaults", "--workspace", path.join(free.root, "fresh")]);
       expect(created.stderr).not.toContain("project_runtime_stale");
       expect(created.status).toBe(0);
+      // It runs no pending migration of the pinned project it is called from.
+      expect(await files(pinned.pmRoot)).toEqual(pending);
       for (const written of [create(pinned.root, { option: free.pmRoot }), create(pinned.root, { variable: free.pmRoot }), create(free.root, {})]) {
         expect(written.stderr).not.toContain("project_runtime_stale");
         expect(written.status).toBe(0);

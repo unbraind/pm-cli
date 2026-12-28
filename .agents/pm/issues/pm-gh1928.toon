@@ -1,0 +1,24 @@
+id: pm-gh1928
+title: "GH-1928: pm update --dep stores a relation again that pm create --dep has set, because the default source_kind names the command"
+description: "The default source_kind differs between create and update, so an identical relation is stored twice although the caller named no source."
+type: Issue
+status: open
+priority: 2
+tags[4]: "area:cli","area:sdk","gh:1928",graph
+created_at: "2026-12-28T12:59:02.901Z"
+updated_at: "2026-12-28T12:59:02.901Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "An update with a relation that create has set changes nothing, in the CLI, in bulk updates and through the SDK; an explicit source_kind can still have its own row; a second identical update stays without effect; validation or the graph check names stored duplicates that differ only in a default source and offers a remedy that keeps one; a test covers both orders"
+parent: pm-doxj
+risk: low
+confidence: 95
+expected_result: Without an explicit source_kind the relation is already there and the update changes nothing
+actual_result: "A second row with cli:update:dep is stored"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-4020c5,related,"2026-12-28T12:59:02.901Z","harness:claude-code","cli:create:dep",detected
+  pm-flnefm,related,"2026-12-28T12:59:02.901Z","harness:claude-code","cli:create:dep",detected
+files[2]{path,scope,note}:
+  src/sdk/lifecycle/update.ts,project,default source and comparison of rows
+  src/sdk/lifecycle/create.ts,project,default source
+body: "Filed from GH-1928: https://github.com/unbraind/pm-cli/issues/1928\n\n## Observed\n\nA relation set with `pm create --dep` and again with `pm update --dep` is stored twice. Reproduced on the build of 2026-12-28 in an empty workspace:\n\n| Step | Result |\n| --- | --- |\n| create `t-b` with `--dep \"id=t-a,kind=blocked_by\"` | one row, `source_kind` `cli:create:dep` |\n| update `t-b` with the same `--dep` | `changed_field_count: 1`, a second row with `cli:update:dep` |\n| the same update again | `changed_field_count: 0` |\n\nOnly the default `source_kind`, which names the command, tells the two rows apart. The caller never gave one. The summary of open blockers names the relation once, so the duplicate is in the stored rows alone.\n\n## Where\n\n`src/sdk/lifecycle/create.ts` and `src/sdk/lifecycle/update.ts` fill in the default, and the comparison of rows on update includes it.\n\n## Direction\n\nCompare a row without an explicit `source_kind` by id and kind only, so that an update finds the relation that is there. A row with an explicit one may still stand beside it. Stored duplicates of this kind should be reported with a remedy that keeps one copy."

@@ -1635,7 +1635,7 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     // The invocation as the user typed it, before any extension override rewrites it (pm-gh1576).
     const invocationStage = { args: [...commandArgs], path: bootstrapGlobalOptions.path };
     let commandOptions = extractCommandScopedOptions(actionCommand, commandArgs);
-    await assertCommandTargetCompatibility(CLI_VERSION, { commandPath, args: commandArgs, options: commandOptions, path: bootstrapGlobalOptions.path });
+    assertCommandTargetCompatibility(CLI_VERSION, { commandPath, args: commandArgs, options: commandOptions, path: bootstrapGlobalOptions.path });
     let globalOptions = { ...bootstrapGlobalOptions };
     const fallbackPmRoot = resolvePmRoot(process.cwd(), bootstrapGlobalOptions.path);
     const runtimeExtensions = await loadRuntimeReadDeclarations(actionCommand);
@@ -1737,7 +1737,8 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     });
 
     /* c8 ignore next */
-    const migrationWarnings = preflightDecision.run_extension_migrations
+    // Init can work on another folder than the one whose extensions are loaded here; the next command migrates (pm-rjcxnk).
+    const migrationWarnings = preflightDecision.run_extension_migrations && commandPath !== "init"
       ? await runCommandPreparation(actionCommand, [], () => executeRegisteredRuntimeMigrations(runtimeExtensions.registrations.migrations, runtimeExtensions.pmRoot))
       : [];
     if (globalOptions.profile && migrationWarnings.length > 0) {

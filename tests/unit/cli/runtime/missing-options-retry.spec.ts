@@ -16,10 +16,11 @@ const descriptor: ExtensionCommandHelpDescriptor = {
     { long: "--names <value...>", list: true },
     { long: "--jsonl" },
     { long: "--version" },
+    { long: "--pager", value_type: "string" },
     { long: "--no-cache", visible: false },
   ],
 };
-const rootOptions = [{ short: "-V", long: "--version" }, { long: "--json" }];
+const rootOptions = [{ short: "-V", long: "--version" }, { long: "--json" }, { long: "--no-pager" }];
 const code = "missing_required_option";
 const message = "Missing required options '--id', '--input' for extension command 'gloss add'.";
 const invoked = (end: number): InvokedExtensionCommand => ({ descriptor, end });
@@ -54,6 +55,7 @@ describe("retry of a refusal for missing required options (GH-1927)", () => {
     ["reads several values", "--names"],
     ["is hidden", "--no-cache"],
     ["has the name of a global one", "--version"],
+    ["is the opposite of a global one", "--pager"],
     ["is taken for a misspelled global one", "--jsonl"],
   ])("offers none with an option that %s", (_case, spelling) => {
     expect(retry(["gloss", "add"], 2, spelling)).toBeUndefined();

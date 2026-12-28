@@ -9,7 +9,7 @@ import path from "node:path";
 import type { GlobalOptions } from "../../core/shared/command-types.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
-import { resolveNamedFolder, resolvePmRoot } from "../../core/store/paths.js";
+import { resolveNamedFolder, resolvePmRoot, resolveWorkspaceRoot } from "../../core/store/paths.js";
 
 /** Describes how init resolved the tracker and optional workspace target. */
 export interface InitTargetResolution {
@@ -88,7 +88,7 @@ export function resolveInitInvocation(
   }
   const pmRoot = resolvePmRoot(cwd, selectedPath);
   const currentTrackerRoot = path.join(path.resolve(cwd), ".agents", "pm");
-  const discoveredWorkspaceRoot = path.dirname(path.dirname(pmRoot));
+  const discoveredWorkspaceRoot = resolveWorkspaceRoot(pmRoot);
   const discovery =
     path.resolve(pmRoot) === currentTrackerRoot ? "current" : "ancestor";
   return {
@@ -99,7 +99,8 @@ export function resolveInitInvocation(
         ? {
             mode: "workspace-discovery",
             tracker_root: pmRoot,
-            workspace_root: discoveredWorkspaceRoot,
+            // A tracker outside .agents/pm does not say which workspace it belongs to; its Git checkout does.
+            ...(discoveredWorkspaceRoot === pmRoot ? {} : { workspace_root: discoveredWorkspaceRoot }),
             discovery,
             requested_cwd: path.resolve(cwd),
             ...(discovery === "ancestor"
