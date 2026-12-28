@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[4]: "area:sdk",developer-experience,"gh:1918",types
 created_at: "2026-12-27T18:36:39.636Z"
-updated_at: "2026-12-28T11:17:34.149Z"
+updated_at: "2026-12-28T11:44:58.897Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#94b945b9e9dc3dd7808b5087"
 author: "harness:claude-code"
@@ -20,7 +20,7 @@ actual_result: Every field of a hit is unknown to TypeScript
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1916,related,"2026-12-27T18:36:39.636Z","harness:claude-code","cli:create:dep",detected
   pm-wh7k9x,related,"2026-12-27T18:36:39.636Z","harness:claude-code","cli:create:dep",detected
-comments[2]:
+comments[3]:
   - created_at: "2026-12-28T10:22:04.777Z"
     author: "harness:claude-code"
     text: "Implemented. `SearchRowFor<Options>` derives the row type from the options: `SearchCompactHit` without `full` and `fields`, `SearchHit` for `full: true`, `Record<string, unknown>` for `fields`. A boolean known only at run time gives the union of both forms, which `\"item\" in row` tells apart. `outputInclude` removes fields from any form, so its rows promise none.\n\nThe rule comes from the answers of 27 combinations of options, not from the declaration. That is how `full: false` showed up as full rows, which is a separate defect with its own item. The row type is true with and without that defect.\n\n`SearchHit` is a type alias now. As an interface it refused the cast `row as Record<string, unknown>`, which compiled before because the row was a union with that type.\n"
@@ -28,6 +28,9 @@ comments[2]:
     author: "harness:claude-code"
     text: "The review of the row types led to these corrections:\n\n- `output_include` and `output_session` count like their camel-case spelling, which the runtime reads too; the result types of all reads know `output_session`, `output_budget` and `output_cursor` now,\n- options that can be `undefined` keep that case: a second signature of `search` infers it, and the rows include the short form,\n- the types also hold without `strictNullChecks`, where `undefined` extends `true` and the default form became `SearchHit`; checked with a separate compile and a negative control."
     edited_at: "2026-12-28T11:17:34.149Z"
+  - created_at: "2026-12-28T11:44:58.897Z"
+    author: "harness:claude-code"
+    text: "Two more corrections after the second review: an option declared as optional (`{ full?: true }`) keeps the short form in the union also without `strictNullChecks`, where its type alone does not show that it can be left out. And `client.search<{ full: true }>(\"q\")` without options has the short rows it really gets, whatever the type argument names. Both are proven by compiling with and without the flag, with a negative control.\n"
 files[6]:
   - path: sdk/public-surface.json
     scope: project

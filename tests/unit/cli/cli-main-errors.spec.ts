@@ -66,7 +66,8 @@ import {
   buildResidualDynamicExtensionFlagHelp,
   buildCanonicalExtensionAliases,
   extensionFlagTakesValueForInvocation,
-  findInvokedExtensionFlag,
+  findDeclaredExtensionFlag,
+  findInvokedExtensionCommand,
   buildDynamicExtensionCommandMetadataHelp,
   buildDynamicExtensionHelpOptionSummaries,
   collectDynamicExtensionFlagHelpByCommand,
@@ -560,19 +561,23 @@ describe("CLI main error helpers", () => {
         },
       ],
     ]);
-    expect(extensionFlagTakesValueForInvocation(["todos", "sync", "items.json"], "todos", "--allow-empty", descriptors)).toBe(false);
-    expect(extensionFlagTakesValueForInvocation(["--name", "todos", "todos", "sync"], "todos", "--allow-empty", descriptors)).toBe(false);
-    expect(extensionFlagTakesValueForInvocation(["todos", "sync", "--source", "todos"], "todos", "--allow-empty", descriptors)).toBe(false);
-    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "todos", "--source", descriptors)).toBe(true);
-    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "todos", "--label", descriptors)).toBe(true);
-    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "todos", "--missing", descriptors)).toBeUndefined();
-    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "missing", "--source", descriptors)).toBeUndefined();
-    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "todos", "--count", descriptors)).toBe(true);
-    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "todos", "--token", descriptors)).toBe(true);
+    expect(extensionFlagTakesValueForInvocation(["todos", "sync", "items.json"], "--allow-empty", descriptors)).toBe(false);
+    expect(extensionFlagTakesValueForInvocation(["--author", "todos", "todos", "sync"], "--allow-empty", descriptors)).toBe(false);
+    expect(extensionFlagTakesValueForInvocation(["todos", "sync", "--source", "todos"], "--allow-empty", descriptors)).toBe(false);
+    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "--source", descriptors)).toBe(true);
+    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "--label", descriptors)).toBe(true);
+    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "--missing", descriptors)).toBeUndefined();
+    expect(extensionFlagTakesValueForInvocation(["missing", "sync"], "--source", descriptors)).toBeUndefined();
+    expect(extensionFlagTakesValueForInvocation(["--json"], "--source", descriptors)).toBeUndefined();
+    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "--count", descriptors)).toBe(true);
+    expect(extensionFlagTakesValueForInvocation(["todos", "sync"], "--token", descriptors)).toBe(true);
     // A declaration with its value name inline is found by the plain flag, and by its short spelling.
+    const { descriptor, end } = findInvokedExtensionCommand(["--author", "todos", "todos", "sync", "todos"], descriptors)!;
+    expect(end).toBe(4);
     for (const spelling of ["--from", "-F"]) {
-      expect(findInvokedExtensionFlag(["todos", "sync"], "todos", spelling, descriptors)).toEqual({ arity: "required", spellings: ["--from", "-F"] });
+      expect(findDeclaredExtensionFlag(descriptor, spelling)).toEqual({ takesValue: true, spellings: ["--from", "-F"] });
     }
+    expect(findDeclaredExtensionFlag(undefined, "--from")).toBeUndefined();
   });
 
   it("maps flattened aliases only within the same extension registration", () => {

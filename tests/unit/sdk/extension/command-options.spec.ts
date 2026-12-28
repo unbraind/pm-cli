@@ -430,6 +430,16 @@ describe("pm-gh1726 / pm-gh1727 direct-caller refusals carry the CLI codes", () 
     expect(check({ s: "x" }, { enabled: false })).not.toThrow();
   });
 
+  it("does not take another flag's value for a flag with only a short letter that shares its handler key", () => {
+    const flags = [{ short: "-S", required: true }, { long: "--s" }];
+    const check = (options: Record<string, unknown>, declared: object[] = flags) => () => validateLooseCommandOptionsWithFlagDefinitions(options, declared, "demo brief");
+    expect(refusal(check({ s: "x" }))).toMatchObject({ code: "missing_required_option", recovery: { missing: ["-S"] } });
+    expect(check({ S: "x" })).not.toThrow();
+    expect(check({ S: "x", s: "y" })).not.toThrow();
+    // Alone, it is found under the letter as typed and under its handler key.
+    for (const options of [{ S: "x" }, { s: "x" }]) expect(check(options, [{ short: "-S", required: true }])).not.toThrow();
+  });
+
   it("delivers a flag with only an uppercase short letter under its handler key", () => {
     const delivered = (options: Record<string, unknown>, ...declared: object[]): Record<string, unknown> => {
       deliverShortOnlyOptionKeys(options, declared);

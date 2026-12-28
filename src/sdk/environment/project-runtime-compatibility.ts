@@ -12,8 +12,6 @@ import { PmCliError } from "../../core/shared/errors.js";
 import { BASELINE_ITEM_FORMAT_VERSION, requiredItemFormatVersion } from "../../core/item/item-format-version.js";
 import { resolvePhysicalPath, resolvePmRoot, resolveWorkspaceRoot } from "../../core/store/paths.js";
 import type { ItemMetadata } from "../../types/index.js";
-import { findPmNamespacedCommand } from "../cli-contracts/command-aliases.js";
-import { consumesBootstrapValue, findBootstrapCommandTokenIndex, GLOBAL_VALUE_CONSUMING_FLAGS } from "../cli-contracts/bootstrap-command-scanner.js";
 
 export { PmCliError };
 
@@ -75,8 +73,17 @@ const MUTATING_COMMANDS = new Set([
   "vcs",
   "workspace",
 ]);
-/** Options whose value is no operand: the global ones, and those that only narrow a listing. */
-const VALUE_FLAGS = new Set([...GLOBAL_VALUE_CONSUMING_FLAGS, "--event-type", "--limit", "--since"]);
+const GLOBAL_VALUE_FLAGS = new Set([
+  "--author",
+  "--expect-hash",
+  "--output-budget",
+  "--output-format",
+  "--output-include",
+  "--output-limit",
+  "--output-session",
+  "--path",
+  "--pm-path",
+]);
 const VERSION_PATTERN = /\b(\d{4})\.(\d{1,2})\.(\d{1,2})(?:-(\d+))?\b/u;
 /** First pm release whose history writer and reader support item-hash epoch 3. */
 export const HISTORY_ITEM_HASH_VERSION_3_INTRODUCED_IN = "2026.8.31";
@@ -89,25 +96,11 @@ function hasAnyToken(
   return argv.some((token) => tokens.includes(token.split("=", 1)[0]));
 }
 
-/** An entry is added or changed by an option, or by text after the item id. */
-function isAnnotationMutation(argv: readonly string[], positionals: readonly string[]): boolean {
-  return (
-    positionals.length > 1 ||
-    hasAnyToken(argv, ["--add", "--add-json", "--body", "--comment", "--delete", "--edit", "--file", "--stdin", "--text"])
-  );
-}
-
-/**
- * Classify package/extension compatibility aliases from subcommands and legacy
- * flags. `--global` changes the packages of the user, not of a project.
- */
+/** Classify package/extension compatibility aliases from subcommands and legacy flags. */
 function isPackageMutation(
   argv: readonly string[],
   positionals: readonly string[],
 ): boolean {
-  if (!writesProjectScope(argv, positionals)) return false;
-  // The action can also be a legacy option, and then the first operand is its target.
-  const action = hasAnyToken(argv, ["--catalog", "--describe", "--doctor", "--explore", "--manage"]) ? "" : (positionals[0] ?? "");
   return (
     [
       "activate",
@@ -119,7 +112,7 @@ function isPackageMutation(
       "migrate",
       "reload",
       "uninstall",
-    ].includes(action) ||
+    ].includes(positionals[0] ?? "") ||
     hasAnyToken(argv, [
       "--activate",
       "--adopt",
@@ -141,19 +134,9 @@ type MixedCommandClassifier = (
   positionals: readonly string[],
 ) => boolean;
 
-/** Actions that only read. Every other word writes, so a new action is guarded until it is listed here (pm-1o4d8t). */
-const SCHEMA_READ_ACTIONS: ReadonlySet<string> = new Set(["list", "list-fields", "policies", "policy-check", "policy-presets", "show", "show-field", "show-status"]);
-const ASSURANCE_READ_ACTIONS: ReadonlySet<string> = new Set(["lineages", "list", "presets", "risk", "show", "verdicts"]);
-
-/** The global package scope and the global settings belong to no project. */
-const writesProjectScope: MixedCommandClassifier = (argv) => !hasAnyToken(argv, ["--global"]);
-
 const MIXED_COMMAND_CLASSIFIERS: Readonly<
   Record<string, MixedCommandClassifier>
 > = {
-  assurance: (argv, positionals) =>
-    positionals.length > 0 &&
-    (positionals[0] === "derive" ? hasAnyToken(argv, ["--apply"]) : !ASSURANCE_READ_ACTIONS.has(positionals[0])),
   changelog: (argv, positionals) => {
     if (positionals[0] === "generate") return !hasAnyToken(argv, ["--check"]);
     const exportIndex = argv.indexOf("export");
@@ -165,9 +148,12 @@ const MIXED_COMMAND_CLASSIFIERS: Readonly<
           !argv[exportIndex + 1].startsWith("-")))
     );
   },
-  comments: isAnnotationMutation,
+  comments: (argv) =>
+    hasAnyToken(argv, ["--add", "--delete", "--edit", "--file", "--stdin"]),
   config: (_argv, positionals) =>
-    (positionals[0] === "project" ? positionals[1] : positionals[0]) === "set",
+    (positionals[0] === "project" || positionals[0] === "global"
+      ? positionals[1]
+      : positionals[0]) === "set",
   deps: () => false,
   docs: (argv) =>
     hasAnyToken(argv, ["--add", "--add-glob", "--migrate", "--remove"]),
@@ -177,19 +163,28 @@ const MIXED_COMMAND_CLASSIFIERS: Readonly<
   files: (argv, positionals) =>
     hasAnyToken(argv, ["--add", "--add-glob", "--migrate", "--remove"]) ||
     (positionals[0] === "discover" && hasAnyToken(argv, ["--apply"])),
-  graph: (argv) => hasAnyToken(argv, ["--clear", "--rebuild", "--save-baseline"]),
   health: (argv) =>
     !hasAnyToken(argv, ["--check-only", "--no-refresh", "--skip-vectors"]),
-  install: writesProjectScope,
-  learnings: isAnnotationMutation,
+  learnings: (argv) =>
+    hasAnyToken(argv, ["--add", "--delete", "--edit", "--file", "--stdin"]),
   merge: (_argv, positionals) => positionals[0] !== "report",
-  notes: isAnnotationMutation,
+  notes: (argv) =>
+    hasAnyToken(argv, ["--add", "--delete", "--edit", "--file", "--stdin"]),
   package: isPackageMutation,
   packages: isPackageMutation,
   profile: (_argv, positionals) => positionals[0] === "apply",
   schema: (argv, positionals) =>
-    positionals.length > 0 &&
-    !SCHEMA_READ_ACTIONS.has(positionals[0]) &&
+    [
+      "add-field",
+      "add-status",
+      "add-type",
+      "remove-field",
+      "remove-status",
+      "remove-type",
+      "remap-status",
+      "rename-field",
+      "rename-type",
+    ].includes(positionals[0] ?? "") &&
     !(hasAnyToken(argv, ["--infer"]) && !hasAnyToken(argv, ["--apply"])),
   telemetry: (_argv, positionals) =>
     positionals.slice(0, 2).some((token) => ["clear", "flush"].includes(token)),
@@ -203,12 +198,10 @@ const MIXED_COMMAND_CLASSIFIERS: Readonly<
       "--background",
       "--measure",
       "--remove",
-      "--remove-index",
       "--resume",
       "--run",
       "--stop",
     ]),
-  upgrade: writesProjectScope,
   validate: (argv) => hasAnyToken(argv, ["--auto-fix", "--prune-missing"]),
   vcs: (_argv, positionals) =>
     ["abandon", "create", "merge", "propose", "ref-create"].includes(
@@ -553,20 +546,20 @@ export interface TrackerProjectRuntime {
 
 /**
  * Find the project that governs changes to a tracker, wherever the command runs
- * (GH-1917). The tracker is the one a command selects: `path`, else PM_PATH,
- * else discovery from `cwd`. Starting at the tracker's own workspace, the nearest folder with a
- * pin counts, up to the root of the Git repository. Outside a repository, only
- * the nearest folder with a package.json counts besides the workspace, so a
- * manifest further up, in a home folder for example, never governs a project
- * that is not part of it.
+ * (GH-1917). The tracker is `pmRoot`, or the one a command selects: `path`, else
+ * PM_PATH, else discovery from `cwd`. Starting at the tracker's own workspace,
+ * the nearest folder that pins pm counts, up to the root of the Git repository.
+ * Outside a repository, only the nearest folder with a package.json counts
+ * besides the workspace, so a manifest further up, in a home folder for example,
+ * never governs a project that is not part of it.
  */
-export function discoverTrackerProjectRuntime(selection: { cwd: string; path?: string }): TrackerProjectRuntime {
-  const selected = resolvePmRoot(selection.cwd, selection.path);
+export function discoverTrackerProjectRuntime(selection: { cwd: string; path?: string } | { pmRoot: string }): TrackerProjectRuntime {
+  const selected = "pmRoot" in selection ? selection.pmRoot : resolvePmRoot(selection.cwd, selection.path);
   // Writes follow a link, so the folder it leads to counts first, and then the one that holds the link.
   const [workspaceRoot, linkingRoot] = [resolvePhysicalPath(selected), selected].map(resolveWorkspaceRoot);
   for (const projectRoot of new Set([...listGoverningFolders(workspaceRoot), ...listGoverningFolders(linkingRoot)])) {
     const pins = discoverProjectRuntimeVersionPins(projectRoot);
-    if (pins.length > 0) return { projectRoot, pins };
+    if (pins.length > 0 || readDeclaredMinimums(projectRoot).length > 0) return { projectRoot, pins };
   }
   return { projectRoot: workspaceRoot, pins: [] };
 }
@@ -581,28 +574,39 @@ function listGoverningFolders(workspaceRoot: string): string[] {
 }
 
 /**
+ * Lowest version each pm declaration of a manifest allows, also for one that
+ * names no full date version (`2026.9.x`). Opaque references (`latest`,
+ * `workspace:*`) say nothing about a version and are left out; the installed or
+ * locked version governs them.
+ */
+function readDeclaredMinimums(projectRoot: string): Array<{ declaration: string; beforeItemFormatAdmission: boolean }> {
+  const declarations = dependencyDeclarations(readJsonRecord(path.join(projectRoot, "package.json")) ?? {});
+  if (declarations.length === 0) return [];
+  const { minVersion, lt } = createRequire(import.meta.url)("semver") as typeof import("semver");
+  return declarations.flatMap((declaration) => {
+    try {
+      const minimum = minVersion(declaration);
+      return minimum === null ? [] : [{ declaration, beforeItemFormatAdmission: lt(minimum, "2026.10.10") }];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/**
  * Refuse a guarded item format for a tracker whose project pins a pm that cannot
  * refuse it. The project is the one {@link discoverTrackerProjectRuntime} finds,
  * so a pin at the root of a repository also protects the trackers of its packages.
  */
 export function assertTrackerItemFormatGuard(pmRoot: string, formatVersion: number): void {
   if (formatVersion <= BASELINE_ITEM_FORMAT_VERSION) return;
-  assertProjectRuntimeFormatGuard(discoverTrackerProjectRuntime({ cwd: pmRoot, path: pmRoot }).projectRoot, formatVersion);
+  assertProjectRuntimeFormatGuard(discoverTrackerProjectRuntime({ pmRoot }).projectRoot, formatVersion);
 }
 
 /** Refuse guarded-format writes while the owning project still selects a host predating format admission. */
 export function assertProjectRuntimeFormatGuard(projectRoot: string, formatVersion: number): void {
   if (formatVersion <= 1) return;
-  const { minVersion, lt } = createRequire(import.meta.url)("semver") as typeof import("semver");
-  const declaration = dependencyDeclarations(readJsonRecord(path.join(projectRoot, "package.json")) ?? {}).find((specification) => {
-    try {
-      const minimum = minVersion(specification);
-      return minimum !== null && lt(minimum, "2026.10.10");
-    } catch {
-      // Opaque package references are governed by their installed/lock-resolved pin.
-      return false;
-    }
-  });
+  const declaration = readDeclaredMinimums(projectRoot).find((minimum) => minimum.beforeItemFormatAdmission)?.declaration;
   const incompatible = declaration === undefined
     ? discoverProjectRuntimeVersionPins(projectRoot).find((pin) => comparePmDateVersions(pin.version, "2026.10.10") === -1)
     : { version: declaration, source: "package.json" };
@@ -628,38 +632,39 @@ export function stampRequiredItemFormat(metadata: ItemMetadata, pmRoot: string):
   metadata.pm_format_version = requiredFormat;
 }
 
-/** The command of an invocation under the short name of its operation, with its operands and options. */
-interface InvocationReading {
-  command: string;
-  operands: string[];
-  options: readonly string[];
-}
-
-/** Read an invocation once, so `pm workspace config set` and `pm config set` are the same command (pm-1o4d8t). */
-function readInvocation(argv: readonly string[]): InvocationReading | undefined {
-  const terminator = argv.indexOf("--");
-  const options = terminator === -1 ? argv : argv.slice(0, terminator);
-  const words: string[] = [];
-  for (let index = findBootstrapCommandTokenIndex(options) ?? options.length; index < options.length; index += 1) {
-    const token = options[index];
-    if (VALUE_FLAGS.has(token) && consumesBootstrapValue(token, options[index + 1])) index += 1;
-    else if (!token.startsWith("-")) words.push(token.toLowerCase());
+/** Resolve the first command token and index while preserving global option values. */
+function commandTokenFromArgv(
+  argv: readonly string[],
+): { command: string; index: number } | undefined {
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index];
+    if (GLOBAL_VALUE_FLAGS.has(token)) {
+      index += 1;
+      continue;
+    }
+    if (!token.startsWith("-")) return { command: token.toLowerCase(), index };
   }
-  // Every token after the terminator is an operand, and the command itself can be one of them.
-  words.push(...argv.slice(options.length + 1).map((token) => token.toLowerCase()));
-  if (words.length === 0) return undefined;
-  const named = findPmNamespacedCommand(words);
-  const [command, ...operands] = named ? [...named.alias.split(" "), ...words.slice(named.canonical_argv.length)] : words;
-  return { command, operands, options };
+  return undefined;
 }
 
 /** Classify mutation-capable invocations while preserving explicit read modes. */
 export function isProjectMutatingInvocation(argv: readonly string[]): boolean {
-  const invocation = readInvocation(argv);
-  if (!invocation || hasAnyToken(invocation.options, ["--help", "-h", "--dry-run"])) return false;
-  const { command, operands, options } = invocation;
-  return Object.hasOwn(MIXED_COMMAND_CLASSIFIERS, command)
-    ? MIXED_COMMAND_CLASSIFIERS[command](options, operands)
+  const commandToken = commandTokenFromArgv(argv);
+  if (!commandToken) return false;
+  if (hasAnyToken(argv, ["--help", "-h", "--dry-run"])) return false;
+  const { command, index: commandIndex } = commandToken;
+  const positionals: string[] = [];
+  for (let index = commandIndex + 1; index < argv.length; index += 1) {
+    const token = argv[index];
+    if (GLOBAL_VALUE_FLAGS.has(token)) {
+      index += 1;
+      continue;
+    }
+    if (!token.startsWith("-")) positionals.push(token.toLowerCase());
+  }
+  const mixedClassifier = MIXED_COMMAND_CLASSIFIERS[command];
+  return mixedClassifier
+    ? mixedClassifier(argv, positionals)
     : MUTATING_COMMANDS.has(command);
 }
 
@@ -686,7 +691,7 @@ function comparablePins(options: ProjectRuntimeCompatibilityOptions): ProjectRun
 
 /** Inspect whether one invocation is compatible with the project's newest pin. */
 export function inspectProjectRuntimeCompatibility(options: ProjectRuntimeCompatibilityOptions): ProjectRuntimeCompatibilityResult {
-  const command = readInvocation(options.argv)?.command;
+  const command = commandTokenFromArgv(options.argv)?.command;
   const mutating = isProjectMutatingInvocation(options.argv);
   const pins = comparablePins(options);
   const newest = pins[0];

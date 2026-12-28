@@ -116,14 +116,20 @@ describe("direct-caller extension option contract", () => {
       };
       const all = '--from "<value>" --ids "<value>" -S "<value>"';
       expect(refuse(["probe", "edge"]).recovery).toMatchObject({ missing: ["--from", "--ids", "-S"], suggested_retry: `pm --json probe edge ${all}` });
-      expect(refuse(["probe", "edge", "--ids=", "--", "tail"]).recovery.suggested_retry).toBe(`pm --json probe edge ${all} -- tail`);
+      expect(refuse(["probe", "edge", "--", "tail"]).recovery.suggested_retry).toBe(`pm --json probe edge ${all} -- tail`);
       // The value of a global option can have the name of a command.
-      expect(refuse(["--author", "probe", "edges", "-S", "up", "-i", ""]).recovery).toMatchObject({
+      expect(refuse(["--author", "probe", "edges", "-S", "up"]).recovery).toMatchObject({
         missing: ["--from", "--ids"],
-        suggested_retry: 'pm --json --author probe edges -S up --from "<value>" --ids "<value>"',
+        suggested_retry: 'pm --json --author probe edges --from "<value>" --ids "<value>" -S up',
       });
-      const replayed = context.runCli(["--json", "probe", "edge", "--from", "x", "--ids", "7", "-S", "up", "--", "tail"], { expectJson: true });
-      expect(replayed.json).toMatchObject({ options: { from: "x", ids: [7], s: "up" }, args: ["tail"] });
+      // An empty list is there but holds nothing: only the caller can replace it, so no retry repeats it.
+      const emptied = refuse(["probe", "edge", "-S", "up", "-i", ""]).recovery;
+      expect(emptied.missing).toEqual(["--from", "--ids"]);
+      expect(emptied).not.toHaveProperty("suggested_retry");
+      // Operands after the terminator can look like options, and supply none.
+      expect(refuse(["probe", "edge", "--from", "x", "-S", "up", "--", "--ids", "7"]).recovery.missing).toEqual(["--ids"]);
+      const replayed = context.runCli(["--json", "probe", "edge", "--from", "x", "--ids", "7", "-S", "up", "--", "tail", "--unknown", "-S", "down"], { expectJson: true });
+      expect(replayed.json).toMatchObject({ options: { from: "x", ids: [7], s: "up" }, args: ["tail", "--unknown", "-S", "down"] });
     });
   });
 
@@ -187,7 +193,7 @@ describe("direct-caller extension option contract", () => {
         const cliMissingBoth = await cliRefusal(context, ["probe", "option"]);
         expect(cliMissingBoth.recovery).toMatchObject({
           missing: ["--from-tracker", "--tags"],
-          suggested_retry: 'pm probe option --json --from-tracker "<value>" --tags "<value>"',
+          suggested_retry: 'pm probe option --from-tracker "<value>" --tags "<value>" --json',
         });
         expect(cliMissingBoth).not.toHaveProperty("details");
         const replayed = context.runCli(["probe", "option", "--json", "--from-tracker", "x", "--tags", "a"], { expectJson: true });

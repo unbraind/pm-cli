@@ -83,27 +83,36 @@ export type SearchCompactHit = Pick<
 /** Any row a search can give: full, short, or with the fields the caller named. */
 export type SearchResultItem = SearchHit | SearchCompactHit | Record<string, unknown>;
 
-/** Type of one option: `undefined` when the options cannot hold it, `unknown` when nothing is known about it. */
+/** Marks an option that can be left out. Without `strictNullChecks` its type alone does not say so. */
+interface Unset {
+  /** No option value has this field, so none is taken for the mark. */
+  readonly optionIsLeftOut: never;
+}
+
+/** Type of one option, with {@link Unset} when the options may not hold it, and `unknown` when nothing is known about it. */
 type OptionValue<Options, Key extends PropertyKey> = Key extends keyof Options
   ? 0 extends 1 & Options[Key]
     ? unknown
-    : Options[Key]
-  : undefined;
+    : Options[Key] | (Record<never, never> extends Pick<Options, Key> ? Unset : never)
+  : Unset;
+
+/** Whether an option is certainly left out. */
+type IsUnset<Value> = [Value] extends [Unset | undefined] ? true : false;
 
 /** Whether an option is certainly on. Unset is ruled out first: without `strictNullChecks` undefined also extends true. */
-type IsOn<Value> = [Value] extends [undefined] ? false : [Value] extends [true] ? true : false;
+type IsOn<Value> = IsUnset<Value> extends true ? false : [Value] extends [true] ? true : false;
 
 /** Rows of the two fixed forms. A boolean known only at run time can select either. */
 type SearchFormRow<Full, Compact> = IsOn<Full> extends true
   ? SearchHit
   : IsOn<Compact> extends true
     ? SearchCompactHit
-    : [Full | Compact] extends [undefined]
+    : IsUnset<Full | Compact> extends true
       ? SearchCompactHit
       : SearchHit | SearchCompactHit;
 
 /** Whether an option of this type can be left out, also where nothing is known about it. */
-type MayBeUnset<Value> = unknown extends Value ? true : [Extract<Value, undefined>] extends [never] ? false : true;
+type MayBeUnset<Value> = unknown extends Value ? true : [Extract<Value, Unset | undefined>] extends [never] ? false : true;
 
 /**
  * Row type that the options of `PmClient.search` select (GH-1918): the short
@@ -112,8 +121,8 @@ type MayBeUnset<Value> = unknown extends Value ? true : [Extract<Value, undefine
  * any form, so its rows promise none.
  */
 export type SearchRowFor<Options> = Options extends unknown
-  ? [OptionValue<Options, "outputInclude"> | OptionValue<Options, "output_include">] extends [undefined]
-    ? [OptionValue<Options, "fields">] extends [undefined]
+  ? IsUnset<OptionValue<Options, "outputInclude"> | OptionValue<Options, "output_include">> extends true
+    ? IsUnset<OptionValue<Options, "fields">> extends true
       ? SearchFormRow<OptionValue<Options, "full">, OptionValue<Options, "compact">>
       : MayBeUnset<OptionValue<Options, "fields">> extends true
         ? Record<string, unknown> | SearchFormRow<OptionValue<Options, "full">, OptionValue<Options, "compact">>

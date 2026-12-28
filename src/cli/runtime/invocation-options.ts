@@ -273,7 +273,8 @@ function extractCommandScopedOptions(
   // pm-gh1576: expected revisions bind through the invocation scope, never as a command field.
   delete scoped.expectHash;
 
-  const looseOptions = parseLooseCommandOptions(commandArgs);
+  // Commander keeps operands after `--` in the arguments of the command, where they can look like options.
+  const looseOptions = parseLooseCommandOptions((Reflect.get(command, COMMAND_UNREAD_TOKENS) as string[] | undefined) ?? commandArgs);
   for (const [key, value] of Object.entries(looseOptions)) {
     /* c8 ignore next */
     if (scoped[key] === undefined) {
@@ -391,6 +392,8 @@ function isImporterOrExporterCommandPath(registrations: ReturnType<typeof create
 }
 
 const COMMAND_OPTION_TOKENS = Symbol("pm.commandOptionTokens");
+/** Tokens before `--` that the command's own parser did not recognize, for the loose parser. */
+const COMMAND_UNREAD_TOKENS = Symbol("pm.commandUnreadTokens");
 const CAPTURES_OPTION_TOKENS = Symbol("pm.capturesOptionTokens");
 
 /**
@@ -405,7 +408,10 @@ function captureCommandOptionTokens(command: Command): void {
   const parseOptions = command.parseOptions.bind(command);
   command.parseOptions = (argv: string[]) => {
     Reflect.set(command, COMMAND_OPTION_TOKENS, [...argv]);
-    return parseOptions(argv);
+    const parsed = parseOptions(argv);
+    const terminator = parsed.unknown.indexOf("--");
+    Reflect.set(command, COMMAND_UNREAD_TOKENS, terminator === -1 ? parsed.unknown : parsed.unknown.slice(0, terminator));
+    return parsed;
   };
 }
 

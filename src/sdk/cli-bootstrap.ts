@@ -203,11 +203,6 @@ export function parseBootstrapGlobalOptions(
   };
 }
 
-/** Whether a global option reads the next token as its value; undefined for a token that is no global value option. */
-export function globalOptionTakesNextToken(token: string, next: string | undefined): boolean | undefined {
-  return GLOBAL_VALUE_CONSUMING_FLAGS.has(token) ? consumesBootstrapValue(token, next) : undefined;
-}
-
 /** Implements strip global bootstrap tokens for the public runtime surface of this module. */
 export function stripGlobalBootstrapTokens(argv: string[]): string[] {
   const remaining: string[] = [];

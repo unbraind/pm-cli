@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[4]: agent-ux,"area:extensions","gh:1927",recovery
 created_at: "2026-12-28T09:53:09.943Z"
-updated_at: "2026-12-28T11:17:16.800Z"
+updated_at: "2026-12-28T11:44:57.877Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#94b945b9e9dc3dd7808b5087"
 author: "harness:claude-code"
@@ -20,9 +20,10 @@ actual_result: "One refusal per missing option, each with a retry that is refuse
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-f05lsg,related,"2026-12-28T09:53:09.943Z","harness:claude-code","cli:create:dep",detected
   pm-gh1727,related,"2026-12-28T09:53:09.943Z","harness:claude-code","cli:create:dep",detected
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-12-28T09:57:47.584Z","harness:claude-code","Implemented: both validators collect every missing option before they refuse, and the new cli/runtime/missing-options-retry appends all of them to the caller's own command. Direct callers get flag and handler key of each one in details.missing. The command line does not print that list, because it only repeats the options there. A retry after a lone separator is correct as before: extension commands read options behind it too."
   "2026-12-28T11:16:57.120Z","harness:claude-code","A review of the first version found forms of a declaration for which the retry was still wrong. All of them are fixed:\n\n- a declaration with its value name inline (`--from <tracker>`) got no placeholder,\n- an empty entry the caller typed (`--ids=`, `-i \"\"`) stayed in the retry, and a strict list refuses it beside a real one,\n- the options were added after `--`, where nothing is an option,\n- the value of a global option with the name of a command (`--author report sync`) was taken for the command,\n- `--s` counted as the short spelling `-S` of a required flag, which was then not named,\n- a required flag with only an uppercase short letter could never be supplied: Commander stores it as `S`, the handler key is `s`. The handler gets both now, as the documentation promises for `s`,\n- a direct caller that spelled one empty list twice was told about one flag only.\n\nAn integration test runs the declarations through the packaged CLI and replays the retry.\n"
+  "2026-12-28T11:44:57.876Z","harness:claude-code","A second review found more forms of a command line that the retry read wrongly, because it still imitated the parser. It works by construction now:\n\n- The added options follow the name of the command directly. The parser always reads an option there, so neither the value of an earlier option nor a terminator matters any more. The command itself is found once, at the position the CLI dispatches.\n- There is no retry when the caller typed a missing option already, which is a list without an entry. The refusal names it, and only the caller can replace it. The earlier version removed such entries, which went wrong for `-i,` and for a value that the root command had taken.\n- Operands after `--` reach the handler unchanged. They were read as options before: `pm demo -- --weird` was refused as an unknown option, and `-- --ids 1` counted as the required `--ids`.\n- A flag with only a short letter (`-S`) no longer takes the value of another flag with the same handler key (`--s`).\n"
 files[9]:
   - path: src/cli/extension-command-help.ts
     scope: project

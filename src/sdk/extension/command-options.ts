@@ -211,6 +211,8 @@ export function collectLooseCommandOptionKeysForDefinitions(
     for (const key of collectLooseOptionKeys(definition)) {
       keys.add(key);
     }
+    const stored = shortOnlyStoredKey(definition);
+    if (stored !== undefined) keys.add(stored);
   }
   return keys;
 }
@@ -229,6 +231,12 @@ function resolveCanonicalLooseOptionKey(
   return collectLooseOptionKeys(definition)[0] ?? null;
 }
 
+/** The key Commander stores a flag under that has only a short letter, which keeps its case (`-S` -> `S`). */
+function shortOnlyStoredKey({ long, short }: LooseCommandFlagDefinition): string | undefined {
+  const letter = long === undefined && typeof short === "string" ? short.trim().slice(1) : "";
+  return letter.length > 0 && !isUnsafeLooseOptionKey(letter) ? letter : undefined;
+}
+
 /** The handler key of every declaration. */
 function collectCanonicalLooseOptionKeys(definitions: ReadonlyArray<LooseCommandFlagDefinition>): Set<string> {
   return new Set(definitions.map((definition) => resolveCanonicalLooseOptionKey(definition)).filter((key): key is string => key !== null));
@@ -240,6 +248,15 @@ function collectOwnedLooseOptionKeys(definition: LooseCommandFlagDefinition, can
   return collectLooseOptionKeys(definition).filter((key) => key === canonical || !canonicalKeys.has(key));
 }
 
+/** The keys that prove an option was given: a flag with only a short letter that shares its handler key counts by that letter alone. */
+function collectSuppliedLooseOptionKeys(definition: LooseCommandFlagDefinition, definitions: ReadonlyArray<LooseCommandFlagDefinition>, canonicalKeys: ReadonlySet<string>): string[] {
+  const stored = shortOnlyStoredKey(definition);
+  if (stored === undefined) return collectOwnedLooseOptionKeys(definition, canonicalKeys);
+  const handlerKey = resolveCanonicalLooseOptionKey(definition);
+  const isShared = definitions.some((other) => other !== definition && resolveCanonicalLooseOptionKey(other) === handlerKey);
+  return isShared ? [stored] : [...new Set([...collectLooseOptionKeys(definition), stored])];
+}
+
 /**
  * Commander stores a flag that has only an uppercase short letter (`-S`) under
  * `S`, while its handler key is `s`. Deliver the handler key as well, so the
@@ -248,13 +265,11 @@ function collectOwnedLooseOptionKeys(definition: LooseCommandFlagDefinition, can
  */
 export function deliverShortOnlyOptionKeys(options: Record<string, unknown>, definitions: ReadonlyArray<LooseCommandFlagDefinition>): void {
   const handlerKeys = definitions.map((definition) => resolveCanonicalLooseOptionKey(definition));
-  for (const [index, { long, short }] of definitions.entries()) {
+  for (const [index, definition] of definitions.entries()) {
     const handlerKey = handlerKeys[index];
-    if (long !== undefined || typeof short !== "string" || handlerKey === null) continue;
-    const stored = options[short.trim().slice(1)];
-    if (stored !== undefined && options[handlerKey] === undefined && handlerKeys.indexOf(handlerKey) === handlerKeys.lastIndexOf(handlerKey)) {
-      options[handlerKey] = stored;
-    }
+    const stored = shortOnlyStoredKey(definition);
+    if (stored === undefined || handlerKey === null || options[stored] === undefined) continue;
+    if (options[handlerKey] === undefined && handlerKeys.indexOf(handlerKey) === handlerKeys.lastIndexOf(handlerKey)) options[handlerKey] = options[stored];
   }
 }
 
@@ -314,7 +329,7 @@ export function validateLooseCommandOptionsWithFlagDefinitions(
   const labels = collectRefusalListingLabels(definitions, listing);
   const canonicalKeys = collectCanonicalLooseOptionKeys(definitions);
   for (const definition of definitions) {
-    const keys = collectOwnedLooseOptionKeys(definition, canonicalKeys);
+    const keys = collectSuppliedLooseOptionKeys(definition, definitions, canonicalKeys);
     const normalizedLabel = formatLooseOptionLabel(definition);
     for (const key of keys) {
       allowed.add(key);

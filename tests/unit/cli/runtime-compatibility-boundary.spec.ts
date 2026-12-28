@@ -142,13 +142,13 @@ describe("CLI runtime compatibility boundary", () => {
       throw new Error("unreadable");
     });
     try {
-      expect(resolveInvocationProject("/work", ["--pm-path", pmRoot, "create"])).toEqual({ projectRoot: "/work", argv: ["--pm-path", pmRoot, "create"] });
+      expect(resolveInvocationProject("/work", ["--pm-path", pmRoot, "create"])).toEqual({ projectRoot: "/work" });
     } finally {
       working.mockRestore();
     }
   });
 
-  it("judges the folder pm init is given, and hands on the spelling the command reads (pm-rjcxnk, pm-1o4d8t)", async () => {
+  it("judges the folder pm init is given (pm-rjcxnk)", async () => {
     const [pinned, free] = await Promise.all(
       [newerPin, {}].map(async (manifest) => {
         const root = await realpath(await mkdtemp(path.join(tmpdir(), "pm-runtime-init-")));
@@ -169,16 +169,18 @@ describe("CLI runtime compatibility boundary", () => {
         ["init", "--preset", "strict", "--id-prefix", "t-", pinned],
         ["--author", "init", "init", "--defaults", "--", pinned],
         ["init", "t-", "--pm-path", pinned],
+        ["init", pinned, "--path="],
+        ["--", "init", pinned],
+        ["--", "workspace", "init", pinned],
       ]) {
         expect(judged(free, ...argv), argv.join(" ")).toBe(pinned);
       }
       // A prefix is no folder, and the word init elsewhere is no init command.
-      for (const argv of [["init", "t-"], ["init", "--id-prefix", pinned], ["init"], ["list", "init", pinned], ["package", "init", pinned], ["--json"]]) {
+      for (const argv of [["init", "t-"], ["init", "--id-prefix", pinned], ["init"], ["list", "init", pinned], ["package", "init", pinned], ["--json"], ["--"], ["--", "list", pinned]]) {
         expect(judged(free, ...argv), argv.join(" ")).toBe(free);
       }
       // Two folders at once are refused by the command itself.
       expect(resolveInvocationProject(free, ["init", pinned, "--workspace", pinned])).toMatchObject({ projectRoot: free });
-      expect(resolveInvocationProject(free, ["create", "--pmPath", pinned, "Task"]).argv).toEqual(["create", "--pm-path", pinned, "Task"]);
       // The last selection wins, also when it is empty.
       expect(judged(free, "--path", pinned, "create", "--path=")).toBe(free);
       expect(judged(free, "--path=", "create", "--path", pinned)).toBe(pinned);

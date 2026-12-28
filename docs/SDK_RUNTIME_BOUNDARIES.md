@@ -43,11 +43,8 @@ fits the options of `inspectProjectRuntimeCompatibility` and
 `assertProjectRuntimeCompatibility`. A refusal names the file with the pin and
 the project it protects in `required`, and the file in `context.path`.
 
-A command counts as a write by what it does, under its short and its noun-first
-name alike (`pm config set`, `pm workspace config set`). An action of `schema` or
-`assurance` that a pm version does not know counts as a write. Commands that
-change only the global settings or the global package scope (`--global`) are no
-write to a project. The guard for item formats uses the pin of the same project.
+The guard for item formats uses the pin of the same project. The nearest folder
+counts for it even when its range names no full version (`2026.9.x`).
 
 The boundary is bidirectional for history storage. A current runtime also
 refuses a mutation when any package declaration or lockfile pin cannot select a

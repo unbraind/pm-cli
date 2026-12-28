@@ -36,9 +36,6 @@ export interface RuntimeCompatibleCliOptions {
   writeError: (message: string) => void;
 }
 
-/** The project an invocation acts on, and its arguments in the spelling the command reads. */
-export type InvocationProject = Pick<TrackerProjectRuntime, "projectRoot"> & Partial<Pick<TrackerProjectRuntime, "pins">> & { argv: readonly string[] };
-
 /**
  * Find the project whose tracker an invocation acts on, with the selection the
  * command itself uses: the folder `pm init` is given, the option in any accepted
@@ -46,13 +43,14 @@ export type InvocationProject = Pick<TrackerProjectRuntime, "projectRoot"> & Par
  * selection that cannot be read are left to the command, which refuses them
  * before it writes anything.
  */
-export function resolveInvocationProject(cwd: string, argv: readonly string[]): InvocationProject {
+export function resolveInvocationProject(cwd: string, argv: readonly string[]): TrackerProjectRuntime | { projectRoot: string } {
   try {
     const canonical = normalizeBootstrapInvocation([...argv]).argv;
     const { path } = parseBootstrapGlobalOptions(canonical);
-    return { ...discoverTrackerProjectRuntime({ cwd, path: resolveInitArgvTracker(cwd, canonical, path) ?? path }), argv: canonical };
+    const pmRoot = resolveInitArgvTracker(cwd, canonical, path);
+    return discoverTrackerProjectRuntime(pmRoot === undefined ? { cwd, path } : { pmRoot });
   } catch {
-    return { projectRoot: cwd, argv };
+    return { projectRoot: cwd };
   }
 }
 

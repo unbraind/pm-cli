@@ -23,7 +23,7 @@ import { RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH, resolveRuntimeFieldOptionSpellin
 import { ANNOTATION_OPTION_REFUSAL_CODE, repairAnnotationOptionRecovery } from "./runtime/annotation-option-retry.js";
 import { STRICT_CREATE_CLEAR_REFUSAL_REASON, repairStrictCreateClearRecovery } from "./runtime/strict-create-clear-retry.js";
 import { CLOSE_FIELDS_REFUSAL_CODE, repairCloseFieldsRecovery } from "./runtime/close-fields-retry.js";
-import { repairMissingOptionsRecovery } from "./runtime/missing-options-retry.js";
+import { MISSING_OPTIONS_REFUSAL_CODE, repairMissingOptionsRecovery } from "./runtime/missing-options-retry.js";
 import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { applyInvocationAuthorOverride } from "../sdk/invocation-author.js";
 import { attachOutputTokenAccounting } from "../sdk/output-token-accounting.js";
@@ -158,7 +158,7 @@ import {
   commandHasOption,
   ensureCommandPath,
   extensionFlagTakesValueForInvocation,
-  findInvokedExtensionFlag,
+  findInvokedExtensionCommand,
   findCommandByPath,
   normalizeExtensionCommandPath,
   reportExtensionCommandCollision,
@@ -335,11 +335,19 @@ function findInvokedCommandName(argv: string[]): string | undefined {
   return index === undefined ? undefined : program.commands.find((candidate) => candidate.name() === argv[index])?.name();
 }
 
+/**
+ * Whether a repair decided about the retry of this refusal, including one it withheld. The close-fields,
+ * annotation-option, strict-create-clear and missing-options repairs own their retries: message-text inference must
+ * not rebuild one (pm-gh1676, pm-y26mvc, GH-1838, GH-1927), nor read a flag into the stored data a stored-item refusal
+ * quotes (GH-1846). Other refusals keep inference, even when they type their missing operand.
+ */
+function isRetryDecided(argv: readonly string[], recovery: PmCliErrorRecoveryPayload | undefined, code: string | undefined, reason: string | undefined): boolean {
+  if (recovery?.suggested_retry || code === CLOSE_FIELDS_REFUSAL_CODE || code === ANNOTATION_OPTION_REFUSAL_CODE || STORED_ITEM_REFUSAL_CODES.has(String(code)) || reason === STRICT_CREATE_CLEAR_REFUSAL_REASON) return true;
+  return code === MISSING_OPTIONS_REFUSAL_CODE && recovery?.missing !== undefined && findInvokedExtensionCommand(argv, activeRuntimeExtensionCommandDescriptors) !== undefined;
+}
+
 function inferMissingFieldsForRecovery(rawMessage: string, invocationArgv: string[], existingRecovery: PmCliErrorRecoveryPayload | undefined, code: string | undefined, reason: string | undefined): string[] | undefined {
-  // The close-fields, annotation-option and strict-create-clear repairs own their retries, including one they withheld:
-  // message-text inference must not rebuild it (pm-gh1676, pm-y26mvc, GH-1838), nor read a flag into the stored data a
-  // stored-item refusal quotes (GH-1846). Other refusals keep inference, even when they type their missing operand.
-  if (existingRecovery?.suggested_retry || code === CLOSE_FIELDS_REFUSAL_CODE || code === ANNOTATION_OPTION_REFUSAL_CODE || STORED_ITEM_REFUSAL_CODES.has(String(code)) || reason === STRICT_CREATE_CLEAR_REFUSAL_REASON || rawMessage.includes("failed in extension handler (") || !/\b(?:missing|required|requires)\b/i.test(rawMessage)) {
+  if (isRetryDecided(invocationArgv, existingRecovery, code, reason) || rawMessage.includes("failed in extension handler (") || !/\b(?:missing|required|requires)\b/i.test(rawMessage)) {
     return undefined;
   }
   const providedFields = extractProvidedOptionFlags(invocationArgv);
@@ -360,7 +368,7 @@ function inferMissingFieldsForRecovery(rawMessage: string, invocationArgv: strin
     if (providedSet.has(normalized)) {
       return false;
     }
-    return declaredFlags.has(normalized) || extensionFlagTakesValueForInvocation(invocationArgv, commandName, normalized, activeRuntimeExtensionCommandDescriptors) !== undefined;
+    return declaredFlags.has(normalized) || extensionFlagTakesValueForInvocation(invocationArgv, normalized, activeRuntimeExtensionCommandDescriptors) !== undefined;
   });
   return trulyMissing && trulyMissing.length > 0 ? trulyMissing : undefined;
 }
@@ -379,7 +387,7 @@ function resolveRecoverySuggestedRetry(
   const commandName = findInvokedCommandName(invocationArgv);
   const command = commandName ? program.commands.find((candidate) => candidate.name() === commandName) : undefined;
   const missingOption = normalizedMissing ? command?.options.find((option) => option.flags.split(/[ ,|]+/).includes(normalizedMissing)) : undefined;
-  const extensionFlagTakesValue = extensionFlagTakesValueForInvocation(invocationArgv, commandName, normalizedMissing, activeRuntimeExtensionCommandDescriptors);
+  const extensionFlagTakesValue = extensionFlagTakesValueForInvocation(invocationArgv, normalizedMissing, activeRuntimeExtensionCommandDescriptors);
   const missingTokens = normalizedMissing ? (missingOption?.isBoolean() === true || extensionFlagTakesValue === false ? [normalizedMissing] : [normalizedMissing, "<value>"]) : [];
   const suggestedRetry = normalizedMissing ? renderAttemptedCommand([...invocationArgv, ...missingTokens]) : attemptedCommand;
   return suggestedRetry === attemptedCommand ? undefined : suggestedRetry;
@@ -449,10 +457,7 @@ function repairInvocationRecovery(argv: string[], context: PmCliErrorContext | u
   );
   const closeRecovery = repairCloseFieldsRecovery(argv, context.code, outputControlRecovery, scopePrefix);
   const strictCreateRecovery = repairStrictCreateClearRecovery(argv, context.reason, closeRecovery, scopePrefix);
-  const invokedCommand = findInvokedCommandName(argv);
-  return repairMissingOptionsRecovery(argv, rawMessage, context.code, strictCreateRecovery, (flag) =>
-    findInvokedExtensionFlag(argv, invokedCommand, flag, activeRuntimeExtensionCommandDescriptors),
-  );
+  return repairMissingOptionsRecovery(argv, rawMessage, context.code, strictCreateRecovery, findInvokedExtensionCommand(argv, activeRuntimeExtensionCommandDescriptors));
 }
 
 /** Stands in for an empty value so the bootstrap scanner keeps it; tracker resolution trims it back to empty. */

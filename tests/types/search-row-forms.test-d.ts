@@ -58,7 +58,11 @@ async function readForms(): Promise<void> {
   const any: SearchResult = either;
   void any;
 
-  // Options that can be missing give the short form when they are.
+}
+void readForms;
+
+/** Options that can be missing give the short form when they are. */
+async function readMissingOptions(): Promise<void> {
   for (const page of [await client.search("login", maybeFull), await search("login", maybeFull, {})]) {
     for (const row of page.items) {
       const title: string = "item" in row ? row.item.title : row.title;
@@ -67,7 +71,11 @@ async function readForms(): Promise<void> {
       void row.item;
     }
   }
-  void (await client.search<{ full: true }>("login"));
+  // A type argument is no option: without one the rows stay short.
+  for (const page of [await client.search<{ full: true }>("login"), await search<{ full: true }>("login")]) {
+    // @ts-expect-error the row can be the short form
+    void page.items[0]?.item;
+  }
   const forwarded: Parameters<typeof client.search> = ["login", { full: true }];
   void forwarded;
   // The spelling with an underscore selects the same rows and results.
@@ -104,4 +112,4 @@ same<CoreRowFor<object>, CoreCompactHit>(true);
 same<(typeof DEFAULT_COMPACT_SEARCH_FIELDS)[number], Exclude<keyof SearchCompactHit, "highlights">>(true);
 // @ts-expect-error the helper refuses a wrong form
 same<SearchRowFor<{ full: true }>, SearchCompactHit>(true);
-void readForms;
+void readMissingOptions;

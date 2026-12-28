@@ -5,6 +5,7 @@
  */
 import { Command, Option } from "commander";
 import { PM_RELOCATED_COMMAND_ALIASES, resolvePmCommandOperation } from "../sdk/cli-contracts/command-aliases.js";
+import { findBootstrapCommandTokenIndex } from "../sdk/cli-bootstrap.js";
 import { expectHashAdmissionCondition, isExpectHashAdmissibleAction } from "../sdk/lifecycle/item-revision.js";
 import {
   type CliFlagContract,
@@ -153,61 +154,60 @@ export function buildCanonicalExtensionAliases(
   return aliases;
 }
 
-/** How the invoked command declares one flag: whether it takes a value, and every spelling of it. */
-export interface InvokedExtensionFlag {
-  /** Whether the parser reads a value after the flag: always, only when one follows, or never. */
-  arity: ReturnType<typeof resolveExtensionFlagValueContract>["value_arity"];
+/** The extension command an invocation runs. */
+export interface InvokedExtensionCommand {
+  /** Declaration of the command. */
+  descriptor: ExtensionCommandHelpDescriptor;
+  /** Index of the first token after the command's path. */
+  end: number;
+}
+
+/**
+ * Find the extension command an invocation runs: the longest declared path at
+ * the position where the parser reads the command. The value of a global option
+ * before it can have the name of a command, and is never taken for one.
+ */
+export function findInvokedExtensionCommand(
+  invocationArgv: readonly string[],
+  descriptors: ReadonlyMap<string, ExtensionCommandHelpDescriptor>,
+): InvokedExtensionCommand | undefined {
+  const start = findBootstrapCommandTokenIndex([...invocationArgv]);
+  if (start === undefined) return undefined;
+  let invoked: InvokedExtensionCommand | undefined;
+  for (const [path, descriptor] of descriptors) {
+    const words = path.split(" ");
+    const end = start + words.length;
+    if (end > (invoked?.end ?? start) && words.every((word, index) => invocationArgv[start + index] === word)) invoked = { descriptor, end };
+  }
+  return invoked;
+}
+
+/** How a command declares one flag: whether it takes a value, and every spelling of it. */
+export interface DeclaredExtensionFlag {
+  /** Whether the flag reads a value. */
+  takesValue: boolean;
   /** Dashed spellings that supply the flag, the long one first. */
   spellings: string[];
 }
 
-/** Find a flag by one of its spellings in the declaration of the invoked extension command. */
-export function findInvokedExtensionFlag(
-  invocationArgv: readonly string[],
-  commandName: string | undefined,
-  spelling: string | undefined,
-  descriptors: ReadonlyMap<string, ExtensionCommandHelpDescriptor>,
-): InvokedExtensionFlag | undefined {
-  if (!commandName || !spelling) {
-    return undefined;
-  }
-  let descriptor: ExtensionCommandHelpDescriptor | undefined;
-  let matchedTokenCount = 0;
-  for (const [index, token] of invocationArgv.entries()) {
-    if (token !== commandName) {
-      continue;
-    }
-    const commandTokens = invocationArgv.slice(index);
-    for (const [path, candidate] of descriptors.entries()) {
-      const pathTokens = path.split(" ");
-      if (
-        pathTokens.length > matchedTokenCount &&
-        pathTokens.every(
-          (pathToken, pathIndex) => commandTokens[pathIndex] === pathToken,
-        )
-      ) {
-        descriptor = candidate;
-        matchedTokenCount = pathTokens.length;
-      }
-    }
-  }
+/** Find a flag in a command's declaration by one of its spellings. */
+export function findDeclaredExtensionFlag(descriptor: ExtensionCommandHelpDescriptor | undefined, spelling: string): DeclaredExtensionFlag | undefined {
   for (const flag of descriptor?.flags ?? []) {
     // A declaration can carry its value name inline: `--from <tracker>`.
     const spellings = [resolveExtensionLongFlagName(flag.long), flag.short?.trim()].filter((name): name is string => Boolean(name));
-    if (spellings.includes(spelling)) return { arity: resolveExtensionFlagValueContract(flag).value_arity, spellings };
+    if (spellings.includes(spelling)) return { takesValue: resolveExtensionFlagArity(flag).takesValue, spellings };
   }
   return undefined;
 }
 
-/** Resolve whether a registered extension flag consumes a value. */
+/** Resolve whether a flag of the invoked extension command consumes a value; undefined when it declares no such flag. */
 export function extensionFlagTakesValueForInvocation(
-  invocationArgv: string[],
-  commandName: string | undefined,
+  invocationArgv: readonly string[],
   normalizedMissing: string | undefined,
   descriptors: ReadonlyMap<string, ExtensionCommandHelpDescriptor>,
 ): boolean | undefined {
-  const flag = findInvokedExtensionFlag(invocationArgv, commandName, normalizedMissing, descriptors);
-  return flag === undefined ? undefined : flag.arity !== "none";
+  if (!normalizedMissing) return undefined;
+  return findDeclaredExtensionFlag(findInvokedExtensionCommand(invocationArgv, descriptors)?.descriptor, normalizedMissing)?.takesValue;
 }
 
 function toNonEmptyFlagString(value: unknown): string | null {

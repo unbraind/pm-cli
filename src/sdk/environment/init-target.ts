@@ -57,12 +57,14 @@ export function resolveInitInvocation(
   prefixArg: string | undefined;
   target: InitTargetResolution;
 } {
+  // An empty --path selects no tracker, so it does not turn a folder operand into a prefix.
+  const selectedPath = global.path?.trim() ? global.path : undefined;
   const normalizedWorkspace = workspaceArg?.trim();
   if (workspaceArg !== undefined && normalizedWorkspace?.length === 0) {
     throw new PmCliError("--workspace must not be empty", EXIT_CODE.USAGE);
   }
   if (normalizedWorkspace !== undefined) {
-    if (global.path !== undefined || isPathLikeInitTarget(prefixArg)) {
+    if (selectedPath !== undefined || isPathLikeInitTarget(prefixArg)) {
       throw new PmCliError(
         "--workspace cannot be combined with --pm-path/--path or a path-like positional target.",
         EXIT_CODE.USAGE,
@@ -80,7 +82,7 @@ export function resolveInitInvocation(
       },
     };
   }
-  if (global.path === undefined && isPathLikeInitTarget(prefixArg)) {
+  if (selectedPath === undefined && isPathLikeInitTarget(prefixArg)) {
     const named = resolveNamedFolder(cwd, prefixArg!);
     // The folder itself is the target, which --force may turn into a root-level tracker. Only the settings.json of
     // another tool is never taken over (GH-1902).
@@ -91,7 +93,7 @@ export function resolveInitInvocation(
       target: { mode: "tracker-path", tracker_root: positionalTarget },
     };
   }
-  const pmRoot = resolvePmRoot(cwd, global.path);
+  const pmRoot = resolvePmRoot(cwd, selectedPath);
   const currentTrackerRoot = path.join(path.resolve(cwd), ".agents", "pm");
   const discoveredWorkspaceRoot = path.dirname(path.dirname(pmRoot));
   const discovery =
@@ -100,7 +102,7 @@ export function resolveInitInvocation(
     pmRoot,
     prefixArg,
     target:
-      global.path === undefined
+      selectedPath === undefined
         ? {
             mode: "workspace-discovery",
             tracker_root: pmRoot,
@@ -124,10 +126,11 @@ export const INIT_VALUE_OPTIONS: ReadonlySet<string> = new Set(["--agent-guidanc
  * undefined means that the arguments run another command.
  */
 export function resolveInitArgvTracker(cwd: string, argv: readonly string[], selectedPath: string | undefined): string | undefined {
-  const start = findBootstrapCommandTokenIndex(argv);
   const words: string[] = [];
   let workspace: string | undefined;
-  for (let index = start ?? argv.length; index < argv.length; index += 1) {
+  // Without a command before it, the terminator can still be followed by one: `pm -- init <folder>`.
+  const start = findBootstrapCommandTokenIndex(argv) ?? argv.indexOf("--");
+  for (let index = start === -1 ? argv.length : start; index < argv.length; index += 1) {
     const token = argv[index];
     if (token === "--") {
       words.push(...argv.slice(index + 1));
