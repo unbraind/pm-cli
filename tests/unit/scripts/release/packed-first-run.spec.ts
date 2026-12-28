@@ -112,6 +112,8 @@ describe("packed first run", () => {
         "## 60 Second Example\n```bash\npm init\npm create 'example'\npm list\n```",
       ),
     ).toEqual([["init"], ["create", "example"], ["list"]]);
+    // A longer fence closes the block as well.
+    expect(readDocumentedCommands("## A\n```bash\npm next\n````\npm list", "## A")).toEqual([["next"]]);
     // A command named echo stays a command, which pm then refuses; only the shell's echo writes a file.
     expect(readDocumentedCommands("## A\n```bash\npm echo text file.md\necho \"text\" > file.md\n```", "## A")).toEqual([
       ["echo", "text", "file.md"],

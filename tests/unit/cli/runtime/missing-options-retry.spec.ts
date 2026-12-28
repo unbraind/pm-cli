@@ -22,7 +22,7 @@ const descriptor: ExtensionCommandHelpDescriptor = {
 };
 const options = {
   // The parser holds the plain spelling of a declaration with its value name inline.
-  own: (descriptor.flags as Array<{ long: string; short?: string }>).map(({ long, short }) => ({ long: long.split(" ")[0], short })),
+  own: (descriptor.flags as Array<{ long: string; short?: string; value_type?: string }>).map(({ long, short, value_type: type }) => ({ long: long.split(" ")[0], short, required: type !== undefined })),
   inherited: [{ short: "-V", long: "--version" }, { long: "--json" }, { long: "--no-pager" }],
 };
 const code = "missing_required_option";
@@ -72,7 +72,7 @@ describe("retry of a refusal for missing required options (GH-1927)", () => {
   ])("offers none, and keeps the refusal, where pm %s", (_case, argv, spelling) => {
     const recovery = { missing: [spelling] };
     const declared = { ...descriptor, command: argv.join(" "), flags: [{ long: spelling, value_type: "string" }] };
-    expect(repairMissingOptionsRecovery(argv, message, code, recovery, { descriptor: declared, end: 2, isAmbiguous: false }, { own: [{ long: spelling }], inherited: [] })).toBe(recovery);
+    expect(repairMissingOptionsRecovery(argv, message, code, recovery, { descriptor: declared, end: 2, isAmbiguous: false }, { own: [{ long: spelling, required: true }], inherited: [] })).toBe(recovery);
   });
 
   it.each([
@@ -100,9 +100,18 @@ describe("retry of a refusal for missing required options (GH-1927)", () => {
     }
   });
 
-  it("offers none with an option the command did not register, or beside a placeholder the caller typed", () => {
+  it.each([
+    ["is not there", { long: "--input", required: true }, false],
+    ["is one with another short letter", { long: "--id", short: "-i", required: true }, false],
+    ["is a switch", { long: "--id" }, false],
+    ["can stand without its value", { long: "--id", optional: true }, true],
+  ])("looks at the option the command registered: it %s", (_case, registered, isOffered) => {
+    const repaired = repairMissingOptionsRecovery(["gloss", "add"], message, code, { missing: ["--id"] }, invoked(2), { ...options, own: [registered] });
+    expect(repaired?.suggested_retry).toBe(isOffered ? 'pm gloss add --id "<value>"' : undefined);
+  });
+
+  it("offers none beside a placeholder the caller typed", () => {
     const recovery = { missing: ["--id"] };
-    expect(repairMissingOptionsRecovery(["gloss", "add"], message, code, recovery, invoked(2), { ...options, own: [{ long: "--input" }] })).toBe(recovery);
     expect(repairMissingOptionsRecovery(["gloss", "add", "--input", "<value>"], message, code, recovery, invoked(2), options)).toBe(recovery);
   });
 

@@ -23,7 +23,7 @@ import { RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH, resolveRuntimeFieldOptionSpellin
 import { ANNOTATION_OPTION_REFUSAL_CODE, repairAnnotationOptionRecovery } from "./runtime/annotation-option-retry.js";
 import { STRICT_CREATE_CLEAR_REFUSAL_REASON, repairStrictCreateClearRecovery } from "./runtime/strict-create-clear-retry.js";
 import { CLOSE_FIELDS_REFUSAL_CODE, repairCloseFieldsRecovery } from "./runtime/close-fields-retry.js";
-import { assertRedirectedTrackerCompatibility, type JudgedInvocation } from "./runtime/command-target-compatibility.js";
+import { assertRedirectedTrackerCompatibility } from "./runtime/command-target-compatibility.js";
 import { MISSING_OPTIONS_REFUSAL_CODE, type ParsedCommandOptions, repairMissingOptionsRecovery } from "./runtime/missing-options-retry.js";
 import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { applyInvocationAuthorOverride } from "../sdk/invocation-author.js";
@@ -34,6 +34,7 @@ import {
 } from "../sdk/read-output-contracts.js";
 import { runWithReproducibleProcessEnvironment } from "../sdk/reproducibility/process.js";
 import {
+  hasActiveCommandHandler,
   resolveTelemetrySourceAttribution,
   type ActiveExtensionHookContext,
   type ActiveTelemetryCommand,
@@ -1245,7 +1246,7 @@ function admitCliReadOutputOptions(
 }
 
 /** Wrap each action once so validated parser overrides and extension handlers precede the original core action. */
-function wrapProgramActionsForExtensionHandlers(rootProgram: Command, judged: JudgedInvocation): void {
+function wrapProgramActionsForExtensionHandlers(rootProgram: Command, typedPath?: string): void {
   /** Traverse nested command registrations and wrap each action at most once. */
   const visit = (entry: Command): void => {
     const actionEntry = entry as ActionMutableCommand;
@@ -1294,7 +1295,6 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command, judged: Ju
         copyReadOutputInvocationProvenance(actionCommand, commandOptions);
         globalOptions = parserOverride.context.global;
         assertGuardedDispatchUnchanged(dispatchInput, { args: commandArgs, path: globalOptions.path }, commandOptions);
-        assertRedirectedTrackerCompatibility(CLI_VERSION, judged, { command: commandPath, args: commandArgs, options: commandOptions, path: globalOptions.path });
         // Validate importer/exporter positionals on the real dispatch path:
         // these short-circuit before the dynamic action that previously held the
         // only arity validation, so excess positionals could reach handlers.
@@ -1325,6 +1325,8 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command, judged: Ju
           pm_root: pmRoot,
         });
 
+        // A handler of a package acts on the tracker its SDK is bound to, with the options of the override (pm-vo09ia).
+        if (hasActiveCommandHandler(commandPath)) assertRedirectedTrackerCompatibility(CLI_VERSION, typedPath, { command: commandPath, args: commandArgs, options: commandOptions, pmRoot });
         const extensionCommandResult = await runActiveCommandHandler({
           command: commandPath,
           args: commandArgs,
@@ -1357,7 +1359,10 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command, judged: Ju
         // the native handler runs, so its branch rules apply (a files discover override's apply becomes a
         // discovery write), and admission judges it again before the native action writes; finalization reads the
         // same identity (Codex review round 23).
-        recordCliHandlerReadOptions(commandOptions, readCliHandlerOptions(actionCommand), true);
+        const nativeOptions = readCliHandlerOptions(actionCommand);
+        // The native action resolves its tracker from the final global options.
+        assertRedirectedTrackerCompatibility(CLI_VERSION, typedPath, { command: commandPath, args: commandArgs, options: nativeOptions, pmRoot: resolvePmRoot(process.cwd(), globalOptions.path) });
+        recordCliHandlerReadOptions(commandOptions, nativeOptions, true);
         admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, typedGlobalOptions);
         setActiveCommandContext({
           command: commandPath,
@@ -2350,7 +2355,7 @@ async function runPmCliInReproducibleContext(rawArgv: string[], settingsPolicy: 
     if (shouldAttachRichHelpTextForInvocation(invocationArgv)) {
       attachRichHelpText(program, invocationArgv);
     }
-    wrapProgramActionsForExtensionHandlers(program, { argv: rawArgv, path: bootstrapGlobal.path });
+    wrapProgramActionsForExtensionHandlers(program, bootstrapGlobal.path);
     const recoveryHelpDescriptors = await resolveHelpRecoveryDescriptors(helpRequest, bootstrapGlobal);
     const renderedBootstrapJsonHelp = await maybeRenderBootstrapJsonHelp(program, invocationArgv, recoveryHelpDescriptors, rawArgv);
     if (renderedBootstrapJsonHelp) {

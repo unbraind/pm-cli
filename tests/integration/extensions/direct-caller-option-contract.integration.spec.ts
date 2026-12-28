@@ -131,15 +131,20 @@ describe("direct-caller extension option contract", () => {
     });
   });
 
-  // `-t` belongs to `--title`, so that declaration is not registered.
-  it.each([["-t", undefined], ["-K", 'pm create --ticket "<value>" Task Example --json']])("offers a retry only with an option that the core command registered: %s (GH-1927)", async (short, retry) => {
+  // `-t` belongs to `--title`, so a declaration with it is not registered.
+  it.each([
+    ["{ long: '--ticket <id>', short: '-t', required: true }", "--ticket", undefined],
+    ["{ short: '-t', value_type: 'string', required: true }", "-t", undefined],
+    ["{ long: '--ticket <id>', short: '-K', required: true }", "--ticket", 'pm create --ticket "<value>" Task Example --json'],
+    ["{ short: '-K', value_type: 'string', required: true }", "-K", 'pm create -K "<value>" Task Example --json'],
+  ])("offers a retry only with an option that the core command registered: %s (GH-1927)", async (flag, missing, retry) => {
     await withTempPmPath(async (context) => {
       const extensionDir = path.join(context.pmPath, "extensions", "ticket-ext");
       await mkdir(extensionDir, { recursive: true });
       await writeFile(path.join(extensionDir, "manifest.json"), JSON.stringify({ name: "ticket-ext", version: "1.0.0", entry: "./index.mjs", capabilities: ["schema"] }), "utf8");
-      await writeFile(path.join(extensionDir, "index.mjs"), `export default { activate(api) { api.registerFlags('create', [{ long: '--ticket <id>', short: '${short}', required: true }]); } };`, "utf8");
+      await writeFile(path.join(extensionDir, "index.mjs"), `export default { activate(api) { api.registerFlags('create', [${flag}]); } };`, "utf8");
       const { recovery } = JSON.parse(context.runCli(["create", "Task", "Example", "--json"]).stderr) as { recovery: Record<string, unknown> };
-      expect(recovery.missing).toEqual(["--ticket"]);
+      expect(recovery.missing).toEqual([missing]);
       // The test harness puts an output option of its own before the command.
       expect((recovery.suggested_retry as string | undefined)?.replace("--full-changed-fields ", "")).toBe(retry);
     });

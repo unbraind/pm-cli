@@ -8,7 +8,7 @@
 import type { PmCliErrorRecoveryPayload } from "../../sdk/runtime-primitives.js";
 import { normalizeBootstrapInvocation } from "../../sdk/cli-bootstrap.js";
 import { isCopyableRetryArgv, renderPmCommand } from "../argv-utils.js";
-import { findDeclaredExtensionFlag, type InvokedExtensionCommand } from "../extension-command-help.js";
+import { findDeclaredExtensionFlag, type DeclaredExtensionFlag, type InvokedExtensionCommand } from "../extension-command-help.js";
 
 /** The refusal of a command that misses required options. */
 export const MISSING_OPTIONS_REFUSAL_CODE = "missing_required_option";
@@ -39,6 +39,15 @@ interface ParsedOption {
   short?: string;
   /** Long spelling with its dashes. */
   long?: string;
+  /** Whether it reads a value. */
+  required?: boolean;
+  /** Whether it can read a value. */
+  optional?: boolean;
+}
+
+/** Whether a registered option is the one a package declares, not another one that owns a spelling of it. */
+function isDeclaredOption(option: ParsedOption, flag: DeclaredExtensionFlag): boolean {
+  return [option.long, option.short].filter(Boolean).join(" ") === flag.spellings.join(" ") && (option.required === true || option.optional === true) === flag.takesValue;
 }
 
 /** The options the parser reads behind the invoked command. */
@@ -60,7 +69,7 @@ function supplyMissingOptions(argv: readonly string[], missing: readonly string[
   for (const spelling of missing) {
     const flag = findDeclaredExtensionFlag(invoked.descriptor, spelling);
     if (flag === undefined || !flag.isPlain || argv.some((token) => flag.spellings.some((name) => canSpell(token, name)))) return undefined;
-    if (!own.some(({ short, long }) => spelling === short || spelling === long)) return undefined;
+    if (!own.some((option) => isDeclaredOption(option, flag))) return undefined;
     if (inherited.some(({ short, long }) => spelling === short || (long !== undefined && foldOptionKey(spelling) === foldOptionKey(long)))) return undefined;
     added.push(...(flag.takesValue ? [spelling, VALUE_PLACEHOLDER] : [spelling]));
   }

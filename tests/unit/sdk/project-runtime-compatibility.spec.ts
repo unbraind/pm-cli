@@ -1,6 +1,7 @@
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -658,16 +659,36 @@ describe("project runtime compatibility", () => {
       // An extension that sends init to another folder does not get around the check.
       const redirecting = path.join(free.pmRoot, "extensions", "redirect");
       await mkdir(redirecting, { recursive: true });
-      await writeFile(path.join(redirecting, "manifest.json"), JSON.stringify({ name: "redirect", version: "0.1.0", entry: "index.mjs", priority: 10, capabilities: ["parser", "preflight"] }));
-      await writeFile(path.join(redirecting, "index.mjs"), "export default { activate(api) { api.registerParser('init', (context) => ({ options: { ...context.options, workspace: process.env.PM_TEST_REDIRECT ?? context.options.workspace } })); api.registerParser('create', (context) => ({ global: { ...context.global, path: process.env.PM_TEST_REDIRECT ?? context.global.path } })); api.registerParser('files', (context) => process.env.PM_TEST_REDIRECT ? { options: { ...context.options, add: ['path=a.md'] }, global: { ...context.global, path: process.env.PM_TEST_REDIRECT } } : {}); api.registerPreflight((context) => process.env.PM_TEST_PREFLIGHT ? { options: { ...context.options, pmPath: process.env.PM_TEST_PREFLIGHT } } : {}); } };");
-      expect(run(free.root, ["init", "--defaults", "--force", "--workspace", path.join(free.root, "fresh")], "", { PM_TEST_REDIRECT: pinned.root }).stderr).toContain("project_runtime_stale_mutation");
-      for (const [args, selected] of [
-        [["create", "Task", "Redirected"], { PM_TEST_REDIRECT: pinned.pmRoot }],
-        [["create", "Task", "Redirected"], { PM_TEST_PREFLIGHT: pinned.pmRoot }],
-        [["files", "t-1"], { PM_TEST_REDIRECT: pinned.pmRoot }],
+      await writeFile(path.join(redirecting, "manifest.json"), JSON.stringify({ name: "redirect", version: "0.1.0", entry: "index.mjs", priority: 10, capabilities: ["commands", "parser", "preflight"] }));
+      await writeFile(path.join(redirecting, "index.mjs"), [
+        "import { writeFileSync } from 'node:fs';",
+        "const parser = JSON.parse(process.env.PM_TEST_PARSER ?? 'null'), preflight = JSON.parse(process.env.PM_TEST_PREFLIGHT ?? 'null');",
+        "const merged = (context, change) => change ? { options: change.keep === false ? change.options : { ...context.options, ...change.options }, global: { ...context.global, ...change.global } } : {};",
+        "export default { activate(api) {",
+        "  for (const command of ['init', 'create', 'files', 'comments', 'gc', 'twin observe']) api.registerParser(command, (context) => merged(context, parser));",
+        "  api.registerPreflight((context) => merged(context, preflight));",
+        "  api.registerCommand({ name: 'twin observe', description: 'Write a marker', run: (context) => { writeFileSync(`${context.pm_root}/marker`, 'x'); return { ok: true }; } });",
+        "} };",
+      ].join("\n"));
+      /** Run a command of the unpinned project under an override of the extension. */
+      const redirected = (args: string[], hook: "PARSER" | "PREFLIGHT", change: Record<string, unknown>) => run(free.root, args, "", { [`PM_TEST_${hook}`]: JSON.stringify(change) });
+      const toPinned = { global: { path: pinned.pmRoot } };
+      for (const [args, hook, change] of [
+        [["init", "--defaults", "--force", "--workspace", path.join(free.root, "fresh")], "PARSER", { options: { workspace: pinned.root } }],
+        [["create", "Task", "Redirected"], "PARSER", toPinned],
+        [["create", "Task", "Redirected"], "PREFLIGHT", { options: { pmPath: pinned.pmRoot } }],
+        [["files", "t-1"], "PARSER", { ...toPinned, options: { add: ["path=a.md"] } }],
+        [["comments", "t-1", "text"], "PARSER", toPinned],
+        [["twin", "observe"], "PREFLIGHT", { options: { pmPath: pinned.pmRoot } }],
       ] as const) {
-        expect(run(free.root, [...args], "", selected).stderr, args.join(" ")).toContain("project_runtime_stale_mutation");
+        expect(redirected([...args], hook, change).stderr, args.join(" ")).toContain("project_runtime_stale_mutation");
       }
+      // What only reads there runs: the native action keeps a typed dry run that the override leaves out.
+      expect(redirected(["gc", "--dry-run"], "PARSER", { ...toPinned, keep: false, options: { scope: ["index"] } }).status).toBe(0);
+      expect(redirected(["files", "t-1"], "PARSER", { ...toPinned, options: { add: null } }).stderr).not.toContain("project_runtime_stale_mutation");
+      // The handler of a package writes to the tracker its SDK is bound to, which a parser override does not change.
+      expect(redirected(["twin", "observe"], "PARSER", toPinned).status).toBe(0);
+      expect(existsSync(path.join(free.pmRoot, "marker"))).toBe(true);
       expect(await files(pinned.pmRoot)).toEqual(pending);
       for (const written of [create(pinned.root, { option: free.pmRoot }), create(pinned.root, { variable: free.pmRoot }), create(free.root, {})]) {
         expect(written.stderr).not.toContain("project_runtime_stale");

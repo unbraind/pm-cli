@@ -3144,7 +3144,7 @@ export default {
         ],
       });
 
-      _testOnly.wrapProgramActionsForExtensionHandlers(root, { argv: [], path: undefined });
+      _testOnly.wrapProgramActionsForExtensionHandlers(root);
 
       const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
       try {
@@ -3207,7 +3207,7 @@ export default {
         ],
       });
 
-      _testOnly.wrapProgramActionsForExtensionHandlers(root, { argv: [], path: undefined });
+      _testOnly.wrapProgramActionsForExtensionHandlers(root);
 
       const stderr = await captureStderrAsync(async () => {
         await root.parseAsync(["node", "pm", "--pm-path", context.pmPath, "--profile", "demo", "alpha", "--level", "7"]);
@@ -3262,7 +3262,7 @@ export default {
       setActiveExtensionRegistrations(createEmptyExtensionRegistrationRegistry());
       setActiveExtensionCommands({ overrides: [], handlers: [] });
 
-      _testOnly.wrapProgramActionsForExtensionHandlers(root, { argv: [], path: undefined });
+      _testOnly.wrapProgramActionsForExtensionHandlers(root);
       await root.parseAsync(["node", "pm", "--pm-path", context.pmPath, "demo", "alpha"]);
 
       expect(originalValue).toBe("alpha");
@@ -3318,7 +3318,7 @@ export default {
           ],
         });
         _testOnly.setActiveRuntimeExtensionCommandDescriptorsForTest(descriptors);
-        _testOnly.wrapProgramActionsForExtensionHandlers(root, { argv: [], path: undefined });
+        _testOnly.wrapProgramActionsForExtensionHandlers(root);
         return root;
       };
       const importerDescriptor = (args: ExtensionCommandHelpDescriptor["arguments"]): ExtensionCommandHelpDescriptor => ({
@@ -3428,7 +3428,7 @@ export default {
       });
       setActiveExtensionCommands({ overrides: [], handlers: [] });
 
-      _testOnly.wrapProgramActionsForExtensionHandlers(root, { argv: [], path: undefined });
+      _testOnly.wrapProgramActionsForExtensionHandlers(root);
       await root.parseAsync(["node", "pm", "--pm-path", context.pmPath, "collect", "original"]);
 
       expect(observedValues).toEqual(["rewritten", "original"]);
@@ -3465,7 +3465,7 @@ export default {
       });
       setActiveExtensionCommands({ overrides: [], handlers: [] });
 
-      _testOnly.wrapProgramActionsForExtensionHandlers(root, { argv: [], path: undefined });
+      _testOnly.wrapProgramActionsForExtensionHandlers(root);
       await root.parseAsync(["node", "pm", "--pm-path", context.pmPath, "mutate", "--original"]);
 
       expect(observedOptions).toMatchObject({

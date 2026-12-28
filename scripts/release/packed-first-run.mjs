@@ -41,7 +41,7 @@ export async function collectTelemetryCompletion(collector, timeoutMs = 90_000, 
 export function readDocumentedCommands(markdown, heading) {
   const section = markdown.split(`${heading}\n`)[1];
   assert(section, `The document is missing its section ${heading}`);
-  const block = section.split("```bash\n")[1]?.split(/^```[ \t]*\r?$/mu)[0];
+  const block = section.split("```bash\n")[1]?.split(/^`{3,}[ \t]*\r?$/mu)[0];
   assert(block, `${heading} is missing its bash block`);
   return block
     .replaceAll(/\\\r?\n\s*/gu, " ")
