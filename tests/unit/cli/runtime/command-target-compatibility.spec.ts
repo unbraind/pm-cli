@@ -66,6 +66,9 @@ describe("a command that an extension sends to another tracker (pm-vo09ia)", () 
     ["create", { dryRun: false }],
     ["comments t-1 text"],
     ["notes t-1 text"],
+    ["create Task --dry-run"],
+    ["create Task -h"],
+    ["files t-1 --help", { add: "path=a.md" }],
   ])("takes %s with the options %j for a write", (line, options) => {
     expect(judgeRedirection(undefined, pinned, line, options)).toThrow(refusal);
   });
@@ -77,6 +80,7 @@ describe("a command that an extension sends to another tracker (pm-vo09ia)", () 
     ["health", { refresh: false }],
     ["comments t-1", { limit: 5 }],
     ["get t-1 text"],
+    ["files t-1 --add"],
     // It is judged by the current folder, whatever tracker is selected.
     ["telemetry clear"],
   ])("lets %s with the options %j run there", (line, options) => {

@@ -57,7 +57,9 @@ function optionFlags([key, value]: [string, unknown]): string[] {
 function dispatchedArgv({ command, args, options }: DispatchedCommand): string[] {
   // A text behind the id adds an entry; the write policy knows only the option for it (pm-1o4d8t).
   const text = /^(?:comments|learnings|notes)$/u.test(command) && args.length > 1 ? ["--add"] : [];
-  return [...command.split(" "), ...args, ...text, ...Object.entries(options).flatMap(optionFlags)];
+  // An operand is data, also when it reads like a switch: a title "--dry-run" makes no preview.
+  const operands = args.map((operand) => operand.replace(/^-+/u, ""));
+  return [...command.split(" "), ...operands, ...text, ...Object.entries(options).flatMap(optionFlags)];
 }
 
 /**
