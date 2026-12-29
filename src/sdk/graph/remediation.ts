@@ -181,7 +181,7 @@ const FINDING_STEP_TEMPLATES: Record<
     op: "remove",
     confidence: "high",
     rationale:
-      'The dependency row is stored more than once on the holder. Stating the relation again (pm update <holder> --dep "id=<target>,kind=<kind>", with the source_kind the subject names, and --allow-unresolved-deps when the target no longer exists) keeps the first row and removes its repeats; rows whose target is stored without the id prefix need --replace-deps with every relation of the holder — graph semantics are unchanged.',
+      'The dependency row is stored more than once on the holder. Stating the relation again (pm update <holder> --dep "id=<target>,kind=<kind>", with the source_kind the subject names, and --allow-unresolved-deps when the target no longer exists) keeps the first row and removes its repeats — graph semantics are unchanged. A target stored without the id prefix is another node than the full id: inspect such rows, and when the full id is meant, state every relation of the holder with --replace-deps.',
   },
   legacy_duplicate_dependency_row: {
     op: "waive",
