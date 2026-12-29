@@ -108,9 +108,12 @@ with `--expect-hash` needs the `item_hash` that `pm get` reports after it.
 A run stores one outcome for all of its tests and up to 32 of their commands. A
 later run of only some tests (`--match`, `--only-index`) therefore does not
 clear the others, and neither does a run of one of two tests with the same
-command: run them all before the close. A run of all linked tests says so in
-`linked_tests`, so it settles an item with more than 32 commands as well. Tests
-that were never recorded or are no longer linked count for nothing.
+command: run them all before the close. `pm test <id> --run` without a selection
+says in `linked_tests` that it had every linked test, so it settles an item with
+more than 32 commands as well. A run that skipped a command clears nothing where
+it does not list all of them, for example when `pm test-all` ran the same
+command for another item. Tests that were never recorded or are no longer linked
+count for nothing.
 
 The check leaves out duplicates, whose work another item tracks, a test that the
 closing update itself links, and workspaces that do not record runs. An update,
