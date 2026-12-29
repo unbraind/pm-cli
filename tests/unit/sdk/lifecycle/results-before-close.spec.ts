@@ -164,6 +164,7 @@ describe("resultsBeforeEnd", () => {
     ["no history", [], undefined],
     ["an item created as closed", [entry("create", set("id", "pm-a"), set("status", "closed"), set("expected_result", "E"))], undefined],
     ["an item restored after its deletion", [created, closed, entry("delete", { op: "remove", path: "/metadata/status" }, { op: "remove", path: "/metadata/expected_result" }), entry("restore", set("status", "closed"), set("expected_result", "Proof"))], { expected_result: "E" }],
+    ["another item imported as closed after a deletion", [created, entry("delete", { op: "remove", path: "/metadata/status" }), entry("import", set("status", "closed"))], undefined],
     ["an item created again as closed after its deletion", [created, entry("delete", { op: "remove", path: "/metadata/status" }), entry("create", set("status", "closed"))], undefined],
     ["the state around a damaged record", [created, entry("update", { op: "remove", path: "/metadata/none" }), closed], { expected_result: "E" }],
     ["a record of the whole item", [entry("create", { op: "replace", path: "", value: { metadata: { status: "open", expected_result: "E" }, body: "" } }), closed], { expected_result: "E" }],

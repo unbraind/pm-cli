@@ -880,10 +880,10 @@ function collectFailedTestWarnings(
   // The recorded run is a change of the item, so a guard on the revision before it refuses the repeated write.
   const isGuarded = activeItemRevisionExpectations(context.pmRoot)?.length !== 0;
   const required = `Record a passing run of all linked tests with ${rerun}, then repeat the same ${context.routed ? "update" : "close"}${isGuarded ? " with the item_hash that pm get reports after the run" : ""}.`;
-  const retry = repeatClose(id, ["<why the failed run does not count>"], context, new Set(["--validate-close"]));
+  const retry = repeatClose(id, ["<why the failed run does not count>"], context, new Set(["--validate-close", ...(context.routed ? ["--message"] : [])]));
   const exception = typeof retry === "string"
     ? `Where the failure does not count, repeat the same SDK close with validateClose "warn" and the reason why; ${retry}.`
-    : `Where the failure does not count, ${context.routed ? "only pm close takes the reason why. It stores none of the other edits of this update" : "close with the reason why"}: ${renderPmCommand([...retry, "--validate-close", "warn"])}`;
+    : `Where the failure does not count, ${context.routed ? "only pm close takes the reason why. It stores the closure and none of the other fields of this update" : "close with the reason why"}: ${renderPmCommand([...retry, "--validate-close", "warn"])}`;
   throw new PmCliError(`Cannot close item ${id}: its linked tests failed when they last ran (${failures}).`, EXIT_CODE.USAGE, {
     code: "close_linked_test_failed",
     required,

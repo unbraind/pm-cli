@@ -43,9 +43,11 @@ function resultsOf(metadata: Readonly<Record<string, unknown>>): ItemResults {
  */
 export function resultsBeforeEnd(history: readonly HistoryEntry[], statusRegistry: RuntimeStatusRegistry): ItemResults | undefined {
   let lastActive: ItemResults | undefined;
+  let isDeleted = false;
   followRecordedFields(history, ["status", ...RESULT_KEYS], ({ status, ...results }, op) => {
-    // An item created after a deletion is another one; a restored one goes on from its history.
-    if (op === "create") lastActive = undefined;
+    // What a create or an import stores after a deletion is another item; a restored one goes on from its history.
+    if (isDeleted && op !== "restore") lastActive = undefined;
+    isDeleted = status === undefined;
     // A deleted item has no status, and one the workspace no longer has does not say whether the item was active.
     const known = normalizeStatusInput(status, statusRegistry);
     if (known !== undefined && !isTerminalStatus(known, statusRegistry)) lastActive = resultsOf(results);

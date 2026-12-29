@@ -56,6 +56,7 @@ describe("readFailedTestRuns", () => {
     ["a failed run of more tests than it stores", item(["last"], [run("1", "failed", MANY, { passed: 32 })]), ["1 of 33 tests in 1"]],
     ["a passed run of more tests than it stores, for a test it does not list", item(["a"], [failedA, run("2", "passed", MANY, { passed: 33 })]), []],
     ["the same run, for a test it lists", item(["c0", "z"], [run("1", "failed", ["c0"]), run("2", "passed", MANY, { passed: 33 })]), []],
+    ["the same run, for two tests with a command it lists once", item(["c0", "c0"], [run("1", "failed", ["c0"]), run("2", "passed", MANY, { passed: 33 })]), []],
     ["the same run with skipped tests", item(["c0"], [run("1", "failed", ["c0"]), run("2", "passed", MANY, { passed: 31, skipped: 2 })]), A],
   ])("reads %s", (_name, metadata, expected) => {
     expect(readFailedTestRuns(metadata)).toEqual(expected);
@@ -204,11 +205,11 @@ describe("a closure over a recorded test failure", () => {
   it("is judged the same way for an update that closes the item, the client and MCP", async () => {
     await withFailedRun(async ({ context, client, id }) => {
       await strictByDefault(context);
-      const updated = await refused(runUpdate(id, { status: "closed", closeReason: "Done", ...EVIDENCE, title: "Renamed" }, { path: context.pmPath }));
+      const updated = await refused(runUpdate(id, { status: "closed", closeReason: "Done", ...EVIDENCE, title: "Renamed", message: "Rename" }, { path: context.pmPath }));
       expect(updated.context).toMatchObject({
         code: "close_linked_test_failed",
         required: expect.stringMatching(/then repeat the same update\.$/u),
-        nextSteps: [expect.any(String), expect.stringMatching(/only pm close takes the reason why\. It stores none of the other edits of this update: .*--validate-close warn$/u)],
+        nextSteps: [expect.any(String), expect.stringMatching(/only pm close takes the reason why\. It stores the closure and none of the other fields of this update: (?!.*--message).*--validate-close warn$/u)],
       });
       const owner = { pmRoot: context.pmPath };
       const guards = [{ id, itemHash: (await readItemRevision(id, owner)).item_hash }];
