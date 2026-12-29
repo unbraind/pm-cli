@@ -1926,6 +1926,27 @@ function rejectEmptyIncludeProjection(
   );
 }
 
+/** A copy of the result whose rows hold only the selected fields. A row that is no object stays as it is. */
+function projectRowFields(result: Record<string, unknown>, selectors: readonly string[]): Record<string, unknown> {
+  return mapReadOutputRows({ ...result }, (entry) => isRecord(entry) ? projectRecordFields(entry, selectors) : entry);
+}
+
+/**
+ * The rows of a selection that names row fields beside envelope fields, such as
+ * `id,total`. The envelope stays whole then, as for row fields alone. Undefined
+ * when the selection names a whole row collection or no field that a row has.
+ */
+function projectMixedSelection(
+  result: Record<string, unknown>,
+  rows: readonly string[],
+  selectors: readonly string[],
+): Record<string, unknown> | undefined {
+  const rowFields = selectors.filter((selector) => !Object.hasOwn(result, selector.split(".")[0]!));
+  if (rowFields.length === 0 || selectors.some((selector) => rows.includes(selector))) return undefined;
+  const shaped = projectRowFields(result, rowFields);
+  return countPopulatedRows(result) === 0 || countPopulatedRows(shaped) > 0 ? shaped : undefined;
+}
+
 /** Project declared rows or envelope sections while refusing selectors that empty every row. */
 function applyIncludeProjection(
   command: PmReadOutputSurface,
@@ -1949,16 +1970,15 @@ function applyIncludeProjection(
       !rows.some((rowPath) => selector.startsWith(`${rowPath}.`)),
   );
   if (rows.length > 0 && (!selectedRoot || qualifiedRowSelectors.length > 0)) {
-    const projected = { ...result };
     const rowSelectors =
       qualifiedRowSelectors.length > 0 ? qualifiedRowSelectors : selectors;
-    const shaped = mapReadOutputRows(projected, (entry) =>
-      isRecord(entry) ? projectRecordFields(entry, rowSelectors) : entry,
-    );
+    const shaped = projectRowFields(result, rowSelectors);
     rejectEmptyIncludeProjection(command, result, shaped, rowSelectors);
     // Row-field shaping can drop the owners of nested continuation paths (checks.0.details.rows).
     return reconcileReadRowContract(shaped);
   }
+  const mixed = projectMixedSelection(result, rows, selectors);
+  if (mixed !== undefined) return reconcileReadRowContract(mixed);
   // A root selection can drop declared row collections; the row contract then
   // declares only what the delivered envelope still carries (pm-obaoqg).
   return reconcileReadRowContract(

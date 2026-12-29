@@ -103,6 +103,10 @@ describe("the write paths", () => {
       const updated = await create("Updated");
       await client.update(updated, { dep });
       await client.update(updated, { blockedBy: target });
+      // A blocker of the scalar that is stated by itself stays one row, and none is reported as removed.
+      const waiting = await create("Waiting", { blockedBy: target });
+      expect((await client.update(waiting, { dep })).warnings ?? []).toEqual([]);
+      expect(await rows(waiting)).toEqual([[target, "blocked_by", "cli:update:dep"]]);
       expect(await rows(updated)).toEqual([[target, "blocked_by", "cli:update:dep"]]);
 
       expect(await client.run("update-many", { options: { ids: [created, updated].join(","), dep } })).toMatchObject({ outcome: "no_effect", updated_count: 0, skipped_count: 2, ids: [] });

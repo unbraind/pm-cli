@@ -2,21 +2,22 @@ id: pm-gh1931
 title: "GH-1931: completed_at follows different rules in create and update, and items in a custom done status never get a day"
 description: "Create accepts a completion time only for the close status, update accepts it for every terminal status, canceled included. An item that reaches a custom status with the role terminal_done gets no completion time."
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[4]: "area:cli","area:sdk","gh:1931",lifecycle
 created_at: "2026-12-28T20:01:28.577Z"
-updated_at: "2026-12-28T23:00:35.000Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#e5946955c7d1d494a4f1c55e"
+updated_at: "2026-12-29T00:07:03.905Z"
+closed_at: "2026-12-29T00:04:39.735Z"
+completed_at: "2026-12-29T00:04:39.735Z"
 author: "harness:claude-code"
 estimated_minutes: 150
 acceptance_criteria: "Create, update, close and the bulk paths decide by the role terminal_done whether an item can have a completion time; an item that is created in or moves to a custom done status gets completed_at, or the day the caller gives; a canceled item is refused a completion time with a message that names the statuses that take one; stored items with an older value stay readable and editable; tests cover the CLI, the SDK and a bulk update; the contract note says what update refuses now"
 parent: pm-doxj
 risk: medium
 confidence: 95
-expected_result: "Create and update accept a completion time for closed and for custom done statuses, refuse it for canceled, and reaching a done status stores one"
-actual_result: "Create refuses it for a custom done status, update accepts it for canceled, and a custom done status stores none"
+resolution: "One rule for create, update, close, bulk updates and item batches: the close status and the role terminal_done take or get a completion time. A move to canceled or active work clears it. closing done work keeps it."
+expected_result: "Create and update follow one rule, and an item in a custom done status has its day"
+actual_result: An accepted item takes the given day or gets the time of the write; canceled is refused in create and update; a repeated status dates nothing
 dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-somai8,related,"2026-12-28T20:01:28.577Z","harness:claude-code","cli:create:dep",detected
   pm-x6n4ug,related,"2026-12-28T20:01:28.577Z","harness:claude-code","cli:create:dep",detected
@@ -36,4 +37,18 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
 docs[2]{path,scope,note}:
   docs/COMMANDS.md,project,completion time per status
   docs/SDK.md,project,rule and migration note
+close_reason: "Every status that says the work was done has a completion time, and no other status has one"
+contract_change:
+  api: completed_at in create and update
+  before: "Create refused completedAt for a custom done status, update accepted it for a canceled item, and a move to a custom done status stored no time"
+  after: "Every status with the role terminal_done takes or gets a completion time like the close status; a canceled item is refused, and a move from done to canceled clears the time"
+  migrate: Do not send completedAt for a canceled item; pass the close status and the terminal_done statuses to planCompletedAtBackfill
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1931
+  gate_id: completion-time
+  negative_control: "With only the close status counted as done, seven tests of completion-time.spec.ts fail"
+  local_checks[1]: tests/unit/sdk/lifecycle/completion-time.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: "Filed from GH-1931: https://github.com/unbraind/pm-cli/issues/1931\n\n## Observed\n\nReproduced on the build of 2026-12-28 in an empty workspace with the custom status `accepted` (role `terminal_done`):\n\n| Step | Result |\n| --- | --- |\n| create in `accepted` with `--completed-at` | refused, exit 2: requires the create status \"closed\" |\n| create in `accepted` without a day | stored without `completed_at` and `closed_at` |\n| update that item with `--completed-at` | exit 0, the day is stored |\n| update an open item to `accepted` | stored without `completed_at` and `closed_at` |\n| create in `canceled`, then update with `--completed-at` | exit 0, the day is stored although a canceled item was not completed |\n| update an open item with `--completed-at` | refused, exit 2 |\n| close an open item | both times are stored |\n\n## Cause\n\n- `resolveCreateCloseReason` in `src/sdk/lifecycle/create.ts` compares the status with the one close status of the registry.\n- `src/sdk/lifecycle/update.ts` asks only whether the item is or becomes terminal, so a canceled status passes too.\n- Only a transition to the close status writes the times.\n\nThe registry already has the right set, `terminal_done_statuses`. The completion check of validate and the workspace memory read it.\n\n## Suggested change\n\nOne shared rule for create, update and the bulk paths: a status with the role `terminal_done` has a completion time, another one has none. Reaching such a status writes `completed_at` when the caller gives none.\n\nRefusing the day on a canceled item narrows what update accepts today, so it needs a contract note. Items that already have such a day must stay readable and must stay editable in other fields.\n\n## Consumer\n\nAn importer reports in the issue that it leaves the day of such items out and says so in its receipt. Its case for the acceptance: import an item with a custom done status and a day, export it again, and lose nothing; a canceled item with a day is still refused."

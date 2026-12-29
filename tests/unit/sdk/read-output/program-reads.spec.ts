@@ -144,6 +144,15 @@ describe("a form that is switched off (pm-i3th24)", () => {
       for (const limit of ["0", "0.5"]) expect(await client.search("Row", { mode: "keyword", limit })).not.toHaveProperty("total");
       expect(await client.search("Row", { mode: "keyword", limit: "0", count: true })).toMatchObject({ total: 1 });
       expect(await client.search("Absent", { mode: "keyword" })).toMatchObject({ count: 0, total: 0 });
+      // A selection can name a row field beside total. It keeps the rows, also when there are none.
+      const outputInclude = "id,total";
+      for (const read of [client.list({ outputInclude }), client.search("Row", { mode: "keyword", outputInclude })]) {
+        expect(await read).toMatchObject({ items: [{ id: expect.any(String) }], total: 1 });
+      }
+      expect(await client.search("Absent", { mode: "keyword", outputInclude })).toMatchObject({ items: [], total: 0 });
+      expect(await client.list({ outputInclude: "total" })).not.toHaveProperty("items");
+      expect(await client.list({ outputInclude: "absent_field,total" })).not.toHaveProperty("items");
+      expect((await client.list({ outputInclude: "id,items" })).items[0]).toHaveProperty("title");
     });
   }, 30_000);
 
