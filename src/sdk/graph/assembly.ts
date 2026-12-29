@@ -171,6 +171,14 @@ function compareCaseFoldedText(left: string, right: string): number {
   return 0;
 }
 
+/**
+ * The source of a row that the `blocked_by` scalar wrote. Repeats that all come
+ * from it name it, so folding them leaves the row to the scalar.
+ */
+function scalarSourceKind(sourceKind: string | undefined): string | undefined {
+  return isBlockedByScalarSourceKind(sourceKind) ? sourceKind : undefined;
+}
+
 /** Count one holder's dependency rows by kind and case-insensitive target, and by provenance when a caller stated the source. */
 function countDependencyRowIdentities(
   item: DependencyReferenceHolder,
@@ -191,11 +199,10 @@ function countDependencyRowIdentities(
     const source = statedDependencySourceKind(legacyDependency.source_kind);
     const key = `${kind}\u0000${dependencyTargetKey(target, legacyDependency.source_kind)}\u0000${source === undefined ? "" : dependencyProvenanceKey(legacyDependency)}`;
     const existing = occurrences.get(key);
-    // Repeats that all come from the blocked_by scalar name its source, so folding them leaves the row to the scalar.
-    const named = source ?? (isBlockedByScalarSourceKind(legacyDependency.source_kind) ? legacyDependency.source_kind : undefined);
+    const named = source ?? scalarSourceKind(legacyDependency.source_kind);
     if (existing) {
       existing.count += 1;
-      if (named === undefined) existing.source_kind = undefined;
+      existing.source_kind = named && existing.source_kind;
     } else occurrences.set(key, { target_id: target, kind, source_kind: named, count: 1 });
   }
   return occurrences;
