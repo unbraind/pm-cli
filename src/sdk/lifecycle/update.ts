@@ -2428,8 +2428,8 @@ function applyDependencyMutations(
   const storedDependencies = context.clearItemMetadataKeys.has("dependencies") ? [] : (document.metadata.dependencies ?? []);
   const { additions } = context.dependencyUpdates;
   if (context.dependencyRemovals.length > 0) {
-    // An addition that a stored row covers adds none, so a selector cannot match it.
-    const added = additions.filter((addition) => addDependencies(storedDependencies, [addition]).includes(addition));
+    // An addition that a stored row or an earlier addition covers adds none, so a selector cannot match it.
+    const added = addDependencies([], additions.filter((addition) => addDependencies(storedDependencies, [addition]).includes(addition)));
     assertDependencyRemovalSelectorsMatch([...storedDependencies, ...added], context.dependencyRemovals, document.metadata.id);
   }
   // A row this request removes does not stand for one that it adds.

@@ -40,16 +40,18 @@ export function completionTimeOfCreate(given: string | undefined, status: ItemSt
  * Keep the completion time in step with a move between statuses. Work that gets
  * done has the time of the move, also when an earlier release stored a time
  * while the item was open or canceled, and work that turns out not to be done
- * loses its time. A repeated status, or a move from done to done, establishes no
- * new time. Only a closed item without any time gets the one that its closing
- * time gets. Returns whether the stored time changed.
+ * loses its time, as does a time of an earlier release when an item moves between
+ * statuses that are not done. A repeated status, or a move from done to done,
+ * changes nothing. Only a closed item without any time gets the one that its
+ * closing time gets. Returns whether the stored time changed.
  */
 export function settleCompletionTime(metadata: ItemMetadata, previousStatus: ItemStatus, registry: RuntimeStatusRegistry, now: string): boolean {
   const held = metadata.completed_at ?? undefined;
   const done = isDoneStatus(metadata.status, registry);
   const wasDone = isDoneStatus(previousStatus, registry);
   const isUndatedClosure = done && held === undefined && metadata.closed_at === now;
-  if (done === wasDone && !isUndatedClosure) return false;
+  const keeps = done ? wasDone && !isUndatedClosure : metadata.status === previousStatus;
+  if (keeps) return false;
   if (done) metadata.completed_at = now;
   else delete metadata.completed_at;
   return metadata.completed_at !== held;

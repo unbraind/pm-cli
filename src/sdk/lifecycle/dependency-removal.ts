@@ -9,12 +9,13 @@ import { dependencyProvenanceKey, dependencyTargetKey, statedDependencySourceKin
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import type { Dependency } from "../../types/index.js";
+import { storedRelationKind } from "./dependency-additions.js";
 
 /** Selects stored dependency rows for `--dep-remove`; `id` is absent only for the kind-wide form. */
 export interface DependencyRemovalSelector {
   /** Absent only for the explicit kind-wide form `kind=<kind>` (pm-4yxzvd). */
   id?: string;
-  /** Exact stored relationship kind the row must carry. */
+  /** Relationship kind the row must carry, in any stored spelling of it. */
   kind?: string;
   /** Stored provenance source kind the row must carry, compared case-insensitively. */
   source_kind?: string;
@@ -50,7 +51,7 @@ export function matchesDependencySelector(
   ) {
     return false;
   }
-  if (selector.kind && value.kind !== selector.kind) {
+  if (selector.kind && storedRelationKind(value) !== storedRelationKind({ kind: selector.kind })) {
     return false;
   }
   if (

@@ -12,7 +12,7 @@
  * churn (bodies, comments) does not enter the digest at all. Every lookup
  * reports hit/miss observability so envelopes can explain their freshness.
  */
-import { dependencyProvenanceKey, statedDependencySourceKind } from "../../core/item/dependency-reference.js";
+import { dependencyProvenanceKey, isBlockedByScalarSourceKind, statedDependencySourceKind } from "../../core/item/dependency-reference.js";
 import { createHash } from "node:crypto";
 import { stableStringify } from "../../core/shared/serialization.js";
 import type { Dependency, ItemStatus } from "../../types/index.js";
@@ -56,7 +56,9 @@ function fingerprintLine(
         return "";
       const dependency = rawDependency as Partial<Dependency>;
       // Provenance tells rows with a stated source apart, so it decides which rows the audit reports as repeats.
-      const provenance = statedDependencySourceKind(dependency.source_kind) === undefined ? "" : `\u0003${dependencyProvenanceKey(dependency)}`;
+      // The audit also names the source of repeats that all come from the blocked_by scalar.
+      const unstated = isBlockedByScalarSourceKind(dependency.source_kind) ? `\u0003${dependency.source_kind}` : "";
+      const provenance = statedDependencySourceKind(dependency.source_kind) === undefined ? unstated : `\u0003${dependencyProvenanceKey(dependency)}`;
       return `${typeof dependency.kind === "string" ? dependency.kind : "related"}:${
         typeof dependency.id === "string" ? dependency.id : ""
       }${provenance}`;

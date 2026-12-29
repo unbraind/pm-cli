@@ -29,6 +29,8 @@ describe("dependency removal primitives", () => {
     expect(matchesDependencySelector(row, { id: "PM-A", author: "agent", source_kind: "CLI:UPDATE:DEP", created_at: "2026-01-01T00:00:00.000Z" })).toBe(true);
     expect(matchesDependencySelector(row, { id: "pm-b" })).toBe(false);
     expect(matchesDependencySelector(row, { kind: "related" })).toBe(false);
+    // A row stored under an older spelling of the kind is found by the kind it stands for.
+    expect(matchesDependencySelector({ ...row, kind: "depends_on" }, { kind: "blocked_by" })).toBe(true);
     expect(matchesDependencySelector(row, { id: "pm-a", author: "someone-else" })).toBe(false);
     expect(matchesDependencySelector(row, { id: "pm-a", source_kind: "cli:create:dep" })).toBe(false);
     expect(matchesDependencySelector({ ...row, created_at: undefined }, { id: "pm-a", created_at: "2026-01-01T00:00:00.000Z" })).toBe(false);

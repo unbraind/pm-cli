@@ -1150,6 +1150,13 @@ describe("duplicate dependency row integrity", () => {
     expect(auditWorkspaceRelationshipGraph(assembleWorkspaceRelationshipGraph(items)).findings.find(({ code }) => code === "duplicate_dependency_row")).toMatchObject({
       sample: ["pm-a -> pm-b (related from import x2)", "pm-a -> pm-b (related x2)"],
     });
+    // Repeats that all come from the blocked_by scalar name it, so the repair leaves the row to the scalar.
+    const waiting = (...sources: string[]) => collectDuplicateDependencyRows([{ id: "pm-a", title: "a", status: "open", dependencies: sources.map((source) => row(source)) }] as never).map(({ source_kind, occurrences }) => [source_kind, occurrences]);
+    expect(waiting("cli:create:blocked_by", "cli:update:blocked_by")).toEqual([["cli:create:blocked_by", 2]]);
+    expect(waiting("cli:create:blocked_by", "cli:update:dep")).toEqual([[undefined, 2]]);
+    expect(waiting("cli:update:dep", "cli:create:blocked_by")).toEqual([[undefined, 2]]);
+    // pm stores external as global, so both spellings are one source.
+    expect(waiting("external", "global")).toEqual([["global", 2]]);
   });
 
   it("reports the active and legacy duplicate-row audit families with remediation plans", () => {

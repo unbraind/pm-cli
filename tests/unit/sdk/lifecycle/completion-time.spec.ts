@@ -97,6 +97,11 @@ describe("a move between statuses", () => {
 
       const { id: canceled } = await create(client, { status: "canceled", closeReason: "No" });
       await change(canceled, (metadata) => { metadata.completed_at = day; });
+      // A move to another status that is not done drops the older time as well.
+      await client.run("schema", { subcommand: "add-status", name: "abandoned", options: { role: ["terminal_canceled"] } } as never);
+      expect((await client.update(canceled, { status: "abandoned" })).changed_fields).toContain("completed_at");
+      expect(await read(client, canceled)).not.toHaveProperty("completed_at");
+      await change(canceled, (metadata) => { metadata.completed_at = day; });
       const accepted = (await client.update(canceled, { status: "accepted", closeReason: "Done" })).item.completed_at;
       expect(accepted).not.toBe(day);
       expect((await client.close(canceled, "Shipped")).item.completed_at).toBe(accepted);

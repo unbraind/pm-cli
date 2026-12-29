@@ -9,7 +9,7 @@
  * endpoints as placeholder nodes so bounded traversals can explain absent work
  * instead of silently dropping it.
  */
-import { dependencyProvenanceKey, dependencyTargetKey, statedDependencySourceKind } from "../../core/item/dependency-reference.js";
+import { dependencyProvenanceKey, dependencyTargetKey, isBlockedByScalarSourceKind, statedDependencySourceKind } from "../../core/item/dependency-reference.js";
 import type { Dependency, ItemStatus } from "../../types/index.js";
 import {
   RelationshipGraph,
@@ -191,8 +191,12 @@ function countDependencyRowIdentities(
     const source = statedDependencySourceKind(legacyDependency.source_kind);
     const key = `${kind}\u0000${dependencyTargetKey(target, legacyDependency.source_kind)}\u0000${source === undefined ? "" : dependencyProvenanceKey(legacyDependency)}`;
     const existing = occurrences.get(key);
-    if (existing) existing.count += 1;
-    else occurrences.set(key, { target_id: target, kind, source_kind: source, count: 1 });
+    // Repeats that all come from the blocked_by scalar name its source, so folding them leaves the row to the scalar.
+    const named = source ?? (isBlockedByScalarSourceKind(legacyDependency.source_kind) ? legacyDependency.source_kind : undefined);
+    if (existing) {
+      existing.count += 1;
+      if (named === undefined) existing.source_kind = undefined;
+    } else occurrences.set(key, { target_id: target, kind, source_kind: named, count: 1 });
   }
   return occurrences;
 }

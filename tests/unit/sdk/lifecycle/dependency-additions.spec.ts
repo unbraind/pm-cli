@@ -17,7 +17,7 @@ describe("the source a caller states", () => {
     expect(statedDependencySourceKind(value)).toBeUndefined();
   });
 
-  it.each([["import", "import"], [" Import ", "import"], ["external", "external"], ["Global", "global"], ["cli:update:evidence", "cli:update:evidence"]])("reads %j as %j", (value, source) => {
+  it.each([["import", "import"], [" Import ", "import"], ["external", "global"], ["Global", "global"], ["cli:update:evidence", "cli:update:evidence"]])("reads %j as %j", (value, source) => {
     expect(statedDependencySourceKind(value)).toBe(source);
   });
 });
@@ -58,9 +58,11 @@ describe("adding a relation that is stored", () => {
     const stored = [row(undefined, { kind: "depends_on" }), row(undefined, { kind: "depends_on", ...later }), row(undefined, { kind: "custom" })];
     expect(addDependencies(stored, [row("cli:update:dep")])).toEqual([stored[0], stored[2]]);
     expect(addDependencies(stored, [row("cli:update:dep", { kind: "custom" })])).toEqual(stored);
-    // With a stated source both rows stay, and exact repeats of the older one go.
+    // A stated source finds it as well, and exact repeats go.
     const imported = [row("import", { kind: "depends_on" }), row("import", { kind: "depends_on" })];
-    expect(addDependencies(imported, [row("import", later)])).toEqual([imported[0], row("import", later)]);
+    expect(addDependencies(imported, [row("import", later)])).toEqual([imported[0]]);
+    // pm stores external as global, so both name one source.
+    expect(addDependencies([row("external"), row("external")], [row("global", later)])).toEqual([row("external")]);
   });
 
   it("leaves every row in its place, so a request that is repeated changes nothing", () => {
@@ -139,6 +141,8 @@ describe("the write paths", () => {
       // An addition that a stored row already covers is no match for a selector.
       await client.update("pm-holder", { dep: ["id=pm-target,kind=related,author=bob"] });
       await expect(client.update("pm-holder", { title: "Changed", dep: ["pm-target"], depRemove: ["id=pm-target,kind=related,author=alice"] })).rejects.toMatchObject({ code: "dependency_remove_no_match" });
+      // Neither is an addition that an earlier one of the request covers.
+      await expect(client.update("pm-holder", { title: "Changed", dep: ["id=pm-other,kind=related,author=bob", "id=pm-other,kind=related,author=alice"], allowUnresolvedDeps: true, depRemove: ["id=pm-other,author=alice"] })).rejects.toMatchObject({ code: "dependency_remove_no_match" });
       expect((await client.get("pm-holder")).item).toMatchObject({ title: "Holder" });
     });
   });

@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: "area:cli","area:sdk","gh:1928",graph
 created_at: "2026-12-28T12:59:02.901Z"
-updated_at: "2026-12-29T00:28:44.310Z"
+updated_at: "2026-12-29T01:19:31.568Z"
 closed_at: "2026-12-29T00:04:40.763Z"
 completed_at: "2026-12-29T00:04:40.763Z"
 author: "harness:claude-code"
@@ -25,10 +25,11 @@ dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-vk7zek,related,"2026-12-28T22:24:40.919Z","harness:claude-code","cli:update:dep",detected
 notes[1]{created_at,author,text}:
   "2026-12-28T22:24:40.047Z","harness:claude-code","A row with a source that the caller stated keeps the older contract from pm-rggtvd and pm-vk7zek: rows that differ in author or date stay apart. Only sources that pm names itself are left out of the identity. The graph check uses the same identity, so every row it reports is removed by the command it names."
-learnings[3]{created_at,author,text}:
+learnings[4]{created_at,author,text}:
   "2026-12-28T22:24:42.158Z","harness:claude-code",The first version merged rows by stated source and removed rows of other authors; an existing test caught it. Read the older contract of a row before giving it a new identity.
   "2026-12-28T23:02:51.374Z","harness:claude-code","An independent review found three ways the shared rule could lose a relation: two authors in one create, an addition that a removed row stood for, and URLs that differ in case only. A rule that merges rows needs a test for each thing it must not merge."
   "2026-12-29T00:28:44.309Z","harness:claude-code","A receipt that compares rows needs the identity of the rule that writes them. The dependencies_removed warning still counted the source name of pm, so it reported a removal when a blocker passed from the scalar to --dep."
+  "2026-12-29T01:19:30.907Z","harness:claude-code","One relation has one comparison for every reader: the write, the removal selector, the removal receipt, the graph check and its cache key compare kind, target and source through the same functions. Each place that compared a stored spelling by itself (depends_on, external) gave a finding of its own in review."
 files[6]{path,scope,note}:
   src/core/item/dependency-reference.ts,project,stated source and provenance key
   src/sdk/graph/assembly.ts,project,same identity in the graph check
@@ -43,8 +44,8 @@ docs[1]{path,scope,note}:
 close_reason: "A relation is stored once, whichever command states it"
 contract_change:
   api: dependency rows and update-many results
-  before: "The source name that pm stores itself was part of the identity, so a relation stated by create and again by update had two rows, and a bulk row that changed nothing counted as updated"
-  after: "Without a stated source_kind, target and kind identify a relation; such a bulk row is skipped, with outcome no_effect when no row changed"
+  before: "The source name that pm stores itself was part of the identity, so a relation stated by create and again by update had two rows, a row stored as depends_on could not be removed by its kind, and a bulk row that changed nothing counted as updated"
+  after: "Without a stated source_kind, target and kind identify a relation; a removal finds a kind in every stored spelling; such a bulk row is skipped, with outcome no_effect when no row changed"
   migrate: State a source_kind of your own when a second row is wanted; run pm graph audit and the command it names to remove stored repeats
 escape_class: production_defect
 gate_evidence:

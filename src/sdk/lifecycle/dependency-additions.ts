@@ -6,27 +6,19 @@
  * command wrote it, so it never makes a second relation. A source the caller
  * states does: such rows stand beside the others, one per author and date.
  */
-import { dependencyProvenanceKey, dependencyTargetKey, isExternalDependencyReference, statedDependencySourceKind } from "../../core/item/dependency-reference.js";
+import { dependencyProvenanceKey, dependencyTargetKey, isBlockedByScalarSourceKind, isExternalDependencyReference, statedDependencySourceKind } from "../../core/item/dependency-reference.js";
 import type { Dependency } from "../../types/index.js";
 import { resolveCanonicalRelationshipKind } from "../relationships.js";
 
-/** Rows a `--blocked-by` scalar write derives. Clearing the scalar removes them, so they are no relation of their own. */
-export const SCALAR_DERIVED_BLOCKED_BY_SOURCE_KINDS: ReadonlySet<string> = new Set(["cli:create:blocked_by", "cli:update:blocked_by"]);
-
 /** The kind that a stored spelling, such as the older `depends_on`, stands for. */
-function canonicalKind({ kind }: Dependency): string {
+export function storedRelationKind({ kind }: Pick<Dependency, "kind">): string {
   return resolveCanonicalRelationshipKind(kind) ?? kind;
 }
 
 /** Whether two rows name one target with one kind. A foreign id is found in any case, a locator such as a URL only in its own. */
 function sameTarget(left: Dependency, right: Dependency): boolean {
   const [stored, stated] = [left, right].map(({ id, source_kind }) => dependencyTargetKey(id, source_kind)) as [string, string];
-  return canonicalKind(left) === canonicalKind(right) && (stored === stated || (!isExternalDependencyReference(left.id) && stored.toLowerCase() === stated.toLowerCase()));
-}
-
-/** Whether clearing the blocked_by scalar may remove this row, because the scalar wrote it. */
-function derivesFromScalar(row: Dependency): boolean {
-  return SCALAR_DERIVED_BLOCKED_BY_SOURCE_KINDS.has(row.source_kind?.trim().toLowerCase() ?? "");
+  return storedRelationKind(left) === storedRelationKind(right) && (stored === stated || (!isExternalDependencyReference(left.id) && stored.toLowerCase() === stated.toLowerCase()));
 }
 
 /**
@@ -37,15 +29,15 @@ function derivesFromScalar(row: Dependency): boolean {
  */
 function mergedRow(stored: readonly [Dependency, ...Dependency[]], addition: Dependency): Dependency {
   const [first] = stored;
-  const independent = [...stored, addition].find((row) => !derivesFromScalar(row));
-  return derivesFromScalar(first) && independent !== undefined ? { ...first, source_kind: independent.source_kind } : first;
+  const independent = [...stored, addition].find((row) => !isBlockedByScalarSourceKind(row.source_kind));
+  return isBlockedByScalarSourceKind(first.source_kind) && independent !== undefined ? { ...first, source_kind: independent.source_kind } : first;
 }
 
-/** The first of each group of rows with the same spelling of kind and target and the same source, author and date. */
+/** The first of each group of rows with the same kind, the same spelling of the target and the same source, author and date. */
 function distinctRows(rows: readonly Dependency[]): Set<Dependency> {
   const seen = new Map<string, Dependency>();
   for (const row of rows) {
-    const key = `${row.kind}\u0000${dependencyTargetKey(row.id, row.source_kind)}\u0000${dependencyProvenanceKey(row)}`;
+    const key = `${storedRelationKind(row)}\u0000${dependencyTargetKey(row.id, row.source_kind)}\u0000${dependencyProvenanceKey(row)}`;
     if (!seen.has(key)) seen.set(key, row);
   }
   return new Set(seen.values());
@@ -53,11 +45,12 @@ function distinctRows(rows: readonly Dependency[]): Set<Dependency> {
 
 /**
  * The rows after one addition that states its source. It adds nothing when a
- * stored row has the same kind, target and source. Rows of one request stay
- * apart when they also state another author or date. Exact repeats go.
+ * stored row has the same kind, target and source, also under an older spelling
+ * of the kind. Rows of one request stay apart when they also state another
+ * author or date. Exact repeats go.
  */
 function addSourcedDependency(rows: readonly Dependency[], addition: Dependency, stored: ReadonlySet<Dependency>, isSameRelation: (row: Dependency) => boolean): Dependency[] {
-  const isStored = rows.some((row) => stored.has(row) && row.kind === addition.kind && isSameRelation(row));
+  const isStored = rows.some((row) => stored.has(row) && isSameRelation(row));
   const next = isStored ? rows : [...rows, addition];
   const kept = distinctRows(next.filter(isSameRelation));
   return next.filter((row) => kept.has(row) || !isSameRelation(row));
