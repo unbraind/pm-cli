@@ -790,7 +790,7 @@ describe("core/lock/lock additional branch coverage", () => {
           details: { lock_id: id, lock_path: `locks/${id}.lock` },
           // Only PM_PATH selects this tracker, which can be set for this one command, so the step names it.
           nextSteps: [
-            `Run pm --pm-path ${path.relative(process.cwd(), pmPath)} gc --scope locks (add --dry-run to preview), then retry the same command.`,
+            `Run ${renderPmCommand(["--pm-path", path.relative(process.cwd(), pmPath), "gc", "--scope", "locks"])} (add --dry-run to preview), then retry the same command.`,
           ],
         },
       });

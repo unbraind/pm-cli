@@ -297,7 +297,15 @@ export function renderReplayablePath(resolved: string): string {
  */
 export function trackerScopeArgs(pmRoot: string): string[] {
   const cwd = process.cwd();
-  return [resolvePmRoot(cwd), resolveImplicitPmRoot(cwd)].every((selected) => path.resolve(selected) === path.resolve(pmRoot)) ? [] : ["--pm-path", renderReplayablePath(path.relative(cwd, pmRoot) || ".")];
+  const isSelectedBy = (lookup: (directory: string) => string): boolean => {
+    try {
+      return path.resolve(lookup(cwd)) === path.resolve(pmRoot);
+    } catch {
+      // A lookup that fails selects nothing, and the refusal this step belongs to goes on.
+      return false;
+    }
+  };
+  return isSelectedBy(resolvePmRoot) && isSelectedBy(resolveImplicitPmRoot) ? [] : ["--pm-path", renderReplayablePath(path.relative(cwd, pmRoot) || ".")];
 }
 
 /** Resolve the project workspace that owns a tracker root. */

@@ -5,6 +5,7 @@ import { clearActiveExtensionHooks, setActiveExtensionServices } from "../../../
 import { commitItemMutations } from "../../../../src/sdk/item-transaction.js";
 import { historyAppendSeparator } from "../../../../src/core/history/append-guard.js";
 import { appendItemHistoryEntry } from "../../../../src/core/history/history.js";
+import { renderPmCommand } from "../../../../src/core/shared/command-line.js";
 import { readHistoryEntries } from "../../../../src/core/history/read.js";
 import { runHistory } from "../../../../src/sdk/query/history.js";
 import { runDelete } from "../../../../src/sdk/lifecycle/delete.js";
@@ -60,6 +61,9 @@ describe("a record cut off before its end (pm-lluzjs)", () => {
     const deep = (inner: string): string => `{"a":${"[".repeat(2_000)}${inner}${"]".repeat(2_000)}`;
     expect(readTornObject(deep("1"))).toEqual({ holdsRecord: false });
     expect(readTornObject(deep('{"patch":[]}'))).toEqual({ holdsRecord: true });
+    expect(readTornObject('{"a":{"b":{"patch":[]}},"c":[{}],"d":')).toEqual({ holdsRecord: true });
+    // The patch of the incomplete object itself makes no complete one.
+    expect(readTornObject('{"a":[{"b":null}],"patch":[],"c"')).toEqual({ holdsRecord: false });
   });
 
   it.each(["", "\0\0"])("goes without a complete record at every byte, alone or with the next record behind it (padding %j)", async (padding) => {
@@ -177,6 +181,12 @@ describe("the next write to an item whose history was cut off (pm-lluzjs)", () =
         expect((await fs.readFile(itemFile(context))).equals(item)).toBe(!passes);
         await fs.writeFile(itemFile(context), item);
         expect(await fs.readFile(historyFile(context))).toEqual(damaged);
+        if (passes) continue;
+        // A refusal also brings back an item that has moved to the folder of another type, and a deleted one.
+        await expect(runUpdate(ID, { type: "Chore" }, { path: context.pmPath })).rejects.toMatchObject({ code: "history_tail_incomplete" });
+        await expect(fs.access(path.join(context.pmPath, "chores", `${ID}.toon`))).rejects.toMatchObject({ code: "ENOENT" });
+        await expect(runDelete(ID, {}, { path: context.pmPath })).rejects.toMatchObject({ code: "history_tail_incomplete" });
+        expect(await fs.readFile(itemFile(context))).toEqual(item);
       }
       clearActiveExtensionHooks();
       expect(await readHistoryEntries(elsewhere, ID)).toHaveLength(1);
@@ -249,7 +259,8 @@ describe("the next write to an item whose history was cut off (pm-lluzjs)", () =
       const refused = JSON.parse(context.runCli(["update", ID, "--title", "New", "--json"]).stderr) as { next_steps: string[] };
       for (const step of refused.next_steps) {
         const command = /^Run pm (.+?)(?: to |, then )/u.exec(step)![1]!;
-        expect(context.runCli(command.split(" ")).code, command).toBe(0);
+        const args = Array.from(command.matchAll(/"([^"]*)"|\S+/gu), ([word, quoted]) => quoted ?? word);
+        expect(context.runCli(args).code, command).toBe(0);
       }
       expect(context.runCli(["update", ID, "--title", "New"]).code).toBe(0);
       expect(context.runCli(["history", ID, "--verify", "--strict-exit"]).code).toBe(0);
@@ -276,7 +287,7 @@ describe("the next write to an item whose history was cut off (pm-lluzjs)", () =
       await fs.mkdir(path.join(root, "history"));
       await fs.writeFile(path.join(root, "history", "pm-x.jsonl"), "{");
       await expect(historyAppendSeparator(path.join(root, "history", "pm-x.jsonl"))).rejects.toMatchObject({
-        context: { nextSteps: Array.from({ length: 3 }, () => expect.stringContaining(`--pm-path ${path.relative(process.cwd(), root)} history-repair pm-x`)) },
+        context: { nextSteps: Array.from({ length: 3 }, () => expect.stringContaining(renderPmCommand(["--pm-path", path.relative(process.cwd(), root), "history-repair", "pm-x"]))) },
       });
       await expect(historyAppendSeparator(path.join(file, "below"))).resolves.toBe("");
       await fs.mkdir(path.join(root, "folder.jsonl"));

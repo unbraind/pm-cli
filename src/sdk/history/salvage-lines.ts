@@ -85,29 +85,40 @@ const TORN_COMPLETIONS: readonly string[] = [
 /** The strings, closed or not, and the brackets of a JSON text. */
 const JSON_STRUCTURE = /"(?:[^"\\]+|\\.)*"?|[[\]{}]/gsu;
 
-/** Follow the brackets of a text that begins like an object: what would close it, and the objects closed in it. Undefined when it ends before the text does. */
+/** Follow the brackets of a text that begins like an object: what would close it, and the outermost values closed in it. Undefined when it ends before the text does. */
 function followBrackets(text: string): { closers: string; closed: string[] } | undefined {
   const open: Array<{ bracket: string; start: number }> = [];
-  const closed: string[] = [];
+  const closed: Array<{ start: number; end: number }> = [];
   for (const { 0: token, index } of text.matchAll(JSON_STRUCTURE)) {
     if (token === "{" || token === "[") open.push({ bracket: token, start: index });
     else if (token === "}" || token === "]") {
-      const { bracket, start } = open.pop()!;
-      // No list is a record, and one in another would be read again and again.
-      if (bracket === "{") closed.push(text.slice(start, index + 1));
+      const { start } = open.pop()!;
       if (open.length === 0) return undefined;
+      // What stands inside this value goes with it, so no part of the text is read twice.
+      while ((closed.at(-1)?.start ?? -1) > start) closed.pop();
+      closed.push({ start, end: index + 1 });
     }
   }
-  return { closers: open.reverse().map(({ bracket }) => (bracket === "{" ? "}" : "]")).join(""), closed };
+  return {
+    closers: open.reverse().map(({ bracket }) => (bracket === "{" ? "}" : "]")).join(""),
+    closed: closed.map(({ start, end }) => text.slice(start, end)),
+  };
 }
 
 /**
- * Whether an object can be a record. Replay takes a change from records that
- * lack other fields, so a patch is enough to keep one that salvage itself could
- * not judge.
+ * Whether a value is an object that can be a record, or holds one. Replay takes
+ * a change from records that lack other fields, so a patch is enough to keep
+ * one that salvage itself could not judge.
  */
-function canBeRecord(object: string): boolean {
-  return Array.isArray((tryParse(object) as { patch?: unknown } | undefined)?.patch);
+function holdsRecord(text: string): boolean {
+  const values = [tryParse(text)];
+  while (values.length > 0) {
+    const value = values.pop();
+    if (typeof value !== "object" || value === null) continue;
+    if (Array.isArray((value as { patch?: unknown }).patch)) return true;
+    for (const nested of Object.values(value)) values.push(nested);
+  }
+  return false;
 }
 
 /**
@@ -120,7 +131,7 @@ export function readTornObject(text: string): { holdsRecord: boolean } | undefin
   const followed = text.startsWith("{") ? followBrackets(text) : undefined;
   if (followed === undefined) return undefined;
   if (!TORN_COMPLETIONS.some((completion) => tryParse(`${text}${completion}${followed.closers}`) !== undefined)) return undefined;
-  return { holdsRecord: followed.closed.some(canBeRecord) };
+  return { holdsRecord: followed.closed.some(holdsRecord) };
 }
 
 /**

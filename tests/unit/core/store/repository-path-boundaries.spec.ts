@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import os from "node:os";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
-import { resolveImplicitPmRoot, resolvePmRoot } from "../../../../src/core/store/paths.js";
+import { resolveImplicitPmRoot, resolvePmRoot, trackerScopeArgs } from "../../../../src/core/store/paths.js";
 
 /** Build an outer tracker and an uninitialized inner repository without touching caller storage. */
 function withRepositoryBoundary(run: (fixture: { outer: string; inner: string; alias: string; root: string }) => void): void {
@@ -37,6 +37,13 @@ it.skipIf(process.platform === "win32")("propagates a looping .git lookup instea
     symlinkSync(".git", path.join(inner, ".git"));
     expect(() => resolveImplicitPmRoot(inner)).toThrow(expect.objectContaining({ code: "ELOOP" }));
     expect(readFileSync(path.join(outer, "settings.json"), "utf8")).toBe("{}");
+    // A printed command names the tracker then, and the refusal it belongs to is not lost.
+    vi.spyOn(process, "cwd").mockReturnValue(inner);
+    vi.stubEnv("PM_PATH", outer);
+    const args = trackerScopeArgs(outer);
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    expect(args).toEqual(["--pm-path", path.relative(inner, outer)]);
   });
 });
 

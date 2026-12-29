@@ -2,6 +2,7 @@ import fs, { readdir } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { serializeItemDocument } from "../../../../src/core/item/item-format.js";
+import { renderPmCommand } from "../../../../src/core/shared/command-line.js";
 import { findUnregisteredItems, unregisteredItemSteps, unregisteredItemWarnings } from "../../../../src/core/store/unregistered-items.js";
 import { assertCompleteListResult, inspectCompleteListResult } from "../../../../src/sdk/query/complete-list.js";
 import { runFilesLookup } from "../../../../src/sdk/files.js";
@@ -95,7 +96,7 @@ describe("items of a type that is not registered (GH-1933)", () => {
       expect(unregisteredItemWarnings(scan)).toContain("item_list_type_unregistered:plants:2");
 
       // The commands act on this tracker. A type has one folder, so it is declared once and never moved away from its items.
-      const command = `pm --pm-path ${path.relative(process.cwd(), root)} schema add-type`;
+      const command = renderPmCommand(["--pm-path", path.relative(process.cwd(), root), "schema", "add-type"]);
       const steps = unregisteredItemSteps(root, scan.folders);
       expect(steps).toEqual([
         expect.stringContaining("pm package install"),

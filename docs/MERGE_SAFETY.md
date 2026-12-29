@@ -645,7 +645,7 @@ id inside. A list, `pm get` and this check judge the encoding by the same rule, 
 file with foreign bytes is unreadable in all of them and never shown with
 replacement characters. A list of a large tracker goes by its folders and does not
 see a file that another program changed in place; `pm validate` reads every file, and
-`pm reindex` makes the lists do so ([PERFORMANCE.md](PERFORMANCE.md)). `unreadable_item_folders` names folders that exist and
+`pm reindex` makes the lists do so ([PERFORMANCE.md](https://github.com/unbraind/pm-cli/blob/main/docs/PERFORMANCE.md)). `unreadable_item_folders` names folders that exist and
 cannot be listed ([pm-hz2o6h](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-hz2o6h.toon),
 tracker record excluded from npm). `unregistered_type_folders` names folders with
 items of a type nothing registers, with their count and type, and with the
