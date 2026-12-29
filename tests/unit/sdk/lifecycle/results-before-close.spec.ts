@@ -157,6 +157,8 @@ describe("resultsBeforeEnd", () => {
   it.each<[string, HistoryEntry[], unknown]>([
     ["the last active state", [created, entry("update", set("expected_result", "Better E")), closed], { expected_result: "Better E" }],
     ["the state before the first of two ends", [created, entry("update", set("status", "canceled")), closed], { expected_result: "E" }],
+    ["an end in a status the workspace no longer has", [entry("create", set("status", "retired"), set("expected_result", "Proof")), closed], undefined],
+    ["the state before a status the workspace no longer has", [created, entry("update", set("status", "retired"), set("expected_result", "Proof")), closed], { expected_result: "E" }],
     ["records of the first releases", [entry("create", set("id", "pm-a", "/front_matter"), set("status", "open", "/front_matter"), set("actual_result", "A", "/front_matter")), entry("close", set("status", "closed", "/front_matter"))], { actual_result: "A" }],
     ["an active item", [created], undefined],
     ["no history", [], undefined],

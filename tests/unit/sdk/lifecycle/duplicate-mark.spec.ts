@@ -134,6 +134,15 @@ describe("the duplicate mark", () => {
       expect(kept.item).toMatchObject({ close_reason: "Reviewed", resolution: `Duplicate of ${canonical}` });
       for (const field of ["duplicate_of", "expected_result", "actual_result"]) expect(kept.item).not.toHaveProperty(field);
 
+      // Edits that change nothing leave the closure to drop it all the same.
+      for (const edits of [{ unset: ["duplicate-of"] }, { title: "Unchanged" }]) {
+        const same = (await client.create({ title: "Unchanged", type: "Task", createMode: "progressive", allowDuplicate: true } as never)).item.id;
+        await runClose(same, undefined, { duplicateOf: canonical }, { path: context.pmPath });
+        const closed = await client.update(same, { force: true, status: "closed", closeReason: "Fixed", ...edits });
+        expect(closed.item).toMatchObject({ close_reason: "Fixed" });
+        for (const field of ["duplicate_of", "resolution", "expected_result", "actual_result"]) expect(closed.item).not.toHaveProperty(field);
+      }
+
       const other = await create(client, "Closed again without a reason");
       await runClose(other, undefined, { duplicateOf: canonical }, { path: context.pmPath });
       const file = path.join(context.pmPath, "settings.json");
@@ -181,12 +190,29 @@ describe("a schema field that stores the duplicate mark", () => {
     });
   });
 
+  it("keeps the name duplicate-of when it goes by it, so that its option and its unset never reach the mark", async () => {
+    await withDuplicate(async ({ context, client, canonical, duplicate }) => {
+      await storeField(context, { key: "dup_tag", metadata_key: "dup_tag", cli_flag: "duplicate-of" });
+      const run = (...args: string[]) => {
+        const result = context.runCli(["update", duplicate, ...args, "--json"], { expectJson: true });
+        expect(result.code, result.stderr).toBe(0);
+      };
+      run("--duplicate-of", "none");
+      expect(await read(client, duplicate)).toMatchObject({ duplicate_of: canonical, dup_tag: "none" });
+      run("--unset", "duplicate-of");
+      expect(await read(client, duplicate)).toMatchObject({ duplicate_of: canonical });
+      expect(await read(client, duplicate)).not.toHaveProperty("dup_tag");
+    });
+  });
+
   it("decides whether its value may be unset, in every spelling", async () => {
     await withDuplicate(async ({ context, client, canonical }) => {
       await storeField(context, { allow_unset: false });
       const id = await create(client, "Kept");
       await client.update(id, { sameAs: canonical } as never);
       for (const spelling of ["duplicate_of", "duplicate-of", "same-as"]) await expect(client.update(id, { unset: [spelling] })).rejects.toThrow(/unset/iu);
+      // No refusal advises what the workspace forbids.
+      await expect(runClose(canonical, undefined, { duplicateOf: id }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "duplicate_target_circular", nextSteps: [expect.stringContaining("existing canonical item")] } });
       await storeField(context);
       expect((await client.update(id, { unset: ["duplicate-of"] })).item).not.toHaveProperty("duplicate_of");
     });

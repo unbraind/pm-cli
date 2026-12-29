@@ -46,8 +46,9 @@ stores its evidence in the same two fields. The history keeps both, so:
   that stored evidence makes the difference, and so does a later correction.
 - A return to active work, through `pm item reopen` or `pm update --status open`,
   brings back the values of the last active state, and the warning
-  `earlier_results_restored:<id>:<fields>:...` names them. A value given with the
-  same command wins. A copy of a closed item gets the same values.
+  `earlier_results_restored:<id>:<fields>:...` names those that differed from the
+  evidence. A value given with the same command wins. A copy of a closed item
+  gets the same values.
 - Nothing returns where the history records no active state before the end, for
   example for an item imported as closed or after `pm history-compact` folded
   the time before the closure.

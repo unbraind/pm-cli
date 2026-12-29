@@ -132,8 +132,28 @@ describe("a closure over a recorded test failure", () => {
       await strictByDefault(context);
       await client.update(id, EVIDENCE);
       const error = await refused(client.previewItemMutations({ transactionId: "review", mutations: [{ op: "close", id, reason: "Done" }] }));
-      expect(error.context).toMatchObject({ code: "close_linked_test_failed", recovery: { next_best_command: renderPmCommand(["--pm-path", context.pmPath, "test", id, "--run"]) } });
+      expect(error.context).toMatchObject({ code: "close_linked_test_failed", recovery: { next_best_command: renderPmCommand(["--pm-path", context.pmPath, "test", id, "--run", `--author=${context.env.PM_AUTHOR}`]) } });
       expect(JSON.stringify(error.context)).not.toContain("pm-transaction-preview");
+    });
+  });
+
+  it("prints the rerun for the actor of the close, and judges no test the closing update itself links", async () => {
+    await withFailedRun(async ({ context, client, id }) => {
+      const scope = { path: context.pmPath };
+      const error = await refused(runClose(id, "Done", { ...EVIDENCE, author: "alice", force: true, validateClose: "strict" }, scope));
+      expect(error.context.recovery?.next_best_command).toBe(renderPmCommand(["--pm-path", context.pmPath, "test", id, "--run", "--author=alice", "--force"]));
+      await strictByDefault(context);
+      expect(context.runCli(["test", id, "--remove", FAIL, "--json"]).code).toBe(0);
+      expect(context.runCli(["test", id, "--run", "--json"]).code).toBe(0);
+      expect((await client.update(id, { status: "closed", closeReason: "Done", test: [`command=${FAIL}`], ...EVIDENCE } as never)).item).toMatchObject({ status: "closed", tests: expect.arrayContaining([expect.objectContaining({ command: FAIL })]) });
+    });
+  });
+
+  it("judges an item whose schema field stores a number under duplicate_of", async () => {
+    await withFailedRun(async ({ context, client, id }) => {
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "same_as", metadata_key: "duplicate_of", type: "number", commands: ["update"], cli_flag: "same-as" }] }));
+      await client.update(id, { sameAs: 42 } as never);
+      expect((await refused(runClose(id, "Done", { ...EVIDENCE, validateClose: "strict" }, { path: context.pmPath }))).context.code).toBe("close_linked_test_failed");
     });
   });
 
@@ -171,7 +191,7 @@ describe("a closure over a recorded test failure", () => {
       expect(updated.context).toMatchObject({
         code: "close_linked_test_failed",
         required: expect.stringMatching(/then repeat the same update\.$/u),
-        nextSteps: [expect.any(String), expect.any(String), "That close stores no other edits, so store the ones of this update first."],
+        nextSteps: [expect.any(String), expect.any(String), "After that close, repeat this update without the close status and reason to store the other edits it has."],
       });
       expect((await client.get(id)).item).toMatchObject({ status: "open", title: "Tested work" });
       expect((await refused(client.close(id, "Done", EVIDENCE))).context.code).toBe("close_linked_test_failed");

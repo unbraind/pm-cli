@@ -17,8 +17,9 @@ const testCount = (run: ItemTestRunSummary): number => run.passed + run.failed +
  * Whether the run decides about the tests with this command. A failed run does
  * where it can have had one of them. A passed run does only where it had all of
  * them: two linked tests can share a command, and a run does not say which of
- * the two it had. Where the stored list of commands is cut off or missing, the
- * number of tests in the run has to answer.
+ * the two it had. Where the stored list of commands is cut off at the limit or
+ * missing, the number of tests in the run has to answer. A shorter list is
+ * whole: only tests without a command are not in it.
  */
 function decidesAbout(run: ItemTestRunSummary, command: string, commands: readonly string[]): boolean {
   const { executions } = run;

@@ -2400,7 +2400,7 @@ function settleCreateCloseReason(status: ItemStatus, statusRegistry: RuntimeStat
 
 /** Judge the completion time a create schema field stores. An empty one never erases the time the create gives the item. */
 function settleCreateCompletionField(runtimeValues: Record<string, unknown>, fieldRegistry: RuntimeFieldRegistry, status: ItemStatus, statusRegistry: RuntimeStatusRegistry): void {
-  if (!admitCompletionField(runtimeValues.completed_at, fieldRegistry.definitions, status, statusRegistry)) delete runtimeValues.completed_at;
+  if (!admitCompletionField(runtimeValues.completed_at, fieldRegistry.definitions, ["create"], status, statusRegistry)) delete runtimeValues.completed_at;
 }
 
 /**

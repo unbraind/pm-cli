@@ -10,6 +10,7 @@ import {
   readRoutedItemMetadata,
   withFieldCloseReason,
 } from "./repeated-terminal-state.js";
+import { mayUnsetDuplicateMark } from "./duplicate-mark.js";
 import { clearTerminalEvidence, clearedTerminalEvidenceWarnings, readReturningResults, terminalEvidenceSnapshot, type ItemResults } from "./terminal-evidence.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
@@ -418,12 +419,10 @@ export function assertUpdateUnsetFieldsSupported(
 }
 
 /** Resolve `--unset` tokens; runtime fields resolve under the invoking command scope (`update` or `update_many`). */
-/** The core field a token names, unless it is the duplicate mark and a schema field that stores it may not be unset. */
+/** The core field a token names. The schema fields of the workspace decide about the duplicate mark, which they could name before update could unset it. */
 function admittedCoreUnset(token: string, registry: RuntimeFieldRegistry | undefined): UpdateUnsetFieldDefinition | undefined {
   const definition = UPDATE_UNSET_ALIAS_MAP.get(token);
-  const isKept = definition?.metadataKey === "duplicate_of" &&
-    registry?.definitions.some((field) => field.metadata_key === "duplicate_of" && field.allow_unset === false) === true;
-  return isKept ? undefined : definition;
+  return definition?.metadataKey === "duplicate_of" && !mayUnsetDuplicateMark(registry?.definitions ?? []) ? undefined : definition;
 }
 
 function parseUpdateUnsetTargets(
@@ -2962,7 +2961,7 @@ function applyRuntimeAndRegisteredFieldMutations(
         EXIT_CODE.USAGE,
       );
     }
-    if (fieldKey === "completed_at") admitCompletionField(fieldValue, context.runtimeFieldRegistry.definitions, status, context.statusRegistry);
+    if (fieldKey === "completed_at") admitCompletionField(fieldValue, context.runtimeFieldRegistry.definitions, context.options.runtimeFieldCommands ?? ["update"], status, context.statusRegistry);
     if (stableValueEquals(metadataRecord[fieldKey], fieldValue)) {
       continue;
     }
@@ -3361,7 +3360,10 @@ async function runUpdateWithContext(
     let recurrenceHistoryContext: RecurrenceHistoryContext | undefined;
     const edits: ClosingEdits = {
       extensionFieldNames,
-      suppliedKeys: new Set(Object.keys(runtimeFieldUpdates)),
+      suppliedKeys: new Set([
+        ...Object.keys(runtimeFieldUpdates),
+        ...Object.entries({ resolution: options.resolution, expected_result: options.expectedResult, actual_result: options.actualResult }).flatMap(([key, value]) => (value === undefined ? [] : [key])),
+      ]),
       async mutate(document, { storageId }) {
         releasedClaim = undefined;
         const fromStatus = document.metadata.status;

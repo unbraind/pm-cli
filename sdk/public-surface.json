@@ -3988,7 +3988,7 @@
         "signature ./sdk/runtime:PreviousTerminalEvidence"
       ],
       "package_version": "2026.12.29",
-      "reason": "pm-tfqxgq, pm-gh1936: only additions for readers. GetResult has the optional results_before_close and PreviousTerminalEvidence the optional duplicate_of; NullClearableOptionKey leaves out duplicateOf, which only the new unset entry of update has."
+      "reason": "pm-tfqxgq, pm-gh1936: only additions for readers. GetResult has the optional results_before_close and PreviousTerminalEvidence the optional duplicate_of; NullClearableOptionKey leaves out the new unset entry for the duplicate mark, which update has no option for."
     }
   ],
   "entrypoints": {
@@ -14391,7 +14391,7 @@
           "classification": "advanced_export",
           "kind": "type",
           "name": "NullClearableOptionKey",
-          "signature": "export type NullClearableOptionKey<Table extends readonly { optionKey: string; }[]> = Exclude<Table[number][\"optionKey\"], \"author\" | \"duplicateOf\">;"
+          "signature": "export type NullClearableOptionKey<Table extends readonly { optionKey: string; }[]> = Exclude<Table[number][\"optionKey\"], \"author\" | \"duplicate-of\">;"
         },
         {
           "classification": "supported",

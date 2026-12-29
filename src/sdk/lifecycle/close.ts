@@ -10,6 +10,7 @@ import {
   toItemRecord,
   isTerminalStatus,
   resolveItemTypeRegistry,
+  resolveRuntimeFieldRegistry,
   resolveRuntimeStatusRegistry,
   type RuntimeStatusRegistry,
   EXIT_CODE,
@@ -41,8 +42,9 @@ import {
 } from "../lifecycle-policy.js";
 import type { ItemDeferredField, ItemDocument, ItemMetadata } from "../../types/index.js";
 import { settleCompletionTime } from "./completion-time.js";
-import { dropEarlierDuplicateMark, duplicateEvidence, schemaStoresDuplicateMark } from "./duplicate-mark.js";
+import { dropEarlierDuplicateMark, duplicateEvidence, mayUnsetDuplicateMark, readEarlierDuplicateMark, schemaStoresDuplicateMark } from "./duplicate-mark.js";
 import { readRecordedTestFailures } from "./recorded-test-failures.js";
+import { linkedTestsHaveSameIdentity } from "../test/entry.js";
 import { isCloseStatus, isDoneStatus } from "../../core/item/status.js";
 import { deferrableItemFieldByKey, outstandingDeferredFields } from "../../core/item/deferred-fields.js";
 import { announceDependentWrites, type DependentChange } from "../../core/checkpoint/mutation-context.js";
@@ -111,8 +113,12 @@ interface CloseMutationContext {
   routed: boolean;
   options: CloseOperationOptions;
   duplicateOf: string | undefined;
-  /** What the item lost with the duplicate mark of an earlier closure. */
-  droppedMark: Readonly<Record<string, unknown>>;
+  /** The duplicate mark of an earlier closure and its texts, as the lock found them. */
+  earlierMark: Readonly<Record<string, unknown>>;
+  /** Metadata keys a closing update stores a value for, also one the item already has. */
+  suppliedKeys: ReadonlySet<string> | undefined;
+  /** Linked tests the item had before the closing request. */
+  foundTests: ItemMetadata["tests"];
   /** Whether the workspace stores the runs of linked tests on their items. */
   recordsTestRuns: boolean;
   validateCloseMode: ValidateCloseMode;
@@ -240,8 +246,10 @@ async function assertDuplicateTargetExists(
   if (!rawTarget) {
     return undefined;
   }
-  /** The way out where the mark on the target is wrong. */
-  const clearMark = `If ${rawTarget} is no duplicate, remove its mark with ${renderPmCommand([...commandScope, "update", rawTarget, "--unset", "duplicate-of"])}, then retry this close.`;
+  /** The way out where the mark on the target is wrong, unless the workspace forbids it. */
+  const clearMark = mayUnsetDuplicateMark(resolveRuntimeFieldRegistry(settings.schema).definitions)
+    ? [`If ${rawTarget} is no duplicate, remove its mark with ${renderPmCommand([...commandScope, "update", rawTarget, "--unset", "duplicate-of"])}, then retry this close.`]
+    : [];
   if (rawTarget === closingId) {
     throw new PmCliError(
       "An item cannot be closed as a duplicate of itself.",
@@ -310,7 +318,7 @@ async function assertDuplicateTargetExists(
         why: "Circular duplicate relationships create loops for dedupe and status propagation tooling.",
         nextSteps: [
           "Choose the existing canonical item as the --duplicate-of target.",
-          clearMark,
+          ...clearMark,
         ],
       },
     );
@@ -330,7 +338,7 @@ async function assertDuplicateTargetExists(
         ],
         nextSteps: [
           "Use the canonical item referenced by duplicate_of as the --duplicate-of target.",
-          clearMark,
+          ...clearMark,
         ],
       },
     );
@@ -802,6 +810,11 @@ function closeValidationMissingFieldsError(
   });
 }
 
+/** Options that make a suggested write run as the identity, and with the ownership override, the refused close ran with. */
+function callerIdentityTokens(options: Pick<CloseCommandOptions, "author" | "force">): string[] {
+  return [...(options.author?.trim() ? [`--author=${options.author}`] : []), ...(options.force === true ? ["--force"] : [])];
+}
+
 /**
  * Refuse a strict close while a deferred strict-required field still has no
  * value (GH-1713): the deferral let the item be created, never finished. The
@@ -815,9 +828,7 @@ function closeValidationDeferredFieldsError(
   options: Pick<CloseCommandOptions, "author" | "force">,
 ): PmCliError {
   const flags = deferred.map((entry) => deferrableItemFieldByKey(entry.field)!.flag);
-  // The update runs as the identity, and with the ownership override, the close ran with.
-  const identity = [...(options.author?.trim() ? [`--author=${options.author}`] : []), ...(options.force === true ? ["--force"] : [])];
-  const updateTokens = [...commandScope, "update", metadata.id, ...identity, ...flags.flatMap((flag) => [flag, "<value>"])];
+  const updateTokens = [...commandScope, "update", metadata.id, ...callerIdentityTokens(options), ...flags.flatMap((flag) => [flag, "<value>"])];
   return new PmCliError(
     `Cannot close item ${metadata.id}: deferred fields still have no value (${deferred.map((entry) => entry.field).join(", ")}). Supply them or use --validate-close warn.`,
     EXIT_CODE.USAGE,
@@ -849,25 +860,28 @@ function collectDeferredFieldCloseWarnings(
  * Refuse (strict) or report the linked tests that failed when they last ran
  * (GH-1915). Runs count only while the workspace records them, because
  * otherwise no passing run could take the place of a stored failure, and not
- * for a duplicate, whose work another item tracks.
+ * for a duplicate, whose work another item tracks. A test the closing request
+ * itself links is not judged: the item has no run of it yet that a new one
+ * could replace before the request succeeds.
  */
 function collectFailedTestWarnings(
   metadata: ItemMetadata,
   validateCloseMode: Exclude<ValidateCloseMode, "off">,
-  context: CloseRetryContext & Pick<CloseMutationContext, "recordsTestRuns" | "routed">,
+  context: CloseRetryContext & Pick<CloseMutationContext, "foundTests" | "recordsTestRuns" | "routed">,
 ): string[] {
-  if (!context.recordsTestRuns || metadata.duplicate_of !== undefined) return [];
-  const failures = readRecordedTestFailures(metadata);
+  if (!context.recordsTestRuns || typeof metadata.duplicate_of === "string") return [];
+  const tests = metadata.tests?.filter((test) => context.foundTests?.some((found) => linkedTestsHaveSameIdentity(found, test)));
+  const failures = readRecordedTestFailures({ tests, test_runs: metadata.test_runs });
   if (failures === undefined) return [];
   const { id } = metadata;
   const count = `${failures.failed} of ${failures.total}`;
-  const rerun = renderPmCommand([...context.commandScope, "test", id, "--run"]);
+  const rerun = renderPmCommand([...context.commandScope, "test", id, "--run", ...callerIdentityTokens(context.options)]);
   if (validateCloseMode === "warn") return [`close_linked_test_failed:${id}:${count}:${rerun}`];
   // The recorded run is a change of the item, so a guard on the revision before it refuses the repeated write.
   const isGuarded = activeItemRevisionExpectations(context.pmRoot)?.length !== 0;
   const required = `Record a passing run of all linked tests with ${rerun}, then repeat the same ${context.routed ? "update" : "close"}${isGuarded ? " with the item_hash that pm get reports after the run" : ""}.`;
   const exception = repeatClose(id, ["<why the failed run does not count>"], context, new Set(["--validate-close"]));
-  throw new PmCliError(`Cannot close item ${id}: ${count} linked tests failed when they last ran (${failures.runs.slice(0, 3).join(", ")}${failures.runs.length > 3 ? ", ..." : ""}).`, EXIT_CODE.USAGE, {
+  throw new PmCliError(`Cannot close item ${id}: ${count} linked tests failed when they last ran (${failures.runs.join(", ")}).`, EXIT_CODE.USAGE, {
     code: "close_linked_test_failed",
     required,
     why: "The item would say that its work is done while its own record says that a test failed.",
@@ -877,7 +891,7 @@ function collectFailedTestWarnings(
       typeof exception === "string"
         ? `Where the failure does not count, repeat the same SDK close with validateClose "warn" and the reason why; ${exception}.`
         : `Where the failure does not count, close with the reason why: ${renderPmCommand([...exception, "--validate-close", "warn"])}`,
-      ...(context.routed ? ["That close stores no other edits, so store the ones of this update first."] : []),
+      ...(context.routed ? [`After that close, repeat this update without the close status and reason to store the other edits it has${isGuarded ? ", with the item_hash that pm get reports then" : ""}.`] : []),
     ],
   });
 }
@@ -886,7 +900,7 @@ function collectCloseValidationWarnings(
   metadata: ItemMetadata,
   validateCloseMode: ValidateCloseMode,
   activeChildIds: string[],
-  context: Pick<CloseMutationContext, "pmRoot" | "commandScope" | "closeReason" | "options" | "routed" | "recordsTestRuns">,
+  context: Pick<CloseMutationContext, "pmRoot" | "commandScope" | "closeReason" | "options" | "routed" | "recordsTestRuns" | "foundTests">,
 ): string[] {
   const warnings: string[] = [];
   if (validateCloseMode !== "off") {
@@ -993,6 +1007,7 @@ function mutateCloseMetadata(
   metadata: ItemMetadata,
   context: CloseMutationContext,
 ): { changedFields: string[]; warnings?: string[] } {
+  dropEarlierDuplicateMark(metadata, context.earlierMark, context.suppliedKeys);
   const inlineChangedFields = applyInlineCloseFields(metadata, context.options);
   const duplicateFallbackFields = applyDuplicateCloseMetadata(
     metadata,
@@ -1018,7 +1033,7 @@ function mutateCloseMetadata(
     ...(shouldWriteCompletedAt ? ["completed_at"] : []),
     ...applyCloseReason(metadata, context.closeReason),
     ...inlineChangedFields,
-    ...Object.keys(context.droppedMark).filter((key) => context.droppedMark[key] !== (metadata as unknown as Record<string, unknown>)[key]),
+    ...Object.keys(context.earlierMark).filter((key) => context.earlierMark[key] !== (metadata as unknown as Record<string, unknown>)[key]),
   ];
   if (shouldCompletePlanOnClose(metadata)) {
     metadata.plan_mode = "completed";
@@ -1111,7 +1126,7 @@ export interface ClosingEdits {
   mutate: ItemMutationCallback;
   /** Extension fields the update may store. */
   extensionFieldNames: readonly string[];
-  /** Metadata keys the update's schema fields store a value for, also one the item already has. */
+  /** Metadata keys the update's schema fields and evidence options store a value for, also one the item already has. */
   suppliedKeys: ReadonlySet<string>;
 }
 
@@ -1277,7 +1292,8 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
   let completion!: CloseCompletionReceipt;
   let releasedClaim: ReleasedClaimReceipt | undefined;
   let foundOwnership: ClaimOwnership;
-  let droppedMark: Readonly<Record<string, unknown>> = {};
+  let earlierMark: Readonly<Record<string, unknown>> = {};
+  let foundTests: ItemMetadata["tests"];
   let transitionWarnings: string[] = [];
   /** Judge the item as the lock found it, before its first edit. */
   const meetLockedItem = (document: ItemDocument): void => {
@@ -1286,7 +1302,8 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
     assertNotClosedYet(document, plan, edits !== undefined);
     // Only a workspace whose own field stores the mark has active items that hold one on purpose.
     const isOfEarlierClosure = isTerminalStatus(document.metadata.status, statusRegistry) || !schemaStoresDuplicateMark(settings.schema);
-    droppedMark = isOfEarlierClosure ? dropEarlierDuplicateMark(document.metadata) : {};
+    earlierMark = isOfEarlierClosure ? readEarlierDuplicateMark(document.metadata) : {};
+    foundTests = document.metadata.tests;
   };
   // The plan holds a storage id, which a second lookup could take for a spelling of another item.
   const result = await runWithExactItemLookup(pmRoot, plan.id, () => mutateItemWithHistoryContextResolver({
@@ -1327,7 +1344,9 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
           routed,
           options,
           duplicateOf: plan.duplicateOf,
-          droppedMark,
+          earlierMark,
+          suppliedKeys: edits?.suppliedKeys,
+          foundTests,
           recordsTestRuns: settings.testing.record_results_to_items === true,
           validateCloseMode: plan.validateCloseMode,
           activeChildIds,

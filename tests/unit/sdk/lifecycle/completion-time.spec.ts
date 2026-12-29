@@ -156,14 +156,15 @@ describe("the rule itself", () => {
 
 describe("a schema field that stores completed_at", () => {
   /** The refusal of a field value, which names the flag of the field instead of an option the caller did not use. */
-  const refusedField = (status: string) => ({
-    message: `--finished-on needs a status that means the work was done (closed); the status of this item is ${status}.`,
-    context: { code: "invalid_argument_value", field: "completed_at", nextSteps: [expect.stringContaining("Leave out --finished-on")] },
+  const refusedField = (status: string, flag = "--finished-on") => ({
+    message: `${flag} needs a status that means the work was done (closed); the status of this item is ${status}.`,
+    context: { code: "invalid_argument_value", field: "completed_at", nextSteps: [expect.stringContaining(`Leave out ${flag}, or`)] },
   });
 
   async function withField(run: (client: PmClient, context: TempPmContext) => Promise<void>): Promise<void> {
     await withTempPmPath(async (context) => {
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [
+        { key: "authored", metadata_key: "completed_at", type: "string", commands: ["create"], cli_flag: "authored" },
         { key: "finished_on", metadata_key: "completed_at", type: "string", commands: ["create", "update"], cli_flag: "finished-on" },
         { key: "new_state", metadata_key: "status", type: "string", commands: ["create", "update"], cli_flag: "new-state" },
       ] }));
@@ -173,7 +174,8 @@ describe("a schema field that stores completed_at", () => {
 
   it("follows the rule of --completed-at on create and on update", async () => {
     await withField(async (client) => {
-      await expect(create(client, { finishedOn: day })).rejects.toMatchObject(refusedField("open"));
+      // Two fields of create store the time, one of update does.
+      await expect(create(client, { finishedOn: day })).rejects.toMatchObject(refusedField("open", "--authored or --finished-on"));
       expect(await create(client, { status: "closed", closeReason: "Done", finishedOn: day })).toMatchObject({ completed_at: day });
       const stamped = await create(client, { newState: "closed", closeReason: "Done", finishedOn: " " });
       expect(stamped.completed_at).toBe(stamped.created_at);

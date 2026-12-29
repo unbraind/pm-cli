@@ -5,7 +5,7 @@
  * closure for another reason, a reopen and a copy leave it behind, together
  * with what pm wrote for it.
  */
-import { resolveRuntimeFieldRegistry } from "../../core/schema/runtime-schema.js";
+import { resolveRuntimeFieldRegistry, type RuntimeFieldRegistry } from "../../core/schema/runtime-schema.js";
 import type { ItemMetadata, PmSettings } from "../../types/index.js";
 
 /** The evidence a closure as a duplicate stores where the caller gives none. */
@@ -23,17 +23,27 @@ export function schemaStoresDuplicateMark(schema: PmSettings["schema"]): boolean
 }
 
 /**
- * Take the mark of an earlier closure off an item that is about to be closed,
- * with the reason and the evidence pm wrote for it. It runs on the item as the
- * lock found it, before the request writes anything, so what the request stores
- * always stays. Returns the dropped values by field.
+ * Whether `--unset duplicate-of` removes the mark. A schema field that stores
+ * the mark can forbid it, and one that goes by this name itself keeps it.
  */
-export function dropEarlierDuplicateMark(metadata: ItemMetadata): Readonly<Record<string, unknown>> {
+export function mayUnsetDuplicateMark(fields: RuntimeFieldRegistry["definitions"]): boolean {
+  return !fields.some((field) => field.metadata_key === "duplicate_of"
+    ? !field.allow_unset
+    : [field.key, field.metadata_key, field.cli_flag, ...field.cli_aliases].some((name) => name.toLowerCase().replaceAll("-", "_") === "duplicate_of"));
+}
+
+/** The mark of an earlier closure as the lock found it, with the reason and the evidence pm wrote for it, by field. */
+export function readEarlierDuplicateMark(metadata: ItemMetadata): Readonly<Record<string, unknown>> {
   const { duplicate_of: earlier } = metadata as { duplicate_of?: unknown };
   if (typeof earlier !== "string") return {};
-  const written = [{ key: "close_reason" as const, value: `Duplicate of ${earlier}` }, ...duplicateEvidence(earlier)];
-  const dropped = ["duplicate_of" as const, ...written.filter(({ key, value }) => metadata[key] === value).map(({ key }) => key)];
-  const values = Object.fromEntries(dropped.map((key) => [key, metadata[key]]));
-  for (const key of dropped) delete metadata[key];
-  return values;
+  const written = [{ key: "close_reason" as const, value: `Duplicate of ${earlier}` }, ...duplicateEvidence(earlier)].filter(({ key, value }) => metadata[key] === value);
+  return Object.fromEntries([["duplicate_of", earlier], ...written.map(({ key, value }) => [key, value])]);
+}
+
+/** Take the found mark and its texts off an item that is being closed, except what the closing request itself supplies. */
+export function dropEarlierDuplicateMark(metadata: ItemMetadata, found: Readonly<Record<string, unknown>>, supplied: ReadonlySet<string> | undefined): void {
+  const fields = metadata as unknown as Record<string, unknown>;
+  for (const [key, value] of Object.entries(found)) {
+    if (fields[key] === value && supplied?.has(key) !== true) delete fields[key];
+  }
 }

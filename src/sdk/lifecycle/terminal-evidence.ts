@@ -16,7 +16,7 @@
 import { readHistoryEntries } from "../../core/history/read.js";
 import { followRecordedFields } from "../../core/history/replay.js";
 import { TERMINAL_EVIDENCE_METADATA_KEYS } from "../../core/item/item-format.js";
-import { isTerminalStatus } from "../../core/item/status.js";
+import { isTerminalStatus, normalizeStatusInput } from "../../core/item/status.js";
 import type { RuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
 import { getHistoryPath } from "../../core/store/paths.js";
 import type { HistoryEntry, ItemMetadata } from "../../types/index.js";
@@ -45,9 +45,11 @@ export function resultsBeforeEnd(history: readonly HistoryEntry[], statusRegistr
   let ended = false;
   followRecordedFields(history, ["status", ...RESULT_KEYS], (values) => {
     const { status } = values;
-    ended = typeof status === "string" && isTerminalStatus(status, statusRegistry);
     // A deletion leaves a state without a status, and what comes after it is another item.
-    if (!ended) lastActive = typeof status === "string" ? resultsOf(values) : undefined;
+    if (typeof status !== "string") lastActive = undefined;
+    // A status the workspace no longer has does not say whether the item was active.
+    else if (normalizeStatusInput(status, statusRegistry) !== undefined && !isTerminalStatus(status, statusRegistry)) lastActive = resultsOf(values);
+    ended = typeof status === "string" && isTerminalStatus(status, statusRegistry);
   });
   return ended ? lastActive : undefined;
 }
@@ -142,6 +144,6 @@ export function clearTerminalEvidence(
   for (const key of RESULT_KEYS) {
     if (returned?.[key] === undefined) continue;
     metadata[key] = returned[key];
-    if (!changedFields.includes(key)) changedFields.push(key);
+    changedFields.push(key);
   }
 }

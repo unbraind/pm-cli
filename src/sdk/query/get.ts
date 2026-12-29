@@ -699,10 +699,9 @@ async function resolveGetHistoryFacets(
   };
 }
 
-/** Name the results from before the closure where the read has them, or where it is a brief one of an ended item, which opens no history. */
+/** Name the results from before the closure where the read has them, or where it is a brief one of an ended item, which opens no history to rule them out. */
 function resultsFieldGroups({ metadata, settings }: GetItemContext, projection: ResolvedGetProjection, results: ItemResults | undefined): string[] {
   const withheld = projection.depth === "brief" &&
-    (metadata.expected_result ?? metadata.actual_result) !== undefined &&
     isTerminalStatus(metadata.status, resolveRuntimeStatusRegistry(settings.schema));
   return withheld || results !== undefined ? ["results_before_close"] : [];
 }
