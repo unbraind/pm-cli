@@ -4,6 +4,8 @@
  * Implements the SDK-owned copy lifecycle operation shared by every surface.
  */
 import { withItemText } from "../../core/item/item-format.js";
+import { isTerminalStatus } from "../../core/item/status.js";
+import { clearTerminalEvidence, readReturningResults } from "./terminal-evidence.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import {
   removeFileIfExists,
@@ -106,6 +108,12 @@ function buildCopyMessage(
   return trimmed.length > 0 ? `${trimmed} | ${suffix}` : suffix;
 }
 
+/** Make the copy new work: how its source ended is not part of it, the results the source held before that are. */
+async function dropEndOfSource(copied: ItemMetadata, move: Parameters<typeof readReturningResults>[0]): Promise<void> {
+  if (isTerminalStatus(move.from, move.statusRegistry)) clearTerminalEvidence(copied, [], await readReturningResults(move));
+  for (const key of ["closed_at", "completed_at", "close_reason", "duplicate_of", "test_runs"] as const) delete copied[key];
+}
+
 /** Implements run copy for the public runtime surface of this module. */
 export async function runCopy(
   sourceId: string,
@@ -160,10 +168,7 @@ export async function runCopy(
     created_at: copiedAt,
     updated_at: copiedAt,
   } as ItemMetadata;
-  delete copiedMetadata.closed_at;
-  delete copiedMetadata.completed_at;
-  delete copiedMetadata.close_reason;
-  delete copiedMetadata.test_runs;
+  await dropEndOfSource(copiedMetadata, { pmRoot, id: located.id, from: sourceMetadata.status, to: copiedMetadata.status, statusRegistry });
 
   const extensionFieldNames = collectRegisteredItemFieldNames(
     getActiveExtensionRegistrations(),

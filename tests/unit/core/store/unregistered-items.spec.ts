@@ -79,45 +79,50 @@ describe("items of a type that is not registered (GH-1933)", () => {
       // A link is looked at, and its folders are not, so a link to the tracker itself ends.
       await fs.symlink(root, path.join(root, "loop"), "dir");
       await fs.symlink("nowhere", path.join(root, "gone"));
-      await fs.rename(path.join(root, "unnamed"), path.join(root, "..", `${path.basename(root)}-unnamed`));
-      await fs.symlink(path.join(root, "..", `${path.basename(root)}-unnamed`), path.join(root, "unnamed"), "dir");
-      const scan = await findUnregisteredItems(root, TYPES);
-      expect(scan).toEqual({
-        folders: [
-          { folder: ".", item_count: 1, item_type: "Plant" },
-          { folder: "former", item_count: 1, item_type: "task", registered_folder: "tasks" },
-          { folder: "plants", item_count: 2, item_type: "Plant" },
-          { folder: "tasks/beds", item_count: 1, item_type: "Bed" },
-          { folder: "templates/plants", item_count: 1, item_type: "Plant" },
-          { folder: "unnamed", item_count: 1 },
-        ],
-        unreadable_folders: [],
-        item_files: ["former/t-7.toon", "plants/t-3.toon", "plants/T-4.toon", "t-11.toon", "tasks/beds/t-5.toon", "templates/plants/t-6.toon", "unnamed/t-8.toon"],
-      });
-      expect(unregisteredItemWarnings(scan)).toContain("item_list_type_unregistered:plants:2");
+      // A folder beside the tracker that a link leads to.
+      const linked = path.join(root, "..", `${path.basename(root)}-unnamed`);
+      await fs.rename(path.join(root, "unnamed"), linked);
+      try {
+        await fs.symlink(linked, path.join(root, "unnamed"), "dir");
+        const scan = await findUnregisteredItems(root, TYPES);
+        expect(scan).toEqual({
+          folders: [
+            { folder: ".", item_count: 1, item_type: "Plant" },
+            { folder: "former", item_count: 1, item_type: "task", registered_folder: "tasks" },
+            { folder: "plants", item_count: 2, item_type: "Plant" },
+            { folder: "tasks/beds", item_count: 1, item_type: "Bed" },
+            { folder: "templates/plants", item_count: 1, item_type: "Plant" },
+            { folder: "unnamed", item_count: 1 },
+          ],
+          unreadable_folders: [],
+          item_files: ["former/t-7.toon", "plants/t-3.toon", "plants/T-4.toon", "t-11.toon", "tasks/beds/t-5.toon", "templates/plants/t-6.toon", "unnamed/t-8.toon"],
+        });
+        expect(unregisteredItemWarnings(scan)).toContain("item_list_type_unregistered:plants:2");
 
-      // The commands act on this tracker. A type has one folder, so it is declared once and never moved away from its items.
-      const command = renderPmCommand(["--pm-path", path.relative(process.cwd(), root), "schema", "add-type"]);
-      const steps = unregisteredItemSteps(root, scan.folders);
-      expect(steps).toEqual([
-        expect.stringContaining("pm package install"),
-        expect.stringContaining(`${command} Plant --folder plants. Where the tracker refuses unknown fields`),
-        "Move the item files in ., templates/plants to plants, the one folder of the type Plant, or out of the tracker when they are copies.",
-        "Move the item files in former to tasks, the one folder of the type task, or out of the tracker when they are copies.",
-        expect.stringContaining(`${command} Bed --folder tasks/beds.`),
-        expect.stringMatching(/add-type (?:'<Type>'|"<Type>"|<Type>) --folder unnamed/u),
-      ]);
-      expect(unregisteredItemSteps(root, scan.folders.slice(1, 2))).toEqual([steps[3]]);
-      expect(unregisteredItemSteps(root, scan.folders.slice(0, 1))[1]).toContain(`${command} Plant --folder ./.`);
-      // The command drops a blank at the end, and with it the folder, unless a slash follows.
-      expect(unregisteredItemSteps(root, [{ folder: "plants ", item_count: 1, item_type: "Plant" }])[1]).toContain(`${renderPmCommand(["--pm-path", path.relative(process.cwd(), root), "schema", "add-type", "Plant", "--folder", "plants /"])}.`);
-      expect(path.join(root, normalizeItemTypeFolder("plants /"))).toBe(path.join(root, "plants ", path.sep));
-      // A package can register a name the command does not take.
-      expect(unregisteredItemSteps(root, [{ folder: "stories", item_count: 1, item_type: "User Story" }])[1]).toBe("Only a package can register the type User Story, because pm schema add-type does not take this name.");
-      // With their types known, nothing is left out.
-      const known = { ...TYPES, Plant: "plants", Bed: "tasks/beds", Template: "templates/plants", Other: "unnamed", A: "./", B: "former" };
-      expect(await findUnregisteredItems(root, known)).toEqual({ folders: [], unreadable_folders: [], item_files: [] });
-      await fs.rm(path.join(root, "..", `${path.basename(root)}-unnamed`), { recursive: true });
+        // The commands act on this tracker. A type has one folder, so it is declared once and never moved away from its items.
+        const command = renderPmCommand(["--pm-path", path.relative(process.cwd(), root), "schema", "add-type"]);
+        const steps = unregisteredItemSteps(root, scan.folders);
+        expect(steps).toEqual([
+          expect.stringContaining("pm package install"),
+          expect.stringContaining(`${command} Plant --folder plants. Where the tracker refuses unknown fields`),
+          "Move the item files in ., templates/plants to plants, the one folder of the type Plant, or out of the tracker when they are copies.",
+          "Move the item files in former to tasks, the one folder of the type task, or out of the tracker when they are copies.",
+          expect.stringContaining(`${command} Bed --folder tasks/beds.`),
+          expect.stringMatching(/add-type (?:'<Type>'|"<Type>"|<Type>) --folder unnamed/u),
+        ]);
+        expect(unregisteredItemSteps(root, scan.folders.slice(1, 2))).toEqual([steps[3]]);
+        expect(unregisteredItemSteps(root, scan.folders.slice(0, 1))[1]).toContain(`${command} Plant --folder ./.`);
+        // The command drops a blank at the end, and with it the folder, unless a slash follows.
+        expect(unregisteredItemSteps(root, [{ folder: "plants ", item_count: 1, item_type: "Plant" }])[1]).toContain(`${renderPmCommand(["--pm-path", path.relative(process.cwd(), root), "schema", "add-type", "Plant", "--folder", "plants /"])}.`);
+        expect(path.join(root, normalizeItemTypeFolder("plants /"))).toBe(path.join(root, "plants ", path.sep));
+        // A package can register a name the command does not take.
+        expect(unregisteredItemSteps(root, [{ folder: "stories", item_count: 1, item_type: "User Story" }])[1]).toBe("Only a package can register the type User Story, because pm schema add-type does not take this name.");
+        // With their types known, nothing is left out.
+        const known = { ...TYPES, Plant: "plants", Bed: "tasks/beds", Template: "templates/plants", Other: "unnamed", A: "./", B: "former" };
+        expect(await findUnregisteredItems(root, known)).toEqual({ folders: [], unreadable_folders: [], item_files: [] });
+      } finally {
+        await fs.rm(linked, { recursive: true });
+      }
     });
   });
 

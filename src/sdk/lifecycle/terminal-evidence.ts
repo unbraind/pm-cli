@@ -2,35 +2,109 @@
  * @module sdk/lifecycle/terminal-evidence
  *
  * The closure evidence a terminal item holds (closed_at, completed_at,
- * close_reason, resolution, expected_result, actual_result, fixed_version):
- * an ordinary update that moves the item back to active work clears it, and
- * names what it cleared so the caller can use `pm item reopen`, which keeps the
- * closure as recurrence evidence instead (GH-1853).
+ * close_reason, resolution, expected_result, actual_result, fixed_version,
+ * duplicate_of): an ordinary update that moves the item back to active work
+ * clears it, and names what it cleared so the caller can use `pm item reopen`,
+ * which keeps the closure as recurrence evidence instead (GH-1853).
+ *
+ * The expected and the actual result have two meanings. On active work they
+ * describe the defect or the plan, and a closure stores its evidence in the
+ * same two fields. The history says what they held before the item ended, so a
+ * read of the ended item shows it and a return to active work brings it back
+ * (pm-tfqxgq).
  */
+import { readHistoryEntries } from "../../core/history/read.js";
+import { walkRecordedStates } from "../../core/history/replay.js";
 import { TERMINAL_EVIDENCE_METADATA_KEYS } from "../../core/item/item-format.js";
 import { isTerminalStatus } from "../../core/item/status.js";
 import type { RuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
-import type { ItemMetadata } from "../../types/index.js";
+import { getHistoryPath } from "../../core/store/paths.js";
+import type { HistoryEntry, ItemMetadata } from "../../types/index.js";
+
+const RESULT_KEYS = ["expected_result", "actual_result"] as const;
+
+/** The expected and the actual result of an item, each only where the item holds one. */
+export type ItemResults = Partial<Record<(typeof RESULT_KEYS)[number], string>>;
+
+/** The results among an item's metadata, copied. */
+function resultsOf(metadata: Readonly<Record<string, unknown>>): ItemResults {
+  return Object.fromEntries(RESULT_KEYS.flatMap((key) => {
+    const value = metadata[key];
+    return typeof value === "string" && value.trim().length > 0 ? [[key, value]] : [];
+  }));
+}
 
 /**
- * Name the closure evidence an ordinary update cleared when it moved a
- * terminal item back to an active status, and point to `pm item reopen`,
- * which keeps that closure as recurrence evidence (GH-1853).
+ * The results an ended item held in its last active state, by its history.
+ * Undefined where the history records no active state before the end: an item
+ * created or imported as closed, a compacted history, or one that does not
+ * lead to an ended item.
+ */
+export function resultsBeforeEnd(history: readonly HistoryEntry[], statusRegistry: RuntimeStatusRegistry): ItemResults | undefined {
+  let lastActive: ItemResults | undefined;
+  let ended = false;
+  const applied = walkRecordedStates(history, ({ metadata }) => {
+    const { status } = metadata;
+    ended = typeof status === "string" && isTerminalStatus(status, statusRegistry);
+    // A deletion leaves a state without a status, and what comes after it is another item.
+    if (!ended) lastActive = typeof status === "string" ? resultsOf(metadata) : undefined;
+  });
+  return applied && ended ? lastActive : undefined;
+}
+
+/** The results of the last active state that the closure of an ended item replaced with its evidence. */
+export function resultsReplacedByEnd(metadata: ItemMetadata, history: readonly HistoryEntry[], statusRegistry: RuntimeStatusRegistry): ItemResults | undefined {
+  if (!isTerminalStatus(metadata.status, statusRegistry)) return undefined;
+  const before = resultsBeforeEnd(history, statusRegistry) ?? {};
+  const replaced = RESULT_KEYS.filter((key) => before[key] !== undefined && before[key] !== metadata[key]);
+  return replaced.length === 0 ? undefined : Object.fromEntries(replaced.map((key) => [key, before[key]]));
+}
+
+/** Read the results a move from one status to the other brings back; undefined unless it returns an ended item to active work. */
+export async function readReturningResults(params: {
+  /** Tracker root that owns the item. */
+  pmRoot: string;
+  /** Storage id of the item. */
+  id: string;
+  /** Status the item leaves. */
+  from: string;
+  /** Status the write asks for, when it asks for one. */
+  to: string | undefined;
+  /** Statuses of the workspace. */
+  statusRegistry: RuntimeStatusRegistry;
+}): Promise<ItemResults | undefined> {
+  const { pmRoot, id, from, to, statusRegistry } = params;
+  if (to === undefined || !isTerminalStatus(from, statusRegistry) || isTerminalStatus(to, statusRegistry)) return undefined;
+  return resultsBeforeEnd(await readHistoryEntries(getHistoryPath(pmRoot, id), id), statusRegistry);
+}
+
+/**
+ * Say what a return to active work did to the closure evidence: which fields an
+ * ordinary update cleared, with `pm item reopen` as the way that keeps the
+ * closure as recurrence evidence (GH-1853), and which results the item holds
+ * again from before its end.
  */
 export function clearedTerminalEvidenceWarnings(
   metadata: ItemMetadata,
   before: Readonly<Record<string, unknown>>,
   fromStatus: string,
   statusRegistry: RuntimeStatusRegistry,
+  returned: ItemResults | undefined = undefined,
+  recorded = false,
 ): string[] {
   if (!isTerminalStatus(fromStatus, statusRegistry) || isTerminalStatus(metadata.status, statusRegistry)) return [];
+  const after = metadata as unknown as Readonly<Record<string, unknown>>;
+  const restored = RESULT_KEYS.filter((key) => returned?.[key] !== undefined && after[key] === returned[key] && before[key] !== after[key]);
   // Only evidence the item held before the update and no longer holds was cleared: a field the same update
   // sets while reopening is an addition, not a loss (Codex review on PR #1862).
-  const after = metadata as unknown as Readonly<Record<string, unknown>>;
-  const cleared = TERMINAL_EVIDENCE_METADATA_KEYS.filter((key) => holdsTerminalEvidence(key, before[key]) && !holdsTerminalEvidence(key, after[key]));
-  return cleared.length === 0
-    ? []
-    : [`terminal_evidence_cleared:${metadata.id}:${cleared.join(",")}:pm item reopen ${metadata.id} "<reason>" keeps the closure as recurrence evidence`];
+  const cleared = TERMINAL_EVIDENCE_METADATA_KEYS.filter((key) =>
+    holdsTerminalEvidence(key, before[key]) && (!holdsTerminalEvidence(key, after[key]) || restored.some((name) => name === key)));
+  return [
+    ...(cleared.length === 0 || recorded
+      ? []
+      : [`terminal_evidence_cleared:${metadata.id}:${cleared.join(",")}:pm item reopen ${metadata.id} "<reason>" keeps the closure as recurrence evidence`]),
+    ...(restored.length === 0 ? [] : [`earlier_results_restored:${metadata.id}:${restored.join(",")}:the item holds again what it held before it ended`]),
+  ];
 }
 
 /** Closure evidence the item store trims on write, so whitespace alone is no value. */
@@ -52,10 +126,11 @@ export function terminalEvidenceSnapshot(metadata: ItemMetadata): Record<string,
   return Object.fromEntries(TERMINAL_EVIDENCE_METADATA_KEYS.map((key) => [key, fields[key]]));
 }
 
-/** Remove stale terminal evidence when work returns to an active lifecycle. */
+/** Remove the closure evidence when work returns to an active lifecycle, and bring back the results from before the end. */
 export function clearTerminalEvidence(
   metadata: ItemMetadata,
   changedFields: string[],
+  returned?: ItemResults,
 ): void {
   for (const key of TERMINAL_EVIDENCE_METADATA_KEYS) {
     if (metadata[key] === undefined) {
@@ -63,5 +138,10 @@ export function clearTerminalEvidence(
     }
     delete metadata[key];
     changedFields.push(key);
+  }
+  for (const key of RESULT_KEYS) {
+    if (returned?.[key] === undefined) continue;
+    metadata[key] = returned[key];
+    if (!changedFields.includes(key)) changedFields.push(key);
   }
 }

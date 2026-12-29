@@ -1,8 +1,9 @@
 # Recovering missing close evidence
 
 Tracked by [pm-ub1ott](../.agents/pm/issues/pm-ub1ott.toon),
-[pm-gh1464](../.agents/pm/issues/pm-gh1464.toon) and
-[pm-gh1676](../.agents/pm/issues/pm-gh1676.toon).
+[pm-gh1464](../.agents/pm/issues/pm-gh1464.toon),
+[pm-gh1676](../.agents/pm/issues/pm-gh1676.toon) and
+[pm-gh1915](../.agents/pm/issues/pm-gh1915.toon).
 
 `pm close --validate-close warn` can close an item while reporting missing
 resolution, expected outcome, or actual outcome. Its SDK result and compact CLI
@@ -86,3 +87,23 @@ pm --pm-path <tracker-root> close <item-id> "Delivered" --validate-close strict 
 `recovery.next_best_command` keeps the two-step route (`pm update` with the
 missing fields, then the close) for callers that must record evidence before
 deciding to close. It costs a second write and history entry.
+
+## Closes over a failed linked test
+
+With `pm config set test-result-tracking enabled`, an item stores the runs of
+its linked tests. A close reads them and starts no test itself. When a linked
+test failed in the newest recorded run that included it:
+
+- `--validate-close warn` closes the item and reports
+  `close_linked_test_failed:<id>:<failed> of <total>:pm test <id> --run`.
+- `--validate-close strict` refuses with `close_linked_test_failed` (exit 2) and
+  writes nothing. Either record a passing run with
+  `recovery.next_best_command` and repeat the close, or close with
+  `--validate-close warn` and say in the reason why the failure does not count.
+
+A run stores one outcome for all of its tests. A later run of only some tests
+(`--match`, `--only-index`) therefore does not clear the others: run them all
+before the close. Tests that were never recorded or are no longer linked count
+for nothing. Neither does a close with `--duplicate-of`, because another item
+tracks the work, nor a workspace that does not record runs. An update, a bulk
+close, an item transaction, the SDK and MCP close through the same check.

@@ -26,7 +26,7 @@ export type { PreviousTerminalEvidence } from "./update.js";
 export interface ReopenCommandOptions {
   /** Active target status; only the workspace open or in-progress status is allowed. */
   status?: string;
-  /** Current active planning expectation, replacing the archived terminal expectation. */
+  /** Current active planning expectation. Without it the item gets back the one it held before it ended. */
   expectedResult?: string;
   /** Explicit mutation author override. */
   author?: string;
@@ -127,13 +127,6 @@ export async function runReopen(
     {
       status: targetStatus,
       expectedResult,
-      unset: [
-        "close-reason",
-        "resolution",
-        ...(expectedResult === undefined ? ["expected-result"] : []),
-        "actual-result",
-        "fixed-version",
-      ],
       author: options.author,
       message: options.message,
       force: options.force,
@@ -146,7 +139,8 @@ export async function runReopen(
     changed_fields: update.changed_fields,
     warnings: update.warnings,
     recurrence: update.lifecycle_transition,
-    ...(expectedResult === undefined ? {
+    // An item that expected something before it ended expects it again; any other needs an expectation from the caller.
+    ...(update.item.expected_result === undefined ? {
       recovery: {
         missing: ["expected_result"],
         suggested_retry_args: ["--pm-path", pmRoot, "update", id, "--expected-result", "<current expected outcome>"],

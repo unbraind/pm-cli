@@ -203,7 +203,7 @@ export const REMEDIATION_REGISTRY: readonly RemediationEntry[] = Object.freeze([
     code: "validate_storage_unregistered_type_items",
     command: "pm validate --check-storage-integrity --verbose-diagnostics",
     summary:
-      "A folder holds items of a type that nothing registers, so every read leaves them out. Load the package that registers the type (repeat without --no-extensions, or install it with pm package install), or declare the type with pm schema add-type <Type> --folder <folder>.",
+      "A folder holds items of a type that nothing registers, so every read leaves them out. Load the package that registers the type (repeat without --no-extensions, or install it with pm package install). A type without a folder of its own can be declared with pm schema add-type <Type> --folder <folder>; items of a type that has one belong in that folder.",
   },
   {
     code: "validate_storage_duplicate_item_ids",

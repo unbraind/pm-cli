@@ -7,6 +7,8 @@ Tracked by [pm-83cz0o](../.agents/pm/features/pm-83cz0o.toon),
 [pm-f05lsg](../.agents/pm/features/pm-f05lsg.toon).
 
 Planning recovery: [pm-reopen-planning-recovery](../.agents/pm/tasks/pm-reopen-planning-recovery.toon).
+Results and duplicate marks: [pm-tfqxgq](../.agents/pm/issues/pm-tfqxgq.toon),
+[pm-gh1936](../.agents/pm/issues/pm-gh1936.toon).
 
 ## Agent Quick Context
 
@@ -30,20 +32,33 @@ pm item reopen pm-a1b2 "The customer reproduced the issue" --status in_progress 
 The command accepts only the workspace open or in-progress status. While
 holding the item lock it verifies that the current status is terminal, records
 one `reopen` history event with structured recurrence context, and delegates the
-state change to the normal update pipeline. Active metadata drops stale
-`closed_at`, `completed_at`, `close_reason`, `resolution`, `actual_result`, and
-`fixed_version` values. It clears the prior `expected_result` and retains a new
-current expectation when explicitly supplied. Earlier history retains the exact
-closure values.
+state change to the normal update pipeline. Active metadata drops the evidence
+of the closure: `closed_at`, `completed_at`, `close_reason`, `resolution`,
+`expected_result`, `actual_result`, `fixed_version`, and `duplicate_of`. Earlier
+history retains the exact closure values.
 
-Supply `--expected-result` (`--expected`) for the current active expectation.
-The SDK option and MCP parameter are `expectedResult`. This explicitly supplied
-planning value survives the reopen, while the previous terminal expectation
-remains in `recurrence.previous_terminal` and immutable history. Without the
-option, the compact receipt supplies `recovery.suggested_retry_args` for an
-update of the same tracker and item. Replace its outcome placeholder before
-executing it, then claim/start the item. Reopening does not infer a new
-expectation from the old closure or relax active planning assurance.
+`expected_result` and `actual_result` have two meanings. On active work they
+describe the defect or the plan; `pm close --expected-result ... --actual-result ...`
+stores its evidence in the same two fields. The history keeps both, so:
+
+- `pm get` of a closed item shows the replaced values in `results_before_close`
+  (absent when the closure replaced neither).
+- A return to active work, through `pm item reopen` or `pm update --status open`,
+  brings back the values of the last active state, and the warning
+  `earlier_results_restored:<id>:<fields>:...` names them. A value given with the
+  same command wins. A copy of a closed item gets the same values.
+- Nothing returns where the history records no active state before the end, for
+  example for an item imported as closed or after `pm history-compact` folded
+  the time before the closure.
+
+Supply `--expected-result` (`--expected`) for a new active expectation. The SDK
+option and MCP parameter are `expectedResult`. The previous terminal expectation
+remains in `recurrence.previous_terminal` and immutable history. When the item
+has no expectation after the reopen, the compact receipt supplies
+`recovery.suggested_retry_args` for an update of the same tracker and item.
+Replace its outcome placeholder before executing it, then claim/start the item.
+Reopening never takes the evidence of the old closure for an expectation and
+does not relax active planning assurance.
 
 Compact output keeps the recurrence receipt because the prior and next status,
 reason, and terminal evidence are the proof that this was a recurrence rather

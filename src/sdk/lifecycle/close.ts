@@ -41,6 +41,7 @@ import {
 } from "../lifecycle-policy.js";
 import type { ItemDeferredField, ItemDocument, ItemMetadata } from "../../types/index.js";
 import { settleCompletionTime } from "./completion-time.js";
+import { readRecordedTestFailures } from "./recorded-test-failures.js";
 import { isCloseStatus, isDoneStatus } from "../../core/item/status.js";
 import { deferrableItemFieldByKey, outstandingDeferredFields } from "../../core/item/deferred-fields.js";
 import { announceDependentWrites, type DependentChange } from "../../core/checkpoint/mutation-context.js";
@@ -109,6 +110,10 @@ interface CloseMutationContext {
   routed: boolean;
   options: CloseOperationOptions;
   duplicateOf: string | undefined;
+  /** Metadata keys the schema fields of a closing update store a value for. */
+  suppliedKeys: ReadonlySet<string> | undefined;
+  /** Whether the workspace stores the runs of linked tests on their items. */
+  recordsTestRuns: boolean;
   validateCloseMode: ValidateCloseMode;
   activeChildIds: string[];
   closeReason: string | undefined;
@@ -228,11 +233,14 @@ async function assertDuplicateTargetExists(
   settings: Awaited<ReturnType<typeof readSettings>>,
   duplicateOf: string | undefined,
   closingId: string,
+  commandScope: readonly string[],
 ): Promise<string | undefined> {
   const rawTarget = duplicateOf?.trim();
   if (!rawTarget) {
     return undefined;
   }
+  /** The way out where the mark on the target is wrong. */
+  const clearMark = `If ${rawTarget} is no duplicate, remove its mark with ${renderPmCommand([...commandScope, "update", rawTarget, "--unset", "duplicate-of"])}, then retry this close.`;
   if (rawTarget === closingId) {
     throw new PmCliError(
       "An item cannot be closed as a duplicate of itself.",
@@ -300,7 +308,8 @@ async function assertDuplicateTargetExists(
         code: "duplicate_target_circular",
         why: "Circular duplicate relationships create loops for dedupe and status propagation tooling.",
         nextSteps: [
-          "Choose the existing canonical item, or clear the target duplicate_of metadata before closing this item as a duplicate.",
+          "Choose the existing canonical item as the --duplicate-of target.",
+          clearMark,
         ],
       },
     );
@@ -320,6 +329,7 @@ async function assertDuplicateTargetExists(
         ],
         nextSteps: [
           "Use the canonical item referenced by duplicate_of as the --duplicate-of target.",
+          clearMark,
         ],
       },
     );
@@ -682,6 +692,29 @@ function applyInlineCloseFields(
   return changedFields;
 }
 
+/** The evidence a closure as a duplicate stores where the caller gives none. */
+function duplicateEvidence(duplicateOf: string): Array<{ key: CloseInlineFieldKey; value: string }> {
+  return [
+    { key: "resolution", value: `Duplicate of ${duplicateOf}` },
+    { key: "expected_result", value: `Canonical item ${duplicateOf} tracks the work.` },
+    { key: "actual_result", value: `Closed as duplicate of ${duplicateOf}.` },
+  ];
+}
+
+/**
+ * Drop the mark of an earlier closure as a duplicate, with the evidence pm
+ * wrote for it, so that a closure for another reason never says that the item
+ * is a duplicate (GH-1936). A mark that a schema field of the closing update
+ * supplies belongs to this closure.
+ */
+function dropEarlierDuplicateMark(metadata: ItemMetadata, duplicateOf: string | undefined, supplied: ReadonlySet<string> | undefined): string[] {
+  const earlier = metadata.duplicate_of?.trim();
+  if (earlier === undefined || earlier === duplicateOf || supplied?.has("duplicate_of") === true) return [];
+  const written = duplicateEvidence(earlier).filter(({ key, value }) => metadata[key] === value).map(({ key }) => key);
+  for (const key of ["duplicate_of", ...written] as const) delete metadata[key];
+  return ["duplicate_of", ...written];
+}
+
 function applyDuplicateCloseMetadata(
   metadata: ItemMetadata,
   duplicateOf: string | undefined,
@@ -691,15 +724,7 @@ function applyDuplicateCloseMetadata(
   }
   metadata.duplicate_of = duplicateOf;
   const duplicateFallbackFields: CloseInlineFieldKey[] = [];
-  const fallbackValues: Array<{ key: CloseInlineFieldKey; value: string }> = [
-    { key: "resolution", value: `Duplicate of ${duplicateOf}` },
-    {
-      key: "expected_result",
-      value: `Canonical item ${duplicateOf} tracks the work.`,
-    },
-    { key: "actual_result", value: `Closed as duplicate of ${duplicateOf}.` },
-  ];
-  for (const { key, value } of fallbackValues) {
+  for (const { key, value } of duplicateEvidence(duplicateOf)) {
     if (shouldApplyDuplicateFallback(metadata[key])) {
       metadata[key] = value;
       duplicateFallbackFields.push(key);
@@ -837,11 +862,44 @@ function collectDeferredFieldCloseWarnings(
   return [`close_validation_deferred_fields:${metadata.id}:${deferred.map((entry) => entry.field).join(",")}`];
 }
 
+/**
+ * Refuse (strict) or report the linked tests that failed when they last ran
+ * (GH-1915). Runs count only while the workspace records them, because
+ * otherwise no passing run could take the place of a stored failure, and not
+ * for a duplicate, whose work another item tracks.
+ */
+function collectFailedTestWarnings(
+  metadata: ItemMetadata,
+  validateCloseMode: Exclude<ValidateCloseMode, "off">,
+  context: Pick<CloseMutationContext, "commandScope" | "duplicateOf" | "recordsTestRuns" | "routed">,
+): string[] {
+  if (!context.recordsTestRuns || context.duplicateOf !== undefined) return [];
+  const failures = readRecordedTestFailures(metadata);
+  if (failures === undefined) return [];
+  const { id } = metadata;
+  const count = `${failures.failed} of ${failures.total}`;
+  const rerun = renderPmCommand([...context.commandScope, "test", id, "--run"]);
+  if (validateCloseMode === "warn") return [`close_linked_test_failed:${id}:${count}:${rerun}`];
+  const required = `Record a passing run of all linked tests with ${rerun}, then repeat the same ${context.routed ? "update" : "close"}.`;
+  const exception = renderPmCommand([...context.commandScope, "close", id, "<why the failed run does not count>", "--validate-close", "warn"]);
+  throw new PmCliError(`Cannot close item ${id}: ${count} linked tests failed when they last ran (${failures.runs.slice(0, 3).join(", ")}${failures.runs.length > 3 ? ", ..." : ""}).`, EXIT_CODE.USAGE, {
+    code: "close_linked_test_failed",
+    required,
+    why: "The item would say that its work is done while its own record says that a test failed.",
+    recovery: { next_best_command: rerun },
+    nextSteps: [
+      required,
+      `Where the failure does not count, close with the reason why: ${exception}`,
+      ...(context.routed ? ["That close stores no other edits, so store the ones of this update first."] : []),
+    ],
+  });
+}
+
 function collectCloseValidationWarnings(
   metadata: ItemMetadata,
   validateCloseMode: ValidateCloseMode,
   activeChildIds: string[],
-  context: Pick<CloseMutationContext, "pmRoot" | "commandScope" | "closeReason" | "options" | "routed">,
+  context: Pick<CloseMutationContext, "pmRoot" | "commandScope" | "closeReason" | "options" | "routed" | "duplicateOf" | "recordsTestRuns">,
 ): string[] {
   const warnings: string[] = [];
   if (validateCloseMode !== "off") {
@@ -867,6 +925,7 @@ function collectCloseValidationWarnings(
         `close_validation_active_children:${metadata.id}:${activeChildIds.join(",")}`,
       );
     }
+    warnings.push(...collectFailedTestWarnings(metadata, validateCloseMode, context));
     return warnings;
   }
   if (activeChildIds.length > 0) {
@@ -947,6 +1006,7 @@ function mutateCloseMetadata(
   metadata: ItemMetadata,
   context: CloseMutationContext,
 ): { changedFields: string[]; warnings?: string[] } {
+  const droppedMark = dropEarlierDuplicateMark(metadata, context.duplicateOf, context.suppliedKeys);
   const inlineChangedFields = applyInlineCloseFields(metadata, context.options);
   const duplicateFallbackFields = applyDuplicateCloseMetadata(
     metadata,
@@ -972,6 +1032,7 @@ function mutateCloseMetadata(
     ...(shouldWriteCompletedAt ? ["completed_at"] : []),
     ...applyCloseReason(metadata, context.closeReason),
     ...inlineChangedFields,
+    ...droppedMark,
   ];
   if (shouldCompletePlanOnClose(metadata)) {
     metadata.plan_mode = "completed";
@@ -1146,6 +1207,7 @@ export async function planClose(
     settings,
     options.duplicateOf,
     located.id,
+    commandScope,
   );
   // pm-7x8d / pm-9hry / GH-204: when no explicit positional/--reason text is given, derive
   // the close reason from the next-best closure signal instead of hard-blocking
@@ -1275,6 +1337,8 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
           routed,
           options,
           duplicateOf: plan.duplicateOf,
+          suppliedKeys: edits?.suppliedKeys,
+          recordsTestRuns: settings.testing.record_results_to_items === true,
           validateCloseMode: plan.validateCloseMode,
           activeChildIds,
           closeReason: plan.closeReason,

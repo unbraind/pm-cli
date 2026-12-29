@@ -69,6 +69,7 @@ const ITEM_ENVELOPE_KEYS = [
   "schedule",
   "claim_state",
   "children",
+  "results_before_close",
   "omission_receipt",
   "row_contract",
   "context_intent",

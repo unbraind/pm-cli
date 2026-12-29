@@ -283,6 +283,30 @@ export function tryApplyReplayPatch(
   }
 }
 
+/**
+ * Replay a stream in one pass and show `visit` the state after each record.
+ * The states share one document that the next record changes, so `visit` copies
+ * what it keeps. Returns false where a record does not apply; hashes are not
+ * checked, which stays the task of the verifying readers.
+ */
+export function walkRecordedStates(
+  history: readonly HistoryEntry[],
+  visit: (state: Readonly<ReplayDocument>) => void,
+): boolean {
+  let state = cloneEmptyReplayDocument();
+  for (const entry of history) {
+    try {
+      const applied: unknown = jsonPatch.applyPatch(state, normalizeReplayPatchOps(entry.patch) as jsonPatch.Operation[], true, true).newDocument;
+      if (!isReplayDocumentShape(applied)) return false;
+      state = applied;
+    } catch {
+      return false;
+    }
+    visit(state);
+  }
+  return true;
+}
+
 /** Return the distinct supported hash epochs explicitly declared by a stream. */
 function supportedExplicitHistoryItemHashVersions(
   entries: HistoryEntry[],

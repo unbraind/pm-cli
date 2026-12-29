@@ -108,7 +108,7 @@ export function projectReadOutputItemToBrief(
   )
     return undefined;
   const item = result.item;
-  const sections = ["linked", "claim_state", "schedule"];
+  const sections = ["linked", "claim_state", "schedule", "results_before_close"];
   const omitted = sections.filter((key) => Object.hasOwn(result, key));
   const projected = Object.fromEntries(
     Object.entries(result).filter(([key]) => !sections.includes(key)),

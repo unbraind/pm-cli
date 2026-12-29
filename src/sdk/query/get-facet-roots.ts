@@ -7,7 +7,7 @@
  */
 
 /** Derived facets an owner attaches beside `item` when a get read selects them. */
-export const GET_FACET_ROOTS: ReadonlySet<string> = new Set(["body", "item_hash", "linked", "claim_state", "children", "schedule", "blockers"]);
+export const GET_FACET_ROOTS: ReadonlySet<string> = new Set(["body", "item_hash", "linked", "claim_state", "children", "schedule", "blockers", "results_before_close"]);
 
 /** Facets whose members can be selected one at a time, such as `linked.files`. */
 export const GET_NESTED_FACET_ROOTS: ReadonlySet<string> = new Set(["linked", "claim_state", "children", "schedule"]);
