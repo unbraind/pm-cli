@@ -3507,9 +3507,10 @@ a `partial` scan, and an `unchecked` derived-index page. A partial scan counts
 the unreadable items and directories. When the tracker holds items of a type that
 nothing registers, `completeness.unregistered_type_item_count` counts those too
 ([pm-gh1933](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1933.toon),
-tracker record excluded from npm). That happens to every read with
-`noExtensions: true` (CLI `--no-extensions`) in a tracker whose package registers
-an item type, and to every read after that package was removed. The field is
+tracker record excluded from npm). Where only a package registers a type, that happens
+to its items in every read with `noExtensions: true` (CLI `--no-extensions`) and in
+every read after the package was removed. A type that the schema of the tracker
+declares, for example through `pm schema add-type`, stays known. The field is
 absent when there are none, and each folder has a warning
 `item_list_type_unregistered:<folder>:<count>`, also on an index page. The histories
 name the items: one counts when its history does not end with its deletion, no folder

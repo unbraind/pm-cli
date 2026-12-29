@@ -190,6 +190,7 @@ async function findUnreadableReason(
         : "toon",
       schema: itemParseOptions.schema,
       extensionFieldNames: itemParseOptions.extensionFieldNames,
+      requireSupportedFormat: true,
     });
     if (parsedItemIds?.has(file.id)) return undefined;
     // A file system that ignores case can hold the file in another spelling.

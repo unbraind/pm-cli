@@ -91,12 +91,14 @@ describe("post-merge storage integrity", () => {
       await writeFile(file("pm-other.toon"), await fs.readFile(file("pm-good.toon")));
       await writeFile(file("pm-torn.toon"), "torn");
       await mkdir(file("pm-folder.toon"));
+      await writeFile(file("pm-next.md"), itemDocument("pm-next", { pm_format_version: 99 }));
 
       const ids = new Set((await runList(undefined, { status: "all" }, global)).items.map((item) => item.id as string));
       const scan = await scanStorageIntegrity(context.pmPath, ids, { Task: "tasks" });
       expect(Object.fromEntries(scan.unreadable_item_files.map((row) => [row.id, row.reason]))).toEqual({
         "pm-bytes": "the file is not valid UTF-8",
         "pm-folder": "the item file could not be read (error code: EISDIR)",
+        "pm-next": expect.stringMatching(/^Stored item uses format version 99; .* Upgrade pm /u),
         "pm-other": "the file holds the item pm-good",
         "pm-torn": expect.stringMatching(/^\S.{10,240}$/u),
       });
@@ -119,10 +121,9 @@ describe("post-merge storage integrity", () => {
         if (path.basename(String(args[0])) === "tasks") throw Object.assign(new Error("denied"), { code: "EACCES" });
         return readdir(...args);
       }) as unknown as typeof fs.readdir);
-      const validated = await runValidate({ checkStorageIntegrity: true }, global);
+      const validated = await runValidate({ checkStorageIntegrity: true }, global).finally(() => vi.restoreAllMocks());
       expect(validated).toMatchObject({ ok: false, checks: [{ status: "error", details: { unreadable_item_folders: ["tasks"] } }] });
       expect(validated.warnings).toContain("validate_storage_unreadable_item_folders:1");
-      vi.restoreAllMocks();
     });
   });
 
