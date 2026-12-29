@@ -10,7 +10,8 @@ import {
   readRoutedItemMetadata,
   withFieldCloseReason,
 } from "./repeated-terminal-state.js";
-import { clearTerminalEvidence, clearedTerminalEvidenceWarnings, terminalEvidenceSnapshot } from "./terminal-evidence.js";
+import { dropEarlierDuplicateMark, mayUnsetDuplicateMark, readEarlierDuplicateMark } from "./duplicate-mark.js";
+import { clearTerminalEvidence, clearedTerminalEvidenceWarnings, readReturningResults, terminalEvidenceSnapshot, type ItemResults } from "./terminal-evidence.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
 import type { ReleasedClaimReceipt } from "../lifecycle-policy.js";
@@ -86,7 +87,7 @@ import {
   matchesDependencySelector,
 } from "./dependency-removal.js";
 import { addDependencies, mergeDependencies } from "./dependency-additions.js";
-import { readCompletionTime, settleCompletionTime } from "./completion-time.js";
+import { admitCompletionField, readCompletionTime, settleCompletionTime } from "./completion-time.js";
 
 /**
  * Structural twin of dependency-removal's selector, declared locally so the
@@ -259,6 +260,8 @@ export interface PreviousTerminalEvidence {
   actual_result?: string;
   /** Prior fixed version, when recorded. */
   fixed_version?: string;
+  /** Item the closure named as the one this item duplicates, when recorded. */
+  duplicate_of?: string;
 }
 
 /** Internal update-path receipt consumed by the public recurrence primitive. */
@@ -325,6 +328,7 @@ const UPDATE_UNSET_SUPPORTED_CANONICAL_FIELDS =
 
 const OWNERSHIP_BYPASS_DISALLOWED_UNSET_ITEM_METADATA_KEYS = new Set<string>([
   "close_reason",
+  "duplicate_of",
   "assignee",
   "parent",
   "blocked_by",
@@ -415,6 +419,12 @@ export function assertUpdateUnsetFieldsSupported(
 }
 
 /** Resolve `--unset` tokens; runtime fields resolve under the invoking command scope (`update` or `update_many`). */
+/** The core field a token names. The schema fields of the workspace decide about the duplicate mark, which they could name before update could unset it. */
+function admittedCoreUnset(token: string, commands: UpdateCommandOptions["runtimeFieldCommands"], registry: RuntimeFieldRegistry | undefined): UpdateUnsetFieldDefinition | undefined {
+  const definition = UPDATE_UNSET_ALIAS_MAP.get(token);
+  return definition?.metadataKey === "duplicate_of" && !mayUnsetDuplicateMark(registry?.definitions ?? [], commands) ? undefined : definition;
+}
+
 function parseUpdateUnsetTargets(
   raw: string[] | undefined,
   runtimeFieldRegistry?: RuntimeFieldRegistry,
@@ -434,7 +444,7 @@ function parseUpdateUnsetTargets(
         );
       });
       const definition =
-        UPDATE_UNSET_ALIAS_MAP.get(trimmed) ??
+        admittedCoreUnset(trimmed, commands, runtimeFieldRegistry) ??
         commands
           .map((command) => resolveRuntimeUnsetFieldDefinition(trimmed, command, runtimeFieldRegistry))
           .find((resolved) => resolved !== undefined) ??
@@ -1353,6 +1363,8 @@ interface UpdateMutationContext {
   pmRoot: string;
   /** Whether the same write closes the item, so its closure settles the claim. */
   closing: boolean;
+  /** What a return to active work brings back of the results the item held before it ended. */
+  returningResults?: ItemResults | undefined;
   /** Receives the claim a canceled transition clears from another principal. */
   onReleasedClaim: (receipt: ReleasedClaimReceipt) => void;
   /** Reads what the bulk operation or transaction step around the update says about it, from inside the locked write. */
@@ -2219,7 +2231,7 @@ function applySimpleItemMutations(
 
 type UpdateStatusMutationContext = Pick<
   UpdateMutationContext,
-  "options" | "statusRegistry" | "clearItemMetadataKeys" | "nowIso"
+  "options" | "statusRegistry" | "clearItemMetadataKeys" | "nowIso" | "returningResults"
 >;
 
 function applyStatusMutation(
@@ -2233,7 +2245,7 @@ function applyStatusMutation(
   document.metadata.status = status;
   changedFields.push("status");
   if (!isTerminalStatus(status, context.statusRegistry) && isTerminalStatus(previousStatusNormalized, context.statusRegistry)) {
-    clearTerminalEvidence(document.metadata, changedFields);
+    clearTerminalEvidence(document.metadata, changedFields, context.returningResults);
   }
   if (status === context.statusRegistry.close_status && (document.metadata.closed_at ?? null) === null) {
     document.metadata.closed_at = context.nowIso;
@@ -2318,6 +2330,13 @@ function applyStatusAndCloseReasonMutations(
     previousStatusNormalized,
     changedFields,
   );
+  // Only a closure sets the mark, so an update has no value for it to store. What pm wrote for it is not true without it.
+  if (context.clearItemMetadataKeys.has("duplicate_of")) {
+    const mark = readEarlierDuplicateMark(document.metadata);
+    dropEarlierDuplicateMark(document.metadata, mark, new Set(context.options.closeReason === undefined ? [] : ["close_reason"]));
+    delete document.metadata.duplicate_of;
+    changedFields.push("duplicate_of", ...Object.keys(mark));
+  }
 }
 
 /** Resolve priority and type changes against runtime registries before enforcing type-specific options and recording changed fields. */
@@ -2928,6 +2947,8 @@ function applyRuntimeAndRegisteredFieldMutations(
     context.clearItemMetadataKeys,
     changedFields,
   );
+  // The closure stores its status after these edits, which are part of it.
+  const status = context.closing ? context.statusRegistry.close_status : metadataRecord.status as ItemStatus;
   for (const [fieldKey, fieldValue] of Object.entries(
     context.runtimeFieldUpdates,
   )) {
@@ -2942,6 +2963,7 @@ function applyRuntimeAndRegisteredFieldMutations(
         EXIT_CODE.USAGE,
       );
     }
+    if (fieldKey === "completed_at") admitCompletionField(fieldValue, context.runtimeFieldRegistry.definitions, context.options.runtimeFieldCommands ?? ["update"], status, context.statusRegistry);
     if (stableValueEquals(metadataRecord[fieldKey], fieldValue)) {
       continue;
     }
@@ -3340,10 +3362,14 @@ async function runUpdateWithContext(
     let recurrenceHistoryContext: RecurrenceHistoryContext | undefined;
     const edits: ClosingEdits = {
       extensionFieldNames,
-      suppliedKeys: new Set(Object.keys(runtimeFieldUpdates)),
-      async mutate(document) {
+      suppliedKeys: new Set([
+        ...Object.keys(runtimeFieldUpdates),
+        ...Object.entries({ resolution: options.resolution, expected_result: options.expectedResult, actual_result: options.actualResult }).flatMap(([key, value]) => (value === undefined ? [] : [key])),
+      ]),
+      async mutate(document, { storageId }) {
         releasedClaim = undefined;
         const fromStatus = document.metadata.status;
+        const returningResults = await readReturningResults({ pmRoot, id: storageId, from: fromStatus, to: options.status, statusRegistry });
         const evidenceBefore = terminalEvidenceSnapshot(document.metadata);
         lifecycleTransition = prepareRecurrenceTransition({
           document,
@@ -3384,6 +3410,7 @@ async function runUpdateWithContext(
           author,
           pmRoot,
           closing: execution.closeWith !== undefined,
+          returningResults,
           attributed,
           onReleasedClaim: (receipt) => {
             releasedClaim = receipt;
@@ -3397,9 +3424,7 @@ async function runUpdateWithContext(
         execution.admit?.(document.metadata);
         // pm-urzubi: judged on the updated metadata, so a start that also drops its blocker is admitted.
         const startWarnings = await admitStartTransition({ pmRoot, settings, metadata: document.metadata, fromStatus, registry: statusRegistry, force: options.force === true });
-        const evidenceWarnings = lifecycleTransition === undefined
-          ? clearedTerminalEvidenceWarnings(document.metadata, evidenceBefore, fromStatus, statusRegistry)
-          : [];
+        const evidenceWarnings = clearedTerminalEvidenceWarnings(document.metadata, evidenceBefore, fromStatus, statusRegistry, returningResults, lifecycleTransition !== undefined);
         return { ...mutation, warnings: [...mutation.warnings, ...startWarnings, ...evidenceWarnings] };
       },
     };
@@ -3523,6 +3548,7 @@ function prepareRecurrenceTransition(params: {
       "expected_result",
       "actual_result",
       "fixed_version",
+      "duplicate_of",
     ].flatMap((key) => {
       const value = metadata[key];
       return typeof value === "string" ? [[key, value]] : [];

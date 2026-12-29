@@ -2,11 +2,13 @@ id: pm-gh1936
 title: "GH-1936: duplicate_of stays after reopening an item, and no command can remove it"
 description: "pm close <id> --duplicate-of <other> stores duplicate_of. Reopening the item removes close_reason and keeps duplicate_of, a later close for another reason keeps it as well, and neither pm update --unset duplicate_of nor pm update --field duplicate_of= takes the field. An item that was marked by mistake, or that turned out to be a report of its own, points to the other item for good. Programs read the field as a fact: the pm-jev package uses it as ground truth for its duplicate benchmark. pm close --duplicate-of also refuses such an item as a target and tells the user to clear its duplicate_of metadata, which no command does."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[5]: close,data-quality,"gh:1936",lifecycle,reopen
 created_at: "2026-12-29T14:57:31.421Z"
-updated_at: "2026-12-29T14:57:32.556Z"
+updated_at: "2026-12-29T21:28:22.234Z"
+closed_at: "2026-12-29T20:28:54.005Z"
+completed_at: "2026-12-29T20:28:54.005Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: Reopening an item removes duplicate_of together with close_reason; closing it again without --duplicate-of leaves no duplicate_of; pm update --unset duplicate-of removes the field from a closed item and is recorded in its history; the refusal of a duplicate target names this command; the relation to the other item that the close added is decided and documented; specs run the steps of the report
@@ -14,11 +16,41 @@ parent: pm-33cw
 risk: low
 confidence: high
 severity: medium
+resolution: "The mark and the texts pm wrote for it leave the item with a reopen, a copy or a closure for another reason. pm update --unset duplicate-of removes it from a closed item, and the refusal of a duplicate target names this command where the workspace allows it. The close adds no relation, so nothing else has to be removed."
 expected_result: "Reopening an item, or closing it for another reason, removes duplicate_of, and a command removes it from a closed item"
-actual_result: status open or closed with another close_reason still carries duplicate_of; --unset duplicate_of and --field duplicate_of= are refused
+actual_result: "With the steps of the report the item has no duplicate_of after the reopen and after the second close. The unset is one history entry that removes the field, and the item stays closed."
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-tfqxgq,related,"2026-12-29T14:57:31.421Z","harness:claude-code","cli:create:dep",detected
   pm-xnkd,related,"2026-12-29T14:57:31.421Z","harness:claude-code","cli:create:dep",detected
-notes[1]{created_at,author,text}:
+notes[4]{created_at,author,text}:
   "2026-12-29T14:57:32.556Z","harness:claude-code","Reproduced on 2026-12-29 with the current build in a new tracker, with the steps of the report. After the reopen the item reads `status: open`, no `close_reason`, and `duplicate_of` still names the other item. After the second close it reads `close_reason: Done on its own` and the same `duplicate_of`.\n\nWhere to start: `src/sdk/lifecycle/close.ts` writes the field and lists it in the changed fields. The fields that a reopen removes are `CLOSURE_EVIDENCE` in the same file and the close-time evidence in the update path. pm-tfqxgq changes the same step for the expected and actual result, so do both together."
+  "2026-12-29T19:36:40.675Z","harness:claude-code","Decision on the relation: close --duplicate-of adds no dependency. duplicate_of is identity of the record (docs/DEPENDENCY_KIND_CONTRACT.md), so nothing else has to be removed with the mark.\n\nThe mark goes with the closure that set it: a reopen, an update to active work, a copy and a closure for another reason (also with --force) remove it, together with the resolution and results that pm itself wrote for the mark. Texts of the user stay. pm update --unset duplicate-of removes only the mark, and --close-reason in the same command corrects the reason."
+  "2026-12-29T20:57:36.569Z","harness:claude-code","Changed during the review of PR #1937: pm update --unset duplicate-of now also removes the close reason and the evidence that pm wrote for the mark, because they are not true without it. What the same command supplies stays. This replaces the sentence in the first note that the unset removes only the mark."
+  "2026-12-29T21:28:22.233Z","harness:claude-code","Not followed from the last review: a schema field of a list type that stores duplicate_of or close_reason. The mark is one id, so a list type for it is not a workspace pm has to expect, and the published release leaves the mark there as well. A request that removes the mark and repeats its reason is refused without a change."
+files[7]{path,scope}:
+  src/core/item/item-format.ts,project
+  src/sdk/lifecycle/close.ts,project
+  src/sdk/lifecycle/copy.ts,project
+  src/sdk/lifecycle/duplicate-mark.ts,project
+  src/sdk/lifecycle/shared-unset-fields.ts,project
+  src/sdk/lifecycle/update.ts,project
+  tests/unit/sdk/lifecycle/duplicate-mark.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/duplicate-mark.spec.ts,project,300,"harness:claude-code","2026-12-29T19:36:39.031Z",local_mutation,fix/closing-evidence-follows-the-lifecycle
+docs[1]{path,scope}:
+  docs/COMMANDS.md,project
+close_reason: "The duplicate mark goes with the closure that set it, and a command removes a wrong one"
+contract_change:
+  api: "pm update --unset, pm close, pm item reopen, pm copy"
+  before: "duplicate_of stayed after a reopen and after a closure for another reason, and no command removed it"
+  after: "It goes with the closure that set it, together with the reason and evidence pm wrote for it"
+  migrate: "Items that were reopened with an earlier version can still carry the mark: remove it with pm update <id> --unset duplicate-of"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1936
+  gate_id: duplicate-mark-follows-closure
+  negative_control: On main the field stays after both steps and --unset is refused; the new specs fail there
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/duplicate-mark.spec.ts
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

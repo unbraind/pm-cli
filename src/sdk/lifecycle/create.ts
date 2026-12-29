@@ -163,7 +163,7 @@ import type {
   SharedLinkedResourceOptions,
 } from "./mutation-command-options.js";
 import { addDependencies } from "./dependency-additions.js";
-import { completionTimeOfCreate } from "./completion-time.js";
+import { admitCompletionField, completionTimeOfCreate } from "./completion-time.js";
 import { ensureEnumValue } from "./recurrence-parsers.js";
 import {
   requireDependencyKind,
@@ -3253,6 +3253,7 @@ export async function runCreate(
     status === statusRegistry.close_status ? nowValue : undefined;
   const completedAt = closeReasonResolution.completedAt;
   validationWarnings.push(...closeReasonResolution.warnings);
+  admitCompletionField(runtimeCreateFieldValues.values.completed_at, runtimeFieldRegistry.definitions, ["create"], status, statusRegistry);
 
   const itemMetadata: ItemMetadata = normalizeItemMetadataWithStatusRegistry({
     id,

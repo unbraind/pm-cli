@@ -717,6 +717,7 @@ export const TERMINAL_EVIDENCE_METADATA_KEYS = [
   "expected_result",
   "actual_result",
   "fixed_version",
+  "duplicate_of",
 ] as const;
 
 /**

@@ -5,9 +5,32 @@
  */
 import { mutateItem } from "../store/item-store.js";
 import { compareTimestampStrings } from "../shared/time.js";
-import type { ItemTestRunSummary, PmSettings } from "../../types/index.js";
+import type { ItemTestRunExecution, ItemTestRunSummary, PmSettings } from "../../types/index.js";
 
 const DEFAULT_TRACKED_TEST_RUN_HISTORY_LIMIT = 20;
+
+/** Commands a recorded run lists at most, so a full list can leave out a test that ran. */
+export const RECORDED_COMMAND_LIMIT = 32;
+
+/** What a record keeps of one linked-test result. */
+interface RecordableTestResult {
+  command?: string;
+  execution_context?: Omit<ItemTestRunExecution, "command" | "trust_reason"> & { trust: { reason: NonNullable<ItemTestRunExecution["trust_reason"]> } };
+}
+
+/** The commands a run records, in the order it ran them, up to the limit. A test without a command is not among them. */
+export function recordedExecutions(results: readonly RecordableTestResult[]): ItemTestRunExecution[] {
+  return results
+    .filter((result) => result.command?.trim())
+    .slice(0, RECORDED_COMMAND_LIMIT)
+    .map(({ command, execution_context: context }) => ({
+      command: command!.trim(),
+      requested_pm_context_mode: context?.requested_pm_context_mode,
+      pm_context_mode: context?.pm_context_mode,
+      workspace_context_mode: context?.workspace_context_mode,
+      trust_reason: context?.trust.reason,
+    }));
+}
 
 function trackedTestRunHistoryLimit(): number {
   const raw = process.env.PM_TRACKED_TEST_RUN_HISTORY_LIMIT;
@@ -57,6 +80,8 @@ export async function appendTrackedTestRunSummary(options: {
   author: string;
   entry: ItemTestRunSummary;
   message?: string;
+  /** Whether the caller overrides the ownership of the item, as for its other writes. */
+  force?: boolean;
 }): Promise<void> {
   await mutateItem({
     pmRoot: options.pmRoot,
@@ -65,7 +90,7 @@ export async function appendTrackedTestRunSummary(options: {
     op: "test_run_track",
     author: options.author,
     message: options.message,
-    force: false,
+    force: options.force === true,
     mutate(document) {
       const current = document.metadata.test_runs ?? [];
       document.metadata.test_runs = buildTrackedTestRunHistory([

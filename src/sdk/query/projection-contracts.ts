@@ -89,6 +89,7 @@ const GET_ROOT_PROJECTION_FIELDS = [
   "children",
   "schedule",
   "blockers",
+  "results_before_close",
 ] as const;
 const GET_LINKED_PROJECTION_FIELDS = [
   "linked.files",

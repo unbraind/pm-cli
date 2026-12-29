@@ -27,6 +27,8 @@ import {
 } from "../runtime-primitives.js";
 import { readHistoryEntries } from "../history-read.js";
 import { hashDocument } from "../../core/history/history.js";
+import { isTerminalStatus } from "../../core/item/status.js";
+import { resultsReplacedSinceEnd, type ItemResults } from "../lifecycle/terminal-evidence.js";
 import { renderPmCommand } from "../command-line.js";
 import { recordContextUsageTouches } from "../context-usage.js";
 import { collectBlockedByIds, type ResolvedBlocker } from "../actionability.js";
@@ -158,6 +160,14 @@ export interface GetResult extends Partial<PmReadOutputMetadata> {
     /** Declared references whose targets have terminal runtime statuses. */
     closed_count: number;
   };
+  /**
+   * The expected and actual result of the item's last active state, by its
+   * history, as far as they differ from the ones the ended item holds now: a
+   * closure stores its evidence in the same fields, and so does a later
+   * correction. Absent where they are the same, or the history no longer shows
+   * the time before the end.
+   */
+  results_before_close?: ItemResults;
   /** True when the item was reconstructed from immutable history. */
   reconstructed?: true;
   /** Durable version, or null when legacy compaction lost the numeric mapping. */
@@ -216,6 +226,7 @@ function itemMaterialFieldGroups(
   children: ChildRollupContext | undefined,
   currentSnapshot: boolean,
   projection: ResolvedGetProjection,
+  historyGroups: readonly string[],
 ): string[] {
   const collectionCounts = itemCollectionCounts(item);
   return [
@@ -239,6 +250,7 @@ function itemMaterialFieldGroups(
       : []),
     ...(buildItemSchedule(item) ? ["schedule"] : []),
     ...(currentSnapshot && collectBlockedByIds(item).length > 0 ? ["blockers"] : []),
+    ...historyGroups,
     ...(!projection.full && item.dependencies?.some(({ id: _id, kind: _kind, ...provenance }) =>
       Object.values(provenance).some((value) => value !== undefined),
     ) ? ["dependency_provenance"] : []),
@@ -464,11 +476,11 @@ function projectedMetadataValue(
 
 /**
  * Whether a selector names a derived facet whose owner attaches it, rather than a
- * metadata field. The revision facet is the bare `item_hash`: its item-qualified
+ * metadata field. `item_hash` and `results_before_close` name the facet: their item-qualified
  * spelling still projects a custom metadata field of that name.
  */
 function isGetFacetSelector(field: string, normalized: string): boolean {
-  if (field === "item.item_hash") return false;
+  if (field === "item.item_hash" || field === "item.results_before_close") return false;
   const dot = normalized.indexOf(".");
   return dot === -1 ? GET_FACET_ROOTS.has(normalized) : GET_NESTED_FACET_ROOTS.has(normalized.slice(0, dot));
 }
@@ -671,22 +683,67 @@ function shouldIncludeGetField(params: {
   return depth !== "brief";
 }
 
-/** Derive claim evidence from the selected physical history prefix, excluding future claims. */
-async function resolveGetClaimState(
+/** Derive the facets that need the item's history from one read of its selected prefix, excluding what was recorded later. */
+async function resolveGetHistoryFacets(
   context: GetItemContext,
-  includeClaimState: boolean,
-): Promise<ClaimStateContext | undefined> {
-  if (!includeClaimState) {
-    return undefined;
+  include: { claimState: boolean; results: boolean },
+): Promise<{ claimState?: ClaimStateContext; results?: ItemResults | undefined }> {
+  if (!include.claimState && !include.results) return {};
+  const recorded = await readHistoryEntries(getHistoryPath(context.pmRoot, context.locatedId), context.locatedId);
+  const history = context.historical
+    ? recorded.slice(0, context.historical.target.historyIndex + 1)
+    : recorded;
+  return {
+    ...(include.claimState ? { claimState: resolveClaimStateContext(context.metadata.assignee, history) } : {}),
+    ...(include.results ? { results: resultsReplacedSinceEnd(context.metadata, history, resolveRuntimeStatusRegistry(context.settings.schema)) } : {}),
+  };
+}
+
+/** Name the results from before the closure where the read has them, or where it is a brief one of an ended item, which opens no history to rule them out. */
+function resultsFieldGroups({ metadata, settings }: GetItemContext, projection: ResolvedGetProjection, results: ItemResults | undefined): string[] {
+  const withheld = projection.depth === "brief" &&
+    isTerminalStatus(metadata.status, resolveRuntimeStatusRegistry(settings.schema));
+  return withheld || results !== undefined ? ["results_before_close"] : [];
+}
+
+/** Decide which derived facets a read computes. */
+function selectGetFacets(context: GetItemContext, projection: ResolvedGetProjection) {
+  return {
+    body: shouldIncludeGetField({ ...projection, field: "body" }),
+    linked: shouldIncludeGetField({ ...projection, field: "linked" }),
+    claimState: shouldIncludeGetField({ ...projection, field: "claim_state" }),
+    results: projection.fields?.includes("results_before_close") ?? projection.depth !== "brief",
+    children:
+      context.historical === undefined &&
+      (projection.fieldProjection
+        ? fieldsIncludeRoot(projection.fields as string[], "children")
+        : projection.depth === "deep" &&
+          (projection.full ||
+            shouldAutoIncludeGetChildren(context.metadata.type))),
+    schedule: projection.fieldProjection
+      ? fieldsIncludeRoot(projection.fields as string[], "schedule")
+      : projection.depth !== "brief",
+  };
+}
+
+/** Say of a historical read which version it shows, and record a current one as use of the item. */
+async function concludeGetRead(result: GetResult, context: GetItemContext): Promise<void> {
+  if (context.historical) {
+    result.reconstructed = true;
+    result.as_of_version = context.historical.as_of_version;
+    result.as_of_timestamp = context.historical.as_of_timestamp;
+    return;
   }
-  const historyPath = getHistoryPath(context.pmRoot, context.locatedId);
-  const history = await readHistoryEntries(historyPath, context.locatedId);
-  return resolveClaimStateContext(
-    context.metadata.assignee,
-    context.historical
-      ? history.slice(0, context.historical.target.historyIndex + 1)
-      : history,
-  );
+  try {
+    await recordContextUsageTouches({
+      pmRoot: context.pmRoot,
+      author: resolveAuthor(undefined, context.settings.author_default),
+      itemIds: [context.locatedId],
+      intent: "get",
+    });
+  } catch {
+    // Derived usage feedback must never make the source-of-truth read fail.
+  }
 }
 
 /** Attach the current revision (pm-gh1576) to current reads, and to field projections only when selected. */
@@ -907,44 +964,27 @@ export async function runGet(
     context.historical !== undefined,
     context.locatedId,
   );
-  const includeBody = shouldIncludeGetField({ ...projection, field: "body" });
-  const includeLinked = shouldIncludeGetField({
-    ...projection,
-    field: "linked",
-  });
-  const includeClaimState = shouldIncludeGetField({
-    ...projection,
-    field: "claim_state",
-  });
-  const includeChildren =
-    context.historical === undefined &&
-    (projection.fieldProjection
-      ? fieldsIncludeRoot(projection.fields as string[], "children")
-      : projection.depth === "deep" &&
-        (projection.full ||
-          shouldAutoIncludeGetChildren(context.metadata.type)));
-  const includeSchedule = projection.fieldProjection
-    ? fieldsIncludeRoot(projection.fields as string[], "schedule")
-    : projection.depth !== "brief";
-  const claimState = await resolveGetClaimState(context, includeClaimState);
+  const include = selectGetFacets(context, projection);
+  const { claimState, results } = await resolveGetHistoryFacets(context, include);
   const result: GetResult = {
     item: projection.fieldProjection
       ? projectItemForFields(context.metadata, projection.fields as string[])
       : projectItemForDepth(context.metadata, projection.depth, projection.full),
   };
-  if (includeBody) {
+  if (include.body) {
     result.item.body = context.body;
   }
   attachGetItemHash(result, context, projection);
-  attachGetLinked(result, context, projection.fields, includeLinked);
+  attachGetLinked(result, context, projection.fields, include.linked);
   if (claimState) {
     result.claim_state = projectGetClaimState(claimState, projection.fields);
   }
-  attachGetSchedule(result, context, projection.fields, includeSchedule);
+  attachGetSchedule(result, context, projection.fields, include.schedule);
+  if (results !== undefined) result.results_before_close = results;
   await attachGetBlockers(result, context, projection);
   const children = await buildGetChildrenRollup(
     context,
-    includeChildren,
+    include.children,
   );
   if (children !== undefined) {
     result.children = children;
@@ -958,23 +998,7 @@ export async function runGet(
   if (tree !== undefined) {
     result.tree = tree;
   }
-  if (context.historical) {
-    result.reconstructed = true;
-    result.as_of_version = context.historical.as_of_version;
-    result.as_of_timestamp = context.historical.as_of_timestamp;
-  }
-  if (context.historical === undefined) {
-    try {
-      await recordContextUsageTouches({
-        pmRoot: context.pmRoot,
-        author: resolveAuthor(undefined, context.settings.author_default),
-        itemIds: [context.locatedId],
-        intent: "get",
-      });
-    } catch {
-      // Derived usage feedback must never make the source-of-truth read fail.
-    }
-  }
+  await concludeGetRead(result, context);
   registerOutputMaterialFieldGroups(
     result,
     // Explicit selectors define the requested answer, except that a nested
@@ -983,7 +1007,7 @@ export async function runGet(
     // its own shared receipt.
     projection.fieldProjection
       ? getFieldProjectionMaterialGroups(context, projection.fields as string[], claimState)
-      : itemMaterialFieldGroups(context.metadata, context.body, children, context.historical === undefined, projection),
+      : itemMaterialFieldGroups(context.metadata, context.body, children, context.historical === undefined, projection, resultsFieldGroups(context, projection, results)),
   );
   return result;
 }

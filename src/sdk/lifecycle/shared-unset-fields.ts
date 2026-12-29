@@ -273,6 +273,13 @@ export const UPDATE_UNSET_FIELD_DEFINITIONS = [
     optionKey: "closeReason",
     metadataKey: "close_reason",
   },
+  {
+    canonical: "duplicate-of",
+    aliases: ["duplicate_of", "duplicate-of"],
+    // Only a closure sets the mark, so update has no option for it. This key is none a schema field can take.
+    optionKey: "duplicate-of",
+    metadataKey: "duplicate_of",
+  },
   ...COMMON_UNSET_FIELD_DEFINITIONS_AFTER_CLOSE_REASON_BEFORE_AUTHOR,
   ...COMMON_UNSET_FIELD_DEFINITIONS_AFTER_AUTHOR,
 ] as const satisfies readonly CommandUnsetFieldDefinition[];
@@ -280,9 +287,10 @@ export const UPDATE_UNSET_FIELD_DEFINITIONS = [
 /**
  * Option keys a typed caller may clear with `null` (GH-1655): every option the
  * command's `unset` table covers, derived from that table, except the `author`
- * attribution, which names who performs the write.
+ * attribution, which names who performs the write, and the duplicate mark,
+ * which update has no option for.
  */
-export type NullClearableOptionKey<Table extends readonly { optionKey: string }[]> = Exclude<Table[number]["optionKey"], "author">;
+export type NullClearableOptionKey<Table extends readonly { optionKey: string }[]> = Exclude<Table[number]["optionKey"], "author" | "duplicate-of">;
 
 /** Let the listed keys also take `null`, the typed clear, while every other key keeps its exact value type and optionality. */
 export type WithNullClears<Shape, Keys extends PropertyKey> = {

@@ -2,20 +2,53 @@ id: pm-tfqxgq
 title: "Reopening an Issue removes expected_result and actual_result, and close --expected/--actual overwrites the defect's own description, so a reopened Issue fails active-missing-expected-result"
 description: "Found while reopening pm-9arkag during PR #1801. On an Issue, expected_result and actual_result describe the defect and are set at create time (new active Issues need --expected-result). pm close --expected/--actual then OVERWRITES those same fields with verification evidence, so the defect's original expected and actual behavior survives only in history. pm update <id> --status open on a closed item then REMOVES expected_result and actual_result (and resolution) as close-time evidence. Verified from .agents/pm/history/pm-9arkag.jsonl: create set both fields; close at 16:36:33Z replaced them; the update at 17:34:01Z (status open) removed them. The reopened Issue is active without an expected result, and the repository assurance active-missing-expected-result (enforcement block) failed Gates (static) on PR #1801 until the values were restored by hand from history. Duplicate check: searched reopen clears expected_result actual_result close evidence; pm-wenq (closed) added close-time completeness checks, and nothing owns the field collision or the reopen removal."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[5]: agent-ux,close,data-quality,lifecycle,reopen
 created_at: "2026-11-29T19:14:10.155Z"
-updated_at: "2026-11-29T19:14:10.155Z"
+updated_at: "2026-12-29T20:40:50.594Z"
+closed_at: "2026-12-29T20:28:47.405Z"
+completed_at: "2026-12-29T20:28:47.405Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "Closing an Issue records verification evidence without destroying the defect's creation-time expected and actual results (separate close-evidence fields, or the close event only); Reopening an Issue restores, or never removes, the defect's expected and actual results, so a reopened Issue passes active-missing-expected-result without manual repair; A regression closes and reopens an Issue created with --expected-result and --actual-result and checks both values and the assurance verdict"
 parent: pm-33cw
 risk: medium
 confidence: high
-expected_result: A reopened Issue keeps the expected and actual results that describe its defect
-actual_result: "close overwrites them with evidence and a reopen removes them, so the reopened Issue fails a blocking assurance"
+resolution: "The history says what the last active state held. pm item reopen, an update to active work and pm copy bring these two results back, and pm get shows them for a closed item as results_before_close where they differ from the current ones. No new stored field; it also works for items that are closed today."
+expected_result: A reopened Issue keeps the expected and actual results that describe its defect and passes the check for active Issues without a repair by hand
+actual_result: "After a close with --expected and --actual and a reopen, both original texts are back and the warning earlier_results_restored names them. For 3,175 ended items of this tracker the fast reader and the verifying replay give the same results."
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-9arkag,related,"2026-11-29T19:14:10.155Z","harness:claude-code","cli:create:dep",detected
   pm-wenq,related,"2026-11-29T19:14:10.155Z","harness:claude-code","cli:create:dep",detected
+notes[1]{created_at,author,text}:
+  "2026-12-29T19:36:32.810Z","harness:claude-code","Decision: the history is the source of the earlier results, not a new stored field. It says what the last active state held, so it also works for the 708 closed items of this tracker whose results a close had replaced already, it needs no format change, and it tells evidence without an earlier value (goes) from a value the closure left alone (stays). Rejected: separate evidence fields, because validation, policies and packages read the evidence in expected_result and actual_result of closed items; a stored copy at close time, because it says nothing about items that are closed today.\n\nChecked against the verifying replay: for 3,175 ended items of this tracker with an earlier active state both give the same results, at about 0.45 ms for a history.\n\nWhere the history records no active state before the end (created or imported as closed, compacted), nothing returns and the reopen receipt asks for an expectation as before."
+files[8]{path,scope}:
+  src/core/history/read.ts,project
+  src/core/history/replay.ts,project
+  src/sdk/lifecycle/copy.ts,project
+  src/sdk/lifecycle/reopen.ts,project
+  src/sdk/lifecycle/terminal-evidence.ts,project
+  src/sdk/lifecycle/update.ts,project
+  src/sdk/query/get.ts,project
+  tests/unit/sdk/lifecycle/results-before-close.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/results-before-close.spec.ts,project,300,"harness:claude-code","2026-12-29T19:36:30.253Z",local_mutation,fix/closing-evidence-follows-the-lifecycle
+docs[2]{path,scope}:
+  docs/COMMANDS.md,project
+  docs/RECURRENCE_RECOVERY_CONTRACTS.md,project
+close_reason: A reopened item has the expected and actual result back that it held before it ended
+contract_change:
+  api: "pm item reopen, pm update to an active status, pm copy, pm get, PmClient.reopen"
+  before: A reopen removed expected_result and actual_result and always returned recovery without a new expectation; a copy kept the evidence of the closure
+  after: "The values of the last active state return, pm get adds results_before_close to an ended item, and recovery appears only when the reopened item has no expectation"
+  migrate: "Nothing for most callers. A caller that relied on empty results after a reopen passes --expected-result, or unsets the field in the same update"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-tfqxgq
+  gate_id: results-return-with-the-reopen
+  negative_control: On main the reopened Issue has neither result; the new specs fail there
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/results-before-close.spec.ts
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

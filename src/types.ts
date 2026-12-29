@@ -860,7 +860,7 @@ export interface ItemTestRunSummary {
   skipped: number;
   /** Value that configures or reports items for this contract. */
   items?: number;
-  /** Value that configures or reports linked tests for this contract. */
+  /** Number of linked tests of the item, stored only by a run that had all of them. */
   linked_tests?: number;
   /** Value that configures or reports fail on skipped triggered for this contract. */
   fail_on_skipped_triggered?: boolean;

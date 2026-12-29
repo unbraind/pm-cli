@@ -39,7 +39,7 @@ import { autoUnblockMessage, listWaitingDependents, unblockWaitingDependents, ty
 import type { CloseTaskResult, PauseTaskResult } from "./runtime-public-contracts.js";
 import type { ReleaseMutationOptions, ReleaseResult } from "./lifecycle/claim.js";
 import { validateSettings } from "../core/store/settings-validator.js";
-import { getHistoryPath, isSingleFileItemId, resolveWorkspaceRoot } from "../core/store/paths.js";
+import { getHistoryPath, isSingleFileItemId, registerStagedTracker, resolveWorkspaceRoot } from "../core/store/paths.js";
 import { getSessionStatePath } from "../core/session/session-state.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { renderPmCommand } from "./command-line.js";
@@ -2836,6 +2836,7 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
   const guards = getActiveExtensionHooks();
   const root = await mkdtemp(path.join(tmpdir(), "pm-transaction-preview-"));
   const stagedRoot = path.join(root, "tracker");
+  const releaseStagedTracker = registerStagedTracker(stagedRoot, identity.pmRoot);
   try {
     await stagePreviewTracker(identity.pmRoot, stagedRoot, registrations);
     let validated = false;
@@ -2896,6 +2897,7 @@ export async function previewItemMutations(options: Pick<CommitItemMutationsOpti
     }));
     return { records, validated, state: validated ? "staged_snapshot" : "replayed_committed_plan", warnings, unresolved_commit_constraints: ["concurrent_tracker_changes", "extension_write_hooks", "derived_extension_dependencies_excluded", "generated_timestamps_and_provenance"] };
   } finally {
+    releaseStagedTracker();
     await rm(root, { recursive: true, force: true });
   }
 }

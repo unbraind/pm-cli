@@ -6,7 +6,7 @@
 import { findBootstrapCommandTokenIndex } from "./cli-contracts/bootstrap-command-scanner.js";
 import path from "node:path";
 import type { GlobalOptions } from "../core/shared/command-types.js";
-import { renderReplayablePath, resolveImplicitPmRoot, resolvePmRoot, resolveWorkspaceRoot } from "../core/store/paths.js";
+import { renderReplayablePath, resolveImplicitPmRoot, resolvePmRoot, resolveWorkspaceRoot, trackerForCommands } from "../core/store/paths.js";
 import { isPathWithinDirectory } from "../core/fs/path-utils.js";
 
 export {
@@ -53,7 +53,7 @@ function environmentCommandScope(cwd: string): string | undefined {
  */
 export function resolvePmCommandScopeArgs(options: CommandScope, cwd = process.cwd()): string[] {
   const requested = requestedPaths.has(options) ? requestedPaths.get(options) : options.path;
-  const selected = requested?.trim() ? requested : environmentCommandScope(cwd);
+  const selected = requested?.trim() ? trackerForCommands(requested) : environmentCommandScope(cwd);
   const args = selected ? ["--pm-path", selected] : [];
   if (options.noExtensions) args.push("--no-extensions");
   return args;

@@ -1,4 +1,6 @@
 /** Every status that means the work was done has a completion time, and no other status has one (GH-1931). */
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { isDoneStatus } from "../../../../src/core/item/status.js";
 import { resolveRuntimeStatusRegistry } from "../../../../src/core/schema/runtime-schema.js";
@@ -149,5 +151,62 @@ describe("the rule itself", () => {
     expect(settleCompletionTime(undated, "closed", registry, "2026-03-03T00:00:00.000Z")).toBe(false);
     expect(settleCompletionTime(undated, "closed", registry, day)).toBe(true);
     expect(undated.completed_at).toBe(day);
+  });
+});
+
+describe("a schema field that stores completed_at", () => {
+  /** The refusal of a field value, which names the flag of the field instead of an option the caller did not use. */
+  const refusedField = (status: string, flag = "--finished-on") => ({
+    message: `${flag} needs a status that means the work was done (closed); the status of this item is ${status}.`,
+    context: { code: "invalid_argument_value", field: "completed_at", nextSteps: [expect.stringContaining(`Leave out ${flag}, or`)] },
+  });
+
+  async function withField(run: (client: PmClient, context: TempPmContext) => Promise<void>): Promise<void> {
+    await withTempPmPath(async (context) => {
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [
+        { key: "authored", metadata_key: "completed_at", type: "string", commands: ["create"], cli_flag: "-z" },
+        { key: "finished_on", metadata_key: "completed_at", type: "string", commands: ["create", "update"], cli_flag: "finished-on" },
+        { key: "new_state", metadata_key: "status", type: "string", commands: ["create", "update"], cli_flag: "new-state" },
+      ] }));
+      await run(new PmClient({ pmRoot: context.pmPath, author: "holder" }), context);
+    });
+  }
+
+  it("follows the rule of --completed-at on create and on update", async () => {
+    await withField(async (client) => {
+      // Two fields of create store the time, one of update does.
+      await expect(create(client, { finishedOn: day })).rejects.toMatchObject(refusedField("open", "-z or --finished-on"));
+      expect(await create(client, { status: "closed", closeReason: "Done", finishedOn: day })).toMatchObject({ completed_at: day });
+      // An empty value clears the time on purpose, whatever the status.
+      expect(await create(client, { newState: "closed", closeReason: "Done", finishedOn: "" })).not.toHaveProperty("completed_at");
+      expect(await create(client, { finishedOn: "" })).not.toHaveProperty("completed_at");
+
+      const { id } = await create(client);
+      await expect(client.update(id, { finishedOn: day } as never)).rejects.toMatchObject(refusedField("open"));
+      expect(await read(client, id)).not.toHaveProperty("completed_at");
+      // A closing update stores the time with the closure, and a closed item takes a corrected one without another closure.
+      const closed = await client.update(id, { newState: "closed", closeReason: "Done", finishedOn: day } as never);
+      expect(closed.item).toMatchObject({ status: "closed", completed_at: day });
+      // The text stays as given, since the field can limit its values to certain texts.
+      const corrected = await client.update(id, { finishedOn: "2026-01-03T00:00:00Z" } as never);
+      expect(corrected.item).toMatchObject({ completed_at: "2026-01-03T00:00:00Z", closed_at: closed.item.closed_at });
+      expect(corrected.changed_fields).toEqual(["completed_at"]);
+      // A reopen in the same request would leave a time on open work.
+      await expect(client.update(id, { status: "open", finishedOn: day } as never)).rejects.toMatchObject(refusedField("open"));
+      expect(await read(client, id)).toMatchObject({ status: "closed", completed_at: "2026-01-03T00:00:00Z" });
+      await expect(client.update(id, { finishedOn: "someday" } as never)).rejects.toThrow(/completed_at must be a valid ISO timestamp/u);
+    });
+  });
+
+  it("stores nothing when the closure it belongs to is refused", async () => {
+    await withField(async (client, context) => {
+      const { id } = await create(client);
+      const before = await read(client, id);
+      const file = path.join(context.pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(file, "utf8")) as { governance?: Record<string, unknown> };
+      await writeFile(file, JSON.stringify({ ...settings, governance: { ...settings.governance, preset: "custom", close_validation_default: "strict" } }));
+      await expect(client.update(id, { newState: "closed", closeReason: "Done", finishedOn: day } as never)).rejects.toMatchObject({ context: { code: "close_validation_missing_fields" } });
+      expect(await read(client, id)).toEqual(before);
+    });
   });
 });

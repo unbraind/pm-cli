@@ -594,8 +594,7 @@ function resolveGetReceipt(
     ...itemGroups,
     ...resultGroups.slice(1),
     ...(materialGroups?.has("dependency_provenance") ? ["dependency_provenance"] : []),
-    ...(materialGroups?.has("blockers") || Object.hasOwn(result, "blockers")
-      ? ["blockers"] : []),
+    ...["blockers", "results_before_close"].filter((name) => materialGroups?.has(name) || Object.hasOwn(result, name)),
     ...[...(materialGroups ?? [])].filter(
       (name) => splitNestedGetGroup(name) !== undefined,
     ),

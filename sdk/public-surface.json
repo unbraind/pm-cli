@@ -3975,6 +3975,20 @@
       ],
       "package_version": "2026.12.29",
       "reason": "pm-gh1933, pm-hz2o6h, pm-lluzjs: only additions for readers. Two storage-integrity fields, a reason on each unreadable file, two optional salvage counts and one certificate finding code are new; writeFileAtomic also accepts bytes."
+    },
+    {
+      "changes": [
+        "signature ./sdk:GetResult",
+        "signature ./sdk:NullClearableOptionKey",
+        "signature ./sdk:PreviousTerminalEvidence",
+        "signature ./sdk/core:GetResult",
+        "signature ./sdk/core:PreviousTerminalEvidence",
+        "signature ./sdk/query:GetResult",
+        "signature ./sdk/runtime:GetResult",
+        "signature ./sdk/runtime:PreviousTerminalEvidence"
+      ],
+      "package_version": "2026.12.29",
+      "reason": "pm-tfqxgq, pm-gh1936: only additions for readers. GetResult has the optional results_before_close and PreviousTerminalEvidence the optional duplicate_of; NullClearableOptionKey leaves out the new unset entry for the duplicate mark, which update has no option for."
     }
   ],
   "entrypoints": {
@@ -10825,7 +10839,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "GetResult",
-          "signature": "export interface GetResult extends Partial<PmReadOutputMetadata> { item: GetItemProjection; item_hash?: string; linked?: { files?: LinkedFile[]; tests?: LinkedTest[]; docs?: LinkedDoc[]; }; claim_state?: Partial<ClaimStateContext>; children?: ChildRollupContext; schedule?: Partial<ItemScheduleContext>; blockers?: { scope: \"declared\"; open: Omit<ResolvedBlocker, \"resolved\">[]; closed_count: number; }; reconstructed?: true; as_of_version?: number | null; as_of_timestamp?: string; tree?: { root_id: string; root_title: string | null; depth_limit: number | null; count: number; items: Record<string, unknown>[]; }; }"
+          "signature": "export interface GetResult extends Partial<PmReadOutputMetadata> { item: GetItemProjection; item_hash?: string; linked?: { files?: LinkedFile[]; tests?: LinkedTest[]; docs?: LinkedDoc[]; }; claim_state?: Partial<ClaimStateContext>; children?: ChildRollupContext; schedule?: Partial<ItemScheduleContext>; blockers?: { scope: \"declared\"; open: Omit<ResolvedBlocker, \"resolved\">[]; closed_count: number; }; results_before_close?: ItemResults; reconstructed?: true; as_of_version?: number | null; as_of_timestamp?: string; tree?: { root_id: string; root_title: string | null; depth_limit: number | null; count: number; items: Record<string, unknown>[]; }; }"
         },
         {
           "classification": "advanced_export",
@@ -14377,7 +14391,7 @@
           "classification": "advanced_export",
           "kind": "type",
           "name": "NullClearableOptionKey",
-          "signature": "export type NullClearableOptionKey<Table extends readonly { optionKey: string; }[]> = Exclude<Table[number][\"optionKey\"], \"author\">;"
+          "signature": "export type NullClearableOptionKey<Table extends readonly { optionKey: string; }[]> = Exclude<Table[number][\"optionKey\"], \"author\" | \"duplicate-of\">;"
         },
         {
           "classification": "supported",
@@ -17905,7 +17919,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "PreviousTerminalEvidence",
-          "signature": "export interface PreviousTerminalEvidence { close_reason?: string; resolution?: string; expected_result?: string; actual_result?: string; fixed_version?: string; }"
+          "signature": "export interface PreviousTerminalEvidence { close_reason?: string; resolution?: string; expected_result?: string; actual_result?: string; fixed_version?: string; duplicate_of?: string; }"
         },
         {
           "classification": "advanced_export",
@@ -30511,7 +30525,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "GetResult",
-          "signature": "export interface GetResult extends Partial<PmReadOutputMetadata> { item: GetItemProjection; item_hash?: string; linked?: { files?: LinkedFile[]; tests?: LinkedTest[]; docs?: LinkedDoc[]; }; claim_state?: Partial<ClaimStateContext>; children?: ChildRollupContext; schedule?: Partial<ItemScheduleContext>; blockers?: { scope: \"declared\"; open: Omit<ResolvedBlocker, \"resolved\">[]; closed_count: number; }; reconstructed?: true; as_of_version?: number | null; as_of_timestamp?: string; tree?: { root_id: string; root_title: string | null; depth_limit: number | null; count: number; items: Record<string, unknown>[]; }; }"
+          "signature": "export interface GetResult extends Partial<PmReadOutputMetadata> { item: GetItemProjection; item_hash?: string; linked?: { files?: LinkedFile[]; tests?: LinkedTest[]; docs?: LinkedDoc[]; }; claim_state?: Partial<ClaimStateContext>; children?: ChildRollupContext; schedule?: Partial<ItemScheduleContext>; blockers?: { scope: \"declared\"; open: Omit<ResolvedBlocker, \"resolved\">[]; closed_count: number; }; results_before_close?: ItemResults; reconstructed?: true; as_of_version?: number | null; as_of_timestamp?: string; tree?: { root_id: string; root_title: string | null; depth_limit: number | null; count: number; items: Record<string, unknown>[]; }; }"
         },
         {
           "classification": "supported",
@@ -31063,7 +31077,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "PreviousTerminalEvidence",
-          "signature": "export interface PreviousTerminalEvidence { close_reason?: string; resolution?: string; expected_result?: string; actual_result?: string; fixed_version?: string; }"
+          "signature": "export interface PreviousTerminalEvidence { close_reason?: string; resolution?: string; expected_result?: string; actual_result?: string; fixed_version?: string; duplicate_of?: string; }"
         },
         {
           "classification": "supported",
@@ -36817,7 +36831,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "GetResult",
-          "signature": "export interface GetResult extends Partial<PmReadOutputMetadata> { item: GetItemProjection; item_hash?: string; linked?: { files?: LinkedFile[]; tests?: LinkedTest[]; docs?: LinkedDoc[]; }; claim_state?: Partial<ClaimStateContext>; children?: ChildRollupContext; schedule?: Partial<ItemScheduleContext>; blockers?: { scope: \"declared\"; open: Omit<ResolvedBlocker, \"resolved\">[]; closed_count: number; }; reconstructed?: true; as_of_version?: number | null; as_of_timestamp?: string; tree?: { root_id: string; root_title: string | null; depth_limit: number | null; count: number; items: Record<string, unknown>[]; }; }"
+          "signature": "export interface GetResult extends Partial<PmReadOutputMetadata> { item: GetItemProjection; item_hash?: string; linked?: { files?: LinkedFile[]; tests?: LinkedTest[]; docs?: LinkedDoc[]; }; claim_state?: Partial<ClaimStateContext>; children?: ChildRollupContext; schedule?: Partial<ItemScheduleContext>; blockers?: { scope: \"declared\"; open: Omit<ResolvedBlocker, \"resolved\">[]; closed_count: number; }; results_before_close?: ItemResults; reconstructed?: true; as_of_version?: number | null; as_of_timestamp?: string; tree?: { root_id: string; root_title: string | null; depth_limit: number | null; count: number; items: Record<string, unknown>[]; }; }"
         },
         {
           "classification": "supported",
@@ -38917,7 +38931,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "GetResult",
-          "signature": "export interface GetResult extends Partial<PmReadOutputMetadata> { item: GetItemProjection; item_hash?: string; linked?: { files?: LinkedFile[]; tests?: LinkedTest[]; docs?: LinkedDoc[]; }; claim_state?: Partial<ClaimStateContext>; children?: ChildRollupContext; schedule?: Partial<ItemScheduleContext>; blockers?: { scope: \"declared\"; open: Omit<ResolvedBlocker, \"resolved\">[]; closed_count: number; }; reconstructed?: true; as_of_version?: number | null; as_of_timestamp?: string; tree?: { root_id: string; root_title: string | null; depth_limit: number | null; count: number; items: Record<string, unknown>[]; }; }"
+          "signature": "export interface GetResult extends Partial<PmReadOutputMetadata> { item: GetItemProjection; item_hash?: string; linked?: { files?: LinkedFile[]; tests?: LinkedTest[]; docs?: LinkedDoc[]; }; claim_state?: Partial<ClaimStateContext>; children?: ChildRollupContext; schedule?: Partial<ItemScheduleContext>; blockers?: { scope: \"declared\"; open: Omit<ResolvedBlocker, \"resolved\">[]; closed_count: number; }; results_before_close?: ItemResults; reconstructed?: true; as_of_version?: number | null; as_of_timestamp?: string; tree?: { root_id: string; root_title: string | null; depth_limit: number | null; count: number; items: Record<string, unknown>[]; }; }"
         },
         {
           "classification": "advanced_export",
@@ -40093,7 +40107,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "PreviousTerminalEvidence",
-          "signature": "export interface PreviousTerminalEvidence { close_reason?: string; resolution?: string; expected_result?: string; actual_result?: string; fixed_version?: string; }"
+          "signature": "export interface PreviousTerminalEvidence { close_reason?: string; resolution?: string; expected_result?: string; actual_result?: string; fixed_version?: string; duplicate_of?: string; }"
         },
         {
           "classification": "advanced_export",
@@ -42534,6 +42548,7 @@
     "capability_undeclared",
     "capability_unused",
     "child_projection_item_bound_exceeded",
+    "close_linked_test_failed",
     "close_reason_required",
     "close_through_update",
     "close_validation_deferred_fields",

@@ -123,7 +123,9 @@ describe("a field stored under a core key", () => {
   ])("refuses a value of %s that no read accepts, before create or update stores anything", async (metadataKey, type, values) => {
     await withTempPmPath(async (context) => {
       const client = new PmClient({ pmRoot: context.pmPath, author: "holder" });
-      const { item } = await client.create({ title: "Work", type: "Task", createMode: "progressive" } as never);
+      // Only done work takes a completion time, whatever its value.
+      const done = metadataKey === "completed_at" ? { status: "closed", closeReason: "Done" } : {};
+      const { item } = await client.create({ title: "Work", type: "Task", createMode: "progressive", ...done } as never);
       await storeFields(context, [{ key: "links", metadata_key: metadataKey, type, commands: ["create", "update"] }]);
       const stored = async () => Promise.all(["tasks", "history"].map(async (folder) => {
         const files = (await readdir(path.join(context.pmPath, folder))).sort();
@@ -132,7 +134,7 @@ describe("a field stored under a core key", () => {
       const before = await stored();
       for (const links of values) {
         const refused = { message: expect.stringMatching(new RegExp(`Invalid item metadata: ${metadataKey.replace(/s$/u, "")}\\S* .*(?:must be |holds an entry pm cannot read, because )`, "u")), context: { code: "item_document_invalid" } };
-        await expect(client.create({ title: "New", type: "Task", createMode: "progressive", links } as never), links).rejects.toMatchObject(refused);
+        await expect(client.create({ title: "New", type: "Task", createMode: "progressive", ...done, links } as never), links).rejects.toMatchObject(refused);
         await expect(client.update(item.id, { links, force: true } as never), links).rejects.toMatchObject(refused);
         expect(await stored(), links).toEqual(before);
       }

@@ -4,6 +4,9 @@
  * Implements the SDK-owned copy lifecycle operation shared by every surface.
  */
 import { withItemText } from "../../core/item/item-format.js";
+import { isTerminalStatus } from "../../core/item/status.js";
+import { schemaStoresDuplicateMark } from "./duplicate-mark.js";
+import { clearTerminalEvidence, readReturningResults } from "./terminal-evidence.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import {
   removeFileIfExists,
@@ -48,7 +51,7 @@ import {
   readVerifiedItemMetadataGeneration,
 } from "../item-metadata-index.js";
 import { enforceWorkflowMutation } from "../../core/policy/workflow-policy-store.js";
-import type { ItemDocument, ItemMetadata } from "../../types/index.js";
+import type { ItemDocument, ItemMetadata, PmSettings } from "../../types/index.js";
 
 /** Documents the copy options payload exchanged by command, SDK, and package integrations. */
 export interface CopyOptions {
@@ -106,6 +109,13 @@ function buildCopyMessage(
   return trimmed.length > 0 ? `${trimmed} | ${suffix}` : suffix;
 }
 
+/** Make the copy new work: how its source ended is not part of it, the results the source held before that are. */
+async function dropEndOfSource(copied: ItemMetadata, move: Parameters<typeof readReturningResults>[0], schema: PmSettings["schema"]): Promise<void> {
+  if (isTerminalStatus(move.from, move.statusRegistry)) clearTerminalEvidence(copied, [], await readReturningResults(move));
+  if (!schemaStoresDuplicateMark(schema)) delete copied.duplicate_of;
+  for (const key of ["closed_at", "completed_at", "close_reason", "test_runs"] as const) delete copied[key];
+}
+
 /** Implements run copy for the public runtime surface of this module. */
 export async function runCopy(
   sourceId: string,
@@ -160,10 +170,7 @@ export async function runCopy(
     created_at: copiedAt,
     updated_at: copiedAt,
   } as ItemMetadata;
-  delete copiedMetadata.closed_at;
-  delete copiedMetadata.completed_at;
-  delete copiedMetadata.close_reason;
-  delete copiedMetadata.test_runs;
+  await dropEndOfSource(copiedMetadata, { pmRoot, id: located.id, from: sourceMetadata.status, to: copiedMetadata.status, statusRegistry }, settings.schema);
 
   const extensionFieldNames = collectRegisteredItemFieldNames(
     getActiveExtensionRegistrations(),

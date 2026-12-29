@@ -205,6 +205,12 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     sources: ["sdk/item-children.ts"],
   },
   {
+    code: "close_linked_test_failed",
+    exit_code: 2,
+    sources: ["sdk/lifecycle/close.ts"],
+    emitting_commands: ["close"],
+  },
+  {
     code: "close_reason_required",
     exit_code: 2,
     stable: true,
@@ -1485,10 +1491,5 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     code: "merge_receipt_evidence_invalid",
     exit_code: 4,
     sources: ["core/diagnostics/remediation.ts", "sdk/merge/reconcile.ts"],
-  },
-  {
-    code: "merge_receipt_history_reference_missing",
-    exit_code: 1,
-    sources: ["core/diagnostics/remediation.ts"],
   },
 ];

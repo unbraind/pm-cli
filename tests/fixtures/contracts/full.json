@@ -22818,6 +22818,23 @@
     },
     {
       "aliases": [],
+      "canonical_code": "close_linked_test_failed",
+      "class": "usage",
+      "code": "close_linked_test_failed",
+      "emitting_commands": [
+        "close"
+      ],
+      "exit_code": 2,
+      "meaning": "Close linked test failed condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/lifecycle/close.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "close_reason_required",
       "class": "usage",
       "code": "close_reason_required",

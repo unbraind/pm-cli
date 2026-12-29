@@ -71,6 +71,7 @@ import { readSettings } from "../../core/store/settings.js";
 import {
   appendTrackedTestRunSummary,
   buildTrackedTestRunHistory,
+  recordedExecutions,
 } from "../../core/test/item-test-run-tracking.js";
 import { runInit } from "../init.js";
 import {
@@ -3321,6 +3322,8 @@ function buildTestWarnings(
 
 function buildTrackedTestRunSummary(params: {
   options: TestCommandOptions;
+  /** Number of linked tests of the item when the run had all of them, so that no later reader takes a selection for a full run. */
+  linkedTests: number | undefined;
   runStartedAt: string;
   runResults: TestRunResult[];
   failOnSkippedTriggered: boolean;
@@ -3353,25 +3356,17 @@ function buildTrackedTestRunSummary(params: {
     passed: summary.passed,
     failed: summary.failed,
     skipped: summary.skipped,
+    linked_tests: params.linkedTests,
     fail_on_skipped_triggered: params.failOnSkippedTriggered ? true : undefined,
     measurements: measurements.length > 0 ? measurements : undefined,
-    executions: params.runResults
-      .filter((result) => result.command?.trim())
-      .slice(0, 32)
-      .map((result) => ({
-        command: result.command!.trim(),
-        requested_pm_context_mode:
-          result.execution_context?.requested_pm_context_mode,
-        pm_context_mode: result.execution_context?.pm_context_mode,
-        workspace_context_mode:
-          result.execution_context?.workspace_context_mode,
-        trust_reason: result.execution_context?.trust.reason,
-      })),
+    executions: recordedExecutions(params.runResults),
   };
 }
 
 async function recordTestRunSummary(params: {
   options: TestCommandOptions;
+  /** Number of linked tests of the item when the run had all of them, so that no later reader takes a selection for a full run. */
+  linkedTests: number | undefined;
   pmRoot: string;
   settings: Awaited<ReturnType<typeof readSettings>>;
   itemId: string;
@@ -3401,6 +3396,7 @@ async function recordTestRunSummary(params: {
   }
   const entry = buildTrackedTestRunSummary({
     options,
+    linkedTests: params.linkedTests,
     runStartedAt,
     runResults,
     failOnSkippedTriggered,
@@ -3425,6 +3421,7 @@ async function recordTestRunSummary(params: {
       author: resolveAuthor(options.author, settings.author_default),
       message: `Track test run summary (${entry.run_id})`,
       entry,
+      force: options.force,
     });
     return {
       entry,
@@ -3704,6 +3701,7 @@ export async function runTest(
   }
   const recording = await recordTestRunSummary({
     options,
+    linkedTests: runOptions.testsToRun.length === item.tests.length ? item.tests.length : undefined,
     pmRoot,
     settings,
     itemId: item.itemId,
