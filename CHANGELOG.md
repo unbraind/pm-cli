@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026.12.29 - 2026-12-29
+## Unreleased
 
 ### Changed (SDK contract)
 
@@ -8,6 +8,11 @@
 - GH-1931: completed_at follows different rules in create and update, and items in a custom done status never get a day: Create refused completedAt for a custom done status, update accepted it for a canceled item, and a move to a custom done status stored no time → Every status with the role terminal_done takes or gets a completion time like the close status; a canceled item is refused, and a move from done to canceled clears the time. Migrate: Do not send completedAt for a canceled item; pass the close status and the terminal_done statuses to planCompletedAtBackfill ([pm-gh1931](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1931.toon))
 - A list or search with full: false returns the full rows: full: false or brief: false gave the full rows → They give the short rows, like leaving them out. Migrate: Pass full: true or compact: false for the full rows ([pm-i3th24](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-i3th24.toon))
 - GH-1916: client.list() and client.search() return a part of the tracker by default, because the SDK applies the token budget meant for agents: A read without a budget was cut at the default budget of its command, a listing of 10,000 items or more gave 20 rows, and a search named total only when a limit had left rows out → A read returns everything its own options select; the first page of a search names total; command output and MCP answers keep the default budget. Migrate: A program that hands rows to an agent passes outputBudget, and a package command that hands rows on declares read_output; outputBudget unbounded and noTruncate are no longer needed for complete reads ([pm-gh1916](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1916.toon))
+
+## 2026.12.29 - 2026-12-29
+
+### Changed (SDK contract)
+
 - The guard against an older pm does not judge a tracker that an extension override selects after the check: A write went to the tracker the override selected without a check of its version pin → The project of that tracker is judged by its pin before the handler runs. Migrate: Nothing, unless a package sends writes to a project that pins a newer pm; run it with the pinned pm then ([pm-vo09ia](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-vo09ia.toon))
 - The item format guard and pm init with a target folder read the version pin of the wrong folder: The format guard read only the pin of the tracker's own workspace, pm init with a target folder was judged by the pin of the current folder alone, and a range such as 2099.1.x was no pin → The format guard uses the nearest folder that declares pm, up to the root of the repository; pm init is judged by the project of its target as well; a range without a full version counts with the lowest version it allows. Migrate: Before a newer item format is written, raise the pm pin nearest to the tracker to 2026.10.10 or later: the one of the package if it has one, else the one at the root of the repository. The same holds for a range that allows an older version ([pm-rjcxnk](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-rjcxnk.toon))
 - GH-1918: hits of client.search() have no usable type in the SDK, with or without full: Every row had the type SearchHit \| Record<string, unknown\>, so every field was unknown → The options decide the row type: SearchCompactHit without full and fields, SearchHit for full: true, Record<string, unknown\> for fields and for output_include, which can select fields as well. Migrate: Read the fields directly and drop the casts, except for searches with fields or output_include, whose rows promise no field; an interface that merges with SearchHit has to extend it, because it is a type alias now ([pm-gh1918](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1918.toon))
