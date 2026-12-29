@@ -296,7 +296,7 @@ describe("the next write to an item whose history was cut off (pm-lluzjs)", () =
       await expect(historyAppendSeparator(file, "pm-y")).rejects.toMatchObject({ context: { item_id: "pm-x" } });
       // pm history-repair does not reach another file a package writes to, whatever its name, so the refusal names it.
       await expect(historyAppendSeparator(file, "PM-X", path.join(root, "pm-x"))).rejects.toMatchObject({
-        message: expect.stringContaining("where a package keeps the history of PM-X"),
+        message: expect.stringMatching(/where a package keeps the history of PM-X, is incomplete .* so no entry was added behind it\. pm history-repair works only on /u),
         context: {
           nextSteps: [
             `Restore ${path.relative(process.cwd(), file)} from version control or a backup, or repair it with the package that writes it. pm history-repair works only on ${path.relative(process.cwd(), path.join(root, "pm-x"))}.`,
