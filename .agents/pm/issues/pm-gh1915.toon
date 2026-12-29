@@ -2,13 +2,13 @@ id: pm-gh1915
 title: "GH-1915: pm close passes over a recorded failing run of a linked test, even with --validate-close strict"
 description: "With test-result-tracking enabled an item records the runs of its linked tests. A close does not read them, so an item whose newest run failed closes without a warning, also under --validate-close strict. The record then contradicts itself: the run says failed and the close reason says passed."
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[5]: agent-ux,"gh:1915",governance,lifecycle,linked-tests
 created_at: "2026-12-27T06:52:48.763Z"
-updated_at: "2026-12-29T19:36:48.628Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#f31249663cd1475ebfca797b"
+updated_at: "2026-12-29T20:29:00.460Z"
+closed_at: "2026-12-29T20:29:00.213Z"
+completed_at: "2026-12-29T20:29:00.213Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "Where the newest recorded run of a linked test failed, --validate-close warn reports it with the command that runs the test again, and strict refuses and names both ways out: a passing run, or a stated reason for the exception. Without a recorded run nothing changes, and a close starts no test. The CLI, PmClient, item transactions and MCP agree."
@@ -17,8 +17,9 @@ risk: medium
 confidence: high
 severity: medium
 repro_steps: "1) pm init, then pm config set test-result-tracking enabled. 2) Create an item, link node missing.mjs as its test and run it: exit 5. 3) pm close with --validate-close strict."
-expected_result: The close refuses and names the failed run.
-actual_result: The close exits 0 with status closed and no warning.
+resolution: The closure reads the stored runs of the linked tests and starts none. warn reports close_linked_test_failed with the command that runs the tests again; strict refuses and names a passing run or a close with --validate-close warn and the reason for the exception. A passed run clears a test only when it had it and skipped nothing it lists.
+expected_result: The close refuses and names the failed run
+actual_result: "With the steps of the report strict exits 2 and writes nothing, warn closes and reports 1 of 1. The CLI, PmClient, item transactions, previews and an update that closes the item go through the same check."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1469,related,"2026-12-27T06:52:48.763Z","harness:claude-code","cli:create:dep",detected
 comments[1]{created_at,author,text}:
@@ -33,4 +34,18 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/recorded-test-failures.spec.ts,project,300,"harness:claude-code","2026-12-29T19:36:46.659Z",local_mutation,fix/closing-evidence-follows-the-lifecycle
 docs[1]{path,scope}:
   docs/CLOSE_EVIDENCE_RECOVERY.md,project
+close_reason: A close no longer passes over a recorded failing run of a linked test
+contract_change:
+  api: "pm close, pm close many, updates and transactions that close an item, in workspaces with test-result-tracking"
+  before: "A closure ignored a recorded failing run, also with --validate-close strict"
+  after: warn reports it and strict refuses with close_linked_test_failed; pm test --run --force also records the run on an item another actor holds
+  migrate: "Run pm test <id> --run before the close, or close with --validate-close warn and state why the failure does not count"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1915
+  gate_id: close-reads-recorded-runs
+  negative_control: On main both modes close without a word; the new specs fail there
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/recorded-test-failures.spec.ts
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

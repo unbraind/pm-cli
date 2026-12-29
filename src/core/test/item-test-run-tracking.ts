@@ -57,6 +57,8 @@ export async function appendTrackedTestRunSummary(options: {
   author: string;
   entry: ItemTestRunSummary;
   message?: string;
+  /** Whether the caller overrides the ownership of the item, as for its other writes. */
+  force?: boolean;
 }): Promise<void> {
   await mutateItem({
     pmRoot: options.pmRoot,
@@ -65,7 +67,7 @@ export async function appendTrackedTestRunSummary(options: {
     op: "test_run_track",
     author: options.author,
     message: options.message,
-    force: false,
+    force: options.force === true,
     mutate(document) {
       const current = document.metadata.test_runs ?? [];
       document.metadata.test_runs = buildTrackedTestRunHistory([

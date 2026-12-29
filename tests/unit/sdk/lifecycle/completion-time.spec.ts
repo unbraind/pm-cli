@@ -164,7 +164,7 @@ describe("a schema field that stores completed_at", () => {
   async function withField(run: (client: PmClient, context: TempPmContext) => Promise<void>): Promise<void> {
     await withTempPmPath(async (context) => {
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [
-        { key: "authored", metadata_key: "completed_at", type: "string", commands: ["create"], cli_flag: "authored" },
+        { key: "authored", metadata_key: "completed_at", type: "string", commands: ["create"], cli_flag: "-z" },
         { key: "finished_on", metadata_key: "completed_at", type: "string", commands: ["create", "update"], cli_flag: "finished-on" },
         { key: "new_state", metadata_key: "status", type: "string", commands: ["create", "update"], cli_flag: "new-state" },
       ] }));
@@ -175,7 +175,7 @@ describe("a schema field that stores completed_at", () => {
   it("follows the rule of --completed-at on create and on update", async () => {
     await withField(async (client) => {
       // Two fields of create store the time, one of update does.
-      await expect(create(client, { finishedOn: day })).rejects.toMatchObject(refusedField("open", "--authored or --finished-on"));
+      await expect(create(client, { finishedOn: day })).rejects.toMatchObject(refusedField("open", "-z or --finished-on"));
       expect(await create(client, { status: "closed", closeReason: "Done", finishedOn: day })).toMatchObject({ completed_at: day });
       const stamped = await create(client, { newState: "closed", closeReason: "Done", finishedOn: " " });
       expect(stamped.completed_at).toBe(stamped.created_at);

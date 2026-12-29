@@ -122,6 +122,7 @@ describe("the duplicate mark", () => {
         const { context: refused } = await refusal(id, duplicate);
         expect(refused).toMatchObject({ code, nextSteps: [expect.any(String), expect.stringContaining(`update ${duplicate} --unset duplicate-of, then retry this close.`)] });
       }
+      await expect(runClose(third, undefined, { duplicateOf: duplicate, author: "alice" }, { path: context.pmPath })).rejects.toMatchObject({ context: { nextSteps: [expect.any(String), expect.stringContaining("--unset duplicate-of --author=alice")] } });
       // The printed command works from the same tracker, and the refused close then goes through.
       expect(context.runCli([...scope, "update", duplicate, "--unset", "duplicate-of", "--json"], { expectJson: true }).code).toBe(0);
       expect((await runClose(third, undefined, { duplicateOf: duplicate }, { path: context.pmPath })).item).toMatchObject({ duplicate_of: duplicate });

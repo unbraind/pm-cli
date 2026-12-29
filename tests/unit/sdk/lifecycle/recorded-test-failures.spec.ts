@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
+import { isMarkedDuplicate } from "../../../../src/sdk/lifecycle/duplicate-mark.js";
 import { readRecordedTestFailures } from "../../../../src/sdk/lifecycle/recorded-test-failures.js";
 import { closeItem, runClose, type CloseCommandOptions } from "../../../../src/sdk/lifecycle/close.js";
 import { runUpdate } from "../../../../src/sdk/lifecycle/update.js";
@@ -43,6 +44,9 @@ describe("readRecordedTestFailures", () => {
     ["a passed run of some tests that stores not all of them", item(["a", ...MANY, "x", "y"], [run("1", "failed", ["a"]), run("2", "passed", MANY, { passed: 33 })]), { failed: 1, total: 1, runs: ["1"] }],
     ["a passed run of all tests that stores not all of them", item([...MANY, "a"], [run("1", "failed", ["a"]), run("2", "passed", MANY, { passed: 33 })]), undefined],
     ["a passed run that stores no commands", item(["a"], [run("1", "failed", ["a"]), run("2", "passed", undefined)]), undefined],
+    ["a run that only skipped a test without a command", item(["a", undefined], [run("1", "failed", ["a"]), run("2", "passed", undefined, { passed: 0, skipped: 1 })]), { failed: 1, total: 1, runs: ["1"] }],
+    ["a passed run that skipped the test", item(["a"], [run("1", "failed", ["a"]), run("2", "passed", ["a"], { passed: 0, skipped: 1 })]), { failed: 1, total: 1, runs: ["1"] }],
+    ["a passed run that skipped only a test without a command", item(["a", undefined], [run("1", "failed", ["a"]), run("2", "passed", ["a"], { skipped: 1 })]), undefined],
     ["a run of one of two tests with the same command", item(["a", "a"], [run("1", "failed", ["a"]), run("2", "passed", ["a"])]), { failed: 1, total: 1, runs: ["1"] }],
     ["a run of both tests with the same command", item(["a", "a"], [run("1", "failed", ["a"]), run("2", "passed", ["a", "a"], { passed: 2 })]), undefined],
     ["a stopped and a canceled run after a failure", item(["a"], [run("1", "failed", ["a"]), run("2", "stopped", ["a"]), run("3", "canceled", ["a"])]), { failed: 1, total: 1, runs: ["1"] }],
@@ -140,11 +144,17 @@ describe("a closure over a recorded test failure", () => {
   it("prints the rerun for the actor of the close, and judges no test the closing update itself links", async () => {
     await withFailedRun(async ({ context, client, id }) => {
       const scope = { path: context.pmPath };
+      await client.update(id, { assignee: "holder" });
       const error = await refused(runClose(id, "Done", { ...EVIDENCE, author: "alice", force: true, validateClose: "strict" }, scope));
-      expect(error.context.recovery?.next_best_command).toBe(renderPmCommand(["--pm-path", context.pmPath, "test", id, "--run", "--author=alice", "--force"]));
+      const rerun = ["--pm-path", context.pmPath, "test", id, "--run", "--author=alice", "--force"];
+      expect(error.context.recovery?.next_best_command).toBe(renderPmCommand(rerun));
       await strictByDefault(context);
-      expect(context.runCli(["test", id, "--remove", FAIL, "--json"]).code).toBe(0);
-      expect(context.runCli(["test", id, "--run", "--json"]).code).toBe(0);
+      expect(context.runCli(["test", id, "--remove", FAIL, "--force", "--json"]).code).toBe(0);
+      // The override reaches the record of the run, or the close would still see the failure.
+      const recorded = context.runCli([...rerun, "--json"], { expectJson: true });
+      expect(recorded.code, recorded.stderr).toBe(0);
+      expect(recorded.json).toMatchObject({ evidence_recording: { recorded: true } });
+      await client.update(id, { assignee: "test-author", force: true });
       expect((await client.update(id, { status: "closed", closeReason: "Done", test: [`command=${FAIL}`], ...EVIDENCE } as never)).item).toMatchObject({ status: "closed", tests: expect.arrayContaining([expect.objectContaining({ command: FAIL })]) });
     });
   });
@@ -153,6 +163,7 @@ describe("a closure over a recorded test failure", () => {
     await withFailedRun(async ({ context, client, id }) => {
       await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "same_as", metadata_key: "duplicate_of", type: "number", commands: ["update"], cli_flag: "same-as" }] }));
       await client.update(id, { sameAs: 42 } as never);
+      expect(isMarkedDuplicate({ duplicate_of: " " })).toBe(false);
       expect((await refused(runClose(id, "Done", { ...EVIDENCE, validateClose: "strict" }, { path: context.pmPath }))).context.code).toBe("close_linked_test_failed");
     });
   });
@@ -191,7 +202,7 @@ describe("a closure over a recorded test failure", () => {
       expect(updated.context).toMatchObject({
         code: "close_linked_test_failed",
         required: expect.stringMatching(/then repeat the same update\.$/u),
-        nextSteps: [expect.any(String), expect.any(String), "After that close, repeat this update without the close status and reason to store the other edits it has."],
+        nextSteps: [expect.any(String), expect.any(String), "After that close, repeat this update without its status, close reason, completion time and assignee, which the close settles, to store the other edits it has."],
       });
       expect((await client.get(id)).item).toMatchObject({ status: "open", title: "Tested work" });
       expect((await refused(client.close(id, "Done", EVIDENCE))).context.code).toBe("close_linked_test_failed");

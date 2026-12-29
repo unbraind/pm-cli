@@ -42,7 +42,7 @@ import {
 } from "../lifecycle-policy.js";
 import type { ItemDeferredField, ItemDocument, ItemMetadata } from "../../types/index.js";
 import { settleCompletionTime } from "./completion-time.js";
-import { dropEarlierDuplicateMark, duplicateEvidence, mayUnsetDuplicateMark, readEarlierDuplicateMark, schemaStoresDuplicateMark } from "./duplicate-mark.js";
+import { dropEarlierDuplicateMark, duplicateEvidence, isMarkedDuplicate, mayUnsetDuplicateMark, readEarlierDuplicateMark, schemaStoresDuplicateMark } from "./duplicate-mark.js";
 import { readRecordedTestFailures } from "./recorded-test-failures.js";
 import { linkedTestsHaveSameIdentity } from "../test/entry.js";
 import { isCloseStatus, isDoneStatus } from "../../core/item/status.js";
@@ -241,6 +241,7 @@ async function assertDuplicateTargetExists(
   duplicateOf: string | undefined,
   closingId: string,
   commandScope: readonly string[],
+  callerIdentity: readonly string[],
 ): Promise<string | undefined> {
   const rawTarget = duplicateOf?.trim();
   if (!rawTarget) {
@@ -248,7 +249,7 @@ async function assertDuplicateTargetExists(
   }
   /** The way out where the mark on the target is wrong, unless the workspace forbids it. */
   const clearMark = mayUnsetDuplicateMark(resolveRuntimeFieldRegistry(settings.schema).definitions)
-    ? [`If ${rawTarget} is no duplicate, remove its mark with ${renderPmCommand([...commandScope, "update", rawTarget, "--unset", "duplicate-of"])}, then retry this close.`]
+    ? [`If ${rawTarget} is no duplicate, remove its mark with ${renderPmCommand([...commandScope, "update", rawTarget, "--unset", "duplicate-of", ...callerIdentity])}, then retry this close.`]
     : [];
   if (rawTarget === closingId) {
     throw new PmCliError(
@@ -869,7 +870,7 @@ function collectFailedTestWarnings(
   validateCloseMode: Exclude<ValidateCloseMode, "off">,
   context: CloseRetryContext & Pick<CloseMutationContext, "foundTests" | "recordsTestRuns" | "routed">,
 ): string[] {
-  if (!context.recordsTestRuns || typeof metadata.duplicate_of === "string") return [];
+  if (!context.recordsTestRuns || isMarkedDuplicate(metadata)) return [];
   const tests = metadata.tests?.filter((test) => context.foundTests?.some((found) => linkedTestsHaveSameIdentity(found, test)));
   const failures = readRecordedTestFailures({ tests, test_runs: metadata.test_runs });
   if (failures === undefined) return [];
@@ -891,7 +892,7 @@ function collectFailedTestWarnings(
       typeof exception === "string"
         ? `Where the failure does not count, repeat the same SDK close with validateClose "warn" and the reason why; ${exception}.`
         : `Where the failure does not count, close with the reason why: ${renderPmCommand([...exception, "--validate-close", "warn"])}`,
-      ...(context.routed ? [`After that close, repeat this update without the close status and reason to store the other edits it has${isGuarded ? ", with the item_hash that pm get reports then" : ""}.`] : []),
+      ...(context.routed ? [`After that close, repeat this update without its status, close reason, completion time and assignee, which the close settles, to store the other edits it has${isGuarded ? ", with the item_hash that pm get reports then" : ""}.`] : []),
     ],
   });
 }
@@ -1209,6 +1210,7 @@ export async function planClose(
     options.duplicateOf,
     located.id,
     commandScope,
+    callerIdentityTokens(options),
   );
   // pm-7x8d / pm-9hry / GH-204: when no explicit positional/--reason text is given, derive
   // the close reason from the next-best closure signal instead of hard-blocking

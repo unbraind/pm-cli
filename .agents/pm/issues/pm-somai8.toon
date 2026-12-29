@@ -2,13 +2,13 @@ id: pm-somai8
 title: Schema fields that store completed_at or close_reason are written apart from the lifecycle change they describe
 description: "Since pm-tjj008 a schema field that stores status is settled with the status option before any lifecycle check. Fields storing completed_at or close_reason are not: a field-supplied completion time is written by the companion update before a routed close can be refused, stays on an item reopened in the same request, and closure metadata from a stdin document survives an explicit non-terminal status on create."
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[4]: fields,lifecycle,schema,status
 created_at: "2026-12-23T10:28:42.816Z"
-updated_at: "2026-12-29T19:36:53.792Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#f31249663cd1475ebfca797b"
+updated_at: "2026-12-29T20:29:07.456Z"
+closed_at: "2026-12-29T20:29:06.994Z"
+completed_at: "2026-12-29T20:29:06.994Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "A field-supplied completed_at follows the same rules as --completed-at: terminal items only, stamped by the closure writer, and nothing written when the close is refused; a create whose settled status is not terminal stores no completed_at or close_reason from a schema field, or refuses with a typed code; an already closed item still accepts a corrected reason through the field without being closed again"
@@ -17,10 +17,13 @@ risk: medium
 confidence: high
 severity: medium
 repro_steps: "Fields new_state (status) and finished_on (completed_at); pm update <open id> --new-state closed --close-reason done --finished-on 2026-01-02T03:04:05Z on an item whose close is refused; read the item: open with completed_at"
+resolution: "Create and update hold such a field to the status the write leaves, and the refusal names the flag of the field. The text stays as given. The refused close that left a time behind was fixed before by the single closing write."
 expected_result: Lifecycle metadata agrees with the stored status
-actual_result: An open item keeps a completion time
-dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+actual_result: "A completion time through a field is refused on open and canceled items, on a create and on a reopen in the same request; a closing update stores it with the closure, and a closed item takes a corrected one."
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-tjj008,discovered_from,"2026-12-23T10:28:42.816Z","harness:claude-code","cli:create:dep",detected
+  pm-9u18ud,related,"2026-12-29T20:19:48.393Z","harness:claude-code","cli:update:dep",detected
+  pm-gh1931,related,"2026-12-29T20:19:48.393Z","harness:claude-code","cli:update:dep",detected
 comments[1]{created_at,author,text}:
   "2026-12-23T10:43:40.883Z","harness:claude-code","Related bulk case left as is: an item created as canceled with an assignee keeps that claim when update-many repeats the canceled status, because an equal status plans no change and the row is skipped with no_effect. The plain status option is skipped the same way on 2026.12.23. Before the status-storing field was settled, naming the status in a second spelling through the option and the field together happened to make the row actionable and cleared the claim. A repeated cancellation could count a remaining claim as a change."
 notes[1]{created_at,author,text}:
@@ -32,4 +35,18 @@ files[4]{path,scope}:
   tests/unit/sdk/lifecycle/completion-time.spec.ts,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/completion-time.spec.ts,project,300,"harness:claude-code","2026-12-29T19:36:52.277Z",local_mutation,fix/closing-evidence-follows-the-lifecycle
+close_reason: A schema field that stores completed_at follows the rule of --completed-at
+contract_change:
+  api: "schema fields with metadata_key completed_at on create, update and update-many"
+  before: The time was stored on an item in any status
+  after: It is refused unless the write leaves a status that means the work was done
+  migrate: "Move the item to such a status in the same command, or keep planned dates under a key of your own"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-somai8
+  gate_id: completion-field-status-rule
+  negative_control: On main an open item stores the time; the new specs fail there
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/completion-time.spec.ts
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

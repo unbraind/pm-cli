@@ -1,0 +1,23 @@
+id: pm-strict-children-refusal
+title: A strict close over open children refuses with the generic code command_failed and no next step
+description: "pm close --validate-close strict refuses a parent with open children with the generic code command_failed. The other strict refusals (missing evidence, deferred fields, a failed linked test) have a code, a required text and next steps, so an agent can act on them and not on this one."
+type: Issue
+status: open
+priority: 3
+tags[4]: agent-ux,close,recovery,refusals
+created_at: "2026-12-29T20:19:36.264Z"
+updated_at: "2026-12-29T20:19:46.044Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "The refusal has the code close_validation_active_children, lists the open children, and names commands that list them, close them or move them to another parent, for the selected tracker; an update that closes the item gets the wording for updates; the catalog and the census know the code"
+parent: pm-f05lsg
+risk: low
+confidence: high
+severity: medium
+repro_steps: 1) Create a parent with complete evidence and an open child. 2) pm close <parent> Done --validate-close strict --json.
+expected_result: A refusal with its own code and the commands that remove its cause
+actual_result: "code command_failed and the title Command failed; only the detail names the open children, and there are no next steps"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-chroey,related,"2026-12-29T20:19:36.264Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1915,discovered_from,"2026-12-29T20:19:36.264Z","harness:claude-code","cli:create:dep",detected
+body: ""

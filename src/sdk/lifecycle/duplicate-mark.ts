@@ -32,6 +32,11 @@ export function mayUnsetDuplicateMark(fields: RuntimeFieldRegistry["definitions"
     : [field.key, field.metadata_key, field.cli_flag, ...field.cli_aliases].some((name) => name.toLowerCase().replaceAll("-", "_") === "duplicate_of"));
 }
 
+/** Whether the item names another one as the one it duplicates. A schema field can store something else under the key. */
+export function isMarkedDuplicate({ duplicate_of: mark }: { duplicate_of?: unknown }): boolean {
+  return typeof mark === "string" && mark.trim() !== "";
+}
+
 /** The mark of an earlier closure as the lock found it, with the reason and the evidence pm wrote for it, by field. */
 export function readEarlierDuplicateMark(metadata: ItemMetadata): Readonly<Record<string, unknown>> {
   const { duplicate_of: earlier } = metadata as { duplicate_of?: unknown };

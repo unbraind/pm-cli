@@ -3425,6 +3425,7 @@ async function recordTestRunSummary(params: {
       author: resolveAuthor(options.author, settings.author_default),
       message: `Track test run summary (${entry.run_id})`,
       entry,
+      force: options.force,
     });
     return {
       entry,

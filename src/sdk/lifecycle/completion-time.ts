@@ -6,6 +6,7 @@
  * one, any other status has none.
  */
 import { isDoneStatus } from "../../core/item/status.js";
+import { runtimeFieldFlagToken } from "../../core/schema/runtime-field-values.js";
 import type { RuntimeFieldCommand, RuntimeFieldDefinitionResolved, RuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
@@ -43,7 +44,7 @@ export function readCompletionTime(given: string, status: ItemStatus, registry: 
  */
 export function admitCompletionField(value: unknown, fields: readonly RuntimeFieldDefinitionResolved[], commands: readonly RuntimeFieldCommand[], status: ItemStatus, registry: RuntimeStatusRegistry): boolean {
   if (String(value ?? "").trim() === "") return false;
-  const flags = fields.filter((field) => field.metadata_key === "completed_at" && field.commands.some((command) => commands.includes(command))).map((field) => `--${field.cli_flag}`);
+  const flags = fields.filter((field) => field.metadata_key === "completed_at" && field.commands.some((command) => commands.includes(command))).map((field) => runtimeFieldFlagToken(field.cli_flag));
   assertDoneForCompletionTime(status, registry, flags.join(" or "));
   return true;
 }
