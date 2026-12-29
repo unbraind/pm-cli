@@ -1,10 +1,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { clearActiveExtensionHooks, setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
 import { commitItemMutations } from "../../../../src/sdk/item-transaction.js";
 import { historyAppendSeparator } from "../../../../src/core/history/append-guard.js";
 import { readHistoryEntries } from "../../../../src/core/history/read.js";
 import { runHistory } from "../../../../src/sdk/query/history.js";
+import { runUpdate } from "../../../../src/sdk/lifecycle/update.js";
 import { runHistoryRepair } from "../../../../src/sdk/history-repair.js";
 import { inspectHistoryTail } from "../../../../src/sdk/history/salvage.js";
 import { readTornObject } from "../../../../src/sdk/history/salvage-lines.js";
@@ -52,6 +54,10 @@ describe("a record cut off before its end (pm-lluzjs)", () => {
     for (const text of [record, "", "[1", "null", "{x", '{"a":1]', '{"a":1}{', '{"a" 1', '{"a":"\\x', '{"a":tx', '{"a":"b"c']) {
       expect(readTornObject(text), text).toBeUndefined();
     }
+    // A record can stand in lists, and lists are none themselves.
+    const deep = (inner: string): string => `{"a":${"[".repeat(2_000)}${inner}${"]".repeat(2_000)}`;
+    expect(readTornObject(deep("1"))).toEqual({ holdsRecord: false });
+    expect(readTornObject(deep('{"patch":[]}'))).toEqual({ holdsRecord: true });
   });
 
   it.each(["", "\0\0"])("goes without a complete record at every byte, alone or with the next record behind it (padding %j)", async (padding) => {
@@ -95,7 +101,7 @@ describe("a record cut off before its end (pm-lluzjs)", () => {
         const fragment = Buffer.from(stored.slice(0, stored.indexOf('"patch":[') + 9));
         // Replay also takes a change from a record without an author, which salvage could not judge on its own.
         const { author: _author, ...anonymous } = JSON.parse(last.toString()) as Record<string, unknown>;
-        for (const next of [last.toString().trimEnd(), last.toString().trimEnd().replace("{", "{ "), JSON.stringify(anonymous)]) {
+        for (const next of [last.toString().trimEnd(), `{ ${last.toString().trimEnd().slice(1)}`, JSON.stringify(anonymous)]) {
           for (const behind of ["", last.toString(), last.toString().slice(0, 40)]) {
             expect(() => inspectHistoryTail(Buffer.concat([head, fragment, Buffer.from(next), Buffer.from(behind)])), behind).toThrow(/cannot tell whether|potentially complete record/u);
           }
@@ -125,6 +131,8 @@ describe("a record cut off before its end (pm-lluzjs)", () => {
 });
 
 describe("the next write to an item whose history was cut off (pm-lluzjs)", () => {
+  afterEach(() => clearActiveExtensionHooks());
+
   it("refuses an update, a delete and a batch row before the item changes, names the repair, and works after it", async () => {
     await withTempPmPath(async (context) => {
       const { head, last } = await twoRecords(context);
@@ -138,6 +146,8 @@ describe("the next write to an item whose history was cut off (pm-lluzjs)", () =
           expect(refused.code, command.join(" ")).toBe(1);
           expect(JSON.parse(refused.stderr)).toMatchObject({ code: "history_tail_incomplete", next_steps: steps });
         }
+        // A preview writes nothing, so it needs no repair.
+        expect(context.runCli(["delete", ID, "--dry-run", "--json"]).code).toBe(0);
         await expect(commitItemMutations({ pmRoot: context.pmPath, transactionId: `cut-${cut}`, author: "batch", mutations: [{ op: "update", id: ID, options: { title: "New" } }] })).rejects.toMatchObject({ code: "history_json_invalid", context: { nextSteps: [expect.stringContaining("--salvage-tail --dry-run")] } });
         expect(await fs.readFile(itemFile(context))).toEqual(item);
         expect(await fs.readFile(historyFile(context))).toEqual(damaged);
@@ -146,6 +156,28 @@ describe("the next write to an item whose history was cut off (pm-lluzjs)", () =
       expect(repaired).toMatchObject({ changed: true, warnings: [], history: { verify_ok: true }, salvage: { incomplete_records: 1 } });
       expect(context.runCli(["update", ID, "--title", "New"]).code).toBe(0);
       expect((await runHistory(ID, { verify: true }, { path: context.pmPath })).verification?.ok).toBe(true);
+    });
+  });
+
+  it("judges the history a package writes to where one takes the entries, and undoes a write it refuses", async () => {
+    await withTempPmPath(async (context) => {
+      const { head } = await twoRecords(context);
+      const item = await fs.readFile(itemFile(context));
+      const damaged = Buffer.concat([head, Buffer.from('{"ts":"2026')]);
+      await fs.writeFile(historyFile(context), damaged);
+      const elsewhere = path.join(context.pmPath, "history", "elsewhere.jsonl");
+      const answers: Array<[unknown, boolean]> = [[undefined, false], [{ entry: undefined }, false], [{ history_path: elsewhere }, true], [{ skip: true }, true]];
+      for (const [answer, passes] of answers) {
+        setActiveExtensionServices({ overrides: [{ layer: "project", name: "history", service: "history_append", run: () => answer }] });
+        const written = runUpdate(ID, { title: "New" }, { path: context.pmPath });
+        if (passes) await written;
+        else await expect(written).rejects.toMatchObject({ code: "history_tail_incomplete" });
+        expect((await fs.readFile(itemFile(context))).equals(item)).toBe(!passes);
+        await fs.writeFile(itemFile(context), item);
+        expect(await fs.readFile(historyFile(context))).toEqual(damaged);
+      }
+      clearActiveExtensionHooks();
+      expect(await readHistoryEntries(elsewhere, ID)).toHaveLength(1);
     });
   });
 

@@ -643,7 +643,9 @@ Each row of `unreadable_item_files` carries the `reason` a read leaves the file
 out: bytes that are not UTF-8, the parse failure, a failed read, or another item
 id inside. A list, `pm get` and this check judge the encoding by the same rule, so a
 file with foreign bytes is unreadable in all of them and never shown with
-replacement characters. `unreadable_item_folders` names folders that exist and
+replacement characters. A list of a large tracker goes by its folders and does not
+see a file that another program changed in place; `pm validate` reads every file, and
+`pm reindex` makes the lists do so ([PERFORMANCE.md](PERFORMANCE.md)). `unreadable_item_folders` names folders that exist and
 cannot be listed ([pm-hz2o6h](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-hz2o6h.toon),
 tracker record excluded from npm). `unregistered_type_folders` names folders with
 items of a type nothing registers, with their count and type, and with the

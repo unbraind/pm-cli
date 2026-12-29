@@ -634,7 +634,8 @@ describe("runComments", () => {
     vi.doMock("../../../../src/core/fs/fs-utils.js", () => ({
       pathExists: vi.fn(async () => true),
     }));
-    vi.doMock("../../../../src/core/store/paths.js", () => ({
+    vi.doMock("../../../../src/core/store/paths.js", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("../../../../src/core/store/paths.js")>()),
       resolvePmRoot: vi.fn(() => "/tmp/comments-audit-branch"),
       getSettingsPath: vi.fn(() => "/tmp/comments-audit-branch/settings.json"),
     }));

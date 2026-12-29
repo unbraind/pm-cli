@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[3]: concurrency,data-integrity,locks
 created_at: "2026-12-29T03:09:03.112Z"
-updated_at: "2026-12-29T12:55:51.368Z"
+updated_at: "2026-12-29T13:28:44.329Z"
 closed_at: "2026-12-29T12:55:51.302Z"
 completed_at: "2026-12-29T12:55:51.302Z"
 author: "harness:claude-code"
@@ -16,15 +16,16 @@ parent: pm-doxj
 risk: medium
 confidence: 90
 severity: medium
-resolution: "A lock file that is empty or half written is held for 10 seconds after its last change, and one that cannot be read until it is older than the lease. A writer waits for both as for any other lock."
+resolution: "A lock file that is empty or half written is held for 10 seconds after its last change, and one that cannot be read at any age unless it is forced, because nothing says how long the lease of its owner lasts. A writer waits for both as for any other lock."
 expected_result: The waiting writer waits until the owner is written
 actual_result: "The second writer waits, and both writes succeed. After 10 seconds the stale-lock policy decides as before."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-rv1syq,related,"2026-12-29T12:31:54.437Z","harness:claude-code","cli:update:dep",detected
 comments[1]{created_at,author,text}:
   "2026-12-29T11:14:47.292Z","harness:claude-code","Correction to the description: the defect is narrower than it says. `createLockFile` holds the cleanup gate of the lock while the file is still empty, so a waiting writer of the same version cannot remove it in that moment. What was open: a gate older than its own 10 seconds, a writer that is frozen or killed between the two steps, and a lock file that something rewrites in place, as the hosted test run did. The fix covers each of these: the file counts as held for 10 seconds after its last change, at the first read and at the second one under the gate, also with force.\n"
-notes[1]{created_at,author,text}:
+notes[2]{created_at,author,text}:
   "2026-12-29T12:49:38.705Z","harness:claude-code","Decision: whether a lock without readable content is held is one rule in `isOwnerlessLockHeld`.\n\n- An empty or half-written file is held for 10 seconds after its last change, also with force, because its owner can be writing it. After that the stale-lock policy decides as before.\n- A file that cannot be read for another reason is held until it is older than the lease of the caller, because its owner can still run.\n- A date ahead of the clock proves nothing over. The refusal names the manual removal for the case that no pm command runs any more.\n- Without contention nothing changes: the rule runs only after the exclusive create has failed."
+  "2026-12-29T13:28:44.328Z","harness:claude-code","Change after the review of the pull request: a lock that cannot be read is held at any age on every system, not only until it is older than the lease of the caller. Two users can share a tracker with different leases, and the second one could take the lock of a running writer after its own short lease. With force the age still decides.\n\nA read that fails now and then no longer counts as a change of owner, so a wait that follows progress ends."
 files[2]{path,scope,note}:
   src/core/lock/lock.ts,project,createLockFile and isStaleLock
   tests/unit/core/lock/lock-in-transition.spec.ts,project,locks without an owner
@@ -37,8 +38,8 @@ close_reason: A waiting writer no longer takes over a lock file that is only now
 contract_change:
   api: acquireLock and every command that takes an item lock
   before: A lock file without readable content counted as abandoned at once
-  after: "It is held for 10 seconds, or for the lease when it cannot be read, and a writer that does not wait gets lock_conflict with the reason"
-  migrate: Nothing for commands that wait. A script that removes crashed locks waits 10 seconds or uses pm gc --scope locks
+  after: "An empty or half-written one is held for 10 seconds, and one that cannot be read until it is removed or forced; a writer that does not wait gets lock_conflict with the reason"
+  migrate: "Nothing for commands that wait. When no pm command is running any more, remove the lock file the refusal names"
 escape_class: production_defect
 gate_evidence:
   disposition: gate_added

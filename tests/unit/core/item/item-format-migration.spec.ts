@@ -56,6 +56,23 @@ describe("migrateItemFilesToFormat", () => {
     }
   });
 
+  it("keeps a file that is not valid UTF-8, also one beside a current file (pm-hz2o6h)", async () => {
+    for (const hasCurrentVariant of [false, true]) {
+      await withTempPmPath(async ({ pmPath }) => {
+        const id = "pm-bytes";
+        const markdownPath = getItemPath(pmPath, "Task", id, "json_markdown");
+        await writeTaskWithFormat(pmPath, id, "json_markdown", "Müller");
+        const bytes = await fs.readFile(markdownPath);
+        bytes[bytes.indexOf("Müller") + 1] = 0xff;
+        await fs.writeFile(markdownPath, bytes);
+        if (hasCurrentVariant) await writeTaskWithFormat(pmPath, id, "toon", "Müller");
+        const result = await migrateItemFilesToFormat(pmPath, "toon");
+        expect(result).toMatchObject({ migrated: [], removed: [], warnings: [expect.stringMatching(/^item_format_migration_skipped:tasks\/pm-bytes\.md:.*not_valid_UTF-8$/u)] });
+        expect(await fs.readFile(markdownPath)).toEqual(bytes);
+      });
+    }
+  });
+
   it("migrates json markdown items with leading YAML wrappers into TOON", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       await writeTaskWithFormat(pmPath, "pm-yaml-wrapper", "json_markdown", "yaml-wrapped-source");

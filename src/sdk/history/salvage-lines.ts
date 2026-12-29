@@ -92,7 +92,9 @@ function followBrackets(text: string): { closers: string; closed: string[] } | u
   for (const { 0: token, index } of text.matchAll(JSON_STRUCTURE)) {
     if (token === "{" || token === "[") open.push({ bracket: token, start: index });
     else if (token === "}" || token === "]") {
-      closed.push(text.slice(open.pop()!.start, index + 1));
+      const { bracket, start } = open.pop()!;
+      // No list is a record, and one in another would be read again and again.
+      if (bracket === "{") closed.push(text.slice(start, index + 1));
       if (open.length === 0) return undefined;
     }
   }

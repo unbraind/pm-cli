@@ -88,9 +88,11 @@ async function listFolder(directory: string): Promise<Dirent[] | "absent" | "unr
   }
 }
 
-/** The names in a folder, none for one that is gone, and undefined when it cannot be listed. */
-async function listNames(directory: string): Promise<string[] | undefined> {
-  return readdir(directory).catch((error: unknown) => (isFileAbsentError(error) ? [] : undefined));
+/** The files in a folder, none for one that is gone, and undefined when it cannot be listed. */
+async function listFiles(directory: string): Promise<string[] | undefined> {
+  const entries = await listFolder(directory);
+  if (entries === "unreadable") return undefined;
+  return entries === "absent" ? [] : entries.filter((entry) => !entry.isDirectory()).map(({ name }) => name);
 }
 
 /**
@@ -126,7 +128,7 @@ interface SoughtItems {
 
 /** The items the histories know, without deleted ones and those a known folder holds; undefined when nobody can list the histories. */
 async function listMissingItems(root: string, knownFolders: ReadonlySet<string>): Promise<SoughtItems | undefined> {
-  const [histories, ...known] = await Promise.all([HISTORY_FOLDER, ...knownFolders].map((folder) => listNames(path.join(root, folder))));
+  const [histories, ...known] = await Promise.all([HISTORY_FOLDER, ...knownFolders].map((folder) => listFiles(path.join(root, folder))));
   if (histories === undefined) return undefined;
   const ids = histories
     .filter((name) => name.endsWith(HISTORY_EXTENSION))

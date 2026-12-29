@@ -171,11 +171,15 @@ function describeUnreadableItem(error: unknown): string {
   return describeFileReadFailure("the item file", error);
 }
 
-/** Read one item file as the item reader does, and say why a listing leaves it out; undefined when it does not. */
+/**
+ * Read one item file as the item reader does, and say why a listing leaves it
+ * out; undefined when it does not. Without listed ids no listing is asked, and
+ * the file only has to hold its own item.
+ */
 async function findUnreadableReason(
   pmRoot: string,
   file: ItemFileOnDisk,
-  parsedItemIds: ReadonlySet<string>,
+  parsedItemIds: ReadonlySet<string> | undefined,
   itemParseOptions: StorageIntegrityItemParseOptions,
 ): Promise<string | undefined> {
   const absolutePath = path.join(pmRoot, file.relativePath);
@@ -187,10 +191,10 @@ async function findUnreadableReason(
       schema: itemParseOptions.schema,
       extensionFieldNames: itemParseOptions.extensionFieldNames,
     });
-    if (parsedItemIds.has(file.id)) return undefined;
-    return document.metadata.id === file.id
-      ? "the listing left the item out"
-      : `the file holds the item ${document.metadata.id}`;
+    if (parsedItemIds?.has(file.id)) return undefined;
+    // A file system that ignores case can hold the file in another spelling.
+    if (document.metadata.id.toLowerCase() !== file.id.toLowerCase()) return `the file holds the item ${document.metadata.id}`;
+    return parsedItemIds && "the listing left the item out";
   } catch (error: unknown) {
     return describeUnreadableItem(error);
   }
@@ -203,7 +207,7 @@ const READ_BATCH = 64;
 async function findUnreadableItemFiles(
   pmRoot: string,
   files: readonly ItemFileOnDisk[],
-  parsedItemIds: ReadonlySet<string>,
+  parsedItemIds: ReadonlySet<string> | undefined,
   itemParseOptions: StorageIntegrityItemParseOptions,
 ): Promise<UnreadableItemFileRow[]> {
   const rows: UnreadableItemFileRow[] = [];
@@ -477,7 +481,7 @@ export async function scanStorageIntegrity(
   const unregisteredFiles = unregistered.item_files.map((relativePath) => ({ relativePath, id: path.parse(relativePath).name }));
   const unreadableItemFiles = [
     ...(await findUnreadableItemFiles(pmRoot, itemFiles, parsedItemIds, itemParseOptions)),
-    ...(await findUnreadableItemFiles(pmRoot, unregisteredFiles, new Set(unregisteredFiles.map(({ id }) => id)), { schema: unregisteredItemSchema(itemParseOptions.schema) })),
+    ...(await findUnreadableItemFiles(pmRoot, unregisteredFiles, undefined, { schema: unregisteredItemSchema(itemParseOptions.schema) })),
   ];
   // "Live" for resurrection detection means an item file exists on disk —
   // deleted items keep their history stream but lose the document, so a

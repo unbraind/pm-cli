@@ -535,22 +535,22 @@ type ReplacementPolicy = Parameters<typeof isReclaimableLock>[1] & { force: bool
 /**
  * Whether a lock whose owner is unknown still counts as held. Text that is no
  * JSON is being written, which takes a moment. A file that cannot be read can
- * belong to a running writer for as long as a lease lasts. Both are judged by
- * the age of the file, and what is older has the stale policy decide, so a lock
- * a crash left behind is still recovered. Windows denies a read also while it
- * removes a lock, whose age says nothing, so only force has the age decide
- * there. A date ahead of this clock proves nothing over (pm-w35ygc, pm-rv1syq).
+ * belong to a running writer of another user, or be one Windows is still
+ * removing, and nothing says how long its lease lasts, so only force goes by
+ * its age. What is older has the stale policy decide, so a lock a crash left
+ * behind is still recovered. A date ahead of this clock proves nothing over
+ * (pm-w35ygc, pm-rv1syq).
  */
 async function isOwnerlessLockHeld({ warnings: [defect = ""] }: LockReadResult, entryPath: string, { ttlSeconds, force }: ReplacementPolicy): Promise<boolean> {
-  if (defect === LOCK_INFO_DELETE_PENDING && !force) return true;
   const isUnread = defect === LOCK_INFO_READ_FAILED || defect === LOCK_INFO_DELETE_PENDING;
+  if (isUnread && !force) return true;
   const heldMs = defect === LOCK_INFO_INCOMPLETE ? INCOMPLETE_LOCK_GRACE_MS : isUnread ? ttlSeconds * 1000 : 0;
   if (heldMs === 0) return false;
   try {
     return Date.now() - (await fs.lstat(entryPath)).mtimeMs < heldMs;
-  } catch {
-    // It is gone or changing at this moment, and the next attempt reads it again.
-    return true;
+  } catch (error: unknown) {
+    // One that is gone was released, and any other failure says nothing.
+    return !isErrno(error, "ENOENT");
   }
 }
 
@@ -699,9 +699,10 @@ function createLockWaitTracker(waitBudgetMs: number, totalCeilingMs: number) {
   let ownerHandoffs = 0;
   return {
     startedAtMs,
-    observe(info: LockInfo | null): LockWaitObservation {
+    observe({ info, warnings }: LockReadResult): LockWaitObservation {
       const nowMs = performance.now();
-      const generation = lockGenerationKey(info);
+      // A lock that cannot be read does not say that its owner has changed.
+      const generation = info === null && warnings.length > 0 ? observedGeneration : lockGenerationKey(info);
       if (
         observedGeneration !== undefined &&
         generation !== observedGeneration
@@ -1768,7 +1769,7 @@ export async function acquireLockLease(
           continue;
         }
       }
-      const observation = waitTracker.observe(lockInfo.info);
+      const observation = waitTracker.observe(lockInfo);
       if (observation.exhausted) {
         throw await buildLockConflictError(
           id,

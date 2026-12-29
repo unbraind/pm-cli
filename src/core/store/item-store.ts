@@ -989,6 +989,15 @@ function assertChangedTypeRegistered(before: string, after: string, typeToFolder
 }
 
 /**
+ * Refuse a write before it changes the item when its history ends in a cut-off
+ * line. A service that takes the entries can put them elsewhere, so there the
+ * append itself looks at the history it writes to, and a refusal undoes the write.
+ */
+async function refuseTornHistory(historyPath: string, recordedId: string): Promise<void> {
+  if (!hasActiveService("history_append")) await historyAppendSeparator(historyPath, recordedId);
+}
+
+/**
  * Judge the contents before the history policy creates a missing stream, so a refusal leaves nothing behind. A storage
  * service can still supply a value, so with one active only the commit judges.
  */
@@ -1182,7 +1191,7 @@ async function mutateLockedItem(
       commandLabel: params.op,
     });
     const historyPath = getHistoryPath(params.pmRoot, located.id);
-    await historyAppendSeparator(historyPath, document.metadata.id);
+    await refuseTornHistory(historyPath, document.metadata.id);
     // Storage overrides are extension code that may persist the payload, so
     // they run inside the fence: a refused commit never reaches them.
     const committed = await commitLockedItemWrite(
@@ -1506,7 +1515,6 @@ export async function deleteItem(params: {
       }),
     });
     const historyPath = getHistoryPath(params.pmRoot, located.id);
-    await historyAppendSeparator(historyPath, document.metadata.id);
     const runDeleteOverride = () =>
       resolveItemStoreDeleteOverride({
         op: "delete",
@@ -1532,6 +1540,7 @@ export async function deleteItem(params: {
       };
     }
 
+    await refuseTornHistory(historyPath, document.metadata.id);
     // The delete override may act on storage, so it runs inside the fence.
     const committed = await commitLockedItemWrite(
       lease,

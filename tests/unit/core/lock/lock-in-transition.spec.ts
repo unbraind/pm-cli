@@ -50,6 +50,21 @@ describe("a lock that is only now being written (pm-w35ygc)", () => {
     });
   });
 
+  it("is no obstacle when its owner releases it while it is judged", async () => {
+    await withTempDir("pm-lock-transition-", async (root) => {
+      const lockPath = await leaveLock(root, "");
+      const lstat = fs.lstat.bind(fs);
+      let judged = 0;
+      vi.spyOn(fs, "lstat").mockImplementation((async (...args: Parameters<typeof fs.lstat>) => {
+        // The check of the path comes first, and the age of the file second.
+        if (targetsLockPath(args[0], lockPath) && ++judged === 2) await fs.rm(lockPath);
+        return lstat(...args);
+      }) as typeof fs.lstat);
+      await (await acquireLock(root, ID, 60, "writer", false, false, 0))();
+      expect(judged).toBeGreaterThan(1);
+    });
+  });
+
   it("refuses as a conflict that says why the owner is unknown, also with force", async () => {
     await withTempDir("pm-lock-transition-", async (root) => {
       const lockPath = await leaveLock(root, "");
@@ -168,7 +183,24 @@ describe("a lock Windows is still removing (pm-rv1syq)", () => {
     });
   });
 
-  it("is held on other systems too when it cannot be read, until its file is older than a lease", async () => {
+  it("does not count as a change of owner when it cannot be read now and then, so the wait ends", async () => {
+    await withTempDir("pm-lock-transition-", async (root) => {
+      const holder = await acquireLockLease(root, ID, 60, "holder");
+      const lockPath = getLockPath(root, ID);
+      const readFile = fs.readFile.bind(fs);
+      let reads = 0;
+      const spy = vi.spyOn(fs, "readFile").mockImplementation((async (...args: Parameters<typeof fs.readFile>) => {
+        if (targetsLockPath(args[0], lockPath) && ++reads % 2 === 0) throw Object.assign(new Error("busy"), { code: "EIO" });
+        return readFile(...args);
+      }) as typeof fs.readFile);
+      await expect(acquireLockLease(root, ID, 60, "waiter", false, false, 300, { waitPolicy: "progress", maxWaitMs: 5_000 })).rejects.toMatchObject({ code: "lock_conflict", context: { recovery: { owner_handoffs: 0 } } });
+      expect(reads).toBeGreaterThan(2);
+      spy.mockRestore();
+      await holder.release();
+    });
+  });
+
+  it("is held on other systems too when it cannot be read, whatever its age, unless it is forced", async () => {
     await withTempDir("pm-lock-transition-", async (root) => {
       const lockPath = await leaveLock(root, "{}", 50_000);
       Object.defineProperty(process, "platform", { value: "linux" });
@@ -183,7 +215,8 @@ describe("a lock Windows is still removing (pm-rv1syq)", () => {
       await leaveLock(root, "{}", -90_000);
       await expect(acquireLock(root, ID, 60, "writer", true, false, 0)).rejects.toMatchObject({ code: "lock_conflict" });
       await leaveLock(root, "{}", 70_000);
-      await expect(acquireLock(root, ID, 60, "writer", false, true, 0)).rejects.toMatchObject({ code: "stale_lock_requires_override" });
+      // Nothing says how long the lease of its owner lasts.
+      await expect(acquireLock(root, ID, 60, "writer", false, false, 0)).rejects.toMatchObject({ code: "lock_conflict", context: { required: expect.stringContaining(`remove locks/${ID}.lock`) } });
       await (await acquireLock(root, ID, 60, "writer", true, true, 0))();
     });
   });

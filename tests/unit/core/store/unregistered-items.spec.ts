@@ -52,6 +52,7 @@ describe("items of a type that is not registered (GH-1933)", () => {
         "tasks/beds/t-5.toon": item("t-5", "Bed"),
         // A folder named like the file of an item is none.
         "t-5.md/note": "",
+        "tasks/t-6.toon/note": "",
         "templates/plants/t-6.toon": item("t-6"),
         // The type is known, whatever the case of its letters, and only this folder is not its own.
         "former/t-7.toon": item("t-7", "task"),
@@ -239,6 +240,12 @@ describe("items of a type that is not registered (GH-1933)", () => {
       await fs.writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ unknown_field_policy: "reject", fields: [] }));
       await write(context.pmPath, { "plants/pm-plant.toon": `${item("pm-plant")}depth: 3\n` });
       expect((await runValidate({ checkStorageIntegrity: true }, global)).warnings).not.toContain("validate_storage_unreadable_items:1");
+      // Another spelling of the id is the same item, and another id is another one.
+      await write(context.pmPath, { "plants/PM-Case.toon": item("pm-case"), "history/PM-Case.jsonl": "", "plants/pm-named.toon": item("pm-within"), "history/pm-named.jsonl": "" });
+      expect((await runValidate({ checkStorageIntegrity: true }, global)).checks[0]).toMatchObject({
+        details: { unreadable_item_files: [{ path: "plants/pm-named.toon", id: "pm-named", reason: "the file holds the item pm-within" }] },
+      });
+      for (const name of ["PM-Case", "pm-named"]) await fs.rm(path.join(context.pmPath, "plants", `${name}.toon`));
       await write(context.pmPath, { "plants/pm-bytes.toon": Buffer.from([0xff]), "history/pm-bytes.jsonl": "" });
       expect(await runValidate({ checkStorageIntegrity: true }, global)).toMatchObject({
         ok: false,

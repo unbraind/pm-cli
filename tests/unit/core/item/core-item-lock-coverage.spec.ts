@@ -887,7 +887,8 @@ describe("core/lock/lock additional branch coverage", () => {
           acquireLock(pmPath, id, 60, "owner-a", false),
         ).rejects.toMatchObject({
           exitCode: EXIT_CODE.CONFLICT,
-          message: expect.stringContaining("lock_info_read_failed"),
+          // Windows denies the read of a lock it is still removing with the same code.
+          message: expect.stringContaining(process.platform === "win32" ? "lock_info_delete_pending" : "lock_info_read_failed"),
         });
       } finally {
         readSpy.mockRestore();
