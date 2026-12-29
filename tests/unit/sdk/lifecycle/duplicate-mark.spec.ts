@@ -210,6 +210,9 @@ describe("a schema field that stores the duplicate mark", () => {
       expect(await read(client, duplicate)).toMatchObject({ duplicate_of: canonical });
       expect(await read(client, duplicate)).not.toHaveProperty("dup_tag");
       await expect(client.update(duplicate, { unset: ["duplicate_of"] })).resolves.toMatchObject({ item: { duplicate_of: canonical } });
+      // A field of another command takes no name from update.
+      await storeField(context, { key: "dup_tag", metadata_key: "dup_tag", cli_flag: "duplicate-of", commands: ["list"] });
+      await expect(client.update(duplicate, { unset: ["duplicate-of"] })).resolves.toMatchObject({ changed_fields: expect.arrayContaining(["duplicate_of"]) });
       // Without any schema field the name is the mark's.
       expect([..._testOnlyUpdateCommand.parseUpdateUnsetTargets(["duplicate-of"]).metadataKeys]).toEqual(["duplicate_of"]);
     });

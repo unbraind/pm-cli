@@ -420,9 +420,9 @@ export function assertUpdateUnsetFieldsSupported(
 
 /** Resolve `--unset` tokens; runtime fields resolve under the invoking command scope (`update` or `update_many`). */
 /** The core field a token names. The schema fields of the workspace decide about the duplicate mark, which they could name before update could unset it. */
-function admittedCoreUnset(token: string, registry: RuntimeFieldRegistry | undefined): UpdateUnsetFieldDefinition | undefined {
+function admittedCoreUnset(token: string, commands: UpdateCommandOptions["runtimeFieldCommands"], registry: RuntimeFieldRegistry | undefined): UpdateUnsetFieldDefinition | undefined {
   const definition = UPDATE_UNSET_ALIAS_MAP.get(token);
-  return definition?.metadataKey === "duplicate_of" && !mayUnsetDuplicateMark(registry?.definitions ?? []) ? undefined : definition;
+  return definition?.metadataKey === "duplicate_of" && !mayUnsetDuplicateMark(registry?.definitions ?? [], commands) ? undefined : definition;
 }
 
 function parseUpdateUnsetTargets(
@@ -444,7 +444,7 @@ function parseUpdateUnsetTargets(
         );
       });
       const definition =
-        admittedCoreUnset(trimmed, runtimeFieldRegistry) ??
+        admittedCoreUnset(trimmed, commands, runtimeFieldRegistry) ??
         commands
           .map((command) => resolveRuntimeUnsetFieldDefinition(trimmed, command, runtimeFieldRegistry))
           .find((resolved) => resolved !== undefined) ??

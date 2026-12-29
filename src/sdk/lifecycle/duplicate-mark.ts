@@ -5,7 +5,7 @@
  * closure for another reason, a reopen and a copy leave it behind, together
  * with what pm wrote for it.
  */
-import { resolveRuntimeFieldRegistry, type RuntimeFieldRegistry } from "../../core/schema/runtime-schema.js";
+import { resolveRuntimeFieldRegistry, type RuntimeFieldCommand, type RuntimeFieldRegistry } from "../../core/schema/runtime-schema.js";
 import type { ItemMetadata, PmSettings } from "../../types/index.js";
 
 /** The evidence a closure as a duplicate stores where the caller gives none. */
@@ -24,12 +24,13 @@ export function schemaStoresDuplicateMark(schema: PmSettings["schema"]): boolean
 
 /**
  * Whether `--unset duplicate-of` removes the mark. A schema field that stores
- * the mark can forbid it, and one that goes by this name itself keeps it.
+ * the mark can forbid it, and one of these commands that goes by this name
+ * itself keeps it.
  */
-export function mayUnsetDuplicateMark(fields: RuntimeFieldRegistry["definitions"]): boolean {
+export function mayUnsetDuplicateMark(fields: RuntimeFieldRegistry["definitions"], commands: readonly RuntimeFieldCommand[] = ["update"]): boolean {
   return !fields.some((field) => field.metadata_key === "duplicate_of"
     ? !field.allow_unset
-    : [field.key, field.metadata_key, field.cli_flag, ...field.cli_aliases].some((name) => name.toLowerCase().replaceAll("-", "_") === "duplicate_of"));
+    : field.commands.some((command) => commands.includes(command)) && [field.key, field.metadata_key, field.cli_flag, ...field.cli_aliases].some((name) => name.toLowerCase().replaceAll("-", "_") === "duplicate_of"));
 }
 
 /** Whether the item names another one as the one it duplicates. A schema field can store something else under the key. */

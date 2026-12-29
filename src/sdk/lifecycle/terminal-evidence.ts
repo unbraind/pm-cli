@@ -37,22 +37,20 @@ function resultsOf(metadata: Readonly<Record<string, unknown>>): ItemResults {
 
 /**
  * The results an ended item held in its last active state, by its history.
- * Undefined where the history records no active state before the end: an item
- * created or imported as closed, a compacted history, or one that does not
- * lead to an ended item.
+ * Undefined where the history records no active state: an item created or
+ * imported as closed, or a compacted history. Another writer can have reopened
+ * the item since it was read; the last active state is the answer then as well.
  */
 export function resultsBeforeEnd(history: readonly HistoryEntry[], statusRegistry: RuntimeStatusRegistry): ItemResults | undefined {
   let lastActive: ItemResults | undefined;
-  let ended = false;
-  followRecordedFields(history, ["status", ...RESULT_KEYS], (values, op) => {
-    const status = typeof values.status === "string" ? values.status : "";
-    ended = isTerminalStatus(status, statusRegistry);
+  followRecordedFields(history, ["status", ...RESULT_KEYS], ({ status, ...results }, op) => {
     // An item created after a deletion is another one; a restored one goes on from its history.
     if (op === "create") lastActive = undefined;
     // A deleted item has no status, and one the workspace no longer has does not say whether the item was active.
-    if (!ended && normalizeStatusInput(status, statusRegistry) !== undefined) lastActive = resultsOf(values);
+    const known = normalizeStatusInput(status, statusRegistry);
+    if (known !== undefined && !isTerminalStatus(known, statusRegistry)) lastActive = resultsOf(results);
   });
-  return ended ? lastActive : undefined;
+  return lastActive;
 }
 
 /** The results of the last active state that differ from the ones the ended item holds now. */

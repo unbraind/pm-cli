@@ -160,7 +160,7 @@ describe("resultsBeforeEnd", () => {
     ["an end in a status the workspace no longer has", [entry("create", set("status", "retired"), set("expected_result", "Proof")), closed], undefined],
     ["the state before a status the workspace no longer has", [created, entry("update", set("status", "retired"), set("expected_result", "Proof")), closed], { expected_result: "E" }],
     ["records of the first releases", [entry("create", set("id", "pm-a", "/front_matter"), set("status", "open", "/front_matter"), set("actual_result", "A", "/front_matter")), entry("close", set("status", "closed", "/front_matter"))], { actual_result: "A" }],
-    ["an active item", [created], undefined],
+    ["an item that another writer reopened meanwhile", [created, closed, entry("reopen", set("status", "open"), set("expected_result", "New"))], { expected_result: "New" }],
     ["no history", [], undefined],
     ["an item created as closed", [entry("create", set("id", "pm-a"), set("status", "closed"), set("expected_result", "E"))], undefined],
     ["an item restored after its deletion", [created, closed, entry("delete", { op: "remove", path: "/metadata/status" }, { op: "remove", path: "/metadata/expected_result" }), entry("restore", set("status", "closed"), set("expected_result", "Proof"))], { expected_result: "E" }],
