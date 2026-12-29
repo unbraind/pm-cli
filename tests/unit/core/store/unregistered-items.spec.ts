@@ -2,6 +2,7 @@ import fs, { readdir } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { serializeItemDocument } from "../../../../src/core/item/item-format.js";
+import { normalizeItemTypeFolder } from "../../../../src/core/item/type-registry.js";
 import { renderPmCommand } from "../../../../src/core/shared/command-line.js";
 import { findUnregisteredItems, unregisteredItemSteps, unregisteredItemWarnings } from "../../../../src/core/store/unregistered-items.js";
 import { assertCompleteListResult, inspectCompleteListResult } from "../../../../src/sdk/query/complete-list.js";
@@ -108,6 +109,9 @@ describe("items of a type that is not registered (GH-1933)", () => {
       ]);
       expect(unregisteredItemSteps(root, scan.folders.slice(1, 2))).toEqual([steps[3]]);
       expect(unregisteredItemSteps(root, scan.folders.slice(0, 1))[1]).toContain(`${command} Plant --folder ./.`);
+      // The command drops a blank at the end, and with it the folder, unless a slash follows.
+      expect(unregisteredItemSteps(root, [{ folder: "plants ", item_count: 1, item_type: "Plant" }])[1]).toContain(`${renderPmCommand(["--pm-path", path.relative(process.cwd(), root), "schema", "add-type", "Plant", "--folder", "plants /"])}.`);
+      expect(path.join(root, normalizeItemTypeFolder("plants /"))).toBe(path.join(root, "plants ", path.sep));
       // A package can register a name the command does not take.
       expect(unregisteredItemSteps(root, [{ folder: "stories", item_count: 1, item_type: "User Story" }])[1]).toBe("Only a package can register the type User Story, because pm schema add-type does not take this name.");
       // With their types known, nothing is left out.

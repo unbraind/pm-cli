@@ -3,6 +3,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { acquireLock, acquireLockLease } from "../../../../src/core/lock/lock.js";
+import { renderPmCommand } from "../../../../src/core/shared/command-line.js";
 import { getLockPath } from "../../../../src/core/store/paths.js";
 import { targetsLockPath } from "../../../helpers/lockPaths.js";
 import { withTempDir } from "../../../helpers/temp.js";
@@ -81,10 +82,19 @@ describe("a lock that is only now being written (pm-w35ygc)", () => {
 
   it("is recovered as before once the file is older, which a date ahead of the clock does not say", async () => {
     await withTempDir("pm-lock-transition-", async (root) => {
-      await leaveLock(root, "", -60_000);
+      const lockPath = await leaveLock(root, "", -60_000);
+      // Both steps act on this tracker, not on the one the current directory selects.
+      const inspect = renderPmCommand(["--pm-path", path.relative(process.cwd(), root), "gc", "--scope", "locks", "--dry-run"]);
+      const removal = ` When no pm command is running any more, remove ${path.relative(process.cwd(), lockPath)}.`;
+      // Where the lock belongs to no tracker, as in a Git directory, pm gc cannot run.
       await expect(acquireLock(root, ID, 60, "writer", false, false, 0)).rejects.toMatchObject({
         code: "lock_conflict",
-        context: { required: expect.stringContaining(`When no pm command is running any more, remove locks/${ID}.lock from the tracker.`) },
+        context: { required: expect.stringContaining(`expected.${removal}`) },
+      });
+      await fs.writeFile(path.join(root, "settings.json"), "{}");
+      await expect(acquireLock(root, ID, 60, "writer", false, false, 0)).rejects.toMatchObject({
+        code: "lock_conflict",
+        context: { required: expect.stringContaining(`expected. Inspect stale receipts with ${inspect}.${removal}`) },
       });
       await leaveLock(root, "", 60_000);
       await expect(acquireLock(root, ID, 60, "writer", false, true, 0)).rejects.toMatchObject({ code: "stale_lock_requires_override" });
@@ -233,7 +243,7 @@ describe("a lock Windows is still removing (pm-rv1syq)", () => {
       await expect(acquireLock(root, ID, 60, "writer", true, false, 0)).rejects.toMatchObject({ code: "lock_conflict" });
       await leaveLock(root, "{}", 70_000);
       // Nothing says how long the lease of its owner lasts.
-      await expect(acquireLock(root, ID, 60, "writer", false, false, 0)).rejects.toMatchObject({ code: "lock_conflict", context: { required: expect.stringContaining(`remove locks/${ID}.lock`) } });
+      await expect(acquireLock(root, ID, 60, "writer", false, false, 0)).rejects.toMatchObject({ code: "lock_conflict", context: { required: expect.stringContaining(`remove ${path.relative(process.cwd(), getLockPath(root, ID))}.`) } });
       await (await acquireLock(root, ID, 60, "writer", true, true, 0))();
     });
   });

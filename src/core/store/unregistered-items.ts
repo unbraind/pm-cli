@@ -277,6 +277,9 @@ export function unregisteredItemWarnings(scan: UnregisteredItemScan): string[] {
 /** Stands in a step for the type of items that cannot be read. */
 const UNREAD_TYPE = "<Type>";
 
+/** A folder as `--folder` takes it: it drops blanks at the end unless a slash follows them, and refuses the plain dot of the tracker. */
+const folderArgument = (folder: string): string => (folder === "." || folder !== folder.trimEnd() ? `${folder}/` : folder);
+
 /** How to get the items of one type into a read without its package: the folder with most of them for the type, and the others moved there. */
 function typeSteps(scope: readonly string[], type: string, folders: readonly UnregisteredItemFolder[]): string[] {
   const registered = folders[0]!.registered_folder;
@@ -286,7 +289,7 @@ function typeSteps(scope: readonly string[], type: string, folders: readonly Unr
   return [
     // Declaring a known type again would move the type to this folder and leave out the items of its own.
     ...(registered === undefined
-      ? [`Or declare the type without its package: ${renderPmCommand([...scope, "schema", "add-type", type, "--folder", target === "." ? "./" : target])}. Where the tracker refuses unknown fields, declare those of the package as well.`]
+      ? [`Or declare the type without its package: ${renderPmCommand([...scope, "schema", "add-type", type, "--folder", folderArgument(target)])}. Where the tracker refuses unknown fields, declare those of the package as well.`]
       : []),
     ...(others.length > 0 ? [`Move the item files in ${others.join(", ")} to ${target}, the one folder of the type ${type}, or out of the tracker when they are copies.`] : []),
   ];

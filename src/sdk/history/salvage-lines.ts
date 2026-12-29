@@ -179,6 +179,8 @@ function takeApart(bytes: Buffer): SalvageLine | undefined {
   const whole = readRecord(bytes, start, end);
   if (whole !== undefined) return { kind: "kept", entries: [whole], cuts: padding };
   if (isRemovable(text.slice(start, end))) return { kind: "dropped", as: "incomplete" };
+  // A record ends with its bracket, so nothing behind another end has to be tried.
+  if (text[end - 1] !== "}") return undefined;
   for (let split = text.indexOf("{", start + 1); split !== -1 && split < end; split = text.indexOf("{", split + 1)) {
     // Most objects in a line end before the line does, so the text is tried first and its bytes only when it parses.
     const last = tryParse(text.slice(split, end)) === undefined ? undefined : readRecord(bytes, split, end);

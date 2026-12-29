@@ -651,13 +651,25 @@ function sleepWithJitter(baseDelayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, jitteredMs));
 }
 
+/** The pm gc command for the locks below this folder, scoped to it (GH-1706). Undefined where the folder is no tracker, such as a Git directory, because pm gc cannot run there. */
+async function lockCleanupCommand(lockRoot: string, ...flags: string[]): Promise<string | undefined> {
+  try {
+    await fs.access(getSettingsPath(lockRoot));
+  } catch {
+    return undefined;
+  }
+  return renderPmCommand([...trackerScopeArgs(lockRoot), "gc", "--scope", "locks", ...flags]);
+}
+
 async function buildLockConflictError(
+  lockPath: string,
   id: string,
   { info, warnings: [ownerless] }: LockReadResult,
   waitedMs: number,
   ownerHandoffs = 0,
 ): Promise<PmCliError> {
   waitedMs = Math.floor(waitedMs);
+  const inspect = await lockCleanupCommand(path.dirname(path.dirname(lockPath)), "--dry-run");
   const ownerState = await inspectProcessOwner(info);
   const handoffSuffix =
     ownerHandoffs > 0 ? ` across ${ownerHandoffs} owner handoff(s)` : "";
@@ -670,7 +682,7 @@ async function buildLockConflictError(
       code: "lock_conflict",
       item_id: id,
       reason: ownerless ?? `lock_owner_${ownerState}`,
-      required: `Wait for the owner to release the lock, then retry the same operation. Set PM_LOCK_WAIT_MS to a larger bounded millisecond budget when contention is expected. Inspect stale receipts with pm gc --scope locks --dry-run.${ownerless === undefined ? "" : ` When no pm command is running any more, remove locks/${id}.lock from the tracker.`}`,
+      required: `Wait for the owner to release the lock, then retry the same operation. Set PM_LOCK_WAIT_MS to a larger bounded millisecond budget when contention is expected.${inspect === undefined ? "" : ` Inspect stale receipts with ${inspect}.`}${ownerless === undefined ? "" : ` When no pm command is running any more, remove ${path.relative(process.cwd(), lockPath)}.`}`,
       recovery: {
         retry_after_ms: LOCK_CONFLICT_RETRY_HINT_MS,
         ...(waitedMs > 0
@@ -913,12 +925,8 @@ async function staleLockCleanupStep(
   if (!gcRemovable) {
     return `${manual} pm gc --scope locks keeps this lock: its metadata cannot be read or dated, or its own TTL has not run out.`;
   }
-  try {
-    await fs.access(getSettingsPath(lockRoot));
-  } catch {
-    return manual;
-  }
-  return `Run ${renderPmCommand([...trackerScopeArgs(lockRoot), "gc", "--scope", "locks"])} (add --dry-run to preview), then retry the same command.`;
+  const cleanup = await lockCleanupCommand(lockRoot);
+  return cleanup === undefined ? manual : `Run ${cleanup} (add --dry-run to preview), then retry the same command.`;
 }
 
 /**
@@ -1487,6 +1495,7 @@ async function removeConfirmedStaleLock(params: {
     );
     if (params.staleRemovals >= MAX_STALE_LOCK_REMOVALS) {
       throw await buildLockConflictError(
+        params.lockPath,
         params.id,
         currentLockInfo,
         performance.now() - params.startedAtMs,
@@ -1777,6 +1786,7 @@ export async function acquireLockLease(
       const observation = waitTracker.observe(lockInfo);
       if (observation.exhausted) {
         throw await buildLockConflictError(
+          lockPath,
           id,
           lockInfo,
           waitBudgetMs === 0 ? 0 : observation.elapsedMs,
