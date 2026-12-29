@@ -103,8 +103,8 @@ describe("post-merge storage integrity", () => {
         "pm-other": "the file holds the item pm-good",
         "pm-torn": expect.stringMatching(/^\S.{10,240}$/u),
       });
-      // A newer file is intact, so the hint does not ask to repair it.
-      expect(REMEDIATION_REGISTRY.find(({ code }) => code === "validate_storage_unreadable_items")!.summary).toContain("newer format version is intact: keep it and upgrade pm");
+      // This pm cannot judge a newer file, so the hint does not ask to repair it.
+      expect(REMEDIATION_REGISTRY.find(({ code }) => code === "validate_storage_unreadable_items")!.summary).toContain("newer format version is not judged: keep it as it is and upgrade pm");
       // The list, the read of one item and the check agree about the file with foreign bytes.
       const listed = await runList(undefined, { status: "all" }, global);
       expect(listed.completeness.status).toBe("partial");

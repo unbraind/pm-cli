@@ -191,7 +191,7 @@ export const REMEDIATION_REGISTRY: readonly RemediationEntry[] = Object.freeze([
     code: "validate_storage_unreadable_items",
     command: "pm validate --check-storage-integrity --verbose-diagnostics",
     summary:
-      "An on-disk item file cannot be parsed or is not valid UTF-8 (for example a botched merge resolution with stale TOON count headers); repair or restore the file at the reported path, for the reason beside it. A file whose reason names a newer format version is intact: keep it and upgrade pm. Lists leave it out and count it as unreadable, and pm get refuses it.",
+      "An on-disk item file cannot be parsed or is not valid UTF-8 (for example a botched merge resolution with stale TOON count headers); repair or restore the file at the reported path, for the reason beside it. A file whose reason names a newer format version is not judged: keep it as it is and upgrade pm. Lists leave it out and count it as unreadable, and pm get refuses it.",
   },
   {
     code: "validate_storage_unreadable_item_folders",
