@@ -2429,7 +2429,7 @@ function applyDependencyMutations(
   const { additions } = context.dependencyUpdates;
   if (context.dependencyRemovals.length > 0) {
     // An addition that a stored row or an earlier addition covers adds none, so a selector cannot match it.
-    const added = addDependencies([], additions.filter((addition) => addDependencies(storedDependencies, [addition]).includes(addition)));
+    const added = additions.filter((addition, index) => addDependencies(storedDependencies, additions.slice(0, index + 1)).includes(addition));
     assertDependencyRemovalSelectorsMatch([...storedDependencies, ...added], context.dependencyRemovals, document.metadata.id);
   }
   // A row this request removes does not stand for one that it adds.

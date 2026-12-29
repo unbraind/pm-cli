@@ -15,10 +15,15 @@ export function storedRelationKind({ kind }: Pick<Dependency, "kind">): string {
   return resolveCanonicalRelationshipKind(kind) ?? kind;
 }
 
-/** Whether two rows name one target with one kind. A foreign id is found in any case, a locator such as a URL only in its own. */
+/** Whether a stored row names the stated target. A foreign id is found in any case, a locator such as a URL only in its own. */
+export function namesTarget(row: Dependency, stated: Pick<Dependency, "id" | "source_kind">): boolean {
+  const [stored, wanted] = [row, stated].map(({ id, source_kind }) => dependencyTargetKey(id, source_kind)) as [string, string];
+  return stored === wanted || (!isExternalDependencyReference(row.id) && stored.toLowerCase() === wanted.toLowerCase());
+}
+
+/** Whether two rows name one target with one kind. */
 function sameTarget(left: Dependency, right: Dependency): boolean {
-  const [stored, stated] = [left, right].map(({ id, source_kind }) => dependencyTargetKey(id, source_kind)) as [string, string];
-  return storedRelationKind(left) === storedRelationKind(right) && (stored === stated || (!isExternalDependencyReference(left.id) && stored.toLowerCase() === stated.toLowerCase()));
+  return storedRelationKind(left) === storedRelationKind(right) && namesTarget(left, right);
 }
 
 /**

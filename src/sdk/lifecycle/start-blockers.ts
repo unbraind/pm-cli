@@ -87,9 +87,9 @@ function unblockCommand(metadata: ItemMetadata, blockerId: string, idPrefix: str
       : inspect;
   }
   // --dep-remove normalizes its selector id (normalizeItemReference), so a row is removable by command only
-  // when its stored id survives that unchanged; a legacy short id gets the inspection step. One selector is
-  // offered for one row, so every row naming this blocker must be that single removable row.
-  return edges.length === 1 && edges[0]!.id === normalizeItemReference(edges[0]!.id, idPrefix, undefined)
+  // when its stored id survives that unchanged and cannot be split at a comma or quote; a legacy short id gets
+  // the inspection step. One selector is offered for one row, so every row naming this blocker must be that row.
+  return edges.length === 1 && !/[",]/u.test(edges[0]!.id) && edges[0]!.id === normalizeItemReference(edges[0]!.id, idPrefix, undefined)
     ? renderPmCommand(["update", metadata.id, "--dep-remove", `id=${edges[0]!.id},kind=blocked_by`])
     : inspect;
 }

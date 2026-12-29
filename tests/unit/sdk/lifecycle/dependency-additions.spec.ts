@@ -160,6 +160,10 @@ describe("the write paths", () => {
       const { item: other } = await client.create({ title: "Waits too", type: "Task", blockedBy: "blocker", createMode: "progressive" } as never);
       const dep = [`id=${target.id},kind=blocked_by,author=bob`];
       await expect(client.update(other.id, { dep, depRemove: [`id=${target.id},source_kind=cli:update:dep,author=holder`] })).rejects.toMatchObject({ code: "dependency_remove_no_match" });
+      // Nor by a row that two additions of the request would only give together.
+      const { item: fresh } = await client.create({ title: "Waits later", type: "Task", createMode: "progressive" } as never);
+      const both = { blockedBy: "blocker", dep, depRemove: [`id=${target.id},source_kind=cli:update:dep,author=holder`] };
+      await expect(client.update(fresh.id, both)).rejects.toMatchObject({ code: "dependency_remove_no_match" });
       await client.update(other.id, { dep, depRemove: [`id=${target.id},source_kind=cli:create:blocked_by`] });
       expect((await client.get(other.id, { full: true })).item.dependencies).toEqual([expect.objectContaining({ author: "bob", source_kind: "cli:update:dep" })]);
     });

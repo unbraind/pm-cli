@@ -9,7 +9,7 @@ import { dependencyProvenanceKey, dependencyTargetKey, statedDependencySourceKin
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import type { Dependency } from "../../types/index.js";
-import { storedRelationKind } from "./dependency-additions.js";
+import { namesTarget, storedRelationKind } from "./dependency-additions.js";
 
 /** Selects stored dependency rows for `--dep-remove`; `id` is absent only for the kind-wide form. */
 export interface DependencyRemovalSelector {
@@ -47,7 +47,7 @@ export function matchesDependencySelector(
 ): boolean {
   if (
     selector.id !== undefined &&
-    value.id.trim().toLowerCase() !== selector.id.trim().toLowerCase()
+    !namesTarget(value, { id: selector.id, source_kind: value.source_kind })
   ) {
     return false;
   }

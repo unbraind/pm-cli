@@ -283,6 +283,9 @@ describe("pm-urzubi explicit start composition", () => {
         expect(await nextSteps({ ...base, dependencies: [{ id: "pm-missing", kind }] } as ItemMetadata))
           .toContain('pm update pm-x --dep-remove "id=pm-missing,kind=blocked_by"');
       }
+      // A comma would split the selector, so an address with one gets the inspection step.
+      expect(await nextSteps({ ...base, dependencies: [{ id: "https://example.com/a,b", kind: "blocked_by" }] } as ItemMetadata))
+        .toContain('pm get pm-x --fields "blocked_by,dependencies"');
       // Two rows naming one blocker (pm-missing and a legacy short missing) cannot both go with one selector.
       expect(await nextSteps({ ...base, dependencies: [{ id: "pm-missing", kind: "blocked_by" }, { id: "missing", kind: "blocked_by" }] } as ItemMetadata))
         .toContain('pm get pm-x --fields "blocked_by,dependencies"');
