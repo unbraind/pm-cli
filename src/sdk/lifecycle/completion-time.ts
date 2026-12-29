@@ -15,10 +15,16 @@ import type { ItemMetadata, ItemStatus } from "../../types/index.js";
 /** Read a completion time given for an item, or refuse it and name the statuses that take one. */
 export function readCompletionTime(given: string, status: ItemStatus, registry: RuntimeStatusRegistry, now: string): string {
   if (!isDoneStatus(status, registry)) {
-    const done = [...new Set([registry.close_status, ...registry.terminal_done_statuses])];
+    const done = [...new Set([registry.close_status, ...registry.terminal_done_statuses])].join(", ");
     throw new PmCliError(
-      `--completed-at needs a status that means the work was done (${done.join(", ")}); the status of this item is ${status}.`,
+      `--completed-at needs a status that means the work was done (${done}); the status of this item is ${status}.`,
       EXIT_CODE.USAGE,
+      {
+        code: "invalid_argument_value",
+        field: "completed_at",
+        required: `The status has to be one of: ${done}.`,
+        nextSteps: ["Leave out --completed-at, or move the item to one of these statuses in the same command."],
+      },
     );
   }
   return resolveIsoOrRelative(given, new Date(now), "completed-at");

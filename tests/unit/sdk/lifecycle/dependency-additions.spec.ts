@@ -58,6 +58,9 @@ describe("adding a relation that is stored", () => {
     const stored = [row(undefined, { kind: "depends_on" }), row(undefined, { kind: "depends_on", ...later }), row(undefined, { kind: "custom" })];
     expect(addDependencies(stored, [row("cli:update:dep")])).toEqual([stored[0], stored[2]]);
     expect(addDependencies(stored, [row("cli:update:dep", { kind: "custom" })])).toEqual(stored);
+    // With a stated source both rows stay, and exact repeats of the older one go.
+    const imported = [row("import", { kind: "depends_on" }), row("import", { kind: "depends_on" })];
+    expect(addDependencies(imported, [row("import", later)])).toEqual([imported[0], row("import", later)]);
   });
 
   it("leaves every row in its place, so a request that is repeated changes nothing", () => {
@@ -78,6 +81,7 @@ describe("adding a relation that is stored", () => {
     const scalar = row("cli:create:blocked_by");
     expect(addDependencies([scalar], [row("cli:update:dep", later)])).toEqual([row("cli:update:dep")]);
     expect(addDependencies([scalar, row("cli:create:dep", later)], [row("cli:update:dep", later)])).toEqual([row("cli:create:dep")]);
+    expect(addDependencies([scalar], [row("cli:update:blocked_by", later)])).toEqual([scalar]);
     expect(addDependencies([row("cli:create:dep"), row("cli:update:blocked_by", later)], [row("cli:update:dep", later)])).toEqual([row("cli:create:dep")]);
   });
 });
@@ -138,6 +142,13 @@ describe("the write paths", () => {
       await client.update(item.id, { dep: [`id=${target.id},kind=blocked_by`] });
       await client.update(item.id, { unset: ["blocked_by"] } as never);
       expect((await client.get(item.id, { full: true })).item.dependencies).toEqual([expect.objectContaining({ id: target.id, kind: "blocked_by", source_kind: "cli:update:dep" })]);
+
+      // A selector is judged by the rows that are stored, not by the merged one.
+      const { item: other } = await client.create({ title: "Waits too", type: "Task", blockedBy: "blocker", createMode: "progressive" } as never);
+      const dep = [`id=${target.id},kind=blocked_by,author=bob`];
+      await expect(client.update(other.id, { dep, depRemove: [`id=${target.id},source_kind=cli:update:dep,author=holder`] })).rejects.toMatchObject({ code: "dependency_remove_no_match" });
+      await client.update(other.id, { dep, depRemove: [`id=${target.id},source_kind=cli:create:blocked_by`] });
+      expect((await client.get(other.id, { full: true })).item.dependencies).toEqual([expect.objectContaining({ author: "bob", source_kind: "cli:update:dep" })]);
     });
   });
 

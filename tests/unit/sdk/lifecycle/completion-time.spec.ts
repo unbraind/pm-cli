@@ -32,7 +32,11 @@ describe("a new item", () => {
         const stamped = await create(client, { status, closeReason: "Done" });
         expect(stamped.completed_at).toBe(stamped.created_at);
       }
-      for (const status of ["canceled", "open"]) await expect(create(client, { status, closeReason: "No", completedAt: day })).rejects.toThrow(refusal(status));
+      for (const status of ["canceled", "open"]) {
+        await expect(create(client, { status, closeReason: "No", completedAt: day })).rejects.toMatchObject({
+          message: refusal(status), exitCode: 2, context: { code: "invalid_argument_value", field: "completed_at", nextSteps: [expect.stringContaining("Leave out --completed-at")] },
+        });
+      }
       expect(await create(client, { status: "canceled", closeReason: "No" })).not.toHaveProperty("completed_at");
     });
   });

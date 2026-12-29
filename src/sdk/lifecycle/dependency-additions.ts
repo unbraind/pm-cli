@@ -37,41 +37,46 @@ function derivesFromScalar(row: Dependency): boolean {
  */
 function mergedRow(stored: readonly [Dependency, ...Dependency[]], addition: Dependency): Dependency {
   const [first] = stored;
-  return derivesFromScalar(first) ? { ...first, source_kind: (stored.find((row) => !derivesFromScalar(row)) ?? addition).source_kind } : first;
+  const independent = [...stored, addition].find((row) => !derivesFromScalar(row));
+  return derivesFromScalar(first) && independent !== undefined ? { ...first, source_kind: independent.source_kind } : first;
 }
 
-/** The first of each group of rows with the same spelling of the target, source, author and date. */
+/** The first of each group of rows with the same spelling of kind and target and the same source, author and date. */
 function distinctRows(rows: readonly Dependency[]): Set<Dependency> {
   const seen = new Map<string, Dependency>();
   for (const row of rows) {
-    const key = `${dependencyTargetKey(row.id, row.source_kind)}\u0000${dependencyProvenanceKey(row)}`;
+    const key = `${row.kind}\u0000${dependencyTargetKey(row.id, row.source_kind)}\u0000${dependencyProvenanceKey(row)}`;
     if (!seen.has(key)) seen.set(key, row);
   }
   return new Set(seen.values());
 }
 
 /**
+ * The rows after one addition that states its source. It adds nothing when a
+ * stored row has the same kind, target and source. Rows of one request stay
+ * apart when they also state another author or date. Exact repeats go.
+ */
+function addSourcedDependency(rows: readonly Dependency[], addition: Dependency, stored: ReadonlySet<Dependency>, isSameRelation: (row: Dependency) => boolean): Dependency[] {
+  const isStored = rows.some((row) => stored.has(row) && row.kind === addition.kind && isSameRelation(row));
+  const next = isStored ? rows : [...rows, addition];
+  const kept = distinctRows(next.filter(isSameRelation));
+  return next.filter((row) => kept.has(row) || !isSameRelation(row));
+}
+
+/**
  * The rows after one addition. An addition that repeats a stored relation adds
  * nothing and removes stored repeats of it; every other row keeps its place, so
  * a repeated request writes nothing. Without a source of its own the addition
- * finds a stored relation under any source. Rows of one request that state a
- * source stay apart when they also state another author or date.
+ * finds a stored relation under any source and any spelling of its kind.
  */
 function addDependency(rows: readonly Dependency[], addition: Dependency, stored: ReadonlySet<Dependency>): Dependency[] {
   const source = statedDependencySourceKind(addition.source_kind);
   const isSameRelation = (row: Dependency): boolean => sameTarget(row, addition) && statedDependencySourceKind(row.source_kind) === source;
+  if (source !== undefined) return addSourcedDependency(rows, addition, stored, isSameRelation);
   const [first, ...repeats] = rows.filter(isSameRelation);
-  if (first === undefined) {
-    const isStored = source === undefined && rows.some((row) => stored.has(row) && sameTarget(row, addition));
-    return isStored ? [...rows] : [...rows, addition];
-  }
-  if (source === undefined) {
-    const merged = mergedRow([first, ...repeats], addition);
-    return rows.flatMap((row) => (row === first ? [merged] : isSameRelation(row) ? [] : [row]));
-  }
-  const next = stored.has(first) ? rows : [...rows, addition];
-  const kept = distinctRows(next.filter(isSameRelation));
-  return next.filter((row) => kept.has(row) || !isSameRelation(row));
+  if (first === undefined) return rows.some((row) => stored.has(row) && sameTarget(row, addition)) ? [...rows] : [...rows, addition];
+  const merged = mergedRow([first, ...repeats], addition);
+  return rows.flatMap((row) => (row === first ? [merged] : isSameRelation(row) ? [] : [row]));
 }
 
 /** Add the relations of one request in order to the stored ones. */

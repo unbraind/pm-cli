@@ -2428,8 +2428,9 @@ function applyDependencyMutations(
   const storedDependencies = context.clearItemMetadataKeys.has("dependencies") ? [] : (document.metadata.dependencies ?? []);
   const { additions } = context.dependencyUpdates;
   if (context.dependencyRemovals.length > 0) {
-    // An addition that repeats a stored row adds none, so a selector cannot match it.
-    assertDependencyRemovalSelectorsMatch(addDependencies(storedDependencies, additions), context.dependencyRemovals, document.metadata.id);
+    // An addition that a stored row covers adds none, so a selector cannot match it.
+    const added = additions.filter((addition) => addDependencies(storedDependencies, [addition]).includes(addition));
+    assertDependencyRemovalSelectorsMatch([...storedDependencies, ...added], context.dependencyRemovals, document.metadata.id);
   }
   // A row this request removes does not stand for one that it adds.
   const isKept = (entry: Dependency): boolean => !context.dependencyRemovals.some((selector) => matchesDependencySelector(entry, selector));

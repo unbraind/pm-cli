@@ -141,7 +141,7 @@ describe("a form that is switched off (pm-i3th24)", () => {
       expect(await row(client.list({ includeBody: false }))).toEqual(await row(client.list()));
       for (const options of [{}, { full: false }, { brief: false }]) expect(await row(client.list({ for: "triage", includeBody: true, ...options }))).toContain('"body":"The body"');
       // A limit of 0 matches nothing, so it names no total; count does.
-      expect(await client.search("Row", { mode: "keyword", limit: "0" })).not.toHaveProperty("total");
+      for (const limit of ["0", "0.5"]) expect(await client.search("Row", { mode: "keyword", limit })).not.toHaveProperty("total");
       expect(await client.search("Row", { mode: "keyword", limit: "0", count: true })).toMatchObject({ total: 1 });
       expect(await client.search("Absent", { mode: "keyword" })).toMatchObject({ count: 0, total: 0 });
     });

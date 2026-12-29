@@ -51,7 +51,7 @@ function emptySearchResult(
 ): SearchResult {
   // A search over no items names its total like any other. With a limit of 0
   // nothing was matched, so there is no total to name.
-  const countExtras = { ...(countOnly || Number(options.limit ?? 1) !== 0 ? { total: 0 } : {}), ...(countOnly ? { count_only: true } : {}) };
+  const countExtras = { ...(countOnly || Number(options.limit ?? 1) >= 1 ? { total: 0 } : {}), ...(countOnly ? { count_only: true } : {}) };
   const compactSummaryMode =
     projection.mode === "compact" && options.compact === true;
   if (compactSummaryMode) {
