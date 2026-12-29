@@ -4,6 +4,7 @@
  * Declares composable, intent-scoped read projections for core commands,
  * workspace configuration, and packages.
  */
+import { isSwitchOff, leavesRowFormToDefault } from "./query/row-form.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { attachExtensionReadOutputRows, nativeHandlerRuns, readOutputPageIsNative, resolveExtensionOutputCommand } from "./read-output/extension.js";
 import { quoteCommandArg, renderPmCommand } from "./command-line.js";
@@ -485,14 +486,8 @@ const CONTEXT_INTENT_DEFAULT_APPLIERS: Readonly<
     }
   },
   list: (projected, contract, explicitTokenBudget, canonical) => {
-    if (
-      projected.brief === undefined &&
-      projected.compact === undefined &&
-      projected.full === undefined &&
-      projected.fields === undefined
-    ) {
-      projected.fields =
-        "id,title,status,type,priority,parent,assignee,risk,blocked_by";
+    if (leavesRowFormToDefault(projected) && isSwitchOff(projected.brief)) {
+      projected.fields = `id,title,status,type,priority,parent,assignee,risk,blocked_by${isSwitchOff(projected.includeBody) ? "" : ",body"}`;
     }
     const tokenBudget = resolveEffectiveIntentTokenBudget(
       canonical,
@@ -511,11 +506,7 @@ const CONTEXT_INTENT_DEFAULT_APPLIERS: Readonly<
     if (projected.readyOnly === undefined) projected.readyOnly = true;
   },
   search: (projected, contract, explicitTokenBudget, canonical) => {
-    if (
-      projected.compact === undefined &&
-      projected.full === undefined &&
-      projected.fields === undefined
-    ) {
+    if (leavesRowFormToDefault(projected)) {
       projected.compact = true;
     }
     const tokenBudget = resolveEffectiveIntentTokenBudget(

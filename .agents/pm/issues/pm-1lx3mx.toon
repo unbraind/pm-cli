@@ -1,0 +1,23 @@
+id: pm-1lx3mx
+title: "pm graph audit describes the repair of a repeated relation in words, so the reader has to work out whether the command fits the row"
+description: "The finding duplicate_dependency_row carries one text for all rows: add the source when it is named, add --allow-unresolved-deps when the target is gone, and do not use the command for a target stored without the id prefix. pm knows all three facts for each row, so it can name the exact command, or none where no command fits."
+type: Issue
+status: open
+priority: 3
+tags[4]: agent-ux,audit,graph,recovery
+created_at: "2026-12-29T02:41:21.624Z"
+updated_at: "2026-12-29T02:41:21.624Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "Every row of duplicate_dependency_row names a command that, run as printed, leaves one row of the relation and links the same target; a target without the id prefix gets an inspection command; a test runs each printed command on a tracker with all three kinds of rows"
+parent: pm-doxj
+risk: low
+confidence: 90
+severity: low
+expected_result: The finding names the command that repairs the row
+actual_result: It names a pattern and three conditions
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1928,related,"2026-12-29T02:41:21.624Z","harness:claude-code","cli:create:dep",detected
+files[1]{path,scope,note}:
+  src/sdk/graph/governance.ts,project,text of the finding
+body: "## Observed\n\nThe hint of `duplicate_dependency_row` and the rationale of `pm graph plan` hold three conditions that the reader has to check for each row. The review of the change that added the repair found a wrong reading of each of them.\n\n## Direction\n\n- `collectDuplicateDependencyRows` already knows the holder, target, kind and source of a row. The assembly knows whether the target exists, and the id prefix tells whether `--dep` would write another id.\n- Each row carries a `repair_command`, quoted by `renderPmCommand`, or an inspection command where no single command fits.\n- The text of the finding then only says what the command does."

@@ -100,6 +100,7 @@ export type { PmReadOutputSessionResult } from "./read-output/session-result.js"
 export type { PmReadOutputProducerContinuation } from "./context-intent-contracts.js";
 import {
   CLI_HANDLER_READ_OPTIONS,
+  READ_CALLED_BY_PROGRAM,
   READ_OUTPUT_INVOCATION_PROVENANCE,
   readOutputProducerCursorSource,
   type PmReadOutputInvocationProvenance,
@@ -367,6 +368,8 @@ export interface PmReadOutputMetadata {
   read_session?: PmReadOutputSessionReceipt;
   /** Optional recovery when a budget withholds rows. */
   output_budget_truncation?: PmReadOutputTruncationDisclosure;
+  /** How a cut page continues: pass `next_cursor` as `after` for a producer cursor and as `outputCursor` for an output cursor. */
+  continuation_kind?: "producer_cursor" | "output_cursor" | "none";
 }
 
 type ReadOutputEnvelope<Result> =
@@ -1596,6 +1599,21 @@ function hasCompleteReadOutputIntent(
   );
 }
 
+/**
+ * The ceiling of a read that names none: the command's declared budget for
+ * command output and MCP answers, which an agent reads, and none for a program
+ * that calls the SDK (GH-1916).
+ */
+function defaultReadOutputBudget(
+  command: string,
+  options: Readonly<Record<PropertyKey, unknown>>,
+  encoding: "json" | "toon" | "stream" | undefined,
+): number | "unbounded" {
+  if (options[READ_CALLED_BY_PROGRAM] === true) return "unbounded";
+  const format = encoding === "json" || options.resolvedOutputFormat === "json" ? "json" : "toon";
+  return resolvePmCommandOutputBudget(command, { generateFallback: true }).default_max_estimated_tokens_by_format[format];
+}
+
 /** Report canonical dimensions, including include modes forwarded to command options. */
 function canonicalReadOutputOptionsUsed(
   resolvedByDimension: Record<
@@ -1690,22 +1708,11 @@ export function resolveReadOutputDimensions(
     invocationProvenance,
     options,
   );
-  const budget = resolvePmCommandOutputBudget(command, {
-    generateFallback: true,
-  });
-  const resolvedOutputFormat =
-    encoding?.value === "json" || options.resolvedOutputFormat === "json"
-      ? "json"
-      : "toon";
   const cost =
     explicitCost ??
     (completeResultIntent
       ? { source: "intent" as const, value: "unbounded" as const }
-      : {
-          source: "default" as const,
-          value:
-            budget.default_max_estimated_tokens_by_format[resolvedOutputFormat],
-        });
+      : { source: "default" as const, value: defaultReadOutputBudget(command, options, encoding?.value) });
   const resolvedByDimension = { include, amount, cost, encoding };
   return {
     command: normalizedCommand,
@@ -1919,6 +1926,31 @@ function rejectEmptyIncludeProjection(
   );
 }
 
+/** A copy of the result whose rows hold only the selected fields. A row that is no object stays as it is. */
+function projectRowFields(result: Record<string, unknown>, selectors: readonly string[]): Record<string, unknown> {
+  return mapReadOutputRows({ ...result }, (entry) => isRecord(entry) ? projectRecordFields(entry, selectors) : entry);
+}
+
+/**
+ * The row collections that a selection such as `id,total` keeps beside the
+ * result fields it names, with rows narrowed to its row fields. Empty when it
+ * names a whole collection, or no field that a row has. Without any row the
+ * field cannot be checked, so the empty collections stay. A collection inside
+ * a section stays out, because its section holds more than rows.
+ */
+function collectionsOfMixedSelection(
+  result: Record<string, unknown>,
+  rows: readonly string[],
+  selectors: readonly string[],
+): Record<string, unknown> {
+  const owners = rows.map((rowPath) => rowPath.split(".")[0]!);
+  const rowFields = selectors.filter((selector) => !Object.hasOwn(result, selector.split(".")[0]!));
+  if (rowFields.length === 0 || selectors.some((selector) => owners.includes(selector.split(".")[0]!))) return {};
+  const shaped = projectRowFields(result, rowFields);
+  if (countPopulatedRows(result) > 0 && countPopulatedRows(shaped) === 0) return {};
+  return Object.fromEntries(Object.entries(shaped).filter(([key]) => rows.includes(key)));
+}
+
 /** Project declared rows or envelope sections while refusing selectors that empty every row. */
 function applyIncludeProjection(
   command: PmReadOutputSurface,
@@ -1942,24 +1974,23 @@ function applyIncludeProjection(
       !rows.some((rowPath) => selector.startsWith(`${rowPath}.`)),
   );
   if (rows.length > 0 && (!selectedRoot || qualifiedRowSelectors.length > 0)) {
-    const projected = { ...result };
     const rowSelectors =
       qualifiedRowSelectors.length > 0 ? qualifiedRowSelectors : selectors;
-    const shaped = mapReadOutputRows(projected, (entry) =>
-      isRecord(entry) ? projectRecordFields(entry, rowSelectors) : entry,
-    );
+    const shaped = projectRowFields(result, rowSelectors);
     rejectEmptyIncludeProjection(command, result, shaped, rowSelectors);
     // Row-field shaping can drop the owners of nested continuation paths (checks.0.details.rows).
     return reconcileReadRowContract(shaped);
   }
+  const collections = collectionsOfMixedSelection(result, rows, selectors);
   // A root selection can drop declared row collections; the row contract then
   // declares only what the delivered envelope still carries (pm-obaoqg).
   return reconcileReadRowContract(
     Object.fromEntries(
-      Object.entries(result).filter(
+      Object.entries({ ...result, ...collections }).filter(
         ([key]) =>
           selectors.some((selector) => selector.split(".")[0] === key) ||
-          ENVELOPE_KEYS.has(key),
+          ENVELOPE_KEYS.has(key) ||
+          Object.hasOwn(collections, key),
       ),
     ),
   );

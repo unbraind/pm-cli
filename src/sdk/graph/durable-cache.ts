@@ -31,7 +31,7 @@ import { RELATIONSHIP_AUDIT_FINDING_CODES } from "./governance-contracts.js";
 import { validLifecycleSnapshot } from "./lifecycle-coverage.js";
 
 /** Envelope format version; any change invalidates persisted entries. */
-export const GRAPH_DURABLE_CACHE_VERSION = 2;
+export const GRAPH_DURABLE_CACHE_VERSION = 3;
 
 /** Workspaces below this item count skip implicit persistence. */
 export const GRAPH_DURABLE_CACHE_MIN_ITEMS = 500;

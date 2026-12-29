@@ -84,8 +84,9 @@ import {
   assertDependencyRemovalSelectorsMatch,
   describeRemovedDependencies,
   matchesDependencySelector,
-  storedDependencyIdentityKey,
 } from "./dependency-removal.js";
+import { addDependencies, mergeDependencies } from "./dependency-additions.js";
+import { readCompletionTime, settleCompletionTime } from "./completion-time.js";
 
 /**
  * Structural twin of dependency-removal's selector, declared locally so the
@@ -1002,13 +1003,6 @@ function parseKindWideDependencyRemoval(
     );
   }
   return { kind: requireDependencyKind(kindRaw) };
-}
-
-function dependencyKey(
-  value: Pick<Dependency, "id" | "kind" | "source_kind">,
-): string {
-  const sourceKind = value.source_kind?.trim().toLowerCase() ?? "";
-  return [value.id.trim().toLowerCase(), value.kind, sourceKind].join("\u0000");
 }
 
 // pm-kyd6: `--blocked-by` writes the `blocked_by` scalar, but the dependency
@@ -2238,22 +2232,15 @@ function applyStatusMutation(
   const status = parseStatus(statusInput, context.statusRegistry);
   document.metadata.status = status;
   changedFields.push("status");
-  if (
-    status === context.statusRegistry.close_status &&
-    (document.metadata.closed_at === undefined ||
-      document.metadata.closed_at === null)
-  ) {
-    document.metadata.closed_at = context.nowIso;
-    document.metadata.completed_at = context.nowIso;
-    changedFields.push("closed_at", "completed_at");
-    return;
-  }
-  if (
-    !isTerminalStatus(status, context.statusRegistry) &&
-    isTerminalStatus(previousStatusNormalized, context.statusRegistry)
-  ) {
+  if (!isTerminalStatus(status, context.statusRegistry) && isTerminalStatus(previousStatusNormalized, context.statusRegistry)) {
     clearTerminalEvidence(document.metadata, changedFields);
   }
+  if (status === context.statusRegistry.close_status && (document.metadata.closed_at ?? null) === null) {
+    document.metadata.closed_at = context.nowIso;
+    changedFields.push("closed_at");
+  }
+  // A time the caller gives is stored after this, with its own change row.
+  if (context.options.completedAt === undefined && settleCompletionTime(document.metadata, previousStatusNormalized, context.statusRegistry, context.nowIso)) changedFields.push("completed_at");
 }
 
 function applyStatusAndCompletionMutations(
@@ -2272,17 +2259,7 @@ function applyStatusAndCompletionMutations(
     );
   }
   if (context.options.completedAt !== undefined) {
-    if (!isTerminalStatus(document.metadata.status, context.statusRegistry)) {
-      throw new PmCliError(
-        "--completed-at can only be set on a terminal item",
-        EXIT_CODE.USAGE,
-      );
-    }
-    document.metadata.completed_at = resolveIsoOrRelative(
-      context.options.completedAt,
-      new Date(context.nowIso),
-      "completed-at",
-    );
+    document.metadata.completed_at = readCompletionTime(context.options.completedAt, document.metadata.status, context.statusRegistry, context.nowIso);
     changedFields.push("completed_at");
   }
 }
@@ -2436,26 +2413,6 @@ function applyTypeOptionMutation(
   document.metadata.type_options = validation.normalized;
 }
 
-/** Collapse duplicate rows only for identities explicitly touched by this mutation. */
-function normalizeTouchedDependencyIdentities(
-  current: readonly Dependency[],
-  additions: readonly Dependency[],
-): Dependency[] {
-  const touchedKeys = new Set(additions.map((entry) => dependencyKey(entry)));
-  const retainedStoredIdentities = new Set<string>();
-  return current.filter((entry) => {
-    if (!touchedKeys.has(dependencyKey(entry))) {
-      return true;
-    }
-    const storedIdentity = storedDependencyIdentityKey(entry);
-    if (retainedStoredIdentities.has(storedIdentity)) {
-      return false;
-    }
-    retainedStoredIdentities.add(storedIdentity);
-    return true;
-  });
-}
-
 function applyDependencyMutations(
   document: ItemDocument,
   context: UpdateMutationContext,
@@ -2468,36 +2425,16 @@ function applyDependencyMutations(
   ) {
     return;
   }
-  let nextDependencies = context.clearItemMetadataKeys.has("dependencies")
-    ? []
-    : [...(document.metadata.dependencies ?? [])];
-  if (context.dependencyUpdates.additions.length > 0) {
-    nextDependencies = normalizeTouchedDependencyIdentities(
-      nextDependencies,
-      context.dependencyUpdates.additions,
-    );
-    const seen = new Set(nextDependencies.map((entry) => dependencyKey(entry)));
-    for (const addition of context.dependencyUpdates.additions) {
-      const key = dependencyKey(addition);
-      if (!seen.has(key)) {
-        nextDependencies.push(addition);
-        seen.add(key);
-      }
-    }
-  }
+  const storedDependencies = context.clearItemMetadataKeys.has("dependencies") ? [] : (document.metadata.dependencies ?? []);
+  const { additions } = context.dependencyUpdates;
   if (context.dependencyRemovals.length > 0) {
-    assertDependencyRemovalSelectorsMatch(
-      nextDependencies,
-      context.dependencyRemovals,
-      document.metadata.id,
-    );
-    nextDependencies = nextDependencies.filter(
-      (entry) =>
-        !context.dependencyRemovals.some((selector) =>
-          matchesDependencySelector(entry, selector),
-        ),
-    );
+    // An addition that a stored row or an earlier addition covers adds none, so a selector cannot match it.
+    const { added } = mergeDependencies(storedDependencies, additions);
+    assertDependencyRemovalSelectorsMatch([...storedDependencies, ...added], context.dependencyRemovals, document.metadata.id);
   }
+  // A row this request removes does not stand for one that it adds.
+  const isKept = (entry: Dependency): boolean => !context.dependencyRemovals.some((selector) => matchesDependencySelector(entry, selector));
+  const nextDependencies = addDependencies(storedDependencies.filter(isKept), additions.filter(isKept));
   if (nextDependencies.length === 0) {
     delete document.metadata.dependencies;
   } else {

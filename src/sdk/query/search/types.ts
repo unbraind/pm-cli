@@ -137,9 +137,14 @@ interface SearchResultBase<Row> extends Partial<PmReadOutputMetadata> {
   mode_source?: SearchModeSource;
   items: Row[];
   count: number;
-  // GH-181: total matched hits after filters/threshold but BEFORE the limit
-  // truncation. Lets callers see how many matched before the (now-default)
-  // keyword limit dropped rows. Only emitted when it differs from count.
+  /**
+   * Hits that matched after filters and score threshold, before the row limit,
+   * an output limit or a budget cut the page. A semantic or hybrid search counts
+   * the candidates it ranked. `count` is the number of rows on the page, or this
+   * total when only the count was asked. Absent on a page that `after`
+   * continues. A `limit` of 0 can skip the match and then names none; ask with
+   * `count` instead (GH-181, GH-1916).
+   */
   total?: number;
   /** Whether additional ranked hits remain after this page. */
   has_more?: boolean;

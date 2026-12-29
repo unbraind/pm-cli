@@ -214,6 +214,7 @@ export { STRICT_REQUIRED_SCALAR_CLEARED_REASON } from "./lifecycle/strict-create
 export { validateSprintOrReleaseValue } from "../core/item/sprint-release-format.js";
 export { parseStatusFilterCsv } from "../core/item/status-filter.js";
 export {
+  isDoneStatus,
   isTerminalStatus,
   normalizeStatusForRegistry,
   normalizeStatusInput,

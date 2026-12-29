@@ -40,7 +40,8 @@ import {
   type TerminalTransitionPolicy,
 } from "../lifecycle-policy.js";
 import type { ItemDeferredField, ItemDocument, ItemMetadata } from "../../types/index.js";
-import { isCloseStatus } from "../../core/item/status.js";
+import { settleCompletionTime } from "./completion-time.js";
+import { isCloseStatus, isDoneStatus } from "../../core/item/status.js";
 import { deferrableItemFieldByKey, outstandingDeferredFields } from "../../core/item/deferred-fields.js";
 import { announceDependentWrites, type DependentChange } from "../../core/checkpoint/mutation-context.js";
 import { WorkspaceTransactionInterruptedError } from "../workspace-transaction.js";
@@ -441,6 +442,7 @@ async function autoUnblockResolvedDependents(
               !blockerIds.includes(dependencyId)
             );
           });
+          const previousStatus = document.metadata.status;
           document.metadata.status = change.status;
           delete document.metadata.blocked_by;
           delete document.metadata.blocked_reason;
@@ -456,6 +458,7 @@ async function autoUnblockResolvedDependents(
             "blocked_reason",
             "unblock_note",
           ];
+          if (settleCompletionTime(document.metadata, previousStatus, statusRegistry, nowIso())) changedFields.push("completed_at");
           if (remainingDependencies.length !== dependencies.length) {
             changedFields.push("dependencies");
           }
@@ -913,7 +916,9 @@ function assertNotClosedYet(document: ItemDocument, plan: ClosePlan, hasOtherEdi
  */
 function dropOtherTerminalClosure(metadata: ItemMetadata, statusRegistry: RuntimeStatusRegistry, supplied: ReadonlySet<string> | undefined): string[] {
   if (!endedAnotherWay(metadata, statusRegistry)) return [];
-  const dropped = CLOSURE_EVIDENCE.filter((key) => metadata[key] !== undefined && supplied?.has(key) !== true);
+  // Work that was done before it was closed keeps the time it was done (GH-1931).
+  const kept = isDoneStatus(metadata.status, statusRegistry) ? "completed_at" : undefined;
+  const dropped = CLOSURE_EVIDENCE.filter((key) => key !== kept && metadata[key] !== undefined && supplied?.has(key) !== true);
   for (const key of dropped) delete metadata[key];
   return dropped;
 }

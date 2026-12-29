@@ -390,14 +390,16 @@ describe("histories that an unfinished transaction needs (pm-1o19vg)", () => {
       const turns = (async () => {
         for (let turn = 0; turn < 4; turn += 1) {
           await new Promise((resolve) => { setTimeout(resolve, 250); });
-          // The lock changes hands within one write, so nobody gets in between.
-          await writeFile(path.join(pmPath, "locks", "pm-update.lock"), (await readFile(path.join(pmPath, "locks", "pm-update.lock"), "utf8")).replace(/"token":\s*"[^"]*"/u, `"token": "turn-${turn}"`));
+          // The lock changes hands within one rename, so nobody reads it half written and takes it for abandoned.
+          const next = path.join(pmPath, "next-turn.lock");
+          await writeFile(next, (await readFile(path.join(pmPath, "locks", "pm-update.lock"), "utf8")).replace(/"token":\s*"[^"]*"/u, `"token": "turn-${turn}"`));
+          await rename(next, path.join(pmPath, "locks", "pm-update.lock"));
         }
         await rm(path.join(pmPath, "locks", "pm-update.lock"));
         release = async () => {};
       })();
-      await expect(client.commitItemMutations({ transactionId: "batch", mutations: [rows.update!] })).resolves.toMatchObject({ status: "committed" });
-      await turns;
+      const [committed] = await Promise.all([client.commitItemMutations({ transactionId: "batch", mutations: [rows.update!] }), turns]);
+      expect(committed).toMatchObject({ status: "committed" });
       await release();
     });
   });

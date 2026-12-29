@@ -25295,6 +25295,7 @@
       "code": "invalid_argument_value",
       "emitting_commands": [
         "*",
+        "completion-time",
         "create",
         "next",
         "task-composition",
@@ -25320,6 +25321,7 @@
         "sdk/governance/assurance-mutation-error.ts",
         "sdk/history-redact.ts",
         "sdk/item-transaction.ts",
+        "sdk/lifecycle/completion-time.ts",
         "sdk/lifecycle/create.ts",
         "sdk/lifecycle/requested-status.ts",
         "sdk/lifecycle/strict-create-clear-refusal.ts",

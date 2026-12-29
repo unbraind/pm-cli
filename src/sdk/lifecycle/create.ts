@@ -162,6 +162,8 @@ import type {
   SharedLinkedResourceClearOptions,
   SharedLinkedResourceOptions,
 } from "./mutation-command-options.js";
+import { addDependencies } from "./dependency-additions.js";
+import { completionTimeOfCreate } from "./completion-time.js";
 import { ensureEnumValue } from "./recurrence-parsers.js";
 import {
   requireDependencyKind,
@@ -535,7 +537,7 @@ function parseDependencies(
       author_source: explicitAuthor ? "asserted" : "detected",
     };
   });
-  return { values, explicitEmpty: false };
+  return { values: addDependencies([], values), explicitEmpty: false };
 }
 
 function normalizeDependencyKindInput(
@@ -2414,25 +2416,7 @@ function resolveCreateCloseReason(
   completedAt: string | undefined;
   warnings: string[];
 } {
-  if (
-    resolvedOptions.completedAt !== undefined &&
-    status !== statusRegistry.close_status
-  ) {
-    throw new PmCliError(
-      `--completed-at requires the create status "${statusRegistry.close_status}", since only a closed item was completed.`,
-      EXIT_CODE.USAGE,
-    );
-  }
-  const completedAt =
-    status !== statusRegistry.close_status
-      ? undefined
-      : resolvedOptions.completedAt === undefined
-        ? nowValue
-        : resolveIsoOrRelative(
-            resolvedOptions.completedAt,
-            new Date(nowValue),
-            "completed-at",
-          );
+  const completedAt = completionTimeOfCreate(resolvedOptions.completedAt, status, statusRegistry, nowValue);
   if (status !== statusRegistry.close_status) {
     const given = resolvedOptions.closeReason;
     if (given === undefined || isTerminalStatus(status, statusRegistry)) return { closeReason: given, completedAt, warnings: [] };

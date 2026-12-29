@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Changed (SDK contract)
+
+- GH-1928: pm update --dep stores a relation again that pm create --dep has set, because the default source_kind names the command: The source name that pm stores itself was part of the identity, so a relation stated by create and again by update had two rows, a row stored as depends_on could not be removed by its kind, and a bulk row that changed nothing counted as updated → Without a stated source_kind, target and kind identify a relation; a removal finds a kind in every stored spelling; such a bulk row is skipped, with outcome no_effect when no row changed. Migrate: State a source_kind of your own when a second row is wanted; run pm graph audit and the command it names to remove stored repeats ([pm-gh1928](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1928.toon))
+- GH-1931: completed_at follows different rules in create and update, and items in a custom done status never get a day: Create refused completedAt for a custom done status, update accepted it for a canceled item, and a move to a custom done status stored no time → Every status with the role terminal_done takes or gets a completion time like the close status; a canceled item is refused, and a move from done to canceled clears the time. Migrate: Do not send completedAt for a canceled item; pass the close status and the terminal_done statuses to planCompletedAtBackfill ([pm-gh1931](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1931.toon))
+- A list or search with full: false returns the full rows: full: false or brief: false gave the full rows → They give the short rows, like leaving them out. Migrate: Pass full: true or compact: false for the full rows ([pm-i3th24](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-i3th24.toon))
+- GH-1916: client.list() and client.search() return a part of the tracker by default, because the SDK applies the token budget meant for agents: A read without a budget was cut at the default budget of its command, a listing of 10,000 items or more gave 20 rows, and a search named total only when a limit had left rows out → A read returns everything its own options select; the first page of a search names total; command output and MCP answers keep the default budget. Migrate: A program that hands rows to an agent passes outputBudget, and a package command that hands rows on declares read_output; outputBudget unbounded and noTruncate are no longer needed for complete reads ([pm-gh1916](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1916.toon))
+
 ## 2026.12.29 - 2026-12-29
 
 ### Changed (SDK contract)

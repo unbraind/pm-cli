@@ -1,0 +1,20 @@
+id: pm-9py1e8
+title: A read that a program makes has no default output budget; command output and MCP answers keep one
+description: "client.list(), client.search(), client.get() and runAction return everything their own options select. The default budget of a command applies only where an agent reads the answer: command output and MCP. A program that feeds an agent names a budget."
+type: Decision
+status: open
+priority: 1
+tags[4]: context-management,decision,output-budget,sdk
+created_at: "2026-12-28T22:24:09.210Z"
+updated_at: "2026-12-28T23:47:12.203Z"
+author: "harness:claude-code"
+estimated_minutes: 20
+acceptance_criteria: The SDK guide and the read-output contract name the rule; a test shows complete program reads and budgeted command and MCP reads
+parent: pm-m2u1
+risk: medium
+confidence: 90
+expected_result: "Programs read complete results, agents read bounded ones"
+actual_result: Decided and implemented with pm-gh1916
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1916,related,"2026-12-28T22:24:09.210Z","harness:claude-code","cli:create:dep",detected
+body: "## Context\n\nThe default output budget protects the context of an agent. It was applied to every read through the SDK dispatcher, so a program received the same cut answer. Measured on a workspace with 230 active items: `client.list()` returned 94, `client.search()` with a limit of 500 returned 76 without a total, and `client.get()` on an item with a body of 84,000 characters returned no item at all.\n\n## Decision\n\n- The dispatcher marks a call as made by a program unless the MCP server marked it as its own. The MCP server is the only caller whose answer goes to an agent without passing through the command line.\n- A marked call resolves its default budget to `unbounded`. A budget, a session or a cursor that the call names works as before.\n- What a package command reads is complete. The host applies the budget to what the command returns when the command declares `read_output`. A command that hands rows on without that declaration answers in full, so the SDK guide tells authors to declare it.\n- The same mark lifts the page of 20 rows that a listing of 10,000 items or more had by default.\n\n## Alternatives\n\n| Alternative | Why not |\n| --- | --- |\n| Keep the budget and document it better | A list that silently misses rows is a wrong answer for a program, and `get` lost whole items |\n| Refuse a cut read with an error | Every program would have to pass `unbounded` everywhere |\n| Raise the default for the SDK | Only moves the size at which rows go missing |\n\n## Consequences\n\nA tool that hands rows to an agent has to pass `outputBudget`, for which `resolvePmCommandOutputBudget` gives the declared value. The SDK guide describes both forms and the migration."

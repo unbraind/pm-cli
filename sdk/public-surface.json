@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2235,
+    "covered_symbols": 2236,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2236
+    "required_symbols": 2237
   },
   "breaking_acknowledgements": [
     {
@@ -3939,6 +3939,27 @@
       ],
       "package_version": "2026.12.28",
       "reason": "GH-1918: PmClient.search and search typed every row as SearchHit | Record<string, unknown>; the options now decide the row type (SearchCompactHit without full and fields, SearchHit for full: true, Record<string, unknown> for fields), SearchResult and its two forms take the row type as an optional parameter, SearchHit is a type alias, and reads with output_session, output_budget or output_cursor get the types of the camel-case spelling. Rows are the same at run time. Migrate: read the fields directly and drop casts; code that read a field the selected form does not carry stops compiling, and code that declares an interface merging with SearchHit has to extend it instead. GH-1917: the options of inspectProjectRuntimeCompatibility and assertProjectRuntimeCompatibility have a name and accept optional pins. Migrate: nothing to change."
+    },
+    {
+      "changes": [
+        "signature ./sdk:DuplicateDependencyRow",
+        "signature ./sdk:GRAPH_DURABLE_CACHE_VERSION",
+        "signature ./sdk/graph:DuplicateDependencyRow",
+        "signature ./sdk/graph:GRAPH_DURABLE_CACHE_VERSION"
+      ],
+      "package_version": "2026.12.28",
+      "reason": "GH-1928: a repeated relation row names the source its caller stated (new optional field), and the durable graph cache format moves to 3 because the identity of repeated rows changed"
+    },
+    {
+      "changes": [
+        "signature ./sdk:PmReadOutputMetadata",
+        "signature ./sdk/contracts:PmReadOutputMetadata",
+        "signature ./sdk/core:PmReadOutputMetadata",
+        "signature ./sdk/query:PmReadOutputMetadata",
+        "signature ./sdk/runtime:PmReadOutputMetadata"
+      ],
+      "package_version": "2026.12.28",
+      "reason": "GH-1916: read results declare how a cut page continues (new optional field continuation_kind). GH-1928: a repeated relation row names the source its caller stated (new optional field), and the durable graph cache format moves to 3 because the identity of repeated rows changed"
     }
   ],
   "entrypoints": {
@@ -8851,7 +8872,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "DuplicateDependencyRow",
-          "signature": "export interface DuplicateDependencyRow { holder_id: string; target_id: string; kind: string; occurrences: number; holder_status: ItemStatus; legacy_terminal: boolean; }"
+          "signature": "export interface DuplicateDependencyRow { holder_id: string; target_id: string; kind: string; occurrences: number; source_kind?: string; holder_status: ItemStatus; legacy_terminal: boolean; }"
         },
         {
           "classification": "supported",
@@ -10849,7 +10870,7 @@
           "classification": "supported",
           "kind": "value",
           "name": "GRAPH_DURABLE_CACHE_VERSION",
-          "signature": "2"
+          "signature": "3"
         },
         {
           "classification": "contract_data",
@@ -12212,6 +12233,12 @@
           "kind": "function",
           "name": "isCompatibleRecoveryFlag",
           "signature": "(requested: string, candidate: string) => boolean | calls: (requested: string, candidate: string) => boolean"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "isDoneStatus",
+          "signature": "(status: ItemStatus, registry: RuntimeStatusRegistry) => boolean | calls: (status: ItemStatus, registry: RuntimeStatusRegistry) => boolean"
         },
         {
           "classification": "advanced_export",
@@ -17353,7 +17380,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "PmReadOutputMetadata",
-          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; }"
+          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; continuation_kind?: \"producer_cursor\" | \"output_cursor\" | \"none\"; }"
         },
         {
           "classification": "supported",
@@ -29017,7 +29044,7 @@
           "classification": "contract_data",
           "kind": "interface",
           "name": "PmReadOutputMetadata",
-          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; }"
+          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; continuation_kind?: \"producer_cursor\" | \"output_cursor\" | \"none\"; }"
         },
         {
           "classification": "contract_data",
@@ -30925,7 +30952,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "PmReadOutputMetadata",
-          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; }"
+          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; continuation_kind?: \"producer_cursor\" | \"output_cursor\" | \"none\"; }"
         },
         {
           "classification": "supported",
@@ -34249,7 +34276,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "DuplicateDependencyRow",
-          "signature": "export interface DuplicateDependencyRow { holder_id: string; target_id: string; kind: string; occurrences: number; holder_status: ItemStatus; legacy_terminal: boolean; }"
+          "signature": "export interface DuplicateDependencyRow { holder_id: string; target_id: string; kind: string; occurrences: number; source_kind?: string; holder_status: ItemStatus; legacy_terminal: boolean; }"
         },
         {
           "classification": "supported",
@@ -34351,7 +34378,7 @@
           "classification": "supported",
           "kind": "value",
           "name": "GRAPH_DURABLE_CACHE_VERSION",
-          "signature": "2"
+          "signature": "3"
         },
         {
           "classification": "supported",
@@ -37351,7 +37378,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "PmReadOutputMetadata",
-          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; }"
+          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; continuation_kind?: \"producer_cursor\" | \"output_cursor\" | \"none\"; }"
         },
         {
           "classification": "supported",
@@ -39136,6 +39163,12 @@
           "signature": "(identity: unknown) => Promise<ProcessOwnerState> | calls: (identity: unknown) => Promise<ProcessOwnerState>"
         },
         {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "isDoneStatus",
+          "signature": "(status: ItemStatus, registry: RuntimeStatusRegistry) => boolean | calls: (status: ItemStatus, registry: RuntimeStatusRegistry) => boolean"
+        },
+        {
           "classification": "contract_data",
           "kind": "function",
           "name": "isGenericRefusalRequired",
@@ -39973,7 +40006,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "PmReadOutputMetadata",
-          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; }"
+          "signature": "export interface PmReadOutputMetadata { omission_receipt: OutputOmissionReceipt; read_output?: PmReadOutputReceipt; read_session?: PmReadOutputSessionReceipt; output_budget_truncation?: PmReadOutputTruncationDisclosure; continuation_kind?: \"producer_cursor\" | \"output_cursor\" | \"none\"; }"
         },
         {
           "classification": "supported",
@@ -42972,7 +43005,7 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1393,
+      "checked_functions": 1394,
       "checked_values": 416,
       "exempt_test_seams": 15,
       "referenced_types": 1089
@@ -43020,7 +43053,7 @@
       "referenced_types": 115
     },
     "./sdk/runtime": {
-      "checked_functions": 239,
+      "checked_functions": 240,
       "checked_values": 34,
       "exempt_test_seams": 0,
       "referenced_types": 230

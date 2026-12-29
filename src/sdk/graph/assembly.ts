@@ -9,6 +9,7 @@
  * endpoints as placeholder nodes so bounded traversals can explain absent work
  * instead of silently dropping it.
  */
+import { dependencyProvenanceKey, dependencyTargetKey, isBlockedByScalarSourceKind, statedDependencySourceKind } from "../../core/item/dependency-reference.js";
 import type { Dependency, ItemStatus } from "../../types/index.js";
 import {
   RelationshipGraph,
@@ -109,16 +110,6 @@ function isExternalGraphReference(
   );
 }
 
-/** Build a namespace-aware reference identity: local ids are case-folded while external locators retain case. */
-function dependencyReferenceIdentityKey(
-  target: string,
-  sourceKind?: string,
-): string {
-  return isExternalGraphReference(target, sourceKind)
-    ? `external\u0000${target}`
-    : `local\u0000${target.toLowerCase()}`;
-}
-
 /** Resolve one normalized edge target through the namespace selected by its provenance. */
 function resolveGraphReferenceTarget(
   target: string,
@@ -148,6 +139,8 @@ export interface DuplicateDependencyRow {
   kind: string;
   /** Total stored occurrences of the identical row (always >= 2). */
   occurrences: number;
+  /** The source a caller stated for the repeated rows; absent when pm named it. */
+  source_kind?: string;
   /** Current lifecycle status of the holder. */
   holder_status: ItemStatus;
   /** Whether the holder is terminal and the duplication is historical debt. */
@@ -178,13 +171,21 @@ function compareCaseFoldedText(left: string, right: string): number {
   return 0;
 }
 
-/** Count one holder's dependency rows by their case-insensitive kind-plus-target identity. */
+/**
+ * The source of a row that the `blocked_by` scalar wrote. Repeats that all come
+ * from it name it, so folding them leaves the row to the scalar.
+ */
+function scalarSourceKind(sourceKind: string | undefined): string | undefined {
+  return isBlockedByScalarSourceKind(sourceKind) ? sourceKind : undefined;
+}
+
+/** Count one holder's dependency rows by kind and case-insensitive target, and by provenance when a caller stated the source. */
 function countDependencyRowIdentities(
   item: DependencyReferenceHolder,
-): Map<string, { target_id: string; kind: string; count: number }> {
+): Map<string, { target_id: string; kind: string; source_kind: string | undefined; count: number }> {
   const occurrences = new Map<
     string,
-    { target_id: string; kind: string; count: number }
+    { target_id: string; kind: string; source_kind: string | undefined; count: number }
   >();
   for (const dependency of item.dependencies ?? []) {
     if (typeof dependency !== "object" || dependency === null) continue;
@@ -195,17 +196,23 @@ function countDependencyRowIdentities(
       typeof legacyDependency.kind === "string"
         ? legacyDependency.kind
         : "related";
-    const key = `${kind}\u0000${dependencyReferenceIdentityKey(target, legacyDependency.source_kind)}`;
+    const source = statedDependencySourceKind(legacyDependency.source_kind);
+    const key = `${kind}\u0000${dependencyTargetKey(target, legacyDependency.source_kind)}\u0000${source === undefined ? "" : dependencyProvenanceKey(legacyDependency)}`;
     const existing = occurrences.get(key);
-    if (existing) existing.count += 1;
-    else occurrences.set(key, { target_id: target, kind, count: 1 });
+    const named = source ?? scalarSourceKind(legacyDependency.source_kind);
+    if (existing) {
+      existing.count += 1;
+      existing.source_kind = named && existing.source_kind;
+    } else occurrences.set(key, { target_id: target, kind, source_kind: named, count: 1 });
   }
   return occurrences;
 }
 
 /**
- * Collect raw stored dependency rows whose exact identity — holder, kind, and
- * case-insensitive target — appears more than once on one item. Graph
+ * Collect raw stored dependency rows whose identity — holder, kind and
+ * case-insensitive target — appears more than once on one item. A row with a
+ * source the caller stated also has its source, author and date in its identity,
+ * because an update keeps such rows apart (GH-1928). Graph
  * construction deduplicates these by edge identity, so the assembled graph and
  * every projection built on it cannot see them; this pre-assembly scan is the
  * only surface that reports the storage-layer defect.
@@ -224,6 +231,7 @@ export function collectDuplicateDependencyRows(
         holder_id: item.id.trim(),
         target_id: entry.target_id,
         kind: entry.kind,
+        ...(entry.source_kind === undefined ? {} : { source_kind: entry.source_kind }),
         occurrences: entry.count,
         holder_status: item.status,
         legacy_terminal: isTerminal(item.status),
@@ -257,8 +265,8 @@ function decodeOrderingStorageContradiction(
   const target = normalizeDependencyReferenceTarget(dependency.id);
   if (
     !target ||
-    dependencyReferenceIdentityKey(target, dependency.source_kind) !==
-      dependencyReferenceIdentityKey(blocker)
+    dependencyTargetKey(target, dependency.source_kind) !==
+      dependencyTargetKey(blocker)
   )
     return undefined;
   const definition = registry.resolve(

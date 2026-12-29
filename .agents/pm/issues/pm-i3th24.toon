@@ -2,23 +2,46 @@ id: pm-i3th24
 title: "A list or search with full: false returns the full rows"
 description: "full: false counts as a chosen projection, so the compact default is skipped and the projection falls back to full rows in the SDK and the MCP tools."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: "area:mcp","area:sdk",context-cost,developer-experience
 created_at: "2026-12-28T10:07:59.930Z"
-updated_at: "2026-12-28T10:21:02.008Z"
+updated_at: "2026-12-29T00:07:03.205Z"
+closed_at: "2026-12-29T00:04:38.665Z"
+completed_at: "2026-12-29T00:04:38.665Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "list and search with full: false or brief: false return the same rows as without the option, in the SDK, in pm_list and pm_search, and with an intent; compact: false and full: true keep returning full rows; tests cover each combination on both commands"
 parent: pm-doxj
 risk: low
 confidence: 95
-expected_result: "full: false returns the short rows"
-actual_result: "full: false returns every field of each item"
+resolution: "One helper decides whether a read leaves the form of its rows to the default. List, search, health and the context intents use it. The triage list keeps a requested body."
+expected_result: "full: false and brief: false give the same rows as leaving them out"
+actual_result: "Both give the short rows on list, search, MCP and with an intent; compact: false still selects the full rows"
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1836,related,"2026-12-28T10:07:59.930Z","harness:claude-code","cli:create:dep",detected
   pm-gh1918,discovered_from,"2026-12-28T10:07:59.930Z","harness:claude-code","cli:create:dep",detected
-files[2]{path,scope,note}:
+files[4]{path,scope,note}:
   src/sdk/context-intent-contracts.ts,project,the same default with an intent
+  src/sdk/query/row-form.ts,project,whether a read leaves the form of its rows to the default
   src/sdk/runtime/actions.ts,project,compact default of list and search
+  tests/unit/sdk/read-output/program-reads.spec.ts,project,full false and brief false
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref},note}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/read-output/program-reads.spec.ts,project,300,"harness:claude-code","2026-12-28T22:24:29.818Z",local_mutation,fix/sdk-complete-listings-done-time-relation-identity,full false and brief false keep the short rows
+docs[1]{path,scope,note}:
+  docs/SDK.md,project,full false gives the short rows
+close_reason: A switch that is off asks for no form of rows
+contract_change:
+  api: full and brief of list and search
+  before: "full: false or brief: false gave the full rows"
+  after: "They give the short rows, like leaving them out"
+  migrate: "Pass full: true or compact: false for the full rows"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-i3th24
+  gate_id: row-form
+  negative_control: "With false counted as a requested form again, the test of the switched-off form in program-reads.spec.ts fails"
+  local_checks[1]: tests/unit/sdk/read-output/program-reads.spec.ts passed
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: "## Observed\n\n`full: false` gives the full rows. `client.list({ full: false })` and `client.search(query, { full: false })` return every field of each item, while the same call without the option returns the short rows. The MCP tools `pm_list` and `pm_search` share the rule. Reproduced on the build of 2026-12-28.\n\nThe compact default in `runMcpListAction` and `runMcpSearchAction` (`src/sdk/runtime/actions.ts`), and in the `list` and `search` entries of the intent projections (`src/sdk/context-intent-contracts.ts`), applies only while `full`, `compact`, `brief` and `fields` are all `undefined`. A `full` of `false` counts as a choice there, and the projection then falls back to its own default, which is full.\n\n## Why it matters\n\nA caller that computes the option (`full: verbose`) or a tool call that fills in every boolean gets the largest answer when it asks for the small one. The cost is context, and nothing in the answer says why.\n\n## Possible fix\n\nTreat `full: false` and `brief: false` like an omitted option when the default is chosen. `compact: false` keeps selecting the full rows, because it says that the short form is not wanted. Since GH-1918 the row type of a search with a boolean `full` covers both forms, so the types stay true either way."

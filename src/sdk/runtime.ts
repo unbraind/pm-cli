@@ -198,6 +198,7 @@ import { SDK_ACTION_ALIASES } from "./runtime-action-aliases.js";
 import {
   closeManyOptionsFromFlat,
   extensionOptionsFromArgs,
+  isMcpMutationTransportInput,
   actionGlobalOptions as globalOptions,
   mutationListOptions,
   mutationOptionsWithOverrides,
@@ -232,7 +233,7 @@ import type {
   SchemaResult,
   StartTaskResult,
 } from "./runtime-public-contracts.js";
-import { DISPATCH_NATIVE_HANDLER_RUNS } from "./read-output/provenance.js";
+import { DISPATCH_NATIVE_HANDLER_RUNS, READ_CALLED_BY_PROGRAM } from "./read-output/provenance.js";
 import { SDK_ACTION_HANDLERS } from "./runtime/actions.js";
 import type { ActiveExtensionRuntime,ExtensionActivationResult,McpActionDispatchContext } from "./runtime/context.js";
 import { getOwnHandler,readRequiredString } from "./runtime/context.js";
@@ -435,7 +436,7 @@ export {
 export { parseTags } from "../core/item/parse.js";
 import { transferMutationStdinTokenPolicy } from "../core/item/parse.js";
 
-export { isTerminalStatus,normalizeStatusInput } from "../core/item/status.js";
+export { isDoneStatus,isTerminalStatus,normalizeStatusInput } from "../core/item/status.js";
 
 export { resolveItemTypeRegistry } from "../core/item/type-registry.js";
 
@@ -3530,6 +3531,8 @@ async function dispatchAction(
   // SDK dispatch runs its own handler for a native action whatever CLI extension commands are active, so read-output
   // admission and finalization judge that handler, not the CLI registry (Codex review round 25 of PR #1815).
   Reflect.set(options, DISPATCH_NATIVE_HANDLER_RUNS, handler !== undefined);
+  // An agent reads an MCP answer; every other caller of the dispatcher is a program, whose reads are not cut unasked.
+  if (!isMcpMutationTransportInput(args)) Reflect.set(options, READ_CALLED_BY_PROGRAM, true);
   if (action === "create" || action === "update") {
     const { assertNativeMutationOptions } = await import("./runtime/mutation-admission.js");
     await assertNativeMutationOptions(action, args, options, global.path, HOISTED_ACTION_OPTION_KEYS[action]!);

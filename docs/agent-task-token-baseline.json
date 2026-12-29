@@ -48,7 +48,7 @@
       {
         "task_id": "orientation-operating-rules",
         "command_count": 4,
-        "estimated_tokens": 2067,
+        "estimated_tokens": 2070,
         "capabilities": [
           "actionable_work",
           "active_ownership",
@@ -137,7 +137,7 @@
     },
     {
       "id": "orientation-operating-rules",
-      "max_estimated_tokens": 2067,
+      "max_estimated_tokens": 2070,
       "steps": [
         {
           "id": "context",
@@ -146,7 +146,7 @@
         },
         {
           "id": "search",
-          "max_estimated_tokens": 164,
+          "max_estimated_tokens": 167,
           "accounting_mode": "self_reported"
         },
         {
@@ -200,7 +200,7 @@
     },
     {
       "id": "unknown-option-recovery",
-      "max_estimated_tokens": 596,
+      "max_estimated_tokens": 600,
       "steps": [
         {
           "id": "refuse-option",
@@ -209,7 +209,7 @@
         },
         {
           "id": "retry-option",
-          "max_estimated_tokens": 163,
+          "max_estimated_tokens": 167,
           "accounting_mode": "self_reported"
         }
       ]
@@ -288,5 +288,5 @@
       ]
     }
   ],
-  "composite_max_estimated_tokens": 13726
+  "composite_max_estimated_tokens": 13733
 }

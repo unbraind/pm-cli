@@ -5,6 +5,7 @@
  */
 import {
   EXIT_CODE,
+  isDoneStatus,
   type GlobalOptions,
   PmCliError,
   splitCommaList,
@@ -444,10 +445,7 @@ function updateCompletionCounts(
     accumulator.in_progress_count += 1;
     return;
   }
-  if (
-    statusRegistry.terminal_done_statuses.has(normalizedStatus) ||
-    normalizedStatus === statusRegistry.close_status
-  ) {
+  if (isDoneStatus(normalizedStatus, statusRegistry)) {
     accumulator.closed_count += 1;
     return;
   }

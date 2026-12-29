@@ -1137,14 +1137,16 @@ const applyUpdateManyRows = async (params: {
       const result = await withCheckpointMutation({
         pmRoot: params.pmRoot, itemId: item.id, checkpointId: params.checkpointId, historyMessage: `update-many apply ${params.checkpointId}`,
       }, () => runUpdate(item.id, rowUpdateOptions, params.global));
+      // A collection is planned from the request, so only the write tells that the item already held it.
+      const isUnchanged = result.changed_fields.length === 0;
       rows.push({
         id: item.id,
-        status: "updated",
+        status: isUnchanged ? "skipped" : "updated",
         changed_fields: result.changed_fields,
         warnings: result.warnings,
         ...(result.released_claim === undefined ? {} : { released_claim: result.released_claim }),
       });
-      updatedIds.push(item.id);
+      if (!isUnchanged) updatedIds.push(item.id);
     } catch (error: unknown) {
       // A status update that closed the row committed; only a guarded dependent's auto-unblock refused (pm-gh1576).
       const committed = await committedCloseDependentConflict(error, item.id, params.pmRoot);

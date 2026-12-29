@@ -260,7 +260,7 @@ describe("pm-urzubi explicit start composition", () => {
       // A scalar-only short alias is cleared by the scalar clear alone.
       expect(await nextSteps({ ...base, blocked_by: "missing" } as ItemMetadata))
         .toContain("pm update pm-x --unset blocked_by");
-      // An alias-kind edge naming the same blocker survives both the scalar clear and a literal removal.
+      // An edge of an older spelling survives the scalar clear, and one selector is offered for one row only.
       expect(await nextSteps({ ...base, blocked_by: "pm-missing", dependencies: [{ id: "pm-missing", kind: "depends_on" }] } as ItemMetadata))
         .toContain('pm get pm-x --fields "blocked_by,dependencies"');
       expect(await nextSteps({ ...base, dependencies: [{ id: "pm-missing", kind: "blocked_by" }, { id: "pm-missing", kind: "depends_on" }] } as ItemMetadata))
@@ -276,13 +276,16 @@ describe("pm-urzubi explicit start composition", () => {
         expect(await nextSteps({ ...base, blocked_by: "missing", dependencies: [{ id: "pm-missing", kind: "blocked_by", source_kind }] } as ItemMetadata))
           .toContain("pm update pm-x --unset blocked_by");
       }
-      // Removal selectors normalize ids and compare kinds literally: legacy rows get an inspection step.
+      // Removal selectors normalize ids, so a legacy short id gets an inspection step. A kind matches in any spelling.
       expect(await nextSteps({ ...base, dependencies: [{ id: "missing", kind: "blocked_by" }] } as ItemMetadata))
         .toContain('pm get pm-x --fields "blocked_by,dependencies"');
-      expect(await nextSteps({ ...base, dependencies: [{ id: "pm-missing", kind: "depends_on" }] } as ItemMetadata))
+      for (const kind of ["depends_on", "blocked_by"]) {
+        expect(await nextSteps({ ...base, dependencies: [{ id: "pm-missing", kind }] } as ItemMetadata))
+          .toContain('pm update pm-x --dep-remove "id=pm-missing,kind=blocked_by"');
+      }
+      // A comma would split the selector, so an address with one gets the inspection step.
+      expect(await nextSteps({ ...base, dependencies: [{ id: "https://example.com/a,b", kind: "blocked_by" }] } as ItemMetadata))
         .toContain('pm get pm-x --fields "blocked_by,dependencies"');
-      expect(await nextSteps({ ...base, dependencies: [{ id: "pm-missing", kind: "blocked_by" }] } as ItemMetadata))
-        .toContain('pm update pm-x --dep-remove "id=pm-missing,kind=blocked_by"');
       // Two rows naming one blocker (pm-missing and a legacy short missing) cannot both go with one selector.
       expect(await nextSteps({ ...base, dependencies: [{ id: "pm-missing", kind: "blocked_by" }, { id: "missing", kind: "blocked_by" }] } as ItemMetadata))
         .toContain('pm get pm-x --fields "blocked_by,dependencies"');

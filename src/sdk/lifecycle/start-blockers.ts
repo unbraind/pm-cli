@@ -11,6 +11,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { getActiveExtensionRegistrations } from "../../core/extensions/index.js";
+import { isBlockedByScalarSourceKind } from "../../core/item/dependency-reference.js";
 import { normalizeItemId } from "../../core/item/id.js";
 import { renderPmCommand } from "../../core/shared/command-line.js";
 import { normalizeStatusForRegistry } from "../../core/item/status.js";
@@ -23,7 +24,7 @@ import type { GovernanceStartBlockerEnforcement, ItemMetadata, PmSettings } from
 import { resolveDeclaredBlockers } from "../query/declared-blockers.js";
 import { resolveStartTaskInProgressStatus } from "../start-task-status.js";
 import { normalizeItemReference } from "../dependency-provenance.js";
-import { resolveCanonicalRelationshipKind } from "../relationships.js";
+import { storedRelationKind } from "./dependency-additions.js";
 
 /** Enforcement applied when `governance.start_blocker_enforcement` is unset. */
 export const START_BLOCKER_ENFORCEMENT_DEFAULT: GovernanceStartBlockerEnforcement = "strict";
@@ -49,9 +50,6 @@ function sameBlocker(reference: string, blockerId: string, idPrefix: string): bo
   return canonical(reference) === canonical(blockerId);
 }
 
-/** Source kinds of the blocked_by rows a `--blocked-by` scalar write derives (create and update). */
-const SCALAR_DERIVED_BLOCKED_BY_SOURCE_KINDS: ReadonlySet<string> = new Set(["cli:create:blocked_by", "cli:update:blocked_by"]);
-
 /**
  * Whether clearing the blocked_by scalar removes this dependency row (pm-4yxzvd).
  * It removes a literal blocked_by row whose stored id is the scalar's own text,
@@ -69,7 +67,7 @@ export function scalarClearRemovesDependency(
   const stored = dependency.id.trim().toLowerCase();
   if (stored === scalar.trim().toLowerCase()) return true;
   return stored === normalizeItemId(scalar.trim(), idPrefix).toLowerCase()
-    && SCALAR_DERIVED_BLOCKED_BY_SOURCE_KINDS.has(dependency.source_kind?.trim().toLowerCase() ?? "");
+    && isBlockedByScalarSourceKind(dependency.source_kind);
 }
 
 /**
@@ -80,28 +78,20 @@ export function scalarClearRemovesDependency(
  * prerequisites keep blocking and get their own step on the next refusal.
  */
 function unblockCommand(metadata: ItemMetadata, blockerId: string, idPrefix: string): string {
-  const dependencies = metadata.dependencies ?? [];
-  const edges = dependencies.filter((dependency) => dependency.kind === "blocked_by");
-  // An alias-kind edge (depends_on) naming this blocker survives both removals below, so only inspection is honest.
-  if (dependencies.some((dependency) => dependency.kind !== "blocked_by" && resolveCanonicalRelationshipKind(dependency.kind) === "blocked_by" && sameBlocker(dependency.id, blockerId, idPrefix))) {
-    return renderPmCommand(["get", metadata.id, "--fields", "blocked_by,dependencies"]);
+  const edges = (metadata.dependencies ?? []).filter((dependency) => storedRelationKind(dependency) === "blocked_by" && sameBlocker(dependency.id, blockerId, idPrefix));
+  const inspect = renderPmCommand(["get", metadata.id, "--fields", "blocked_by,dependencies"]);
+  if (typeof metadata.blocked_by === "string" && sameBlocker(metadata.blocked_by, blockerId, idPrefix)) {
+    // An edge of an older spelling (depends_on) survives the clear, so it gets the inspection step.
+    return edges.every((dependency) => scalarClearRemovesDependency(dependency, metadata.blocked_by, idPrefix))
+      ? renderPmCommand(["update", metadata.id, "--unset", "blocked_by"])
+      : inspect;
   }
-  const scalar = typeof metadata.blocked_by === "string" && sameBlocker(metadata.blocked_by, blockerId, idPrefix);
-  if (!scalar) {
-    // --dep-remove normalizes its selector id (normalizeItemReference) and compares kinds literally, so a
-    // row is removable by command only when it is a literal blocked_by row whose stored id survives that
-    // normalization unchanged; legacy short ids and alias kinds get an inspection step instead.
-    // One selector removes one row, so every row naming this blocker must be that single removable row.
-    const matching = edges.filter((dependency) => sameBlocker(dependency.id, blockerId, idPrefix));
-    return matching.length === 1 && matching.every((dependency) => dependency.id === normalizeItemReference(dependency.id, idPrefix, undefined))
-      ? renderPmCommand(["update", metadata.id, "--dep-remove", `id=${matching[0]!.id},kind=blocked_by`])
-      : renderPmCommand(["get", metadata.id, "--fields", "blocked_by,dependencies"]);
-  }
-  return edges
-    .filter((dependency) => sameBlocker(dependency.id, blockerId, idPrefix))
-    .every((dependency) => scalarClearRemovesDependency(dependency, metadata.blocked_by, idPrefix))
-    ? renderPmCommand(["update", metadata.id, "--unset", "blocked_by"])
-    : renderPmCommand(["get", metadata.id, "--fields", "blocked_by,dependencies"]);
+  // --dep-remove normalizes its selector id (normalizeItemReference), so a row is removable by command only
+  // when its stored id survives that unchanged and cannot be split at a comma or quote; a legacy short id gets
+  // the inspection step. One selector is offered for one row, so every row naming this blocker must be that row.
+  return edges.length === 1 && !/[",]/u.test(edges[0]!.id) && edges[0]!.id === normalizeItemReference(edges[0]!.id, idPrefix, undefined)
+    ? renderPmCommand(["update", metadata.id, "--dep-remove", `id=${edges[0]!.id},kind=blocked_by`])
+    : inspect;
 }
 
 /**

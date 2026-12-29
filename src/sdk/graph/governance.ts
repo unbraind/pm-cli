@@ -834,7 +834,7 @@ function collectDuplicateEdgeFindings(
 }
 
 /**
- * Collect storage-integrity findings for raw dependency rows whose exact
+ * Collect storage-integrity findings for raw dependency rows whose
  * identity is stored more than once on one holder. Graph edge-identity dedup
  * hides these from every assembled-graph surface (duplicate_edge only covers
  * cross-spelling parallels), so the audit reports them from the pre-assembly
@@ -849,7 +849,7 @@ function collectDuplicateRowFindings(
   // Public/JSON-parsed assemblies produced before duplicate-row governance may omit this field.
   for (const row of assembly.duplicateRows ?? []) {
     (row.legacy_terminal ? legacy : active).push(
-      `${row.holder_id} -> ${row.target_id} (${row.kind} x${row.occurrences})`,
+      `${row.holder_id} -> ${row.target_id} (${row.kind}${row.source_kind === undefined ? "" : ` from ${row.source_kind}`} x${row.occurrences})`,
     );
   }
   const findings: RelationshipAuditFinding[] = [];
@@ -859,10 +859,10 @@ function collectDuplicateRowFindings(
     maxSampleSize,
     "duplicate_dependency_row",
     "warning",
-    "One dependency row must be stored once per holder; identical repeated rows are a storage-layer defect invisible to the assembled graph.",
+    "One dependency row must be stored once per holder; rows that repeat it, or differ only in the source pm names itself, are a storage-layer defect invisible to the assembled graph.",
     (count) =>
-      `${count} exactly duplicated stored dependency row(s) on active holder(s)`,
-    "Remove the repeated rows so the dependency is stored exactly once; graph semantics are unchanged.",
+      `${count} repeated stored dependency row(s) on active holder(s)`,
+    'State the relation again: pm update <holder> --dep "id=<target>,kind=<kind>" keeps the first row and removes its repeats. Add source_kind=<source> when the finding names one, and --allow-unresolved-deps when the target no longer exists. Graph semantics are unchanged. Do not use this command for a target of this tracker that is stored without the id prefix: it writes the full id, which is another node. Inspect such rows, and when the full id is meant, state every relation of the holder with --replace-deps.',
   );
   appendFinding(
     findings,
@@ -872,7 +872,7 @@ function collectDuplicateRowFindings(
     "info",
     "Identical repeated dependency rows on terminal holders are historical storage noise with no scheduling effect.",
     (count) =>
-      `${count} exactly duplicated stored dependency row(s) on terminal holder(s)`,
+      `${count} repeated stored dependency row(s) on terminal holder(s)`,
     "Leave as history debt or clean up in a dedicated changelog-safe closed-item batch.",
   );
   return findings;

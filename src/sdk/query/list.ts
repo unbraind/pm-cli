@@ -74,6 +74,7 @@ import type { ItemMetadata, ItemStatus, ItemType } from "../../types/index.js";
 import type { SharedItemFilterOptions } from "./item-filter-options.js";
 import { LIST_FILTER_FLAG_CONTRACTS } from "../cli-contracts/flag-contracts.js";
 import { resolveWorkspaceRelationshipKindRegistry } from "../graph/assembly.js";
+import { READ_CALLED_BY_PROGRAM } from "../read-output/provenance.js";
 import {
   collectHierarchyRelations,
   indexHierarchyRelations,
@@ -1647,7 +1648,7 @@ function resolveListPageLimit(
 ): number | undefined {
   const explicitLimit = parseIntegerLimit(options.limit);
   if (explicitLimit !== undefined) return explicitLimit;
-  if (options.noTruncate === true) {
+  if (options.noTruncate === true || Reflect.get(options, READ_CALLED_BY_PROGRAM) === true) {
     return undefined;
   }
   return (
