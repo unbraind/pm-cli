@@ -487,7 +487,8 @@ on terminal ones) reports raw dependency rows whose identity is stored
 more than once on one holder. The same relation set by a create and an update is
 one row, because pm names those sources itself. Rows with a `source_kind` that a
 caller stated are repeats only when source, author and creation instant match ([pm-gh1928](../.agents/pm/issues/pm-gh1928.toon)). Stating
-the relation again removes the repeats. They are invisible to every assembled-graph projection
+the relation again removes the repeats, except for a target of this tracker that is stored without the id
+prefix: the command writes the full id, which is another node, so inspect such rows first. They are invisible to every assembled-graph projection
 because graph construction deduplicates edges by identity, so
 `collectDuplicateDependencyRows` scans the pre-assembly item rows carried on
 the assembly. `collectOrderingStorageContradictions` similarly scans raw rows

@@ -1,0 +1,21 @@
+id: pm-w35ygc
+title: "A lock file read between its creation and its first content counts as abandoned, so a waiting writer takes over a lock that was just taken"
+description: "acquireLock creates the lock file exclusively and writes the owner into it afterwards. A waiting writer that reads the file in between finds no content. The lock then has no time of creation, counts as infinitely old and is removed at once, whatever its real age. Both writers then believe that they own the item, until the fence of the first one refuses its commit."
+type: Issue
+status: open
+priority: 2
+tags[3]: concurrency,data-integrity,locks
+created_at: "2026-12-29T03:09:03.112Z"
+updated_at: "2026-12-29T03:09:03.112Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: A writer that meets an empty or half-written lock file younger than the grace period waits as for any other lock; an older one is recovered as today; a test holds the file empty for a moment while another writer waits and proves that neither writer fails; the lock acquisition time without contention stays the same
+parent: pm-doxj
+risk: medium
+confidence: 90
+severity: medium
+expected_result: The waiting writer waits until the owner is written
+actual_result: It removes the lock at once and the first writer fails with lock_lost
+files[1]{path,scope,note}:
+  src/core/lock/lock.ts,project,createLockFile and isStaleLock
+body: "## Observed\n\nWith an empty lock file created a moment earlier, `pm update <id> --title Changed` finishes in 0.4 s: it removes the file, takes the lock and writes. A lock with a complete owner of the same age makes it wait and then refuse.\n\nA hosted test run met the same rule on 2026-12-29: a spec overwrote a lock file in place, the waiting batch read it half written, took it over, and the spec then missed its file.\n\n## Where\n\n- `createLockFile` in `src/core/lock/lock.ts` opens the entry with `wx`, verifies it, reads the identity of the process, and only then writes the owner.\n- `isStaleLock` in the same file returns true for a lock without readable information, because its age is infinite.\n\n## What protects the data today\n\nThe fence checks the token before each commit, so the first writer gets `lock_lost` and does not write over the second. The cost is a failed command for a writer that did everything right.\n\n## Direction\n\n- Give a lock without readable content the age of its file: it is abandoned only after a short grace period, so a crash between the two steps is still recovered.\n- Or create the lock complete: write the owner to a file of its own and link it into place, where the file system supports that, as the cleanup gate already does."

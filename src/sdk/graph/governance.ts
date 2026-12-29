@@ -862,7 +862,7 @@ function collectDuplicateRowFindings(
     "One dependency row must be stored once per holder; rows that repeat it, or differ only in the source pm names itself, are a storage-layer defect invisible to the assembled graph.",
     (count) =>
       `${count} repeated stored dependency row(s) on active holder(s)`,
-    'For a target stored with its full id, state the relation again: pm update <holder> --dep "id=<target>,kind=<kind>" keeps the first row and removes its repeats. Add source_kind=<source> when the finding names one, and --allow-unresolved-deps when the target no longer exists. Graph semantics are unchanged. Do not use this command for a target stored without the id prefix: it writes the full id, which is another node. Inspect such rows, and when the full id is meant, state every relation of the holder with --replace-deps.',
+    'State the relation again: pm update <holder> --dep "id=<target>,kind=<kind>" keeps the first row and removes its repeats. Add source_kind=<source> when the finding names one, and --allow-unresolved-deps when the target no longer exists. Graph semantics are unchanged. Do not use this command for a target of this tracker that is stored without the id prefix: it writes the full id, which is another node. Inspect such rows, and when the full id is meant, state every relation of the holder with --replace-deps.',
   );
   appendFinding(
     findings,

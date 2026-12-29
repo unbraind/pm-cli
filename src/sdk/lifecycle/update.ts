@@ -85,7 +85,7 @@ import {
   describeRemovedDependencies,
   matchesDependencySelector,
 } from "./dependency-removal.js";
-import { addDependencies } from "./dependency-additions.js";
+import { addDependencies, mergeDependencies } from "./dependency-additions.js";
 import { readCompletionTime, settleCompletionTime } from "./completion-time.js";
 
 /**
@@ -2429,7 +2429,7 @@ function applyDependencyMutations(
   const { additions } = context.dependencyUpdates;
   if (context.dependencyRemovals.length > 0) {
     // An addition that a stored row or an earlier addition covers adds none, so a selector cannot match it.
-    const added = additions.filter((addition, index) => addDependencies(storedDependencies, additions.slice(0, index + 1)).includes(addition));
+    const { added } = mergeDependencies(storedDependencies, additions);
     assertDependencyRemovalSelectorsMatch([...storedDependencies, ...added], context.dependencyRemovals, document.metadata.id);
   }
   // A row this request removes does not stand for one that it adds.

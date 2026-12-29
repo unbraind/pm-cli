@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { statedDependencySourceKind } from "../../../../src/core/item/dependency-reference.js";
-import { addDependencies } from "../../../../src/sdk/lifecycle/dependency-additions.js";
+import { addDependencies, mergeDependencies } from "../../../../src/sdk/lifecycle/dependency-additions.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
 import type { Dependency } from "../../../../src/types/index.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
@@ -63,6 +63,16 @@ describe("adding a relation that is stored", () => {
     expect(addDependencies(imported, [row("import", later)])).toEqual([imported[0]]);
     // pm stores external as global, so both name one source.
     expect(addDependencies([row("external"), row("external")], [row("global", later)])).toEqual([row("external")]);
+  });
+
+  it("names the additions that gave a row of their own, and keeps the order of mixed relations", () => {
+    const stored = [row("cli:create:blocked_by"), row("import", { id: "pm-b" }), row("cli:create:dep", { id: "pm-c" })];
+    const fresh = [row("cli:update:dep", { id: "pm-d" }), row("import", { id: "pm-c" })];
+    const additions = [row("cli:update:dep", later), fresh[0]!, row("cli:update:dep", { id: "PM-D", ...later }), fresh[1]!, row("import", { id: "pm-c" })];
+    const { rows, added } = mergeDependencies(stored, additions);
+    expect(rows).toEqual([row("cli:update:dep"), stored[1], stored[2], ...fresh]);
+    expect(added).toEqual(fresh);
+    expect(mergeDependencies(stored, [])).toEqual({ rows: stored, added: [] });
   });
 
   it("leaves every row in its place, so a request that is repeated changes nothing", () => {
