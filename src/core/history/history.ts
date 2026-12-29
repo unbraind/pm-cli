@@ -39,6 +39,7 @@ import {
   appendHistoryEntryWithEventIndex,
   removeHistoryEventIndexForHistoryPath,
 } from "./event-index.js";
+import { historyAppendSeparator } from "./append-guard.js";
 import { classifyHistoryEvent } from "./event-classification.js";
 import { invalidateHistoryDriftCacheForPath } from "./drift-cache.js";
 import { PmCliError } from "../shared/errors.js";
@@ -890,7 +891,7 @@ async function appendHistoryLineWithIdentityReservation(historyPath: string, lin
     record = null;
   }
   if (!isRecord(record) || record.op !== "create") {
-    await appendLineAtomic(historyPath, line);
+    await appendLineAtomic(historyPath, `${await historyAppendSeparator(historyPath)}${line}`);
     return;
   }
   await fs.mkdir(path.dirname(historyPath), { recursive: true });

@@ -2,9 +2,9 @@
  * @module sdk/history/salvage
  * Recover an invalid JSONL suffix while preserving every verified prefix byte.
  */
-import { isUtf8 } from "node:buffer";
 import { resolveHistoryHashAlgorithm } from "../../core/history/digest.js";
 import { readFile } from "node:fs/promises";
+import path from "node:path";
 import {
   isFileMissingError,
   readFileIfExists,
@@ -12,6 +12,7 @@ import {
 import { acquireLock } from "../../core/lock/lock.js";
 import {
   createHistoryEntry,
+  hashDocumentVerificationCandidates,
   sealHistoryRecord,
   type HistoryItemHashVersion,
 } from "../../core/history/history.js";
@@ -30,10 +31,6 @@ import {
 } from "../../core/history/replay.js";
 import { SUPPORTED_HISTORY_ITEM_HASH_VERSIONS } from "../../core/history/history.js";
 import { findFirstMergeConflictMarker } from "../../core/shared/conflict-markers.js";
-import {
-  describeHistoryRecordDefect,
-  isNonRecordScalar,
-} from "../../core/history/read.js";
 import { EMPTY_CANONICAL_DOCUMENT, EXIT_CODE } from "../../core/shared/constants.js";
 import {
   advanceItemMutationPreconditions,
@@ -41,7 +38,9 @@ import {
   assertItemRevisionExpectationsOnUnreadable,
 } from "../../core/store/item-mutation-precondition.js";
 import { PmCliError } from "../../core/shared/errors.js";
+import { renderPmCommand } from "../../core/shared/command-line.js";
 import { sha256Hex } from "../../core/shared/serialization.js";
+import { trackerScopeArgs } from "../../core/store/paths.js";
 import { nowIso } from "../../core/shared/time.js";
 import {
   runActiveOnReadHooks,
@@ -58,6 +57,7 @@ import type {
   PmSettings,
 } from "../../types/index.js";
 import type { HistorySubject } from "../history-redact.js";
+import { applySalvageCuts, scanSalvageLines, type SalvageCut, type SalvageScan } from "./salvage-lines.js";
 import type {
   HistoryRepairCommandOptions,
   HistoryRepairResult,
@@ -65,9 +65,9 @@ import type {
 
 /** Evidence describing only the discarded bytes, without retaining their contents. */
 export interface HistorySalvageReceipt {
-  /** One-based physical line of the first discarded line: a non-record line or the start of the invalid suffix. */
+  /** One-based physical line of the first change: a line removed or taken apart, or the start of the invalid suffix. */
   first_invalid_line: number;
-  /** UTF-8 bytes removed, counting non-record lines and the invalid suffix. */
+  /** Bytes removed, counting non-record lines, incomplete records, padding and the invalid suffix. */
   discarded_bytes: number;
   /** SHA-256 of the removed bytes, concatenated in file order, for local backup comparison. */
   discarded_sha256: string;
@@ -75,66 +75,10 @@ export interface HistorySalvageReceipt {
   retained_entries: number;
   /** Lines removed before the invalid suffix because their JSON value (null, a boolean or a number) cannot hold a record; absent when none. */
   non_record_lines?: number;
-}
-
-/** One salvage decision for a physical line. */
-type SalvageLine =
-  | { kind: "record"; entry: HistoryEntry }
-  | { kind: "invalid" }
-  | { kind: "non_record" };
-
-/** Decode a whole record or identify a disposable line without hiding a valid record. */
-function decodeSalvageLine(line: string): SalvageLine {
-  // Judge the same trimmed text the shared reader parses (it drops a BOM and
-  // surrounding whitespace); the caller keeps the original bytes and offsets.
-  const text = line.trim();
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    // A complete record followed by crash padding is not a disposable line.
-    // Refuse instead of silently dropping that record along with the padding.
-    if (text.startsWith("{") && text.includes("}")) {
-      throw new PmCliError(
-        "History salvage cannot discard a potentially complete record with trailing corruption.",
-        EXIT_CODE.CONFLICT,
-        { code: "history_salvage_refused" },
-      );
-    }
-    return { kind: "invalid" };
-  }
-  // A JSON null, boolean or number cannot encode a record, so removing it
-  // conceals nothing; a string, array or partial object might, so it refuses.
-  if (isNonRecordScalar(parsed)) return { kind: "non_record" };
-  if (describeHistoryRecordDefect(parsed) !== null) {
-    throw new PmCliError(
-      "History salvage would conceal interior corruption or a malformed record.",
-      EXIT_CODE.CONFLICT,
-      {
-        code: "history_salvage_refused",
-        required:
-          "Recover the damaged record from version control or a backup; no bytes were changed.",
-      },
-    );
-  }
-  const entry = parsed as Partial<HistoryEntry>;
-  if (
-    !Array.isArray(entry.patch) ||
-    ![
-      entry.ts,
-      entry.author,
-      entry.op,
-      entry.before_hash,
-      entry.after_hash,
-    ].every((field) => typeof field === "string")
-  ) {
-    throw new PmCliError(
-      "History salvage requires complete history records before the invalid tail.",
-      EXIT_CODE.CONFLICT,
-      { code: "history_salvage_refused" },
-    );
-  }
-  return { kind: "record", entry: entry as HistoryEntry };
+  /** Records removed because they stop before their end, alone on a line or with the next record behind them on it; absent when none. */
+  incomplete_records?: number;
+  /** Records that stood on one line with the record before them and got a line of their own; absent when none. */
+  separated_records?: number;
 }
 
 /** The newest epoch a retained record declares, for a stream whose chain does not verify. */
@@ -147,13 +91,14 @@ function newestDeclaredEpoch(entries: readonly HistoryEntry[]): HistoryItemHashV
 /**
  * Select the records to keep. Discarding an invalid suffix requires a
  * hash-verified prefix, because truncation must not cut a chain whose damage
- * it cannot see. Removing only lines that cannot hold a record conceals
- * nothing, so it keeps a chain that does not verify and reports the verdict:
- * the chain fault is left to history-repair (pm-rpucvb). Any parseable JSON
- * after the first invalid line makes the corruption interior and therefore
- * unsalvageable by truncation.
+ * it cannot see. Removing only what cannot hold a complete record, such as a
+ * JSON number or a record cut off before its end, conceals nothing, so it keeps
+ * a chain that does not verify and reports the verdict: the chain fault is left
+ * to history-repair (pm-rpucvb, pm-lluzjs). Any parseable JSON after the first
+ * invalid line makes the corruption interior and therefore unsalvageable by
+ * truncation.
  */
-export function inspectHistoryTail(raw: string): {
+export function inspectHistoryTail(stream: string | Uint8Array): {
   entries: HistoryEntry[];
   prefix: string;
   receipt: HistorySalvageReceipt | null;
@@ -162,7 +107,8 @@ export function inspectHistoryTail(raw: string): {
   /** Chain verdict for the retained records. */
   verification: { ok: boolean; errors: string[] };
 } {
-  if (findFirstMergeConflictMarker(raw)) {
+  const raw = Buffer.from(stream);
+  if (findFirstMergeConflictMarker(raw.toString("utf8"))) {
     throw new PmCliError(
       "Resolve history merge conflicts before salvage.",
       EXIT_CODE.CONFLICT,
@@ -174,53 +120,13 @@ export function inspectHistoryTail(raw: string): {
   return {
     entries: scan.entries,
     ...judged,
-    ...selectSalvagedBytes(raw, scan.nonRecord, scan.invalidOffset, scan.invalidLine, scan.entries.length),
+    ...selectSalvagedBytes(raw, scan),
   };
-}
-
-/** Line-level salvage decisions for one stream. */
-interface SalvageScan {
-  entries: HistoryEntry[];
-  nonRecord: Array<{ start: number; end: number; line: number }>;
-  invalidOffset: number | undefined;
-  invalidLine: number;
-}
-
-/** Classify every physical line; a record after the first invalid line refuses. */
-function scanSalvageLines(raw: string): SalvageScan {
-  const scan: SalvageScan = { entries: [], nonRecord: [], invalidOffset: undefined, invalidLine: 0 };
-  let offset = 0;
-  for (const [index, line] of raw.split("\n").entries()) {
-    const start = offset;
-    offset += line.length + 1;
-    if (!line.trim()) continue;
-    const decoded = decodeSalvageLine(line);
-    if (decoded.kind === "record") {
-      if (scan.invalidOffset !== undefined) {
-        throw new PmCliError(
-          "History salvage would discard a record or conceal interior corruption.",
-          EXIT_CODE.CONFLICT,
-          {
-            code: "history_salvage_refused",
-            required:
-              "Recover the damaged record from version control or a backup; no bytes were changed.",
-          },
-        );
-      }
-      scan.entries.push(decoded.entry);
-    } else if (decoded.kind === "non_record" && scan.invalidOffset === undefined) {
-      scan.nonRecord.push({ start, end: Math.min(offset, raw.length), line: index + 1 });
-    } else if (scan.invalidOffset === undefined) {
-      scan.invalidOffset = start;
-      scan.invalidLine = index + 1;
-    }
-  }
-  return scan;
 }
 
 /**
  * Judge the retained records. Discarding an invalid suffix needs a verified
- * chain; removing only non-record lines keeps whatever chain remains.
+ * chain; removing only what holds no complete record keeps whatever chain remains.
  */
 function judgeRetainedChain(scan: SalvageScan): {
   itemHashVersion: HistoryItemHashVersion | undefined;
@@ -228,8 +134,8 @@ function judgeRetainedChain(scan: SalvageScan): {
 } {
   const verification = verifyHistoryChainWithVersion(scan.entries);
   const verified = verification.ok && verification.item_hash_version !== undefined;
-  const removesOnlyNonRecordLines = scan.invalidOffset === undefined && scan.nonRecord.length > 0;
-  if (!removesOnlyNonRecordLines && (scan.entries.length === 0 || !verified)) {
+  const concealsNothing = scan.invalidOffset === undefined && scan.cuts.length > 0;
+  if (!concealsNothing && (scan.entries.length === 0 || !verified)) {
     const nothingToDiscard = scan.entries.length > 0 && scan.invalidOffset === undefined;
     throw new PmCliError(
       "History salvage requires a nonempty verified prefix.",
@@ -350,37 +256,22 @@ function replayRetainedRecords(
   return { final: replay, lastItem };
 }
 
-/** Bytes kept and the receipt for those removed: non-record lines plus the invalid suffix. */
-function selectSalvagedBytes(
-  raw: string,
-  nonRecord: ReadonlyArray<{ start: number; end: number; line: number }>,
-  invalidOffset: number | undefined,
-  invalidLine: number,
-  retainedEntries: number,
-): { prefix: string; receipt: HistorySalvageReceipt | null } {
-  const retainedEnd = invalidOffset ?? raw.length;
-  const discarded = [
-    ...nonRecord.map(({ start, end }) => raw.slice(start, end)),
-    raw.slice(retainedEnd),
-  ].join("");
-  let prefix = "";
-  let cursor = 0;
-  for (const { start, end } of nonRecord) {
-    prefix += raw.slice(cursor, start);
-    cursor = end;
-  }
-  prefix += raw.slice(cursor, retainedEnd);
-  // A removed final line can leave the last kept record without its newline.
-  if (prefix !== "" && !prefix.endsWith("\n")) prefix += "\n";
-  if (discarded === "") return { prefix, receipt: null };
+/** Text kept and the receipt for the bytes removed; null when the stream needs nothing. */
+function selectSalvagedBytes(raw: Buffer, scan: SalvageScan): { prefix: string; receipt: HistorySalvageReceipt | null } {
+  const { kept, removed } = applySalvageCuts(raw, scan);
+  // Every kept line was judged as UTF-8, so decoding the kept bytes loses none.
+  const prefix = kept.toString("utf8");
+  if (scan.cuts.length === 0 && scan.invalidOffset === undefined) return { prefix, receipt: null };
+  const count = (kind: SalvageCut["kind"]): number => scan.cuts.filter((cut) => cut.kind === kind).length;
+  const counts = { non_record_lines: count("non_record"), incomplete_records: count("incomplete"), separated_records: count("separator") };
   return {
     prefix,
     receipt: {
-      first_invalid_line: nonRecord[0]?.line ?? invalidLine,
-      discarded_bytes: Buffer.byteLength(discarded),
-      discarded_sha256: sha256Hex(discarded),
-      retained_entries: retainedEntries,
-      ...(nonRecord.length > 0 ? { non_record_lines: nonRecord.length } : {}),
+      first_invalid_line: scan.cuts[0]?.line ?? scan.invalidLine,
+      discarded_bytes: removed.length,
+      discarded_sha256: sha256Hex(removed),
+      retained_entries: scan.entries.length,
+      ...Object.fromEntries(Object.entries(counts).filter(([, value]) => value > 0)),
     },
   };
 }
@@ -433,23 +324,14 @@ function assertSalvageRevision(pmRoot: string, id: string, ownership: Awaited<Re
   return live;
 }
 
-/** Refuse lossy decoding so suffix receipts and rollback always describe original bytes. */
-async function readSalvageStream(historyPath: string): Promise<string | null> {
-  let bytes: Buffer;
+/** Read the bytes themselves, so the receipt and a rollback always describe the original stream. */
+async function readSalvageStream(historyPath: string): Promise<Buffer | null> {
   try {
-    bytes = await readFile(historyPath);
+    return await readFile(historyPath);
   } catch (error) {
     if (isFileMissingError(error)) return null;
     throw error;
   }
-  if (!isUtf8(bytes)) {
-    throw new PmCliError(
-      "History salvage requires UTF-8 input; recover binary corruption from a byte-preserving backup.",
-      EXIT_CODE.CONFLICT,
-      { code: "history_salvage_refused" },
-    );
-  }
-  return bytes.toString("utf8");
 }
 
 /** Salvage one explicitly selected stream under its normal ownership and lock policy. */
@@ -489,7 +371,7 @@ export async function salvageHistoryTail(params: {
   const replayed = replayRetainedRecords(subject.id, selected);
   const document = replayToItemDocument(replayed.final);
   // Plan the salvaged stream now, so a preview refuses exactly where the write would; nothing to remove plans nothing.
-  const nextHistoryRaw = selected.receipt === null ? raw : salvagedStream(selected, author, options.message);
+  const nextHistoryRaw = selected.receipt === null ? selected.prefix : salvagedStream(selected, author, options.message);
   const ownership = await readSalvageOwnership(subject.located, settings, replayToItemDocument(replayed.lastItem));
   assertJudgeableSalvageOwner(subject.id, ownership.document, options.force === true);
   const warnings = checkHistoryRewriteOwnership({
@@ -523,7 +405,7 @@ export async function salvageHistoryTail(params: {
       const currentItem = located
         ? await readFileIfExists(located.itemPath)
         : null;
-      if (currentRaw !== raw || currentItem !== ownership.itemRaw) {
+      if (currentRaw?.equals(raw) !== true || currentItem !== ownership.itemRaw) {
         // A peer moved the item while this salvage waited: a stale declared revision refuses typed first.
         // Read the item where it is now: a peer may have moved, deleted or restored it during the wait.
         assertSalvageRevision(params.pmRoot, subject.id, await readSalvageOwnership(located, settings, document));
@@ -551,25 +433,45 @@ export async function salvageHistoryTail(params: {
       await release();
     }
   }
-  return reportSalvage(subject, selected, { changed, dryRun, warnings });
+  return reportSalvage(subject, selected, { changed, dryRun, warnings, live: ownership.live });
 }
 
-/** Name the repair a salvaged stream still needs: a chain repair, or a rebuild of a stream left without a record. */
-function salvageFollowUp(subject: HistorySubject, selected: ReturnType<typeof inspectHistoryTail>): string[] {
+/**
+ * Whether the item holds a state its last kept record does not. A write changes
+ * the item before it records the change, so one that was cut off in between
+ * leaves the item ahead of its history.
+ */
+function isItemAheadOfHistory(live: ItemDocument | null, selected: ReturnType<typeof inspectHistoryTail>): boolean {
+  if (live === null || selected.itemHashVersion === undefined) return false;
+  const last = selected.entries.at(-1)!;
+  return !hashDocumentVerificationCandidates(live, selected.itemHashVersion, resolveHistoryHashAlgorithm(last.hash_algorithm)).includes(last.after_hash);
+}
+
+/**
+ * Name the repair a salvaged stream still needs: a chain repair, a record of
+ * the change the item already holds, or a rebuild of a stream left without a
+ * record.
+ */
+function salvageFollowUp(subject: HistorySubject, selected: ReturnType<typeof inspectHistoryTail>, live: ItemDocument | null): string[] {
+  const scope = trackerScopeArgs(path.dirname(path.dirname(subject.historyPath)));
+  const repair = (...flags: string[]): string => renderPmCommand([...scope, "history-repair", subject.id, ...flags]);
   if (selected.entries.length === 0) {
-    return subject.located === null ? [] : [`history_stream_empty:${subject.id}:run pm history-repair ${subject.id}`];
+    return subject.located === null ? [] : [`history_stream_empty:${subject.id}:run ${repair()}`];
   }
   // Health previews both repairs to choose; the append-only refusal itself names the rewriting preview.
-  return selected.verification.ok
-    ? []
-    : [`history_chain_unverified:${subject.id}:run pm history-repair ${subject.id} --append-only --dry-run, or pm history-repair ${subject.id} --dry-run when a bridge refuses`];
+  if (selected.verification.ok) {
+    return isItemAheadOfHistory(live, selected)
+      ? [`history_item_ahead:${subject.id}:the item holds a change its history does not record, run ${repair("--append-only")}`]
+      : [];
+  }
+  return [`history_chain_unverified:${subject.id}:run ${repair("--append-only", "--dry-run")}, or ${repair("--dry-run")} when a bridge refuses`];
 }
 
 /** Render the public repair result for a salvage preview or application. */
 function reportSalvage(
   subject: HistorySubject,
   selected: ReturnType<typeof inspectHistoryTail>,
-  outcome: { changed: boolean; dryRun: boolean; warnings: string[] },
+  outcome: { changed: boolean; dryRun: boolean; warnings: string[]; live: ItemDocument | null },
 ): HistoryRepairResult {
   const version = selected.itemHashVersion;
   const { ok, errors } = selected.verification;
@@ -608,7 +510,7 @@ function reportSalvage(
     },
     ...(selected.receipt ? { salvage: selected.receipt } : {}),
     // The fault salvage leaves is named with the repair that fixes it (pm-rpucvb, pm-3os5p6).
-    warnings: [...outcome.warnings, ...salvageFollowUp(subject, selected)],
+    warnings: [...outcome.warnings, ...salvageFollowUp(subject, selected, outcome.live)],
     generated_at: nowIso(),
   };
 }

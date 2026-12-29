@@ -12,16 +12,18 @@
  */
 import fs from "node:fs/promises";
 import path from "node:path";
-import { readFileIfExists } from "../../core/fs/fs-utils.js";
+import { INVALID_UTF8_REASON, isFileMissingError, readFileIfExists, decodeUtf8File } from "../../core/fs/fs-utils.js";
 import {
   parseItemDocument,
   type ItemDocumentFormatOptions,
 } from "../../core/item/item-format.js";
 import { findFirstMergeConflictMarker } from "../../core/shared/conflict-markers.js";
+import { PmCliError } from "../../core/shared/errors.js";
 import {
   getSettingsPath,
   ITEM_FILE_EXTENSIONS,
 } from "../../core/store/paths.js";
+import { findUnregisteredItems, unregisteredItemSchema, type UnregisteredItemFolder } from "../../core/store/unregistered-items.js";
 import type { HistoryEntry } from "../../types/index.js";
 
 /** Documents one unreadable item-file finding surfaced by the storage-integrity check. */
@@ -30,6 +32,8 @@ export interface UnreadableItemFileRow {
   path: string;
   /** Item id derived from the file name. */
   id: string;
+  /** Why the item reader leaves the file out: its encoding, a parse failure, a failed read, or another id inside. */
+  reason: string;
 }
 
 /** Documents one history-stream finding surfaced by the storage-integrity check. */
@@ -80,6 +84,10 @@ export interface StorageIntegrityScanResult {
   parsed_items: number;
   /** Item files whose ids the standard read path could not parse (silently skipped elsewhere). */
   unreadable_item_files: UnreadableItemFileRow[];
+  /** Folders that exist and could not be listed, so the items in them are unknown (pm-hz2o6h). */
+  unreadable_item_folders: string[];
+  /** Folders with items of a type that nothing registers, which every read leaves out (pm-gh1933). */
+  unregistered_type_folders: UnregisteredItemFolder[];
   /** Ids claimed by more than one item document (post-merge add/add id collisions across type folders or format variants; GH-600). */
   duplicate_item_ids: DuplicateItemIdRow[];
   /** Number of history streams scanned. */
@@ -106,24 +114,33 @@ export interface StorageIntegrityItemParseOptions {
   extensionFieldNames?: readonly string[];
 }
 
+/** One item file, by its name in the folder of a type. */
+interface ItemFileOnDisk {
+  relativePath: string;
+  id: string;
+}
+
 async function listItemFilesOnDisk(
   pmRoot: string,
   typeToFolder: Record<string, string>,
-): Promise<Array<{ relativePath: string; id: string }>> {
+): Promise<{ files: ItemFileOnDisk[]; unreadableFolders: string[] }> {
   const folders = [...new Set(Object.values(typeToFolder))];
-  const found: Array<{ relativePath: string; id: string }> = [];
+  const files: ItemFileOnDisk[] = [];
+  const unreadableFolders: string[] = [];
   await Promise.all(
     folders.map(async (folder) => {
       let entries: string[];
       try {
         entries = await fs.readdir(path.join(pmRoot, folder));
-      } catch {
+      } catch (error: unknown) {
+        // A type without items has no folder. Any other failure hides items.
+        if (!isFileMissingError(error)) unreadableFolders.push(folder);
         return;
       }
       for (const entry of entries) {
         for (const extension of ITEM_FILE_EXTENSIONS) {
           if (entry.toLowerCase().endsWith(extension)) {
-            found.push({
+            files.push({
               relativePath: `${folder}/${entry}`,
               id: entry.slice(0, -extension.length),
             });
@@ -133,9 +150,69 @@ async function listItemFilesOnDisk(
       }
     }),
   );
-  return found.sort((left, right) =>
-    left.relativePath.localeCompare(right.relativePath),
-  );
+  return {
+    files: files.sort((left, right) =>
+      left.relativePath.localeCompare(right.relativePath),
+    ),
+    unreadableFolders,
+  };
+}
+
+/** Longest reason a finding repeats from the parser. */
+const MAX_REASON_LENGTH = 240;
+
+/** Say in one line why the reader refuses a file, without the absolute path of the workspace. */
+function describeUnreadableItem(error: unknown): string {
+  if (error instanceof Error && error.message === INVALID_UTF8_REASON) return INVALID_UTF8_REASON;
+  if (error instanceof PmCliError) {
+    const [line] = error.message.split("\n");
+    return line!.length > MAX_REASON_LENGTH ? `${line!.slice(0, MAX_REASON_LENGTH)}…` : line!;
+  }
+  return describeFileReadFailure("the item file", error);
+}
+
+/** Read one item file as the item reader does, and say why a listing leaves it out; undefined when it does not. */
+async function findUnreadableReason(
+  pmRoot: string,
+  file: ItemFileOnDisk,
+  parsedItemIds: ReadonlySet<string>,
+  itemParseOptions: StorageIntegrityItemParseOptions,
+): Promise<string | undefined> {
+  const absolutePath = path.join(pmRoot, file.relativePath);
+  try {
+    const document = parseItemDocument(decodeUtf8File(await fs.readFile(absolutePath)), {
+      format: absolutePath.toLowerCase().endsWith(".md")
+        ? "json_markdown"
+        : "toon",
+      schema: itemParseOptions.schema,
+      extensionFieldNames: itemParseOptions.extensionFieldNames,
+    });
+    if (parsedItemIds.has(file.id)) return undefined;
+    return document.metadata.id === file.id
+      ? "the listing left the item out"
+      : `the file holds the item ${document.metadata.id}`;
+  } catch (error: unknown) {
+    return describeUnreadableItem(error);
+  }
+}
+
+/** How many item files are open at a time, so a limit on open files makes none of them unreadable. */
+const READ_BATCH = 64;
+
+/** Read each of these files as the item its name gives, and name the ones that cannot be read. */
+async function findUnreadableItemFiles(
+  pmRoot: string,
+  files: readonly ItemFileOnDisk[],
+  parsedItemIds: ReadonlySet<string>,
+  itemParseOptions: StorageIntegrityItemParseOptions,
+): Promise<UnreadableItemFileRow[]> {
+  const rows: UnreadableItemFileRow[] = [];
+  for (let start = 0; start < files.length; start += READ_BATCH) {
+    const batch = files.slice(start, start + READ_BATCH);
+    const reasons = await Promise.all(batch.map((file) => findUnreadableReason(pmRoot, file, parsedItemIds, itemParseOptions)));
+    rows.push(...batch.flatMap(({ relativePath, id }, index) => (reasons[index] === undefined ? [] : [{ path: relativePath, id, reason: reasons[index] }])));
+  }
+  return rows;
 }
 
 interface HistoryStreamScanAccumulator {
@@ -377,7 +454,8 @@ export async function scanStorageIntegrity(
   typeToFolder: Record<string, string>,
   itemParseOptions: StorageIntegrityItemParseOptions = {},
 ): Promise<StorageIntegrityScanResult> {
-  const itemFiles = await listItemFilesOnDisk(pmRoot, typeToFolder);
+  const { files: itemFiles, unreadableFolders } = await listItemFilesOnDisk(pmRoot, typeToFolder);
+  const unregistered = await findUnregisteredItems(pmRoot, typeToFolder, itemParseOptions.schema);
   const idsOnDisk = new Set(itemFiles.map((file) => file.id));
   const pathsById = new Map<string, string[]>();
   for (const file of itemFiles) {
@@ -395,28 +473,12 @@ export async function scanStorageIntegrity(
       paths: [...paths].sort((left, right) => left.localeCompare(right)),
     }))
     .sort((left, right) => left.id.localeCompare(right.id));
-  const unreadableItemFiles = (
-    await Promise.all(
-      itemFiles.map(async (file): Promise<UnreadableItemFileRow | null> => {
-        if (!parsedItemIds.has(file.id)) {
-          return { path: file.relativePath, id: file.id };
-        }
-        try {
-          const absolutePath = path.join(pmRoot, file.relativePath);
-          parseItemDocument(await fs.readFile(absolutePath, "utf8"), {
-            format: absolutePath.toLowerCase().endsWith(".md")
-              ? "json_markdown"
-              : "toon",
-            schema: itemParseOptions.schema,
-            extensionFieldNames: itemParseOptions.extensionFieldNames,
-          });
-          return null;
-        } catch {
-          return { path: file.relativePath, id: file.id };
-        }
-      }),
-    )
-  ).filter((row): row is UnreadableItemFileRow => row !== null);
+  // No listing holds the items of an unregistered type, so each of their files only has to be readable and hold its own item.
+  const unregisteredFiles = unregistered.item_files.map((relativePath) => ({ relativePath, id: path.parse(relativePath).name }));
+  const unreadableItemFiles = [
+    ...(await findUnreadableItemFiles(pmRoot, itemFiles, parsedItemIds, itemParseOptions)),
+    ...(await findUnreadableItemFiles(pmRoot, unregisteredFiles, new Set(unregisteredFiles.map(({ id }) => id)), { schema: unregisteredItemSchema(itemParseOptions.schema) })),
+  ];
   // "Live" for resurrection detection means an item file exists on disk —
   // deleted items keep their history stream but lose the document, so a
   // delete-terminated stream is only suspicious when the document is back.
@@ -427,6 +489,8 @@ export async function scanStorageIntegrity(
     item_ids_on_disk: idsOnDisk.size,
     parsed_items: parsedItemIds.size,
     unreadable_item_files: unreadableItemFiles,
+    unreadable_item_folders: [...unreadableFolders, ...unregistered.unreadable_folders].sort(),
+    unregistered_type_folders: unregistered.folders,
     duplicate_item_ids: duplicateItemIds,
     history_streams_scanned: historyScan.scanned,
     history_conflict_marker_streams: historyScan.conflictMarkers,

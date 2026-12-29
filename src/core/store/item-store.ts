@@ -34,6 +34,7 @@ import {
 import { PmCliError } from "../shared/errors.js";
 import { levenshteinDistanceWithinLimit } from "../shared/levenshtein.js";
 import { appendHistoryEntry, createHistoryEntry } from "../history/history.js";
+import { historyAppendSeparator } from "../history/append-guard.js";
 import { enforceHistoryStreamPolicyForItem } from "../history/history-stream-policy.js";
 import {
   canonicalDocument,
@@ -1181,6 +1182,7 @@ async function mutateLockedItem(
       commandLabel: params.op,
     });
     const historyPath = getHistoryPath(params.pmRoot, located.id);
+    await historyAppendSeparator(historyPath, document.metadata.id);
     // Storage overrides are extension code that may persist the payload, so
     // they run inside the fence: a refused commit never reaches them.
     const committed = await commitLockedItemWrite(
@@ -1504,6 +1506,7 @@ export async function deleteItem(params: {
       }),
     });
     const historyPath = getHistoryPath(params.pmRoot, located.id);
+    await historyAppendSeparator(historyPath, document.metadata.id);
     const runDeleteOverride = () =>
       resolveItemStoreDeleteOverride({
         op: "delete",

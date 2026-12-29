@@ -16,7 +16,7 @@ import { parseItemDocument } from "../item/item-format.js";
 import { ITEM_FILE_KEYS, isStoredUnderItemFileKey } from "../schema/runtime-schema.js";
 import { evictOldestMemoEntries } from "../shared/memo.js";
 import { ownCopy } from "../shared/own-copy.js";
-import { isFileMissingError, writeFileAtomic } from "../fs/fs-utils.js";
+import { decodeUtf8File, isFileMissingError, writeFileAtomic } from "../fs/fs-utils.js";
 import { acquireLock } from "../lock/lock.js";
 import { ITEM_FILE_EXTENSIONS, getItemFormatFromPath } from "./paths.js";
 import {
@@ -32,8 +32,9 @@ import type {
 } from "../../types/index.js";
 
 // 9: status resolution follows the last declaration to a fixpoint and resolves workflow roles, so entries resolved by
-// the earlier rule are rebuilt (pm-bivcrl).
-const CACHE_VERSION = 9;
+// the earlier rule are rebuilt (pm-bivcrl). 10: an item file that is not UTF-8 is unreadable, and an earlier release may
+// have kept one with replacement characters (pm-hz2o6h).
+const CACHE_VERSION = 10;
 /** Minimum item count at which derived-index mutations use cross-process locking. */
 export const DEFAULT_DERIVED_INDEX_MINIMUM_ITEMS = 500;
 const DERIVED_INDEX_LOCK_ID = "metadata-derived-index";
@@ -726,6 +727,8 @@ interface DocumentCacheReadContext {
   pmRoot: string;
   preferredFormat: ItemFormat | undefined;
   warnings: string[] | undefined;
+  /** The warnings of what the read leaves out; with one, its rows are not the whole tracker. */
+  omissions: string[];
   schema: RuntimeSchemaSettings | undefined;
   extensionFieldNames: readonly string[];
   includeBody: boolean;
@@ -933,8 +936,8 @@ async function readCachedDocumentParts(
     };
   }
 
-  const raw = await fs.readFile(filePath, "utf8");
-  const parsed = parseItemDocument(raw, {
+  // The read of one item refuses a file that is not UTF-8, so a list must not show it either (pm-hz2o6h).
+  const parsed = parseItemDocument(decodeUtf8File(await fs.readFile(filePath)), {
     format: itemFormat,
     schema: context.schema,
     extensionFieldNames: context.extensionFieldNames,
@@ -1035,7 +1038,7 @@ async function processCachedDocumentFile(
     recordCachedDocumentCandidate(filePath, relativePath, context, parts);
   } catch {
     appendWarning(
-      context.warnings,
+      context.omissions,
       `item_list_item_read_failed:${folder}/${path.basename(filePath)}`,
     );
   }
@@ -1123,6 +1126,8 @@ async function persistMetadataCacheIfNeeded(params: {
   state: DocumentCacheMutableState;
   minimumIndexedItems: number;
   includeCollections: boolean;
+  /** The read left out an item or a folder it could not read, so its rows are not the whole tracker. */
+  incomplete: boolean;
 }): Promise<void> {
   const metadataDirty =
     params.state.misses.metadata ||
@@ -1132,13 +1137,16 @@ async function persistMetadataCacheIfNeeded(params: {
       params.existingCache?.directory_signatures,
       params.directorySignatures,
     );
+  // An index vouches for the whole tracker without a warning, so a read that left something out withdraws it, and
+  // every read checks the files until nothing is left out. What it parsed stays cached (pm-hz2o6h).
+  if (params.incomplete && (await loadDerivedIndexManifest(params.pmRoot)) !== null) await withdrawItemMetadataDerivedIndex(params.pmRoot);
   if (
     !metadataDirty &&
     params.existingCache !== null &&
     params.existingCache.context_fingerprint === params.contextFingerprint &&
     // A retained context's cache (a schema restored after another was indexed) is current, but the published index
     // may still be the other context's, which this context's readers refuse: republish it (pm-bivcrl).
-    (await publishedUnderContext(params.pmRoot, params.contextFingerprint, params))
+    (params.incomplete || (await publishedUnderContext(params.pmRoot, params.contextFingerprint, params)))
   ) {
     return;
   }
@@ -1150,6 +1158,7 @@ async function persistMetadataCacheIfNeeded(params: {
       directory_signatures: params.directorySignatures,
       entries: params.state.newEntries,
     });
+    if (params.incomplete) return;
     const manifest: DerivedIndexManifest = {
       version: CACHE_VERSION,
       context_fingerprint: params.contextFingerprint,
@@ -1372,7 +1381,7 @@ export async function readItemMetadataDerivedIndexStateUnder(
   }
   const delta = await loadDerivedIndexDelta(pmRoot);
   if (delta.invalid) {
-    await removeDerivedIndexFiles(pmRoot);
+    await removeDerivedIndexFiles(pmRoot).catch(() => {});
     return null;
   }
   const published = publishedGeneration(manifest, delta.envelope);
@@ -1743,6 +1752,30 @@ export async function listAllDocumentCandidatesCached(
   return candidates.map((candidate) => ({ ...candidate, metadata: ownCopy(candidate.metadata) }));
 }
 
+/** Load the cache tiers a read uses, with the writes published onto them. */
+async function loadCurrentCaches(
+  pmRoot: string,
+  contextFingerprint: string,
+  read: { includeBody: boolean; includeCollections: boolean; cacheDiagnostics: string[] | undefined },
+): Promise<{
+  existingCache: CacheEnvelope | null;
+  existingBodyCache: BodyCacheEnvelope | null;
+  existingCollectionsCache: CollectionsCacheEnvelope | null;
+}> {
+  const delta = await loadDerivedIndexDelta(pmRoot);
+  if (delta.invalid) {
+    // The tiers miss the writes of a change file no one can read, such as one of another release. They go, and where
+    // the tracker cannot be written they stay unused, so the read takes the item files either way.
+    await removeDerivedIndexFiles(pmRoot).catch(() => {});
+    return { existingCache: null, existingBodyCache: null, existingCollectionsCache: null };
+  }
+  const existingCache = await loadCache(pmRoot, contextFingerprint, read.cacheDiagnostics);
+  const existingBodyCache = read.includeBody ? await loadBodyCache(pmRoot, contextFingerprint) : null;
+  const existingCollectionsCache = read.includeCollections ? await loadCollectionsCache(pmRoot, contextFingerprint) : null;
+  applyDerivedIndexDelta(existingCache, existingBodyCache, existingCollectionsCache, delta.envelope);
+  return { existingCache, existingBodyCache, existingCollectionsCache };
+}
+
 /**
  * Read every item document, sharing its values with the cache of the process. A
  * read of pm uses this where it goes through many items and returns few: it
@@ -1773,25 +1806,11 @@ export async function listSharedDocumentCandidates(
     extensionFieldNames,
   );
 
-  const delta = await loadDerivedIndexDelta(pmRoot);
-  if (delta.invalid) await removeDerivedIndexFiles(pmRoot);
-  const existingCache = await loadCache(
-    pmRoot,
-    contextFingerprint,
-    options.cacheDiagnostics,
-  );
-  const existingBodyCache = includeBody
-    ? await loadBodyCache(pmRoot, contextFingerprint)
-    : null;
-  const existingCollectionsCache = includeCollections
-    ? await loadCollectionsCache(pmRoot, contextFingerprint)
-    : null;
-  applyDerivedIndexDelta(
-    existingCache,
-    existingBodyCache,
-    existingCollectionsCache,
-    delta.envelope,
-  );
+  const { existingCache, existingBodyCache, existingCollectionsCache } = await loadCurrentCaches(pmRoot, contextFingerprint, {
+    includeBody,
+    includeCollections,
+    cacheDiagnostics: options.cacheDiagnostics,
+  });
   const previousEntries = selectPreviousMetadataEntries(
     existingCache,
     contextFingerprint,
@@ -1845,8 +1864,9 @@ export async function listSharedDocumentCandidates(
     });
   }
 
+  const omissions: string[] = [];
   const dirResults = await Promise.all(
-    folders.map((folder) => readItemDirectoryFiles(pmRoot, folder, warnings)),
+    folders.map((folder) => readItemDirectoryFiles(pmRoot, folder, omissions)),
   );
 
   const dispatchReadHooks = hasActiveOnReadHooks();
@@ -1855,6 +1875,7 @@ export async function listSharedDocumentCandidates(
     pmRoot,
     preferredFormat,
     warnings,
+    omissions,
     schema,
     extensionFieldNames,
     includeBody,
@@ -1868,12 +1889,14 @@ export async function listSharedDocumentCandidates(
   };
 
   await processCachedDocumentFiles(dirResults, context);
+  for (const omission of omissions) appendWarning(warnings, omission);
 
   const directorySignaturesAfter = await readDirectorySignatures(
     pmRoot,
     folders,
   );
-  const stableDirectorySignatures = directorySignaturesMatch(
+  // Without signatures no read takes these entries for the whole tracker, whatever index another read publishes.
+  const stableDirectorySignatures = omissions.length === 0 && directorySignaturesMatch(
     directorySignaturesBefore,
     directorySignaturesAfter,
   )
@@ -1904,6 +1927,7 @@ export async function listSharedDocumentCandidates(
     state,
     minimumIndexedItems,
     includeCollections,
+    incomplete: omissions.length > 0,
   });
 
   if (includeBody) {

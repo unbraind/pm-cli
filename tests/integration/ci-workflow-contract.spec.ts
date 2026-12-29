@@ -1310,6 +1310,7 @@ describe("GitHub workflow contract", () => {
         "static-extension-inventory.integration.spec.ts",
         "test-runs-command.spec.ts",
         "core-item-lock-coverage.spec.ts",
+        "lock-in-transition.spec.ts",
         "event-index.spec.ts",
         "event-index-snapshots.spec.ts",
         "mutation-event-fallback.spec.ts",

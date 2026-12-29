@@ -12,6 +12,7 @@ export const PM_COMPLETE_LIST_FINDING_CODES = [
   "invalid_envelope",
   "source_incomplete",
   "source_unchecked",
+  "unregistered_type_items",
   "filtered_corpus",
   "terminal_items_excluded",
   "strict_read_unproven",
@@ -211,6 +212,13 @@ function inspectSourceScope(
         Number(unreadableDirectoryCount) < 0),
     "source_unchecked",
     "The source scan did not report safe non-negative unreadable counts.",
+  );
+  addFinding(
+    findings,
+    completeness.unregistered_type_item_count !== undefined &&
+      completeness.unregistered_type_item_count !== 0,
+    "unregistered_type_items",
+    "The source scan left out items of a type that is not registered. Load the package that registers it, or declare the type with pm schema add-type.",
   );
 
   const filters = isRecord(candidate.filters) ? candidate.filters : {};

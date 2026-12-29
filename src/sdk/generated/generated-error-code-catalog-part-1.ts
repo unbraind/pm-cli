@@ -836,13 +836,18 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
   {
     code: "history_salvage_refused",
     exit_code: 4,
-    sources: ["sdk/history/salvage.ts"],
+    sources: ["sdk/history/salvage-lines.ts", "sdk/history/salvage.ts"],
   },
   {
     code: "history_stream_over_compact_threshold",
     exit_code: 1,
     stable: true,
     sources: ["core/diagnostics/remediation.ts"],
+  },
+  {
+    code: "history_tail_incomplete",
+    exit_code: 1,
+    sources: ["core/history/append-guard.ts"],
   },
   {
     code: "history_target_out_of_range",
@@ -1480,5 +1485,10 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     code: "merge_receipt_evidence_invalid",
     exit_code: 4,
     sources: ["core/diagnostics/remediation.ts", "sdk/merge/reconcile.ts"],
+  },
+  {
+    code: "merge_receipt_history_reference_missing",
+    exit_code: 1,
+    sources: ["core/diagnostics/remediation.ts"],
   },
 ];

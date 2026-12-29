@@ -3,6 +3,7 @@
  *
  * Provides filesystem helpers for Fs Utils.
  */
+import { isUtf8 } from "node:buffer";
 import * as fs from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
@@ -63,6 +64,19 @@ export async function readFileIfExists(
     }
     throw error;
   }
+}
+
+/** Why {@link decodeUtf8File} refuses a file. */
+export const INVALID_UTF8_REASON = "the file is not valid UTF-8";
+
+/**
+ * Decode a file whose text must be exactly its bytes. One that is not valid
+ * UTF-8 is refused, because decoding it would show replacement characters as if
+ * the file held them.
+ */
+export function decodeUtf8File(bytes: Buffer): string {
+  if (!isUtf8(bytes)) throw new TypeError(INVALID_UTF8_REASON);
+  return bytes.toString("utf8");
 }
 
 /**
@@ -152,7 +166,7 @@ async function unlinkQuietly(filePath: string): Promise<void> {
  */
 export async function writeFileAtomic(
   targetPath: string,
-  contents: string,
+  contents: string | Uint8Array,
   options: { createParentDirectories?: boolean; mode?: number } = {},
 ): Promise<void> {
   const dirPath = path.dirname(targetPath);

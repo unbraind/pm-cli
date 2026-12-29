@@ -269,8 +269,8 @@ export function stableValueEquals(left: unknown, right: unknown): boolean {
 }
 
 /** Implements sha256 hex for the public runtime surface of this module. */
-export function sha256Hex(value: string): string {
-  return crypto.createHash("sha256").update(value, "utf8").digest("hex");
+export function sha256Hex(value: string | Uint8Array): string {
+  return crypto.createHash("sha256").update(value).digest("hex");
 }
 
 /** Implements order object for the public runtime surface of this module. */

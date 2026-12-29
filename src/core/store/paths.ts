@@ -290,6 +290,16 @@ export function renderReplayablePath(resolved: string): string {
   return anchored === anchored.trimEnd() ? anchored : `${anchored}${path.sep}.`;
 }
 
+/**
+ * The global arguments that make a printed command act on this tracker: none
+ * where the current directory selects it (GH-1706). PM_PATH may be set for one
+ * command only, so the command has to reach this tracker with it and without it.
+ */
+export function trackerScopeArgs(pmRoot: string): string[] {
+  const cwd = process.cwd();
+  return [resolvePmRoot(cwd), resolveImplicitPmRoot(cwd)].every((selected) => path.resolve(selected) === path.resolve(pmRoot)) ? [] : ["--pm-path", renderReplayablePath(path.relative(cwd, pmRoot) || ".")];
+}
+
 /** Resolve the project workspace that owns a tracker root. */
 export function resolveWorkspaceRoot(pmRoot: string): string {
   const normalizedRoot = path.resolve(pmRoot);
@@ -373,6 +383,9 @@ export function isSingleFileItemId(id: string): boolean {
 export function getLockPath(pmRoot: string, id: string): string {
   return path.join(pmRoot, "locks", `${id}.lock`);
 }
+
+/** Where workspace snapshots keep their copies of the tracker's files, below its root. */
+export const WORKSPACE_SNAPSHOT_FOLDER = "runtime/workspace-snapshots";
 
 /** Implements get runtime path for the public runtime surface of this module. */
 export function getRuntimePath(pmRoot: string): string {

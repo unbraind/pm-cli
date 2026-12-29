@@ -2,22 +2,44 @@ id: pm-rv1syq
 title: "Windows: a delete-pending lock read counts as an expired lock, so a bounded wait refuses with stale_lock_requires_override instead of waiting"
 description: "On Windows a delete-pending lock read is counted as an expired lock, so a bounded wait refuses with stale_lock_requires_override instead of waiting out the release."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[3]: locks,sdk,windows
 created_at: "2026-12-19T21:32:31.906Z"
-updated_at: "2026-12-20T01:52:41.832Z"
+updated_at: "2026-12-29T12:55:52.894Z"
+closed_at: "2026-12-29T12:55:52.818Z"
+completed_at: "2026-12-29T12:55:52.818Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "On win32, an EPERM/EACCES/EBUSY lock read during contention keeps the bounded wait going with backoff instead of reclaiming or refusing; a regression spec reproduces the refusal on main and passes after the fix"
 parent: pm-doxj
 risk: low
 confidence: medium
-expected_result: "On win32 an EPERM/EACCES/EBUSY lock read during contention keeps the bounded wait going with backoff, and the next attempt creates the lock or sees the next owner."
-actual_result: lock_info_read_failed on a delete-pending entry routes to stale reclaim and refuses under the default stale policy
+resolution: "Windows denies the read of a lock file while it removes it. Such a file now counts as held, the wait goes on with growing pauses up to its budget, and then refuses with lock_conflict and the reason lock_info_delete_pending."
+expected_result: "On win32 an EPERM, EACCES or EBUSY lock read during contention keeps the bounded wait going"
+actual_result: The wait goes on and the next attempt creates the lock. The Windows job runs the specs.
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-fqlocp,related,"2026-12-19T21:32:31.906Z","harness:claude-code","cli:create:dep",detected
   pm-jd2zim,discovered_from,"2026-12-19T21:32:31.906Z","harness:claude-code","cli:create:dep",detected
 comments[1]{created_at,author,text}:
   "2026-12-20T01:52:41.831Z","harness:claude-code","Broader class, raised on PR #1873 (CodeRabbit): the root cause is not Windows-specific. readLockInfo returns info null with lock_info_read_failed for any read failure other than ENOENT, and isStaleLock treats a null record as infinitely old, so an unreadable receipt (EACCES, a delete-pending read on Windows, or the new O_NOFOLLOW refusal for a symlink that appears after the contention inspection) takes the stale branch and is reclaimable with --force. The fix here should separate an unreadable receipt from a stale one at both the first read and the gated reread: wait or refuse instead of reclaiming, keeping the ENOENT retry and the policy for receipts that were read and found stale."
+notes[1]{created_at,author,text}:
+  "2026-12-29T12:49:39.358Z","harness:claude-code","Decision: on Windows every lock that cannot be read counts as one whose removal is not finished, whatever the error code. No code tells the two apart, and taking the lock of a live owner is worse than waiting. The wait keeps its growing pauses and its budget and ends with `lock_conflict` and the reason `lock_info_delete_pending`. With force the age of the file decides.\n\nThe specs set the platform and deny the read, so they run on every system. The native cohort of the Windows job runs them on Windows as well."
+files[3]{path,scope,note}:
+  .github/workflows/ci.yml,project,the lock spec runs on Windows
+  src/core/lock/lock.ts,project,unreadable locks are held
+  tests/unit/core/lock/lock-in-transition.spec.ts,project,delete-pending and unreadable locks
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref},note}:
+  node scripts/run-tests.mjs test -- tests/unit/core/lock/lock-in-transition.spec.ts,project,300,"harness:claude-code","2026-12-29T11:13:27.813Z",local_mutation,fix/records-never-lost-or-vouched-wrongly,delete-pending reads
+docs[1]{path,scope,note}:
+  docs/SDK.md,project,delete-pending locks
+close_reason: On Windows a lock whose removal is not finished is waited for instead of refused
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-rv1syq
+  gate_id: lock-delete-pending
+  negative_control: On main the wait ends with stale_lock_requires_override; the new specs fail there
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/core/lock/lock-in-transition.spec.ts
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: "## Observed\n\nOn Windows, a released lock can stay delete-pending for a short time. While it does, opening it fails with EPERM, EACCES or EBUSY. The exclusive create already treats those codes as contention when the parent stays writable (pm-fqlocp, GH-1183), and the entry inspection lets them through (pm-jd2zim). The lock read that follows (`readLockInfo`) reports the same failure as `lock_info_read_failed` with no owner. `isStaleLock(null)` then counts the missing timestamp as infinitely old, so the acquisition goes to the stale-reclaim path. With the default policy (`forceRequiredForStaleLock`), it refuses at once with `stale_lock_requires_override` instead of waiting out a release that is still finishing.\n\n## Expected\n\nA delete-pending read on Windows is contention, not a stale owner: the bounded wait goes on (with backoff), and the next attempt either creates the lock or sees the next owner.\n\n## Notes\n\n- This predates the pm-jd2zim change; that change only made the inspection step precise, and its docs now say the read classifies the entry as before.\n- A fix must not create a hot retry loop: an absent-looking read currently leads to an immediate re-create without backoff.\n- Reproduce with fs doubles that fail the exclusive create, the lstat and the read with EPERM while the parent stays writable, on platform `win32`."

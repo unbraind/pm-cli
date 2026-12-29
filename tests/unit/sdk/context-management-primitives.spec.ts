@@ -642,6 +642,14 @@ describe("context-management SDK primitives", () => {
         status: "unchecked",
         source: "index",
       });
+      expect(indexedLookup.warnings).toEqual([]);
+      // The index holds the items of the known types only, so an item of another one is named beside it (GH-1933).
+      await fs.mkdir(path.join(context.pmPath, "plants"));
+      await fs.writeFile(path.join(context.pmPath, "plants", "pm-plant.toon"), "torn", "utf8");
+      await fs.writeFile(path.join(context.pmPath, "history", "pm-plant.jsonl"), "{}\n", "utf8");
+      await expect(
+        runFilesLookup({ paths: ["src/sdk/files.ts"], limit: 10 }, { path: context.pmPath }),
+      ).resolves.toMatchObject({ completeness: { source: "index" }, warnings: ["item_list_type_unregistered:plants:1"] });
       const [item] = await listAllItemMetadata(
         context.pmPath,
         settings.item_format,

@@ -2,11 +2,13 @@ id: pm-gh1933
 title: "GH-1933: without extensions, items of package types are missing from a list that is certified complete"
 description: "A read without extensions does not know the item types that packages registered. It leaves out every item of these types and still reports completeness.status complete, also with --strict-read, listAllComplete and certifyCompleteListResult. A backup, export or sync that trusts the certificate loses these items."
 type: Issue
-status: open
+status: closed
 priority: 1
 tags[5]: complete-list,data-integrity,extensions,"gh:1933",sdk
 created_at: "2026-12-29T00:44:12.935Z"
-updated_at: "2026-12-29T00:44:12.935Z"
+updated_at: "2026-12-29T12:55:44.259Z"
+closed_at: "2026-12-29T12:55:44.156Z"
+completed_at: "2026-12-29T12:55:44.156Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "The example of the report gives a status other than complete with the number of left-out files; --strict-read, listAllComplete and certifyCompleteListResult refuse with a next step; validate names the folder; a workspace without unknown folders gives the same answer as before; folders of pm and packages that hold no items do not count"
@@ -14,10 +16,40 @@ parent: pm-doxj
 risk: medium
 confidence: 90
 severity: high
+resolution: "The search starts from the item histories: an item counts when its history does not end with its deletion, no folder of a known type holds its file, and the file lies elsewhere in the tracker. Lists, strict reads, the files lookup, certified lists and pm validate use it, and the next steps name the package or the declaration of the type."
 expected_result: A list that leaves items out is not certified as complete
-actual_result: "The list has one of two items, status complete, and validate answers ok"
+actual_result: "The list of the report has the status partial with unregistered_type_item_count 1; --strict-read, listAllComplete and certifyCompleteListResult refuse with a next step, and pm validate names the folder."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1905,related,"2026-12-29T00:44:12.935Z","harness:claude-code","cli:create:dep",detected
-files[1]{path,scope,note}:
+notes[2]{created_at,author,text}:
+  "2026-12-29T11:14:50.986Z","harness:claude-code","Decision: the search looks at the folders of the tracker, not at the manifests of the installed packages. The manifest list from the comment on the issue names the types of packages that are installed; items of a package that was removed, or that a clone never installed, would stay unnoticed. The folder search finds both.\n\nA file counts when it is named like an item and either has a history or reads as the item its name gives. Notes, data and backups a package keeps in the tracker do not count, and neither does a second file of an item that is already known. On this repository the search takes about 1.5 ms and finds nothing.\n\nThe search is not part of the store functions that take a map of types, because their callers may pass some of the types on purpose. It runs where a result says how complete it is: lists, aggregates through the strict list, the files lookup, the certificate and validate.\n\nThe second wish of the issue, all item types without the hooks, is a feature of its own."
+  "2026-12-29T12:49:37.519Z","harness:claude-code","Correction to the note above, after seven reviews: the search starts from the histories, not from the folders.\n\n- An item counts when its history does not end with its deletion, no folder of a known type holds its file, and the file lies elsewhere in the tracker. The state after the last record decides whether it is deleted, so a redaction behind a deletion changes nothing.\n- A file without a history does not count. The folder search counted files by their look, which named notes and copies and missed items in folders pm uses itself.\n- The search goes through the tracker level by level and ends with the last missing item. It does not enter `.git`, `node_modules`, the workspace snapshots or the folders below a directory link. Without a missing item it only lists the known folders and the histories, about 5 ms on this repository with some 4,000 items.\n- When `history/` cannot be listed, nobody knows whether an item is missing, so the read is not complete.\n- A file belongs to the history with exactly its spelling, or else to one that differs in case only, because some file systems ignore case.\n- The steps name `pm schema add-type` only for names that command takes. For others only the package helps."
+files[8]{path,scope,note}:
+  src/core/schema/item-types-file.ts,project,which names add-type takes
+  src/core/store/unregistered-items.ts,project,finds items no known type owns
+  src/sdk/files.ts,project,strict files lookup
+  src/sdk/governance/storage-integrity.ts,project,folders for validate
   src/sdk/query/complete-list.ts,project,certificate
+  src/sdk/query/list.ts,project,completeness and strict refusal
+  src/sdk/workspace-snapshot.ts,project,shares the folder of the snapshots with the search
+  tests/unit/core/store/unregistered-items.spec.ts,project,scan and every read
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref},note}:
+  node scripts/run-tests.mjs test -- tests/unit/core/store/unregistered-items.spec.ts,project,300,"harness:claude-code","2026-12-29T11:13:38.436Z",local_mutation,fix/records-never-lost-or-vouched-wrongly,scan and list and lookup and validate
+docs[2]{path,scope,note}:
+  docs/COMMANDS.md,project,pm list completeness
+  docs/SDK.md,project,completeness field and strict reads
+close_reason: "A read now says when it left out items of a type that is not registered, and strict reads refuse"
+contract_change:
+  api: "pm list, listAllComplete, certifyCompleteListResult, FilesLookupOptions.strictRead, pm validate"
+  before: "Items in a folder that no registered type owns were left out without a word, and the result was complete"
+  after: completeness.status is partial and unregistered_type_item_count counts them; strict reads refuse with list_source_incomplete; pm validate warns
+  migrate: "Load the package that registers the type, or declare the type with pm schema add-type. A caller that reads without extensions on purpose uses a read that is not strict"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1933
+  gate_id: unregistered-item-census
+  negative_control: On main the list of the report has the status complete and validate answers ok; with the change both name the folder
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/core/store/unregistered-items.spec.ts
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: "Filed from GH-1933: https://github.com/unbraind/pm-cli/issues/1933\n\n## Observed\n\nA workspace with one Task and one Plant, a type that an extension registers, gives a total of 2. The same list with `--no-extensions --strict-read` gives a total of 1 with `status: complete` and no unreadable item. `pm --no-extensions validate` answers `ok: true` and does not name the folder.\n\n## Cause\n\nThe read walks the folders of the known types only. A folder that belongs to no known type is never opened, so nothing counts its item files.\n\n## Direction\n\n- The directory scan notices item files in a folder of the tracker that belongs to no known type, without reading their content.\n- `completeness` counts them in a field of its own and its status is not `complete` then.\n- Strict reads and `certifyCompleteListResult` refuse, and the next step says to load the package or to read with extensions.\n- `pm validate` names the folder.\n\nFolders that pm itself or a package keeps beside the items (history, search, locks, extensions, templates) hold no items and must not count. The cost of the scan stays one directory listing for each unknown folder."

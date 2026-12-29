@@ -639,6 +639,20 @@ can still enforce reconciliation after an already-created merge commit.
 
 The default validation surface includes `storage_integrity`. It fails on unreadable item documents, history conflict markers, malformed history tails, live items whose latest history operation is `delete` (a delete/modify resurrection candidate), and unparseable settings/schema files. This prevents the ordinary tolerant read path from turning corruption into a green gate.
 
+Each row of `unreadable_item_files` carries the `reason` a read leaves the file
+out: bytes that are not UTF-8, the parse failure, a failed read, or another item
+id inside. A list, `pm get` and this check judge the encoding by the same rule, so a
+file with foreign bytes is unreadable in all of them and never shown with
+replacement characters. `unreadable_item_folders` names folders that exist and
+cannot be listed ([pm-hz2o6h](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-hz2o6h.toon),
+tracker record excluded from npm). `unregistered_type_folders` names folders with
+items of a type nothing registers, with their count and type, and with the
+`registered_folder` when the type is known and only keeps its items elsewhere. Those
+items are out of reach, which `validate_storage_unregistered_type_items` warns about
+without failing the check. Their files are read as well, and one that no pm can read
+is an unreadable item file like any other; fields the missing package defines are no
+fault.
+
 A history union can be structurally valid while replayed history and the chosen item document describe different effective state. In that case inspect both authors' events before reconciliation, then run the audited repair:
 
 ```bash

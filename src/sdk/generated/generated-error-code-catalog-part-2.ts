@@ -8,11 +8,6 @@ import type { PmErrorCodeCatalogRow } from "./error-code-catalog-rows.js";
 /** Generated partition 2 of the exhaustive error-code catalog, as compact rows. */
 export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
   {
-    code: "merge_receipt_history_reference_missing",
-    exit_code: 1,
-    sources: ["core/diagnostics/remediation.ts"],
-  },
-  {
     code: "merge_receipt_not_portable",
     exit_code: 4,
     sources: ["sdk/merge/receipts.ts"],
@@ -1347,9 +1342,19 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
     sources: ["core/diagnostics/remediation.ts"],
   },
   {
+    code: "validate_storage_unreadable_item_folders",
+    exit_code: 1,
+    sources: ["core/diagnostics/remediation.ts"],
+  },
+  {
     code: "validate_storage_unreadable_items",
     exit_code: 1,
     stable: true,
+    sources: ["core/diagnostics/remediation.ts"],
+  },
+  {
+    code: "validate_storage_unregistered_type_items",
+    exit_code: 1,
     sources: ["core/diagnostics/remediation.ts"],
   },
   {

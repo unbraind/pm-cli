@@ -68,7 +68,13 @@ import {
   readItemMetadataDerivedIndexStateUnder,
 } from "../../core/store/item-metadata-cache.js";
 import { queryItemMetadataIndex } from "../../core/store/item-metadata-query-index.js";
-import { resolvePmRoot } from "../../core/store/paths.js";
+import {
+  findUnregisteredItems,
+  unregisteredItemSteps,
+  unregisteredItemWarnings,
+  type UnregisteredItemFolder,
+} from "../../core/store/unregistered-items.js";
+import { resolvePmRoot, trackerScopeArgs } from "../../core/store/paths.js";
 import { readSettings } from "../../core/store/settings.js";
 import type { ItemMetadata, ItemStatus, ItemType } from "../../types/index.js";
 import type { SharedItemFilterOptions } from "./item-filter-options.js";
@@ -390,44 +396,79 @@ interface ListResultBase extends Partial<PmReadOutputMetadata> {
     unreadable_item_count: number;
     /** Type directories omitted because they could not be read. */
     unreadable_directory_count: number;
+    /**
+     * Items omitted because no known item type owns their folder, for example
+     * in a read without extensions. Absent when there are none.
+     */
+    unregistered_type_item_count?: number;
   };
   warnings?: string[];
 }
 
+/** Name what a strict read left out and how to get it, one part for each cause. */
+function listSourceIncompleteError(
+  pmRoot: string,
+  completeness: ListResultBase["completeness"],
+  unregistered: readonly UnregisteredItemFolder[],
+): PmCliError {
+  const items = completeness.unreadable_item_count;
+  const directories = completeness.unreadable_directory_count;
+  const unread = items + directories > 0;
+  const parts = [
+    ...(unread ? [`${items} item document(s) and ${directories} item directory/directories could not be read`] : []),
+    ...(unregistered.length > 0
+      ? [`${completeness.unregistered_type_item_count} item(s) have a type that is not registered (${unregistered.map(({ folder, item_count: count }) => `${folder}: ${count}`).join(", ")})`]
+      : []),
+  ];
+  return new PmCliError(
+    `List source is incomplete: ${parts.join("; ")}.`,
+    EXIT_CODE.GENERIC_FAILURE,
+    {
+      code: "list_source_incomplete",
+      why: "Strict list reads fail closed so agents and SDK consumers never treat an omitted item as a complete workspace.",
+      nextSteps: [
+        ...(unregistered.length > 0 ? unregisteredItemSteps(pmRoot, unregistered) : []),
+        ...(unread
+          ? [
+              `Run ${renderPmCommand([...trackerScopeArgs(pmRoot), "validate", "--check-storage-integrity"])} to locate unreadable tracker artifacts.`,
+              "Repair the reported files or align the installed decoder version, then retry.",
+            ]
+          : []),
+      ],
+    },
+  );
+}
+
 /** Build the source-corpus certificate and enforce fail-closed list reads. */
-function resolveListCompleteness(
+async function resolveListCompleteness(
+  runtime: ListRuntimeContext,
   warnings: string[],
   indexed: boolean,
   strict: boolean,
-): ListResultBase["completeness"] {
+): Promise<ListResultBase["completeness"]> {
+  // An index holds the items of the known types only, so it is asked about the others as well.
+  const unregistered = await findUnregisteredItems(runtime.pmRoot, runtime.typeRegistry.type_to_folder, runtime.settings.schema);
+  warnings.push(...unregisteredItemWarnings(unregistered).filter((warning) => !warnings.includes(warning)));
   const unreadableItemCount = warnings.filter((warning) =>
     warning.startsWith("item_list_item_read_failed:"),
   ).length;
   const unreadableDirectoryCount = warnings.filter((warning) =>
     warning.startsWith("item_list_directory_read_failed:"),
   ).length;
+  const unregisteredCount = unregistered.folders.reduce((sum, folder) => sum + folder.item_count, 0);
   const completeness: ListResultBase["completeness"] = {
-    status: indexed
-      ? "unchecked"
-      : unreadableItemCount + unreadableDirectoryCount > 0
+    status:
+      unreadableItemCount + unreadableDirectoryCount + unregisteredCount > 0
         ? "partial"
-        : "complete",
+        : indexed
+          ? "unchecked"
+          : "complete",
     unreadable_item_count: unreadableItemCount,
     unreadable_directory_count: unreadableDirectoryCount,
+    ...(unregisteredCount > 0 ? { unregistered_type_item_count: unregisteredCount } : {}),
   };
   if (strict && completeness.status === "partial") {
-    throw new PmCliError(
-      `List source is incomplete: ${unreadableItemCount} item document(s) and ${unreadableDirectoryCount} item directory/directories could not be read.`,
-      EXIT_CODE.GENERIC_FAILURE,
-      {
-        code: "list_source_incomplete",
-        why: "Strict list reads fail closed so agents and SDK consumers never treat an omitted item as a complete workspace.",
-        nextSteps: [
-          "Run pm validate --check-storage-integrity to locate unreadable tracker artifacts.",
-          "Repair the reported files or align the installed decoder version, then retry.",
-        ],
-      },
-    );
+    throw listSourceIncompleteError(runtime.pmRoot, completeness, unregistered.folders);
   }
   return completeness;
 }
@@ -2164,13 +2205,14 @@ export async function runSharedList(
     );
   }
   const now = nowIso();
-  const warnings = [...new Set(listWarnings)].sort((left, right) =>
-    left.localeCompare(right),
-  );
-  const completeness = resolveListCompleteness(
-    warnings,
+  const completeness = await resolveListCompleteness(
+    runtime,
+    listWarnings,
     indexedPage !== null,
     options.strictRead === true,
+  );
+  const warnings = [...new Set(listWarnings)].sort((left, right) =>
+    left.localeCompare(right),
   );
   const projectionFields =
     runtime.projection.mode === "full" ? null : [...runtime.projection.fields];

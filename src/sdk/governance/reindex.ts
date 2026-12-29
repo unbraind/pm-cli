@@ -6,6 +6,7 @@
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { decodeUtf8File } from "../../core/fs/fs-utils.js";
 import {
   toNonEmptyStringOrUndefined,
   getActiveExtensionRegistrations,
@@ -170,7 +171,7 @@ async function hydrateDocuments(
       continue;
     }
     try {
-      const raw = await fs.readFile(candidate.item_path, "utf8");
+      const raw = decodeUtf8File(await fs.readFile(candidate.item_path));
       const parsed = parseItemDocument(raw, {
         format: candidate.item_format,
         schema,

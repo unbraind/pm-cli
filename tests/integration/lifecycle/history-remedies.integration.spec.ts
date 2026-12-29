@@ -66,6 +66,9 @@ async function breakChainBridgeably(context: TempPmContext, id: string): Promise
   run(context, ["comments", id, "--add", "after the edit"]);
 }
 
+/** The command a repair prints, which knows only the storage path and spells it from the current directory. */
+const relativelyScoped = (pmPath: string, command: string): string => scopedCommand(path.relative(process.cwd(), pmPath), command);
+
 describe("history-drift remedies converge (pm-3os5p6)", () => {
   it("rebuilds a missing stream with the advised per-item remedy", async () => {
     await withTempPmPath(async (context) => {
@@ -260,14 +263,14 @@ describe("history-drift remedies converge (pm-3os5p6)", () => {
       });
       runRemedy(context, unreadable.remedies.history_drift_unreadable_stream!, id);
       await expect(runHistoryRepair(id, { salvageTail: true, dryRun: true }, { path: context.pmPath })).resolves.toMatchObject({
-        warnings: [`history_stream_empty:${id}:run pm history-repair ${id}`],
+        warnings: [`history_stream_empty:${id}:run ${relativelyScoped(context.pmPath, `pm history-repair ${id}`)}`],
       });
       const salvaged = run(context, ["history-repair", id, "--salvage-tail"]);
       expect(salvaged.json).toMatchObject({
         changed: true,
         salvage: { non_record_lines: 2, retained_entries: 0 },
         history: { audit_entry_added: false },
-        warnings: [`history_stream_empty:${id}:run pm history-repair ${id}`],
+        warnings: [`history_stream_empty:${id}:run ${relativelyScoped(context.pmPath, `pm history-repair ${id}`)}`],
       });
       expect(await readFile(historyFile(context, id), "utf8")).toBe("");
       const empty = await driftCheck(context);
@@ -492,7 +495,7 @@ describe("salvage of a stream that also has a chain break (pm-rpucvb)", () => {
         changed: true,
         salvage: { non_record_lines: 1, retained_entries: 2 },
         history: { verify_ok: false, verify_errors: [expect.stringContaining("before_hash_mismatch")] },
-        warnings: [expect.stringContaining(`pm history-repair ${id} --append-only --dry-run, or pm history-repair ${id} --dry-run`)],
+        warnings: [expect.stringContaining(`${relativelyScoped(context.pmPath, `pm history-repair ${id} --append-only --dry-run`)}, or ${relativelyScoped(context.pmPath, `pm history-repair ${id} --dry-run`)}`)],
       });
       const salvaged = await readFile(file, "utf8");
       expect(salvaged.startsWith(broken)).toBe(true);
@@ -511,7 +514,9 @@ describe("salvage of a stream that also has a chain break (pm-rpucvb)", () => {
       await breakChainBridgeably(context, id);
       const broken = await readFile(historyFile(context, id), "utf8");
       // Discarding a suffix after a chain that does not verify still refuses.
-      expect(() => inspectHistoryTail(`${broken}{"ts":`)).toThrow(/nonempty verified prefix/u);
+      expect(() => inspectHistoryTail(`${broken}{ts:`)).toThrow(/nonempty verified prefix/u);
+      // A record cut off before its end is no such suffix: nothing complete goes with it (pm-lluzjs).
+      expect(inspectHistoryTail(`${broken}{"ts":`)).toMatchObject({ prefix: broken, verification: { ok: false }, receipt: { incomplete_records: 1 } });
       // With nothing to discard, salvage names the repair the chain needs.
       let refusal: unknown;
       try {

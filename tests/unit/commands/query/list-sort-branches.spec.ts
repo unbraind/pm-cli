@@ -11,7 +11,8 @@ const readSettingsMock = vi.fn<() => Promise<unknown>>();
 const listSharedItemMetadataMock = vi.fn<() => Promise<ItemMetadata[]>>();
 let trackerRoot: string;
 
-vi.mock("../../../../src/core/fs/fs-utils.js", () => ({
+vi.mock("../../../../src/core/fs/fs-utils.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../../src/core/fs/fs-utils.js")>()),
   pathExists: pathExistsMock,
   readFileIfExists: readFileIfExistsMock,
   writeFileAtomic: writeFileAtomicMock,
