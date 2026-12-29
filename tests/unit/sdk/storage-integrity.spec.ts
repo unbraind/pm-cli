@@ -2,6 +2,7 @@ import fs, { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { REMEDIATION_REGISTRY } from "../../../src/core/diagnostics/remediation.js";
 import { normalizeRuntimeSchemaSettings } from "../../../src/core/schema/runtime-schema.js";
 import { runHealth } from "../../../src/sdk/governance/health.js";
 import { scanStorageIntegrity } from "../../../src/sdk/governance/storage-integrity.js";
@@ -102,6 +103,8 @@ describe("post-merge storage integrity", () => {
         "pm-other": "the file holds the item pm-good",
         "pm-torn": expect.stringMatching(/^\S.{10,240}$/u),
       });
+      // A newer file is intact, so the hint does not ask to repair it.
+      expect(REMEDIATION_REGISTRY.find(({ code }) => code === "validate_storage_unreadable_items")!.summary).toContain("newer format version is intact: keep it and upgrade pm");
       // The list, the read of one item and the check agree about the file with foreign bytes.
       const listed = await runList(undefined, { status: "all" }, global);
       expect(listed.completeness.status).toBe("partial");
