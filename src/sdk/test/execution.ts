@@ -3321,6 +3321,8 @@ function buildTestWarnings(
 
 function buildTrackedTestRunSummary(params: {
   options: TestCommandOptions;
+  /** Number of linked tests of the item when the run had all of them, so that no later reader takes a selection for a full run. */
+  linkedTests: number | undefined;
   runStartedAt: string;
   runResults: TestRunResult[];
   failOnSkippedTriggered: boolean;
@@ -3353,6 +3355,7 @@ function buildTrackedTestRunSummary(params: {
     passed: summary.passed,
     failed: summary.failed,
     skipped: summary.skipped,
+    linked_tests: params.linkedTests,
     fail_on_skipped_triggered: params.failOnSkippedTriggered ? true : undefined,
     measurements: measurements.length > 0 ? measurements : undefined,
     executions: params.runResults
@@ -3372,6 +3375,8 @@ function buildTrackedTestRunSummary(params: {
 
 async function recordTestRunSummary(params: {
   options: TestCommandOptions;
+  /** Number of linked tests of the item when the run had all of them, so that no later reader takes a selection for a full run. */
+  linkedTests: number | undefined;
   pmRoot: string;
   settings: Awaited<ReturnType<typeof readSettings>>;
   itemId: string;
@@ -3401,6 +3406,7 @@ async function recordTestRunSummary(params: {
   }
   const entry = buildTrackedTestRunSummary({
     options,
+    linkedTests: params.linkedTests,
     runStartedAt,
     runResults,
     failOnSkippedTriggered,
@@ -3705,6 +3711,7 @@ export async function runTest(
   }
   const recording = await recordTestRunSummary({
     options,
+    linkedTests: runOptions.testsToRun.length === item.tests.length ? item.tests.length : undefined,
     pmRoot,
     settings,
     itemId: item.itemId,

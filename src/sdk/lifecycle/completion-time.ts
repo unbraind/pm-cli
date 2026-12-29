@@ -39,14 +39,13 @@ export function readCompletionTime(given: string, status: ItemStatus, registry: 
  * Hold a schema field that stores `completed_at` to the rule of
  * `--completed-at` for the status the write leaves, so it never dates work that
  * is not done (pm-somai8). The value stays as given: the field can limit its
- * texts, and the validation of the document judges them. Returns false for an
- * empty one, which stores no time.
+ * texts, and the validation of the document judges them. An empty one clears
+ * the time, which any status allows.
  */
-export function admitCompletionField(value: unknown, fields: readonly RuntimeFieldDefinitionResolved[], commands: readonly RuntimeFieldCommand[], status: ItemStatus, registry: RuntimeStatusRegistry): boolean {
-  if (String(value ?? "").trim() === "") return false;
+export function admitCompletionField(value: unknown, fields: readonly RuntimeFieldDefinitionResolved[], commands: readonly RuntimeFieldCommand[], status: ItemStatus, registry: RuntimeStatusRegistry): void {
+  if (String(value ?? "").trim() === "") return;
   const flags = fields.filter((field) => field.metadata_key === "completed_at" && field.commands.some((command) => commands.includes(command))).map((field) => runtimeFieldFlagToken(field.cli_flag));
   assertDoneForCompletionTime(status, registry, flags.join(" or "));
-  return true;
 }
 
 /** The completion time a new item stores: the given one, else the time of the create for a done status. */

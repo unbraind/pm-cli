@@ -45,9 +45,12 @@ export function resultsBeforeEnd(history: readonly HistoryEntry[], statusRegistr
   let lastActive: ItemResults | undefined;
   let isDeleted = false;
   followRecordedFields(history, ["status", ...RESULT_KEYS], ({ status, ...results }, op) => {
-    // What a create or an import stores after a deletion is another item; a restored one goes on from its history.
-    if (isDeleted && op !== "restore") lastActive = undefined;
-    isDeleted = status === undefined;
+    if (status === undefined) isDeleted = true;
+    else {
+      // What a create or an import stores after a deletion is another item; a restored one goes on from its history.
+      if (isDeleted && op !== "restore") lastActive = undefined;
+      isDeleted = false;
+    }
     // A deleted item has no status, and one the workspace no longer has does not say whether the item was active.
     const known = normalizeStatusInput(status, statusRegistry);
     if (known !== undefined && !isTerminalStatus(known, statusRegistry)) lastActive = resultsOf(results);

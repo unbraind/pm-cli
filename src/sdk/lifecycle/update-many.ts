@@ -3,6 +3,7 @@
  *
  * Implements the pm update many command surface and its agent-facing runtime behavior.
  */
+import { readEarlierDuplicateMark } from "./duplicate-mark.js";
 import { settleRequestedStatus, settleUpdateStatus } from "./requested-status.js";
 import { itemRevisionConflictRowFields, type ItemRevisionConflictRowFields } from "./item-revision.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
@@ -647,9 +648,11 @@ const appendUnsetMutationPlans = (
     collectRegisteredItemFieldNames(getActiveExtensionRegistrations()),
     ["update_many"],
   );
-  for (const field of fields) {
+  // What pm wrote for a duplicate mark goes with it, unless the update stores something else there.
+  const written = [...fields].includes("duplicate_of") ? Object.keys(readEarlierDuplicateMark(row as unknown as ItemMetadata)) : [];
+  for (const field of new Set([...fields, ...written])) {
     const before = row[field];
-    if (before !== undefined) {
+    if (before !== undefined && !changes.some((change) => change.field === field)) {
       changes.push({ field, before, after: null });
     }
   }

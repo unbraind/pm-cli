@@ -177,8 +177,9 @@ describe("a schema field that stores completed_at", () => {
       // Two fields of create store the time, one of update does.
       await expect(create(client, { finishedOn: day })).rejects.toMatchObject(refusedField("open", "-z or --finished-on"));
       expect(await create(client, { status: "closed", closeReason: "Done", finishedOn: day })).toMatchObject({ completed_at: day });
-      const stamped = await create(client, { newState: "closed", closeReason: "Done", finishedOn: " " });
-      expect(stamped.completed_at).toBe(stamped.created_at);
+      // An empty value clears the time on purpose, whatever the status.
+      expect(await create(client, { newState: "closed", closeReason: "Done", finishedOn: "" })).not.toHaveProperty("completed_at");
+      expect(await create(client, { finishedOn: "" })).not.toHaveProperty("completed_at");
 
       const { id } = await create(client);
       await expect(client.update(id, { finishedOn: day } as never)).rejects.toMatchObject(refusedField("open"));

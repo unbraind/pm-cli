@@ -2398,11 +2398,6 @@ function settleCreateCloseReason(status: ItemStatus, statusRegistry: RuntimeStat
   return judged;
 }
 
-/** Judge the completion time a create schema field stores. An empty one never erases the time the create gives the item. */
-function settleCreateCompletionField(runtimeValues: Record<string, unknown>, fieldRegistry: RuntimeFieldRegistry, status: ItemStatus, statusRegistry: RuntimeStatusRegistry): void {
-  if (!admitCompletionField(runtimeValues.completed_at, fieldRegistry.definitions, ["create"], status, statusRegistry)) delete runtimeValues.completed_at;
-}
-
 /**
  * Resolve the reason an item created in a terminal status stores. The closure
  * policies judge only the close status; another one, such as canceled, stores
@@ -3258,7 +3253,7 @@ export async function runCreate(
     status === statusRegistry.close_status ? nowValue : undefined;
   const completedAt = closeReasonResolution.completedAt;
   validationWarnings.push(...closeReasonResolution.warnings);
-  settleCreateCompletionField(runtimeCreateFieldValues.values, runtimeFieldRegistry, status, statusRegistry);
+  admitCompletionField(runtimeCreateFieldValues.values.completed_at, runtimeFieldRegistry.definitions, ["create"], status, statusRegistry);
 
   const itemMetadata: ItemMetadata = normalizeItemMetadataWithStatusRegistry({
     id,

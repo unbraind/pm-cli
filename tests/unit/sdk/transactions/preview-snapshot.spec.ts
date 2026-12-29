@@ -4,6 +4,8 @@ import path from "node:path";
 import { createServer } from "node:net";
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { registerStagedTracker, trackerForCommands } from "../../../../src/core/store/paths.js";
+import { resolvePmCommandScopeArgs } from "../../../../src/sdk/command-line.js";
 import { commitItemMutations, previewItemMutations } from "../../../../src/sdk/item-transaction.js";
 import type { PmSettings } from "../../../../src/types/index.js";
 import { createEmptyExtensionRegistrationRegistry, getActiveExtensionRegistrations, setActiveExtensionRegistrations } from "../../../../src/core/extensions/index.js";
@@ -383,5 +385,18 @@ describe("semantic preview snapshot consistency", () => {
       await symlink(path.join(context.pmPath, "missing-target"), path.join(context.pmPath, "dangling-link"));
       await expect(previewItemMutations({ pmRoot: context.pmPath, transactionId: "dangling-path", author: "snapshot-agent", mutations: [{ op: "create", id: "pm-dangling", options: { title: "Dangling preview", type: "Task" } }] })).rejects.toMatchObject({ code: "ENOENT", path: path.join(context.pmPath, "dangling-link") });
     });
+  });
+});
+
+describe("commands for a staged tracker", () => {
+  it("name the tracker a copy stands for, also for a copy of a copy, until the copy is released", () => {
+    const [tracker, copy, inner] = ["/work/.agents/pm", "/tmp/copy/tracker", "/tmp/inner/tracker"].map((root) => path.resolve(root)) as [string, string, string];
+    const releaseCopy = registerStagedTracker(copy, tracker);
+    const releaseInner = registerStagedTracker(inner, copy);
+    expect([copy, inner, tracker].map(trackerForCommands)).toEqual([tracker, tracker, tracker]);
+    expect(resolvePmCommandScopeArgs({ path: inner })).toEqual(["--pm-path", tracker]);
+    releaseInner();
+    releaseCopy();
+    expect(trackerForCommands(inner)).toBe(inner);
   });
 });

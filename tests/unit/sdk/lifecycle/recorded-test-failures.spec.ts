@@ -54,10 +54,16 @@ describe("readFailedTestRuns", () => {
     ["a passed run that stores no commands", item(["a"], [failedA, run("2", "passed", undefined)]), []],
     ["a passed run of exactly as many tests as it stores", item(["a", ...MANY], [failedA, run("2", "passed", MANY, { passed: 32 })]), A],
     ["a failed run of more tests than it stores", item(["last"], [run("1", "failed", MANY, { passed: 32 })]), ["1 of 33 tests in 1"]],
-    ["a passed run of more tests than it stores, for a test it does not list", item(["a"], [failedA, run("2", "passed", MANY, { passed: 33 })]), []],
-    ["the same run, for a test it lists", item(["c0", "z"], [run("1", "failed", ["c0"]), run("2", "passed", MANY, { passed: 33 })]), []],
-    ["the same run, for two tests with a command it lists once", item(["c0", "c0"], [run("1", "failed", ["c0"]), run("2", "passed", MANY, { passed: 33 })]), []],
-    ["the same run with skipped tests", item(["c0"], [run("1", "failed", ["c0"]), run("2", "passed", MANY, { passed: 31, skipped: 2 })]), A],
+    // A run that had every linked test says how many those are.
+    ["a full run of more tests than it stores", item(["a", ...MANY], [failedA, run("2", "passed", MANY, { passed: 33, linked_tests: 33 })]), []],
+    ["the same run beside a test without a command", item(["a", ...MANY, undefined], [failedA, run("2", "passed", MANY, { passed: 33, skipped: 1, linked_tests: 34 })]), []],
+    ["the same run that skipped a command", item(["a", ...MANY], [failedA, run("2", "passed", MANY, { passed: 32, skipped: 1, linked_tests: 33 })]), A],
+    ["a full run of two tests with a command it lists once", item(["c0", "c0", ...MANY], [run("1", "failed", ["c0"]), run("2", "passed", MANY, { passed: 34, linked_tests: 34 })]), []],
+    ["a selection of more tests than it stores, for a test it does not list", item(["a", ...MANY], [failedA, run("2", "passed", MANY, { passed: 33 })]), A],
+    ["a selection that a test without a command makes longer than its list", item(["a", ...MANY, undefined], [failedA, run("2", "passed", MANY, { passed: 32, skipped: 1 })]), A],
+    ["the same selection, for a test it lists", item(["c0", "z"], [run("1", "failed", ["c0"]), run("2", "passed", MANY, { passed: 33 })]), []],
+    ["the same selection, for one of two tests with a command it lists", item(["c0", "c0"], [run("1", "failed", ["c0"]), run("2", "passed", MANY, { passed: 33 })]), ["1 of 1 tests in 1"]],
+    ["the same selection with skipped tests", item(["c0"], [run("1", "failed", ["c0"]), run("2", "passed", MANY, { passed: 31, skipped: 2 })]), A],
   ])("reads %s", (_name, metadata, expected) => {
     expect(readFailedTestRuns(metadata)).toEqual(expected);
   });
@@ -107,8 +113,10 @@ describe("a closure over a recorded test failure", () => {
       });
       expect((await client.get(id)).item).toMatchObject({ status: "open" });
 
-      // A passing run of the other test alone leaves the failure as it is.
+      // A passing run of the other test alone leaves the failure as it is, and only a run of all tests says that it had them.
       expect(context.runCli(["test", id, "--run", "--only-index", "2", "--json"]).code).toBe(0);
+      const { test_runs: recorded } = (await client.get(id, { full: true })).item as ItemMetadata;
+      expect(recorded!.map((entry) => entry.linked_tests)).toEqual([2, undefined]);
       expect((await refused(runClose(id, "Done", { ...EVIDENCE, validateClose: "strict" }, { path: context.pmPath }))).context.code).toBe("close_linked_test_failed");
 
       expect(context.runCli(["test", id, "--remove", FAIL, "--json"]).code).toBe(0);

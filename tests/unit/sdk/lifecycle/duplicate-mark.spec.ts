@@ -104,7 +104,10 @@ describe("the duplicate mark", () => {
 
       const bulk = await create(client, "Third");
       await runClose(bulk, undefined, { duplicateOf: canonical }, { path: context.pmPath });
-      await runUpdateMany({ list: { ids: bulk }, update: { unset: ["duplicate_of"] } } as never, { path: context.pmPath });
+      const request = { list: { ids: bulk }, update: { unset: ["duplicate_of"], resolution: "Built" } };
+      const preview = await runUpdateMany({ ...request, dryRun: true } as never, { path: context.pmPath }) as { item_plans: Array<{ changes: Array<{ field: string; after: unknown }> }> };
+      expect(preview.item_plans[0]!.changes.map(({ field, after }) => [field, after])).toEqual([["resolution", "Built"], ["duplicate_of", null], ["close_reason", null], ["expected_result", null], ["actual_result", null]]);
+      await runUpdateMany(request as never, { path: context.pmPath });
       expect(await read(client, bulk)).not.toHaveProperty("duplicate_of");
 
       // Unsetting needs the same rights as every other change of a closure.

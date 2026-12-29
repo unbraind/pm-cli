@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: agent-ux,"gh:1915",governance,lifecycle,linked-tests
 created_at: "2026-12-27T06:52:48.763Z"
-updated_at: "2026-12-29T20:40:51.300Z"
+updated_at: "2026-12-29T22:08:30.992Z"
 closed_at: "2026-12-29T20:29:00.213Z"
 completed_at: "2026-12-29T20:29:00.213Z"
 author: "harness:claude-code"
@@ -24,8 +24,9 @@ dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1469,related,"2026-12-27T06:52:48.763Z","harness:claude-code","cli:create:dep",detected
 comments[1]{created_at,author,text}:
   "2026-12-27T06:52:50.331Z","harness:claude-code","Reproduced on the current build in an empty folder: the linked test run exits 5 and is recorded, and the close with --validate-close strict exits 0 without a warning. No module under src/sdk/lifecycle reads test_runs for a close. pm-gh1469 asks for more, a proof of what a test shows; this item only stops a close from passing over a failure that is stored already.\n"
-notes[1]{created_at,author,text}:
+notes[2]{created_at,author,text}:
   "2026-12-29T19:36:48.627Z","harness:claude-code","Decisions: (1) A stored run has one outcome for all its tests. An outcome for each test would be a new stored key, which changes the item hash that older releases calculate, so a later run of only some tests does not clear the others. (2) The stated reason for an exception is the close reason of a close with --validate-close warn, as for the other strict refusals; no new flag. (3) Runs count only while test-result-tracking is on, because otherwise no passing run could take the place of the failure. (4) A closure as a duplicate is exempt: another item tracks the work."
+  "2026-12-29T22:08:30.991Z","harness:claude-code","Changed during the review of PR #1937: a run that had every linked test now stores their number in linked_tests, a field test-all wrote already and all releases since July 2026 keep and hash, so the stored format does not change. It tells a full run from a selection where a run has more tests than the 32 commands it lists; before, such a selection could clear the failure of a test it did not have."
 files[6]{path,scope}:
   src/core/store/paths.ts,project
   src/core/test/item-test-run-tracking.ts,project

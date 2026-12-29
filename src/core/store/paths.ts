@@ -307,7 +307,8 @@ const stagedTrackers = new Map<string, string>();
  * returned function ends this before the copy is deleted.
  */
 export function registerStagedTracker(stagedRoot: string, pmRoot: string): () => void {
-  stagedTrackers.set(stagedRoot, pmRoot);
+  // A guard can start a preview of the copy, whose commands are for the same tracker.
+  stagedTrackers.set(stagedRoot, trackerForCommands(pmRoot));
   return () => void stagedTrackers.delete(stagedRoot);
 }
 
