@@ -23,7 +23,7 @@ import { nowIso } from "../../core/shared/time.js";
 import { listAllItemMetadataLight } from "../../core/store/item-store.js";
 import { resolveGlobalPmRoot, resolvePmRoot } from "../../core/store/paths.js";
 import { readSettings } from "../../core/store/settings.js";
-import { appendTrackedTestRunSummary } from "../../core/test/item-test-run-tracking.js";
+import { appendTrackedTestRunSummary, recordedExecutions } from "../../core/test/item-test-run-tracking.js";
 import { resolveAuthor } from "../../core/shared/author.js";
 import type { ItemStatus, LinkedTest } from "../../types/index.js";
 import {
@@ -699,18 +699,7 @@ const appendTestAllItemTracking = async (
         fail_on_skipped_triggered: optionalTrue(
           context.options.failOnSkipped === true && summary.skipped > 0,
         ),
-        executions: runResults
-          .filter((result) => result.command?.trim())
-          .slice(0, 32)
-          .map((result) => ({
-            command: result.command!.trim(),
-            requested_pm_context_mode:
-              result.execution_context?.requested_pm_context_mode,
-            pm_context_mode: result.execution_context?.pm_context_mode,
-            workspace_context_mode:
-              result.execution_context?.workspace_context_mode,
-            trust_reason: result.execution_context?.trust.reason,
-          })),
+        executions: recordedExecutions(runResults),
       },
     });
   } catch (error: unknown) {

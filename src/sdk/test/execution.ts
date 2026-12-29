@@ -71,6 +71,7 @@ import { readSettings } from "../../core/store/settings.js";
 import {
   appendTrackedTestRunSummary,
   buildTrackedTestRunHistory,
+  recordedExecutions,
 } from "../../core/test/item-test-run-tracking.js";
 import { runInit } from "../init.js";
 import {
@@ -3358,18 +3359,7 @@ function buildTrackedTestRunSummary(params: {
     linked_tests: params.linkedTests,
     fail_on_skipped_triggered: params.failOnSkippedTriggered ? true : undefined,
     measurements: measurements.length > 0 ? measurements : undefined,
-    executions: params.runResults
-      .filter((result) => result.command?.trim())
-      .slice(0, 32)
-      .map((result) => ({
-        command: result.command!.trim(),
-        requested_pm_context_mode:
-          result.execution_context?.requested_pm_context_mode,
-        pm_context_mode: result.execution_context?.pm_context_mode,
-        workspace_context_mode:
-          result.execution_context?.workspace_context_mode,
-        trust_reason: result.execution_context?.trust.reason,
-      })),
+    executions: recordedExecutions(params.runResults),
   };
 }
 

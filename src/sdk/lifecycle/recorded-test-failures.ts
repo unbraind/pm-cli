@@ -5,10 +5,8 @@
  * failed when they last ran (GH-1915). It starts no test and judges no proof;
  * it only keeps a closure from passing over a failure pm already stored.
  */
+import { RECORDED_COMMAND_LIMIT } from "../../core/test/item-test-run-tracking.js";
 import type { ItemMetadata, ItemTestRunSummary, LinkedTest } from "../../types/index.js";
-
-/** Commands a run stores at most, so a full list can leave out a test that ran. */
-const RECORDED_COMMAND_LIMIT = 32;
 
 /** Tests that a run had, linked or set up for it. */
 const testCount = (run: ItemTestRunSummary): number => run.passed + run.failed + run.skipped;

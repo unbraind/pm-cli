@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: agent-ux,"gh:1915",governance,lifecycle,linked-tests
 created_at: "2026-12-27T06:52:48.763Z"
-updated_at: "2026-12-29T22:08:30.992Z"
+updated_at: "2026-12-29T23:01:05.943Z"
 closed_at: "2026-12-29T20:29:00.213Z"
 completed_at: "2026-12-29T20:29:00.213Z"
 author: "harness:claude-code"
@@ -27,12 +27,14 @@ comments[1]{created_at,author,text}:
 notes[2]{created_at,author,text}:
   "2026-12-29T19:36:48.627Z","harness:claude-code","Decisions: (1) A stored run has one outcome for all its tests. An outcome for each test would be a new stored key, which changes the item hash that older releases calculate, so a later run of only some tests does not clear the others. (2) The stated reason for an exception is the close reason of a close with --validate-close warn, as for the other strict refusals; no new flag. (3) Runs count only while test-result-tracking is on, because otherwise no passing run could take the place of the failure. (4) A closure as a duplicate is exempt: another item tracks the work."
   "2026-12-29T22:08:30.991Z","harness:claude-code","Changed during the review of PR #1937: a run that had every linked test now stores their number in linked_tests, a field test-all wrote already and all releases since July 2026 keep and hash, so the stored format does not change. It tells a full run from a selection where a run has more tests than the 32 commands it lists; before, such a selection could clear the failure of a test it did not have."
-files[6]{path,scope}:
+files[8]{path,scope}:
   src/core/store/paths.ts,project
   src/core/test/item-test-run-tracking.ts,project
   src/sdk/item-transaction.ts,project
   src/sdk/lifecycle/close.ts,project
   src/sdk/lifecycle/recorded-test-failures.ts,project
+  src/sdk/test/batch.ts,project
+  src/sdk/test/execution.ts,project
   tests/unit/sdk/lifecycle/recorded-test-failures.spec.ts,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/recorded-test-failures.spec.ts,project,300,"harness:claude-code","2026-12-29T19:36:46.659Z",local_mutation,fix/closing-evidence-follows-the-lifecycle
