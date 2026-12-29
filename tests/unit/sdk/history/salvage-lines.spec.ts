@@ -4,8 +4,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { clearActiveExtensionHooks, setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
 import { commitItemMutations } from "../../../../src/sdk/item-transaction.js";
 import { historyAppendSeparator } from "../../../../src/core/history/append-guard.js";
+import { appendItemHistoryEntry } from "../../../../src/core/history/history.js";
 import { readHistoryEntries } from "../../../../src/core/history/read.js";
 import { runHistory } from "../../../../src/sdk/query/history.js";
+import { runDelete } from "../../../../src/sdk/lifecycle/delete.js";
 import { runUpdate } from "../../../../src/sdk/lifecycle/update.js";
 import { runHistoryRepair } from "../../../../src/sdk/history-repair.js";
 import { inspectHistoryTail } from "../../../../src/sdk/history/salvage.js";
@@ -178,6 +180,21 @@ describe("the next write to an item whose history was cut off (pm-lluzjs)", () =
       }
       clearActiveExtensionHooks();
       expect(await readHistoryEntries(elsewhere, ID)).toHaveLength(1);
+
+      // No refusal undoes what a storage service has done, so it is not asked before the history is judged.
+      const asked: string[] = [];
+      const services = (["item_store_write", "item_store_delete"] as const).map((service) => ({ layer: "project" as const, name: "storage", service, run: () => {
+        asked.push(service);
+        return { skip_write: true, skip_delete: true };
+      } }));
+      setActiveExtensionServices({ overrides: [...services, { layer: "project", name: "history", service: "history_append", run: () => undefined }] });
+      await expect(runUpdate(ID, { title: "New" }, { path: context.pmPath })).rejects.toMatchObject({ code: "history_tail_incomplete" });
+      await expect(runDelete(ID, {}, { path: context.pmPath })).rejects.toMatchObject({ code: "history_tail_incomplete" });
+      expect(asked).toEqual([]);
+      clearActiveExtensionHooks();
+      // The repair takes the id as the item records it.
+      const entry = (await readHistoryEntries(elsewhere, ID))[0]!;
+      await expect(appendItemHistoryEntry(historyFile(context), entry, ID.toUpperCase())).rejects.toMatchObject({ context: { item_id: ID.toUpperCase() } });
     });
   });
 

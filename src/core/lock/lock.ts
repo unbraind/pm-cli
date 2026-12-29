@@ -532,6 +532,11 @@ async function isReclaimableLock(
 /** What decides whether a contender may replace a lock: its own lease, the owner it respects, and whether it forces. */
 type ReplacementPolicy = Parameters<typeof isReclaimableLock>[1] & { force: boolean };
 
+/** Whether the read of a lock failed, which says nothing about its content. */
+function isUnreadLock([defect]: readonly string[]): boolean {
+  return defect === LOCK_INFO_READ_FAILED || defect === LOCK_INFO_DELETE_PENDING;
+}
+
 /**
  * Whether a lock whose owner is unknown still counts as held. Text that is no
  * JSON is being written, which takes a moment. A file that cannot be read can
@@ -542,7 +547,7 @@ type ReplacementPolicy = Parameters<typeof isReclaimableLock>[1] & { force: bool
  * (pm-w35ygc, pm-rv1syq).
  */
 async function isOwnerlessLockHeld({ warnings: [defect = ""] }: LockReadResult, entryPath: string, { ttlSeconds, force }: ReplacementPolicy): Promise<boolean> {
-  const isUnread = defect === LOCK_INFO_READ_FAILED || defect === LOCK_INFO_DELETE_PENDING;
+  const isUnread = isUnreadLock([defect]);
   if (isUnread && !force) return true;
   const heldMs = defect === LOCK_INFO_INCOMPLETE ? INCOMPLETE_LOCK_GRACE_MS : isUnread ? ttlSeconds * 1000 : 0;
   if (heldMs === 0) return false;
@@ -550,7 +555,7 @@ async function isOwnerlessLockHeld({ warnings: [defect = ""] }: LockReadResult, 
     return Date.now() - (await fs.lstat(entryPath)).mtimeMs < heldMs;
   } catch (error: unknown) {
     // One that is gone was released, and any other failure says nothing.
-    return !isErrno(error, "ENOENT");
+    return !isFileMissingError(error);
   }
 }
 
@@ -701,8 +706,8 @@ function createLockWaitTracker(waitBudgetMs: number, totalCeilingMs: number) {
     startedAtMs,
     observe({ info, warnings }: LockReadResult): LockWaitObservation {
       const nowMs = performance.now();
-      // A lock that cannot be read does not say that its owner has changed.
-      const generation = info === null && warnings.length > 0 ? observedGeneration : lockGenerationKey(info);
+      // A lock that cannot be read does not say that its owner has changed. One without its content is new: no owner empties its own.
+      const generation = info === null && isUnreadLock(warnings) ? observedGeneration : lockGenerationKey(info);
       if (
         observedGeneration !== undefined &&
         generation !== observedGeneration

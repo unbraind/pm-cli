@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[3]: "area:storage",durability,history
 created_at: "2026-12-27T18:19:48.590Z"
-updated_at: "2026-12-29T12:55:49.033Z"
+updated_at: "2026-12-29T14:00:10.315Z"
 closed_at: "2026-12-29T12:55:48.966Z"
 completed_at: "2026-12-29T12:55:48.966Z"
 author: "harness:claude-code"
@@ -21,12 +21,14 @@ actual_result: "An update, a delete, the unblocking of a close and a transaction
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-eqlsg9,related,"2026-12-27T18:19:48.590Z","harness:claude-code","cli:create:dep",detected
   pm-rpucvb,related,"2026-12-27T18:19:48.590Z","harness:claude-code","cli:create:dep",detected
-notes[2]{created_at,author,text}:
+notes[3]{created_at,author,text}:
   "2026-12-29T11:14:49.016Z","harness:claude-code","Decision: the write refuses instead of putting a line break before its entry. A line break would keep the entry, but the history would then hold a broken line in the middle, and every reader refuses such a history. The item would go on changing while nobody could read its history. The refusal comes before the item changes and names a repair that works for every cut.\n\nOne case goes on without a refusal: a last record that is complete and lacks only its line break. The write adds the line break.\n\nChecked on 35 histories of this repository with 12,849 cuts: salvage keeps every complete record, alone, with padding, and with the next record written straight behind the fragment. The spec cuts one record at every byte.\n\nWhat salvage shows in addition: a write changes the item before it records the change, so a kill in between leaves the item ahead of its history. The result now warns with `history_item_ahead` and names the repair that records the change. Before, only the next `pm health` said so."
   "2026-12-29T12:49:38.136Z","harness:claude-code","Addition to the note above, after seven reviews: salvage never removes a complete record.\n\n- A part of a line is removed only when it is the beginning of one JSON object without a complete record in it. An object with a `patch` counts as a record there, also when other fields are missing, because replay accepts it.\n- An item can hold a value that looks like a record, and a record written straight behind a cut can read as such a value. Nothing says which of the two it is, so salvage refuses and the history has to come from version control or a backup. In 13,653 cuts of 37 real histories no complete record was lost: 109 refused for this reason, all with the next record written straight behind a cut that a value can follow, and the rest kept every record.\n- The repair takes the item id as the item records it, because a file system that ignores case finds the file under another spelling too.\n- `commitItemMutations` reads the history of each item first, so its row refuses with `history_json_invalid`. `pm update many` takes the ordinary path and refuses with `history_tail_incomplete`."
-files[7]{path,scope,note}:
+  "2026-12-29T14:00:08.974Z","harness:claude-code","Decision after the review of the pull request: with a package that takes the history entries (`history_append`), the check for a cut-off line runs at the history the entry goes to, because the package can put it elsewhere. A refusal there undoes the write. Nothing undoes what a storage service (`item_store_write`, `item_store_delete`) has done, so with one of them the check comes first in any case. A preview of a delete needs no repair."
+files[8]{path,scope,note}:
   src/core/fs/fs-utils.ts,project,appendLineAtomic writes behind whatever the file ends with
   src/core/history/append-guard.ts,project,refuses or completes the last line
+  src/core/history/history.ts,project,the append judges the history it writes to
   src/core/store/item-store.ts,project,appends the history entry of a write under the item lock
   src/core/store/paths.ts,project,printed commands name the tracker
   src/sdk/history/salvage-lines.ts,project,takes a damaged line apart

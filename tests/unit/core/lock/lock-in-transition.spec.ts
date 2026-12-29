@@ -200,6 +200,23 @@ describe("a lock Windows is still removing (pm-rv1syq)", () => {
     });
   });
 
+  it("counts as a change of owner when it is new, so a wait that follows progress goes on", async () => {
+    await withTempDir("pm-lock-transition-", async (root) => {
+      const holder = await acquireLockLease(root, ID, 60, "holder");
+      const lockPath = getLockPath(root, ID);
+      const successor = (async () => {
+        await sleep(900);
+        await fs.writeFile(lockPath, "");
+        await sleep(1_100);
+        await fs.rm(lockPath);
+      })();
+      const lease = await acquireLockLease(root, ID, 60, "waiter", false, false, 1_500, { waitPolicy: "progress" });
+      await successor;
+      await lease.release();
+      await holder.release().catch(() => undefined);
+    });
+  });
+
   it("is held on other systems too when it cannot be read, whatever its age, unless it is forced", async () => {
     await withTempDir("pm-lock-transition-", async (root) => {
       const lockPath = await leaveLock(root, "{}", 50_000);

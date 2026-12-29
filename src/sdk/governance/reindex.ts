@@ -141,6 +141,8 @@ async function loadDocumentCandidates(
     typeToFolder,
     warnings,
     schema,
+    // A reindex is what makes a file edited in place seen, so it takes no row from an index (docs/PERFORMANCE.md).
+    { forceSourceScan: true },
   );
   return {
     candidates,

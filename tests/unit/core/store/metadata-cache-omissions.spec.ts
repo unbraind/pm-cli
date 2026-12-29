@@ -3,12 +3,16 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { serializeItemDocument } from "../../../../src/core/item/item-format.js";
 import {
+  DEFAULT_DERIVED_INDEX_MINIMUM_ITEMS,
   listAllDocumentCandidatesCached,
   publishItemMetadataDerivedIndex,
   readItemMetadataDerivedIndexState,
 } from "../../../../src/core/store/item-metadata-cache.js";
 import type { ItemDocument } from "../../../../src/types/index.js";
+import { runReindex } from "../../../../src/sdk/governance/reindex.js";
+import { runList } from "../../../../src/sdk/query/list.js";
 import { withTempDir } from "../../../helpers/temp.js";
+import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 const TYPES = { Task: "tasks", Chore: "chores" };
 const NOW = "2026-12-29T00:00:00.000Z";
@@ -79,6 +83,23 @@ describe("the metadata cache of a tracker with an item no one can read (pm-hz2o6
       expect(await list(root)).toEqual({ titles: ["pm-a"], warnings: [OMITTED] });
       expect(whole).toEqual({ titles: ["pm-a", "pm-c"], warnings: [] });
       expect(await list(root)).toEqual({ titles: ["pm-a", "pm-c"], warnings: [] });
+    });
+  });
+
+  it("sees a file edited in place after a reindex, as the documentation says", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const ids = Array.from({ length: DEFAULT_DERIVED_INDEX_MINIMUM_ITEMS }, (_, index) => `pm-t${index}`);
+      await Promise.all(ids.map((id) => store(pmPath, document(id))));
+      const read = async () => runList(undefined, { status: "all", ids: "pm-t7", strictRead: true }, { path: pmPath });
+      expect((await read()).items[0]).toMatchObject({ title: "pm-t7" });
+      // The file is the same one, so its folder does not change.
+      await fs.writeFile(path.join(pmPath, "tasks", "pm-t7.toon"), serializeItemDocument(document("pm-t7", "Edited"), { format: "toon" }));
+      expect((await read()).items[0]).toMatchObject({ title: "pm-t7" });
+      await runReindex({}, { path: pmPath });
+      expect((await read()).items[0]).toMatchObject({ title: "Edited" });
+      await fs.writeFile(path.join(pmPath, "tasks", "pm-t7.toon"), Buffer.from([0xff]));
+      await runReindex({}, { path: pmPath });
+      await expect(read()).rejects.toMatchObject({ context: { code: "list_source_incomplete" } });
     });
   });
 

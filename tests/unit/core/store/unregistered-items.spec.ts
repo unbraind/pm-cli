@@ -169,6 +169,12 @@ describe("items of a type that is not registered (GH-1933)", () => {
         return actual.readdir(...args);
       }) as unknown as typeof readdir);
       expect((await findUnregisteredItems(root, TYPES)).unreadable_folders).toEqual(["."]);
+      // A file system that looks up each entry fails a listing when one is gone by then, and the folder is still there.
+      vi.mocked(readdir).mockImplementation((async (...args: Parameters<typeof readdir>) => {
+        if (args[1] !== undefined && ["history", "herbs"].includes(path.basename(String(args[0])))) throw Object.assign(new Error("gone"), { code: "ENOENT" });
+        return actual.readdir(...args);
+      }) as unknown as typeof readdir);
+      expect((await findUnregisteredItems(root, TYPES)).unreadable_folders).toEqual(["herbs", "history"]);
       // Without the histories nobody knows whether an item is missing.
       vi.mocked(readdir).mockRejectedValue(Object.assign(new Error("denied"), { code: "EACCES" }));
       expect(await findUnregisteredItems(root, TYPES)).toEqual({ folders: [], unreadable_folders: ["history"], item_files: [] });

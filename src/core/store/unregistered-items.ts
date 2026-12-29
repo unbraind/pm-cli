@@ -84,15 +84,19 @@ async function listFolder(directory: string): Promise<Dirent[] | "absent" | "unr
   try {
     return await readdir(directory, { withFileTypes: true });
   } catch (error: unknown) {
-    return isFileAbsentError(error) ? "absent" : "unreadable";
+    if (!isFileAbsentError(error)) return "unreadable";
+    // Some file systems do not tell the kind of an entry. Then each one is looked up, and one that is gone by then fails the listing of a folder that is there.
+    return readdir(directory).then(() => "unreadable", () => "absent");
   }
 }
 
 /** The files in a folder, none for one that is gone, and undefined when it cannot be listed. */
 async function listFiles(directory: string): Promise<string[] | undefined> {
   const entries = await listFolder(directory);
-  if (entries === "unreadable") return undefined;
-  return entries === "absent" ? [] : entries.filter((entry) => !entry.isDirectory()).map(({ name }) => name);
+  if (entries === "absent") return [];
+  // The names alone need no look at each entry.
+  if (entries === "unreadable") return readdir(directory).catch(() => undefined);
+  return entries.filter((entry) => !entry.isDirectory()).map(({ name }) => name);
 }
 
 /**

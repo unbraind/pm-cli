@@ -466,7 +466,8 @@ held in the same way (reason `lock_info_invalid_json`), also with `force`, and s
 one whose date is ahead of the clock; after
 that the stale-lock policy decides, which recovers the file a crash left behind. A
 lock file that cannot be read for any other reason, such as its permissions, is
-held at any age (reason `lock_info_read_failed`), because its owner can still be
+held at any age (reason `lock_info_read_failed`, on Windows
+`lock_info_delete_pending` as above), because its owner can still be
 running and nothing says how long its lease lasts. An acquisition with force takes
 it once it is older than the TTL of the caller, on Windows as well. The refusal
 names the file to remove when no pm command is running any more

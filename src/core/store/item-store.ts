@@ -33,7 +33,7 @@ import {
 } from "../shared/constants.js";
 import { PmCliError } from "../shared/errors.js";
 import { levenshteinDistanceWithinLimit } from "../shared/levenshtein.js";
-import { appendHistoryEntry, createHistoryEntry } from "../history/history.js";
+import { appendItemHistoryEntry, createHistoryEntry } from "../history/history.js";
 import { historyAppendSeparator } from "../history/append-guard.js";
 import { enforceHistoryStreamPolicyForItem } from "../history/history-stream-policy.js";
 import {
@@ -991,10 +991,12 @@ function assertChangedTypeRegistered(before: string, after: string, typeToFolder
 /**
  * Refuse a write before it changes the item when its history ends in a cut-off
  * line. A service that takes the entries can put them elsewhere, so there the
- * append itself looks at the history it writes to, and a refusal undoes the write.
+ * append itself looks at the history it writes to, and a refusal undoes the
+ * write. It cannot undo what a storage service has done, so with one the usual
+ * history is judged first even where the entry may go elsewhere.
  */
-async function refuseTornHistory(historyPath: string, recordedId: string): Promise<void> {
-  if (!hasActiveService("history_append")) await historyAppendSeparator(historyPath, recordedId);
+async function refuseTornHistory(historyPath: string, recordedId: string, storage: "item_store_write" | "item_store_delete"): Promise<void> {
+  if (!hasActiveService("history_append") || hasActiveService(storage)) await historyAppendSeparator(historyPath, recordedId);
 }
 
 /**
@@ -1191,7 +1193,7 @@ async function mutateLockedItem(
       commandLabel: params.op,
     });
     const historyPath = getHistoryPath(params.pmRoot, located.id);
-    await refuseTornHistory(historyPath, document.metadata.id);
+    await refuseTornHistory(historyPath, document.metadata.id, "item_store_write");
     // Storage overrides are extension code that may persist the payload, so
     // they run inside the fence: a refused commit never reaches them.
     const committed = await commitLockedItemWrite(
@@ -1257,7 +1259,7 @@ async function mutateLockedItem(
               }),
             });
             try {
-              await appendHistoryEntry(historyPath, entry);
+              await appendItemHistoryEntry(historyPath, entry, document.metadata.id);
             } catch (error: unknown) {
               await rollbackMutatedItemWrite({
                 skipItemWrite,
@@ -1540,7 +1542,7 @@ export async function deleteItem(params: {
       };
     }
 
-    await refuseTornHistory(historyPath, document.metadata.id);
+    await refuseTornHistory(historyPath, document.metadata.id, "item_store_delete");
     // The delete override may act on storage, so it runs inside the fence.
     const committed = await commitLockedItemWrite(
       lease,
@@ -1561,7 +1563,7 @@ export async function deleteItem(params: {
               await fs.rm(effectiveItemPath);
             }
             try {
-              await appendHistoryEntry(historyPath, historyEntry);
+              await appendItemHistoryEntry(historyPath, historyEntry, document.metadata.id);
             } catch (error: unknown) {
               if (!skipDelete) {
                 await writeFileAtomic(effectiveItemPath, originalRaw);
