@@ -1932,19 +1932,24 @@ function projectRowFields(result: Record<string, unknown>, selectors: readonly s
 }
 
 /**
- * The rows of a selection that names row fields beside envelope fields, such as
- * `id,total`. The envelope stays whole then, as for row fields alone. Undefined
- * when the selection names a whole row collection or no field that a row has.
+ * The row collections that a selection such as `id,total` keeps beside the
+ * result fields it names, with rows narrowed to its row fields. Empty when it
+ * names a whole collection, or no field that a row has. Without any row the
+ * field cannot be checked, so the empty collections stay.
  */
-function projectMixedSelection(
+function collectionsOfMixedSelection(
   result: Record<string, unknown>,
   rows: readonly string[],
   selectors: readonly string[],
-): Record<string, unknown> | undefined {
+): Record<string, unknown> {
+  const owners = rows.map((rowPath) => rowPath.split(".")[0]!);
   const rowFields = selectors.filter((selector) => !Object.hasOwn(result, selector.split(".")[0]!));
-  if (rowFields.length === 0 || selectors.some((selector) => rows.includes(selector))) return undefined;
+  if (rowFields.length === 0 || selectors.some((selector) => owners.includes(selector.split(".")[0]!))) return {};
+  const hasRows = countPopulatedRows(result) > 0;
   const shaped = projectRowFields(result, rowFields);
-  return countPopulatedRows(result) === 0 || countPopulatedRows(shaped) > 0 ? shaped : undefined;
+  if (hasRows && countPopulatedRows(shaped) === 0) return {};
+  const kept = hasRows ? owners : rows;
+  return Object.fromEntries(Object.entries(shaped).filter(([key]) => kept.includes(key)));
 }
 
 /** Project declared rows or envelope sections while refusing selectors that empty every row. */
@@ -1977,16 +1982,16 @@ function applyIncludeProjection(
     // Row-field shaping can drop the owners of nested continuation paths (checks.0.details.rows).
     return reconcileReadRowContract(shaped);
   }
-  const mixed = projectMixedSelection(result, rows, selectors);
-  if (mixed !== undefined) return reconcileReadRowContract(mixed);
+  const collections = collectionsOfMixedSelection(result, rows, selectors);
   // A root selection can drop declared row collections; the row contract then
   // declares only what the delivered envelope still carries (pm-obaoqg).
   return reconcileReadRowContract(
     Object.fromEntries(
-      Object.entries(result).filter(
+      Object.entries({ ...result, ...collections }).filter(
         ([key]) =>
           selectors.some((selector) => selector.split(".")[0] === key) ||
-          ENVELOPE_KEYS.has(key),
+          ENVELOPE_KEYS.has(key) ||
+          Object.hasOwn(collections, key),
       ),
     ),
   );

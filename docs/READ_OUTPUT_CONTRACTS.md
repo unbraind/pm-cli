@@ -104,10 +104,10 @@ two are byte-identical apart from the `read_output` receipt that records which
 spelling was used. Modes and field selectors compose: the mode selects the
 projection, the remaining selectors narrow it.
 
-Row fields and result fields can stand in one selection. `id,total` narrows the
-rows to `id` and keeps them beside the total and the other result fields. Result
-fields alone, such as `total`, leave the rows out, and a selection that names the
-collection itself, such as `items`, delivers its rows whole.
+Row fields and result fields can stand in one selection: `id,total` delivers the
+total and the rows narrowed to `id`. Result fields alone, such as `total`, leave
+the rows out, and a selection that names the collection itself, such as `items`,
+delivers its rows whole.
 
 ```bash
 pm list --status open --output-include brief          # same result as --brief

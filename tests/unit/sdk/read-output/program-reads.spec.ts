@@ -153,6 +153,11 @@ describe("a form that is switched off (pm-i3th24)", () => {
       expect(await client.list({ outputInclude: "total" })).not.toHaveProperty("items");
       expect(await client.list({ outputInclude: "absent_field,total" })).not.toHaveProperty("items");
       expect((await client.list({ outputInclude: "id,items" })).items[0]).toHaveProperty("title");
+      // truncation is an optional field of a result without rows, not a row field.
+      const { items: [first] } = await client.list();
+      const tree = await client.deps(first!.id as string, { format: "tree", outputInclude: "node_count,truncation" });
+      expect(tree).toMatchObject({ node_count: 1 });
+      expect(tree).not.toHaveProperty("tree");
     });
   }, 30_000);
 

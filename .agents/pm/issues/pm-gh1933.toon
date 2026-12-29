@@ -1,0 +1,23 @@
+id: pm-gh1933
+title: "GH-1933: without extensions, items of package types are missing from a list that is certified complete"
+description: "A read without extensions does not know the item types that packages registered. It leaves out every item of these types and still reports completeness.status complete, also with --strict-read, listAllComplete and certifyCompleteListResult. A backup, export or sync that trusts the certificate loses these items."
+type: Issue
+status: open
+priority: 1
+tags[5]: complete-list,data-integrity,extensions,"gh:1933",sdk
+created_at: "2026-12-29T00:44:12.935Z"
+updated_at: "2026-12-29T00:44:12.935Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "The example of the report gives a status other than complete with the number of left-out files; --strict-read, listAllComplete and certifyCompleteListResult refuse with a next step; validate names the folder; a workspace without unknown folders gives the same answer as before; folders of pm and packages that hold no items do not count"
+parent: pm-doxj
+risk: medium
+confidence: 90
+severity: high
+expected_result: A list that leaves items out is not certified as complete
+actual_result: "The list has one of two items, status complete, and validate answers ok"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1905,related,"2026-12-29T00:44:12.935Z","harness:claude-code","cli:create:dep",detected
+files[1]{path,scope,note}:
+  src/sdk/query/complete-list.ts,project,certificate
+body: "Filed from GH-1933: https://github.com/unbraind/pm-cli/issues/1933\n\n## Observed\n\nA workspace with one Task and one Plant, a type that an extension registers, gives a total of 2. The same list with `--no-extensions --strict-read` gives a total of 1 with `status: complete` and no unreadable item. `pm --no-extensions validate` answers `ok: true` and does not name the folder.\n\n## Cause\n\nThe read walks the folders of the known types only. A folder that belongs to no known type is never opened, so nothing counts its item files.\n\n## Direction\n\n- The directory scan notices item files in a folder of the tracker that belongs to no known type, without reading their content.\n- `completeness` counts them in a field of its own and its status is not `complete` then.\n- Strict reads and `certifyCompleteListResult` refuse, and the next step says to load the package or to read with extensions.\n- `pm validate` names the folder.\n\nFolders that pm itself or a package keeps beside the items (history, search, locks, extensions, templates) hold no items and must not count. The cost of the scan stays one directory listing for each unknown folder."
