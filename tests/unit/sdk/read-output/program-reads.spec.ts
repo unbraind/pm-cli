@@ -158,6 +158,11 @@ describe("a form that is switched off (pm-i3th24)", () => {
       const tree = await client.deps(first!.id as string, { format: "tree", outputInclude: "node_count,truncation" });
       expect(tree).toMatchObject({ node_count: 1 });
       expect(tree).not.toHaveProperty("tree");
+      // Rows inside a section stay out: the section holds more than rows.
+      await client.update(first!.id as string, { file: ["path=src/a.ts,scope=project"] });
+      const graph = await client.deps(first!.id as string, { format: "context", outputInclude: "path,node_count" });
+      expect(graph).toMatchObject({ node_count: expect.any(Number) });
+      expect(graph).not.toHaveProperty("context");
     });
   }, 30_000);
 

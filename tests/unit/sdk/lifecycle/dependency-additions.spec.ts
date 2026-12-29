@@ -113,6 +113,11 @@ describe("the write paths", () => {
       expect(await rows(created)).toHaveLength(1);
       expect(await rows(updated)).toHaveLength(1);
 
+      // Two addresses that differ in case are two targets, so replacing one is a removal.
+      const page = (name: string) => ({ dep: [`id=https://example.com/${name},kind=related,created_at=2026-01-01T00:00:00Z`], allowUnresolvedDeps: true });
+      const linked = await create("Linked", page("A"));
+      expect((await client.update(linked, { replaceDeps: true, ...page("a") })).warnings).toEqual(expect.arrayContaining([`dependencies_removed:${linked}:https://example.com/A/related`]));
+
       const stated = [`${dep[0]!},source_kind=import`];
       await client.update(created, { dep: stated });
       expect((await client.update(created, { dep: [...stated, ...dep] })).changed_fields).toEqual([]);

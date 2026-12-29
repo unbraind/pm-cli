@@ -1935,7 +1935,8 @@ function projectRowFields(result: Record<string, unknown>, selectors: readonly s
  * The row collections that a selection such as `id,total` keeps beside the
  * result fields it names, with rows narrowed to its row fields. Empty when it
  * names a whole collection, or no field that a row has. Without any row the
- * field cannot be checked, so the empty collections stay.
+ * field cannot be checked, so the empty collections stay. A collection inside
+ * a section stays out, because its section holds more than rows.
  */
 function collectionsOfMixedSelection(
   result: Record<string, unknown>,
@@ -1945,11 +1946,9 @@ function collectionsOfMixedSelection(
   const owners = rows.map((rowPath) => rowPath.split(".")[0]!);
   const rowFields = selectors.filter((selector) => !Object.hasOwn(result, selector.split(".")[0]!));
   if (rowFields.length === 0 || selectors.some((selector) => owners.includes(selector.split(".")[0]!))) return {};
-  const hasRows = countPopulatedRows(result) > 0;
   const shaped = projectRowFields(result, rowFields);
-  if (hasRows && countPopulatedRows(shaped) === 0) return {};
-  const kept = hasRows ? owners : rows;
-  return Object.fromEntries(Object.entries(shaped).filter(([key]) => kept.includes(key)));
+  if (countPopulatedRows(result) > 0 && countPopulatedRows(shaped) === 0) return {};
+  return Object.fromEntries(Object.entries(shaped).filter(([key]) => rows.includes(key)));
 }
 
 /** Project declared rows or envelope sections while refusing selectors that empty every row. */

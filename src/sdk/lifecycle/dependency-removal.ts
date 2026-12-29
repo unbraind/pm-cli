@@ -5,7 +5,7 @@
  * identity, `--dep-remove` selector matching, the zero-match refusal, and the
  * `dependencies_removed` receipt that names every row an update dropped.
  */
-import { dependencyProvenanceKey, statedDependencySourceKind } from "../../core/item/dependency-reference.js";
+import { dependencyProvenanceKey, dependencyTargetKey, statedDependencySourceKind } from "../../core/item/dependency-reference.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import type { Dependency } from "../../types/index.js";
@@ -24,14 +24,19 @@ export interface DependencyRemovalSelector {
   created_at?: string;
 }
 
-/** Return the complete normalized identity of one stored dependency row. */
+/**
+ * The identity of one stored row for the removal receipt. A source that pm
+ * names itself is left out: a row that only passes from the `blocked_by`
+ * scalar to `--dep` was not removed (GH-1928).
+ */
 export function storedDependencyIdentityKey(
   value: Pick<
     Dependency,
     "id" | "kind" | "source_kind" | "author" | "created_at"
   >,
 ): string {
-  return [value.id.trim().toLowerCase(), value.kind, dependencyProvenanceKey(value)].join("\u0000");
+  const provenance = dependencyProvenanceKey({ ...value, source_kind: statedDependencySourceKind(value.source_kind) });
+  return [dependencyTargetKey(value.id, value.source_kind), value.kind, provenance].join("\u0000");
 }
 
 /** Whether a stored dependency row matches one `--dep-remove` selector on every coordinate it names. */
@@ -118,8 +123,7 @@ export function assertDependencyRemovalSelectorsMatch(
  * (pm-4yxzvd), so a scalar clear, a kind-wide or bare-id `--dep-remove`, and a
  * dependency clear or replacement all report the edges they dropped. Rows are
  * compared by full stored identity as a multiset, so collapsing a duplicate
- * row is reported too. A source that pm names itself is left out: a row that
- * only passes from the `blocked_by` scalar to `--dep` was not removed (GH-1928).
+ * row is reported too.
  */
 export function describeRemovedDependencies(
   before: unknown,
@@ -132,16 +136,14 @@ export function describeRemovedDependencies(
       (row): row is Dependency =>
         typeof row === "object" && row !== null && typeof (row as Dependency).id === "string",
     );
-  const identity = (row: Dependency): string =>
-    storedDependencyIdentityKey({ ...row, source_kind: statedDependencySourceKind(row.source_kind) });
   const retained = new Map<string, number>();
   for (const row of rows(after)) {
-    const key = identity(row);
+    const key = storedDependencyIdentityKey(row);
     retained.set(key, (retained.get(key) ?? 0) + 1);
   }
   const removed: string[] = [];
   for (const row of rows(before)) {
-    const key = identity(row);
+    const key = storedDependencyIdentityKey(row);
     const left = retained.get(key) ?? 0;
     if (left > 0) retained.set(key, left - 1);
     else removed.push(`${row.id}/${row.kind}`);

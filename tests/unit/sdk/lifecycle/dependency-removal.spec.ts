@@ -14,10 +14,14 @@ import type { Dependency } from "../../../../src/types/index.js";
 describe("dependency removal primitives", () => {
   const row: Dependency = { id: "pm-a", kind: "blocked_by", author: "Agent", source_kind: "cli:update:dep", created_at: "2026-01-01T00:00:00Z" };
 
-  it("keys stored rows by normalized identity, keeping an unparseable timestamp verbatim", () => {
-    expect(storedDependencyIdentityKey(row)).toBe(["pm-a", "blocked_by", "cli:update:dep", "agent", "2026-01-01T00:00:00.000Z"].join("\u0000"));
-    expect(storedDependencyIdentityKey({ id: " PM-A ", kind: "related" })).toBe(["pm-a", "related", "", "", ""].join("\u0000"));
+  it("keys stored rows by target, kind, stated source, author and instant, keeping an unparseable timestamp verbatim", () => {
+    const stated = { ...row, source_kind: "Import" };
+    expect(storedDependencyIdentityKey(stated)).toBe(["local", "pm-a", "blocked_by", "import", "agent", "2026-01-01T00:00:00.000Z"].join("\u0000"));
+    expect(storedDependencyIdentityKey({ id: " PM-A ", kind: "related" })).toBe(["local", "pm-a", "related", "", "", ""].join("\u0000"));
     expect(storedDependencyIdentityKey({ id: "pm-a", kind: "related", created_at: "not-a-date" }).endsWith("not-a-date")).toBe(true);
+    // Which command wrote a row does not make it another one; the case of an address does.
+    expect(storedDependencyIdentityKey(row)).toBe(storedDependencyIdentityKey({ ...row, source_kind: "cli:create:blocked_by" }));
+    expect(storedDependencyIdentityKey({ id: "https://example.com/A", kind: "related" })).not.toBe(storedDependencyIdentityKey({ id: "https://example.com/a", kind: "related" }));
   });
 
   it("matches only the coordinates a selector names, including the kind-wide form", () => {
