@@ -204,6 +204,10 @@ describe("a closure over a recorded test failure", () => {
         required: expect.stringMatching(/then repeat the same update\.$/u),
         nextSteps: [expect.any(String), expect.any(String), "After that close, repeat this update without its status, close reason, completion time and assignee, which the close settles, to store the other edits it has."],
       });
+      const owner = { pmRoot: context.pmPath };
+      const guards = [{ id, itemHash: (await readItemRevision(id, owner)).item_hash }];
+      const guarded = await refused(withExpectedItemRevisions(guards, () => runUpdate(id, { status: "closed", closeReason: "Done", ...EVIDENCE }, { path: context.pmPath }), owner));
+      expect(guarded.context.nextSteps![2]).toMatch(/the other edits it has, with the item_hash that pm get reports then\.$/u);
       expect((await client.get(id)).item).toMatchObject({ status: "open", title: "Tested work" });
       expect((await refused(client.close(id, "Done", EVIDENCE))).context.code).toBe("close_linked_test_failed");
     });

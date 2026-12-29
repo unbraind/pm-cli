@@ -11,7 +11,7 @@ import { mutateItem } from "../../../../src/core/store/item-store.js";
 import { readSettings } from "../../../../src/core/store/settings.js";
 import { runClose } from "../../../../src/sdk/lifecycle/close.js";
 import { runCopy } from "../../../../src/sdk/lifecycle/copy.js";
-import { runUpdate } from "../../../../src/sdk/lifecycle/update.js";
+import { _testOnlyUpdateCommand, runUpdate } from "../../../../src/sdk/lifecycle/update.js";
 import { runUpdateMany } from "../../../../src/sdk/lifecycle/update-many.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
@@ -203,6 +203,9 @@ describe("a schema field that stores the duplicate mark", () => {
       run("--unset", "duplicate-of");
       expect(await read(client, duplicate)).toMatchObject({ duplicate_of: canonical });
       expect(await read(client, duplicate)).not.toHaveProperty("dup_tag");
+      await expect(client.update(duplicate, { unset: ["duplicate_of"] })).resolves.toMatchObject({ item: { duplicate_of: canonical } });
+      // Without any schema field the name is the mark's.
+      expect([..._testOnlyUpdateCommand.parseUpdateUnsetTargets(["duplicate-of"]).metadataKeys]).toEqual(["duplicate_of"]);
     });
   });
 
