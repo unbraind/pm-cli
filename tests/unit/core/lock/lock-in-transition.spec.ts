@@ -96,6 +96,19 @@ describe("a lock that is only now being written (pm-w35ygc)", () => {
         code: "lock_conflict",
         context: { required: expect.stringContaining(`expected. Inspect stale receipts with ${inspect}.${removal}`) },
       });
+      // A program can wait in a directory that is removed meanwhile, and still learns what holds the lock.
+      vi.spyOn(process, "cwd").mockImplementation(() => {
+        throw Object.assign(new Error("no current directory"), { code: "ENOENT" });
+      });
+      const refusal = await acquireLock(root, ID, 60, "writer", false, false, 0).catch((error: unknown) => error);
+      vi.restoreAllMocks();
+      expect(refusal).toMatchObject({
+        code: "lock_conflict",
+        context: {
+          required: expect.stringContaining(`${renderPmCommand(["--pm-path", root, "gc", "--scope", "locks", "--dry-run"])}. When no pm command is running any more, remove ${lockPath}.`),
+          recovery: { retry_after_ms: expect.any(Number) },
+        },
+      });
       await leaveLock(root, "", 60_000);
       await expect(acquireLock(root, ID, 60, "writer", false, true, 0)).rejects.toMatchObject({ code: "stale_lock_requires_override" });
       await (await acquireLock(root, ID, 60, "writer", false, false, 0))();

@@ -85,40 +85,29 @@ const TORN_COMPLETIONS: readonly string[] = [
 /** The strings, closed or not, and the brackets of a JSON text. */
 const JSON_STRUCTURE = /"(?:[^"\\]+|\\.)*"?|[[\]{}]/gsu;
 
-/** Follow the brackets of a text that begins like an object: what would close it, and the outermost values closed in it. Undefined when it ends before the text does. */
-function followBrackets(text: string): { closers: string; closed: string[] } | undefined {
-  const open: Array<{ bracket: string; start: number }> = [];
-  const closed: Array<{ start: number; end: number }> = [];
-  for (const { 0: token, index } of text.matchAll(JSON_STRUCTURE)) {
-    if (token === "{" || token === "[") open.push({ bracket: token, start: index });
-    else if (token === "}" || token === "]") {
-      const { start } = open.pop()!;
-      if (open.length === 0) return undefined;
-      // What stands inside this value goes with it, so no part of the text is read twice.
-      while ((closed.at(-1)?.start ?? -1) > start) closed.pop();
-      closed.push({ start, end: index + 1 });
-    }
-  }
-  return {
-    closers: open.reverse().map(({ bracket }) => (bracket === "{" ? "}" : "]")).join(""),
-    closed: closed.map(({ start, end }) => text.slice(start, end)),
-  };
-}
-
 /**
- * Whether a value is an object that can be a record, or holds one. Replay takes
- * a change from records that lack other fields, so a patch is enough to keep
- * one that salvage itself could not judge.
+ * Follow the brackets of a text that begins like an object: what would close it,
+ * and whether an object closed in it can be a record. Replay takes a change from
+ * records that lack other fields, so a list named `patch` is enough to keep one
+ * that salvage itself could not judge. The text is read as it stands, because a
+ * parser keeps only the last of two values with the same name. Undefined when
+ * the object ends before the text does.
  */
-function holdsRecord(text: string): boolean {
-  const values = [tryParse(text)];
-  while (values.length > 0) {
-    const value = values.pop();
-    if (typeof value !== "object" || value === null) continue;
-    if (Array.isArray((value as { patch?: unknown }).patch)) return true;
-    for (const nested of Object.values(value)) values.push(nested);
+function followBrackets(text: string): { closers: string; holdsRecord: boolean } | undefined {
+  const open: Array<{ bracket: string; hasPatch: boolean }> = [];
+  let holdsRecord = false;
+  let name = { start: 0, end: 0 };
+  for (const { 0: token, index } of text.matchAll(JSON_STRUCTURE)) {
+    if (token === "{" || token === "[") {
+      if (token === "[" && text.slice(name.end, index).trim() === ":" && tryParse(text.slice(name.start, name.end)) === "patch") open.at(-1)!.hasPatch = true;
+      open.push({ bracket: token, hasPatch: false });
+    } else if (token === "}" || token === "]") {
+      const { hasPatch } = open.pop()!;
+      if (open.length === 0) return undefined;
+      holdsRecord ||= hasPatch;
+    } else name = { start: index, end: index + token.length };
   }
-  return false;
+  return { closers: open.reverse().map(({ bracket }) => (bracket === "{" ? "}" : "]")).join(""), holdsRecord };
 }
 
 /**
@@ -131,7 +120,7 @@ export function readTornObject(text: string): { holdsRecord: boolean } | undefin
   const followed = text.startsWith("{") ? followBrackets(text) : undefined;
   if (followed === undefined) return undefined;
   if (!TORN_COMPLETIONS.some((completion) => tryParse(`${text}${completion}${followed.closers}`) !== undefined)) return undefined;
-  return { holdsRecord: followed.closed.some(holdsRecord) };
+  return { holdsRecord: followed.holdsRecord };
 }
 
 /**

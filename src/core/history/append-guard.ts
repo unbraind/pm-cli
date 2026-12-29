@@ -13,7 +13,7 @@ import { isFileAbsentError } from "../fs/fs-utils.js";
 import { EXIT_CODE } from "../shared/constants.js";
 import { renderPmCommand } from "../shared/command-line.js";
 import { PmCliError } from "../shared/errors.js";
-import { trackerScopeArgs } from "../store/paths.js";
+import { pathFromCurrentDirectory, trackerScopeArgs } from "../store/paths.js";
 import { describeHistoryRecordDefect } from "./read.js";
 
 const LINE_BREAK = 0x0a;
@@ -49,34 +49,65 @@ function isCompleteLine(line: string): boolean {
 }
 
 /**
+ * What a refusal says about an incomplete stream, and the steps that repair it.
+ * pm history-repair works on the usual history of an item only. How to repair
+ * another file is up to the package that writes it, so the steps promise no more
+ * than that and say what the file can lack.
+ */
+function describeRepair(historyPath: string, recordedId: string | undefined, usualPath: string): { id: string; what: string; how: string; nextSteps: string[] } {
+  const name = path.basename(usualPath, ".jsonl");
+  const id = recordedId?.toLowerCase() === name.toLowerCase() ? recordedId : name;
+  if (path.resolve(historyPath) !== path.resolve(usualPath)) {
+    const file = pathFromCurrentDirectory(historyPath);
+    const reach = `pm history-repair works only on ${pathFromCurrentDirectory(usualPath)}`;
+    return {
+      id,
+      what: `${file}, where a package keeps the history of ${id},`,
+      how: `${reach}, so restore this file or repair it with the package.`,
+      nextSteps: [
+        `Restore ${file} from version control or a backup, or repair it with the package that writes it. ${reach}.`,
+        `Compare the file with ${id} before you repeat the command, because the item can hold a change that the file lacks.`,
+      ],
+    };
+  }
+  const scope = trackerScopeArgs(path.dirname(path.dirname(usualPath)));
+  const repair = (...flags: string[]): string => renderPmCommand([...scope, "history-repair", id, ...flags]);
+  return {
+    id,
+    what: `the history of ${id}`,
+    how: `Repair the history with ${repair("--salvage-tail")} and ${repair("--append-only")}, or restore it when the salvage refuses, then repeat the command.`,
+    nextSteps: [
+      `Run ${repair("--salvage-tail", "--dry-run")} to see what is removed: the incomplete line, and no complete record. When it refuses, restore the history from version control or a backup instead.`,
+      `Run ${repair("--salvage-tail")} to remove it.`,
+      `Run ${repair("--append-only")}, then repeat the command. It records a change the item already holds and its history does not, and changes nothing when there is none.`,
+    ],
+  };
+}
+
+/**
  * What has to stand between the end of a stream and its next entry: nothing, or
  * the line break a complete last record lacks. A last line that is cut off or
  * padded refuses with `history_tail_incomplete` and names the repair, because
  * the entry behind it would be lost. Call it under the lock of the item, before
  * the item changes, with the id the item records: a file system that ignores
  * case can find its files under another spelling, which the repair refuses.
+ * `usualPath` is the history pm keeps for the item, where a package writes to
+ * another file.
  */
-export async function historyAppendSeparator(historyPath: string, recordedId?: string): Promise<"" | "\n"> {
+export async function historyAppendSeparator(historyPath: string, recordedId?: string, usualPath = historyPath): Promise<"" | "\n"> {
   if (await endsWithLineBreak(historyPath)) return "";
   const bytes = await readFile(historyPath);
   if (isCompleteLine(bytes.subarray(bytes.lastIndexOf(LINE_BREAK) + 1).toString("utf8"))) return "\n";
-  const name = path.basename(historyPath, ".jsonl");
-  const id = recordedId?.toLowerCase() === name.toLowerCase() ? recordedId : name;
-  const scope = trackerScopeArgs(path.dirname(path.dirname(historyPath)));
-  const repair = (...flags: string[]): string => renderPmCommand([...scope, "history-repair", id, ...flags]);
+  const { id, what, how, nextSteps } = describeRepair(historyPath, recordedId, usualPath);
   throw new PmCliError(
-    `The last line of the history of ${id} is incomplete because an earlier write was cut off, so ${id} was not changed. Repair the history with ${repair("--salvage-tail")} and ${repair("--append-only")}, or restore it when the salvage refuses, then repeat the command.`,
+    `The last line of ${what} is incomplete because an earlier write was cut off, so ${id} was not changed. ${how}`,
     EXIT_CODE.GENERIC_FAILURE,
     {
       code: "history_tail_incomplete",
       item_id: id,
       required: "The history must end with a complete record before another one is added.",
       why: "An entry written behind an incomplete line continues that line, and neither can be read any more.",
-      nextSteps: [
-        `Run ${repair("--salvage-tail", "--dry-run")} to see what is removed: the incomplete line, and no complete record. When it refuses, restore the history from version control or a backup instead.`,
-        `Run ${repair("--salvage-tail")} to remove it.`,
-        `Run ${repair("--append-only")}, then repeat the command. It records a change the item already holds and its history does not, and changes nothing when there is none.`,
-      ],
+      nextSteps,
     },
   );
 }

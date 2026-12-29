@@ -62,6 +62,10 @@ describe("a record cut off before its end (pm-lluzjs)", () => {
     expect(readTornObject(deep("1"))).toEqual({ holdsRecord: false });
     expect(readTornObject(deep('{"patch":[]}'))).toEqual({ holdsRecord: true });
     expect(readTornObject('{"a":{"b":{"patch":[]}},"c":[{}],"d":')).toEqual({ holdsRecord: true });
+    // A parser keeps only the last of two values with the same name, and reads a name with an escape.
+    for (const text of ['{"a":{"b":{"patch":[]},"b":0},"c":', '{"a":{"patch":[],"patch":0},"c":', '{"a":{"p\\u0061tch" : []},"c":']) expect(readTornObject(text), text).toEqual({ holdsRecord: true });
+    // Neither a value with this text, nor a list with another name, nor a patch that is no list.
+    expect(readTornObject('{"a":{"b":"patch","c":[]},"d":[["patch",[]]],"e":{"patch":0},"f"')).toEqual({ holdsRecord: false });
     // The patch of the incomplete object itself makes no complete one.
     expect(readTornObject('{"a":[{"b":null}],"patch":[],"c"')).toEqual({ holdsRecord: false });
   });
@@ -172,12 +176,19 @@ describe("the next write to an item whose history was cut off (pm-lluzjs)", () =
       const damaged = Buffer.concat([head, Buffer.from('{"ts":"2026')]);
       await fs.writeFile(historyFile(context), damaged);
       const elsewhere = path.join(context.pmPath, "history", "elsewhere.jsonl");
-      const answers: Array<[unknown, boolean]> = [[undefined, false], [{ entry: undefined }, false], [{ history_path: elsewhere }, true], [{ skip: true }, true]];
+      const archived = path.join(context.pmPath, "archive", `${ID}.jsonl`);
+      await fs.mkdir(path.dirname(archived));
+      await fs.writeFile(archived, "{");
+      const redirected = { history_path: archived };
+      const answers: Array<[unknown, boolean]> = [[undefined, false], [{ entry: undefined }, false], [redirected, false], [{ history_path: elsewhere }, true], [{ skip: true }, true]];
       for (const [answer, passes] of answers) {
         setActiveExtensionServices({ overrides: [{ layer: "project", name: "history", service: "history_append", run: () => answer }] });
         const written = runUpdate(ID, { title: "New" }, { path: context.pmPath });
         if (passes) await written;
-        else await expect(written).rejects.toMatchObject({ code: "history_tail_incomplete" });
+        else {
+          const names = answer === redirected ? `Restore ${path.relative(process.cwd(), archived)} ` : `history-repair ${ID} --salvage-tail`;
+          await expect(written).rejects.toMatchObject({ code: "history_tail_incomplete", context: { item_id: ID, nextSteps: expect.arrayContaining([expect.stringContaining(names)]) } });
+        }
         expect((await fs.readFile(itemFile(context))).equals(item)).toBe(!passes);
         await fs.writeFile(itemFile(context), item);
         expect(await fs.readFile(historyFile(context))).toEqual(damaged);
@@ -283,6 +294,16 @@ describe("the next write to an item whose history was cut off (pm-lluzjs)", () =
       await fs.writeFile(file, "7");
       await expect(historyAppendSeparator(file, "PM-X")).rejects.toMatchObject({ context: { item_id: "PM-X" } });
       await expect(historyAppendSeparator(file, "pm-y")).rejects.toMatchObject({ context: { item_id: "pm-x" } });
+      // pm history-repair does not reach another file a package writes to, whatever its name, so the refusal names it.
+      await expect(historyAppendSeparator(file, "PM-X", path.join(root, "pm-x"))).rejects.toMatchObject({
+        message: expect.stringContaining("where a package keeps the history of PM-X"),
+        context: {
+          nextSteps: [
+            `Restore ${path.relative(process.cwd(), file)} from version control or a backup, or repair it with the package that writes it. pm history-repair works only on ${path.relative(process.cwd(), path.join(root, "pm-x"))}.`,
+            "Compare the file with PM-X before you repeat the command, because the item can hold a change that the file lacks.",
+          ],
+        },
+      });
       // The commands act on this tracker, not on the one the current directory selects.
       await fs.mkdir(path.join(root, "history"));
       await fs.writeFile(path.join(root, "history", "pm-x.jsonl"), "{");

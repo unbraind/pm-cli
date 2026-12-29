@@ -17,7 +17,7 @@ import { runAsExtensionCallback } from "../extensions/callback-scope.js";
 import { EXIT_CODE } from "../shared/constants.js";
 import { PmCliError, type PmCliErrorContext } from "../shared/errors.js";
 import { toErrorMessage } from "../shared/primitives.js";
-import { getLockPath, getSettingsPath, trackerScopeArgs } from "../store/paths.js";
+import { getLockPath, getSettingsPath, pathFromCurrentDirectory, trackerScopeArgs } from "../store/paths.js";
 import { renderPmCommand } from "../shared/command-line.js";
 import { nowIso } from "../shared/time.js";
 
@@ -682,7 +682,7 @@ async function buildLockConflictError(
       code: "lock_conflict",
       item_id: id,
       reason: ownerless ?? `lock_owner_${ownerState}`,
-      required: `Wait for the owner to release the lock, then retry the same operation. Set PM_LOCK_WAIT_MS to a larger bounded millisecond budget when contention is expected.${inspect === undefined ? "" : ` Inspect stale receipts with ${inspect}.`}${ownerless === undefined ? "" : ` When no pm command is running any more, remove ${path.relative(process.cwd(), lockPath)}.`}`,
+      required: `Wait for the owner to release the lock, then retry the same operation. Set PM_LOCK_WAIT_MS to a larger bounded millisecond budget when contention is expected.${inspect === undefined ? "" : ` Inspect stale receipts with ${inspect}.`}${ownerless === undefined ? "" : ` When no pm command is running any more, remove ${pathFromCurrentDirectory(lockPath)}.`}`,
       recovery: {
         retry_after_ms: LOCK_CONFLICT_RETRY_HINT_MS,
         ...(waitedMs > 0
@@ -921,7 +921,7 @@ async function staleLockCleanupStep(
   gcRemovable: boolean,
 ): Promise<string> {
   const lockRoot = path.dirname(path.dirname(lockPath));
-  const manual = `Remove ${relativeLockPath} under ${path.relative(process.cwd(), lockRoot) || "."} once its owner is confirmed gone, then retry the same command.`;
+  const manual = `Remove ${relativeLockPath} under ${pathFromCurrentDirectory(lockRoot)} once its owner is confirmed gone, then retry the same command.`;
   if (!gcRemovable) {
     return `${manual} pm gc --scope locks keeps this lock: its metadata cannot be read or dated, or its own TTL has not run out.`;
   }

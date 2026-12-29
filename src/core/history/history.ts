@@ -876,14 +876,14 @@ async function applyHistoryAppendOverride(
     typeof record.line === "string" ? record.line : (record.entry ?? entry),
     entry,
   );
-  await appendHistoryLineWithIdentityReservation(nextHistoryPath, line, recordedId);
+  await appendHistoryLineWithIdentityReservation(nextHistoryPath, line, recordedId, historyPath);
   await invalidateHistoryDriftCacheForPath(nextHistoryPath);
   await removeHistoryEventIndexForHistoryPath(nextHistoryPath);
   return true;
 }
 
 /** Exclusively create genesis streams at their effective destination; never remove a failed partial reservation. */
-async function appendHistoryLineWithIdentityReservation(historyPath: string, line: string, recordedId: string | undefined): Promise<void> {
+async function appendHistoryLineWithIdentityReservation(historyPath: string, line: string, recordedId: string | undefined, usualPath = historyPath): Promise<void> {
   let record: unknown;
   try {
     record = JSON.parse(line);
@@ -892,7 +892,7 @@ async function appendHistoryLineWithIdentityReservation(historyPath: string, lin
     record = null;
   }
   if (!isRecord(record) || record.op !== "create") {
-    await appendLineAtomic(historyPath, `${await historyAppendSeparator(historyPath, recordedId)}${line}`);
+    await appendLineAtomic(historyPath, `${await historyAppendSeparator(historyPath, recordedId, usualPath)}${line}`);
     return;
   }
   await fs.mkdir(path.dirname(historyPath), { recursive: true });

@@ -83,6 +83,11 @@ that a close triggers reports the same refusal as an `auto_unblock_failed` warni
 refuses with `history_json_invalid` and names the salvage preview. When only the line break of a
 complete last record is missing, a single write adds it and goes on.
 
+`pm history-repair` works on the usual history of an item only. Where a package
+writes to another file, the refusal names that file. Restore it, or repair it with
+the package, and compare it with the item before you repeat the command, because
+the item can hold a change that the file lacks.
+
 Keep a local backup before applying destructive history maintenance. Preview
 exactly one stream, inspect the receipt, then explicitly apply:
 
