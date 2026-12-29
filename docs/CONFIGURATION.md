@@ -191,7 +191,9 @@ and was taken over refuses its commit with `lock_lost` instead of overwriting
 the newer write; re-read and apply the change again. When the storage refuses the
 lock itself, for example because `locks/` is not writable or the disk is full, the
 command refuses at once with `lock_storage_failed`, which names the file error and
-the remedy; waiting or retrying does not help then. For an owner that is
+the remedy; waiting or retrying does not help then. A lock file without content,
+which its owner may only now be writing, is waited for during its first 10 seconds
+and is stale after that. For an owner that is
 expected to hold the lock longer, set `PM_LOCK_WAIT_MS` to a larger bounded
 millisecond budget, or configure `locks.wait_ms`, and retry the same operation.
 CLI recovery preserves its normalized arguments and quoted values, including

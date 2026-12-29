@@ -8,6 +8,7 @@ import path from "node:path";
 import { getExtensionRegistrationsOf, runActiveOnWriteHooks } from "../extensions/index.js";
 import { collectRegisteredItemFieldNames } from "../extensions/item-fields.js";
 import {
+  decodeUtf8File,
   readFileIfExists,
   removeFileIfExists,
   writeFileAtomic,
@@ -72,7 +73,7 @@ async function assertLegacyAlternateSafeToRemove(
   context: { schema: RuntimeSchemaSettings; extensionFieldNames: readonly string[] },
 ): Promise<void> {
   if (sourcePath === alternatePath) return;
-  const document = parseItemDocument(await fs.readFile(alternatePath, "utf8"), {
+  const document = parseItemDocument(decodeUtf8File(await fs.readFile(alternatePath)), {
     format: "json_markdown",
     requireSupportedFormat: true,
     ...context,
@@ -183,7 +184,8 @@ export async function migrateItemFilesToFormat(
         sourcePath === variants[targetFormat] ? targetFormat : alternateFormat;
       let examinedPath = sourcePath;
       try {
-        const sourceRaw = await fs.readFile(sourcePath, "utf8");
+        // Replacement characters in the new file would be all that is left once the old one is removed.
+        const sourceRaw = decodeUtf8File(await fs.readFile(sourcePath));
         const document = parseItemDocument(sourceRaw, {
           format: sourceFormat,
           requireSupportedFormat: true,

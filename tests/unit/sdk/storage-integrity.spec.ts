@@ -2,8 +2,15 @@ import fs, { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { REMEDIATION_REGISTRY } from "../../../src/core/diagnostics/remediation.js";
 import { normalizeRuntimeSchemaSettings } from "../../../src/core/schema/runtime-schema.js";
+import { runHealth } from "../../../src/sdk/governance/health.js";
 import { scanStorageIntegrity } from "../../../src/sdk/governance/storage-integrity.js";
+import { runValidate } from "../../../src/sdk/governance/validate.js";
+import { runGet } from "../../../src/sdk/query/get.js";
+import { runList } from "../../../src/sdk/query/list.js";
+import { createTaskFixture } from "../../helpers/createTaskFixture.js";
+import { withTempPmPath } from "../../helpers/withTempPmPath.js";
 
 function itemDocument(
   id: string,
@@ -71,6 +78,56 @@ describe("post-merge storage integrity", () => {
       vi.restoreAllMocks();
       await rm(pmRoot, { recursive: true, force: true });
     }
+  });
+
+  it("says why each file is left out, and names a folder it cannot list (pm-hz2o6h)", async () => {
+    await withTempPmPath(async (context) => {
+      const global = { path: context.pmPath };
+      const file = (name: string) => path.join(context.pmPath, "tasks", name);
+      createTaskFixture(context, "pm-good", "Good");
+      createTaskFixture(context, "pm-bytes", "Müller");
+      const bytes = await fs.readFile(file("pm-bytes.toon"));
+      bytes[bytes.indexOf("Müller") + 1] = 0xff;
+      await writeFile(file("pm-bytes.toon"), bytes);
+      await writeFile(file("pm-other.toon"), await fs.readFile(file("pm-good.toon")));
+      await writeFile(file("pm-torn.toon"), "torn");
+      await mkdir(file("pm-folder.toon"));
+      await writeFile(file("pm-next.md"), itemDocument("pm-next", { pm_format_version: 99 }));
+
+      const ids = new Set((await runList(undefined, { status: "all" }, global)).items.map((item) => item.id as string));
+      const scan = await scanStorageIntegrity(context.pmPath, ids, { Task: "tasks" });
+      expect(Object.fromEntries(scan.unreadable_item_files.map((row) => [row.id, row.reason]))).toEqual({
+        "pm-bytes": "the file is not valid UTF-8",
+        "pm-folder": "the item file could not be read (error code: EISDIR)",
+        "pm-next": expect.stringMatching(/^Stored item uses format version 99; .* Upgrade pm /u),
+        "pm-other": "the file holds the item pm-good",
+        "pm-torn": expect.stringMatching(/^\S.{10,240}$/u),
+      });
+      // This pm cannot judge a newer file, so the hint does not ask to repair it.
+      expect(REMEDIATION_REGISTRY.find(({ code }) => code === "validate_storage_unreadable_items")!.summary).toContain("newer format version is not judged: keep it as it is and upgrade pm");
+      // The list, the read of one item and the check agree about the file with foreign bytes.
+      const listed = await runList(undefined, { status: "all" }, global);
+      expect(listed.completeness.status).toBe("partial");
+      expect(listed.warnings).toContain("item_list_item_read_failed:tasks/pm-bytes.toon");
+      await expect(runGet("pm-bytes", global)).rejects.toMatchObject({ code: "item_document_encoding_invalid" });
+      expect((await runHealth(global)).warnings).toContain("integrity_item_unreadable:tasks/pm-bytes.toon");
+
+      // An item the caller did not list is left out without a fault in its file, and a long reason is cut.
+      await writeFile(file("pm-long.md"), itemDocument("pm-long", { ["x".repeat(400)]: 1 }));
+      const reasons = Object.fromEntries((await scanStorageIntegrity(context.pmPath, new Set(), { Task: "tasks" }, { schema: normalizeRuntimeSchemaSettings({ unknown_field_policy: "reject", fields: [] }) })).unreadable_item_files.map((row) => [row.id, row.reason]));
+      expect(reasons["pm-good"]).toBe("the listing left the item out");
+      expect(reasons["pm-long"]).toMatch(/^Invalid item metadata: unknown schema fields are not allowed: x+…$/u);
+      expect(reasons["pm-long"]).toHaveLength(241);
+
+      const readdir = fs.readdir.bind(fs);
+      vi.spyOn(fs, "readdir").mockImplementation((async (...args: Parameters<typeof fs.readdir>) => {
+        if (path.basename(String(args[0])) === "tasks") throw Object.assign(new Error("denied"), { code: "EACCES" });
+        return readdir(...args);
+      }) as unknown as typeof fs.readdir);
+      const validated = await runValidate({ checkStorageIntegrity: true }, global).finally(() => vi.restoreAllMocks());
+      expect(validated).toMatchObject({ ok: false, checks: [{ status: "error", details: { unreadable_item_folders: ["tasks"] } }] });
+      expect(validated.warnings).toContain("validate_storage_unreadable_item_folders:1");
+    });
   });
 
   it("surfaces unreadable items, conflict markers, resurrection, and invalid config", async () => {
@@ -156,8 +213,8 @@ describe("post-merge storage integrity", () => {
 
       expect(result.item_files_on_disk).toBe(8);
       expect(result.unreadable_item_files).toEqual([
-        { id: "pm-duplicate", path: "features/pm-duplicate.toon" },
-        { id: "pm-broken", path: "tasks/pm-broken.toon" },
+        { id: "pm-duplicate", path: "features/pm-duplicate.toon", reason: expect.stringMatching(/\S/u) },
+        { id: "pm-broken", path: "tasks/pm-broken.toon", reason: expect.stringMatching(/\S/u) },
       ]);
       expect(result.duplicate_item_ids).toEqual([
         {
@@ -214,11 +271,9 @@ describe("post-merge storage integrity", () => {
       expect(schemaAware.unreadable_item_files).toContainEqual({
         id: "pm-schema-duplicate",
         path: "features/pm-schema-duplicate.md",
+        reason: expect.stringContaining("undeclared_field"),
       });
-      expect(schemaAware.unreadable_item_files).not.toContainEqual({
-        id: "pm-extension-duplicate",
-        path: "features/pm-extension-duplicate.md",
-      });
+      expect(schemaAware.unreadable_item_files.map((row) => row.path)).not.toContain("features/pm-extension-duplicate.md");
 
       await Promise.all([
         mkdir(path.join(pmRoot, "history", "pm-directory.jsonl")),

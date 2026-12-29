@@ -67,8 +67,13 @@ export interface UpsertItemTypeResult {
 /** Custom item type names (and aliases) must be a single letter-led identifier token: letters, digits, hyphen, or underscore — no whitespace or other punctuation. This keeps names copy-pasteable as shell arguments and folder slugs deterministic, matching the single-token PascalCase shape of every built-in type. Folder/slug overlap between two distinct valid tokens (e.g. "Spike"/"Spikes", "code-review"/"code_review") is rejected separately by assertTypeFolderAvailable. */
 const TYPE_NAME_TOKEN_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
+/** Whether pm schema add-type takes this name; a package can register others. */
+export function isDeclarableTypeName(value: string): boolean {
+  return TYPE_NAME_TOKEN_PATTERN.test(value);
+}
+
 function assertValidTypeToken(value: string, label: string): void {
-  if (!TYPE_NAME_TOKEN_PATTERN.test(value)) {
+  if (!isDeclarableTypeName(value)) {
     throw new Error(
       `${label} "${value}" is not a valid identifier. Use a single letter-led token of letters, digits, hyphen, or underscore with no spaces or punctuation (e.g. "Spike" or "code-review").`,
     );

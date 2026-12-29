@@ -2,23 +2,54 @@ id: pm-lluzjs
 title: "A write to an item whose history ends in a half-written line glues its entry onto that line, so the entry is lost without a warning"
 description: "After a kill during a history append, the next write to the item succeeds, but its entry continues the broken line and no reader can parse it. history-repair --salvage-tail, which could have taken the broken tail off before, then refuses the file."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[3]: "area:storage",durability,history
 created_at: "2026-12-27T18:19:48.590Z"
-updated_at: "2026-12-27T18:20:00.573Z"
+updated_at: "2026-12-29T14:00:10.315Z"
+closed_at: "2026-12-29T12:55:48.966Z"
+completed_at: "2026-12-29T12:55:48.966Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: "After a history ends in a half-written line, the next write to the item either leaves a readable entry of its own or refuses before it changes the item, and names the repair in both cases.; An update, an ordinary close that unblocks the item and a transaction row behave the same way.; history-repair returns a history whose broken line is no longer the last one to a verified chain without dropping a readable entry.; Specs cut the last line at several bytes, and check the item, the history and the repair after the next write."
 parent: pm-o2kc
 risk: medium
 confidence: 90
+resolution: A write looks at the end of the history before it changes the item. When the last line is cut off it refuses and names the repair; when only the line break is missing it adds it. history-repair --salvage-tail also takes apart a line that an earlier release wrote behind such a cut and keeps every complete record.
 expected_result: "The entry of the write is readable, or the write refuses and names the repair"
-actual_result: The write succeeds and its entry is part of an unreadable line
+actual_result: "An update, a delete, the unblocking of a close and a transaction row refuse before the item changes and name the repair. In 13,653 cuts of 37 real histories salvage lost no complete record; it refuses where nothing says whether an object is a record or a value."
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-eqlsg9,related,"2026-12-27T18:19:48.590Z","harness:claude-code","cli:create:dep",detected
   pm-rpucvb,related,"2026-12-27T18:19:48.590Z","harness:claude-code","cli:create:dep",detected
-files[2]{path,scope,note}:
+notes[3]{created_at,author,text}:
+  "2026-12-29T11:14:49.016Z","harness:claude-code","Decision: the write refuses instead of putting a line break before its entry. A line break would keep the entry, but the history would then hold a broken line in the middle, and every reader refuses such a history. The item would go on changing while nobody could read its history. The refusal comes before the item changes and names a repair that works for every cut.\n\nOne case goes on without a refusal: a last record that is complete and lacks only its line break. The write adds the line break.\n\nChecked on 35 histories of this repository with 12,849 cuts: salvage keeps every complete record, alone, with padding, and with the next record written straight behind the fragment. The spec cuts one record at every byte.\n\nWhat salvage shows in addition: a write changes the item before it records the change, so a kill in between leaves the item ahead of its history. The result now warns with `history_item_ahead` and names the repair that records the change. Before, only the next `pm health` said so."
+  "2026-12-29T12:49:38.136Z","harness:claude-code","Addition to the note above, after seven reviews: salvage never removes a complete record.\n\n- A part of a line is removed only when it is the beginning of one JSON object without a complete record in it. An object with a `patch` counts as a record there, also when other fields are missing, because replay accepts it.\n- An item can hold a value that looks like a record, and a record written straight behind a cut can read as such a value. Nothing says which of the two it is, so salvage refuses and the history has to come from version control or a backup. In 13,653 cuts of 37 real histories no complete record was lost: 109 refused for this reason, all with the next record written straight behind a cut that a value can follow, and the rest kept every record.\n- The repair takes the item id as the item records it, because a file system that ignores case finds the file under another spelling too.\n- `commitItemMutations` reads the history of each item first, so its row refuses with `history_json_invalid`. `pm update many` takes the ordinary path and refuses with `history_tail_incomplete`."
+  "2026-12-29T14:00:08.974Z","harness:claude-code","Decision after the review of the pull request: with a package that takes the history entries (`history_append`), the check for a cut-off line runs at the history the entry goes to, because the package can put it elsewhere. A refusal there undoes the write. Nothing undoes what a storage service (`item_store_write`, `item_store_delete`) has done, so with one of them the check comes first in any case. A preview of a delete needs no repair."
+files[8]{path,scope,note}:
   src/core/fs/fs-utils.ts,project,appendLineAtomic writes behind whatever the file ends with
+  src/core/history/append-guard.ts,project,refuses or completes the last line
+  src/core/history/history.ts,project,the append judges the history it writes to
   src/core/store/item-store.ts,project,appends the history entry of a write under the item lock
+  src/core/store/paths.ts,project,printed commands name the tracker
+  src/sdk/history/salvage-lines.ts,project,takes a damaged line apart
+  src/sdk/history/salvage.ts,project,receipt and follow-up
+  tests/unit/sdk/history/salvage-lines.spec.ts,project,every cut and every write
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref},note}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/history/salvage-lines.spec.ts,project,300,"harness:claude-code","2026-12-29T11:13:34.166Z",local_mutation,fix/records-never-lost-or-vouched-wrongly,cuts at every byte and next writes
+docs[1]{path,scope,note}:
+  docs/HISTORY_RECOVERY.md,project,refusal and repair
+close_reason: A write no longer loses its history entry behind a cut-off last line
+contract_change:
+  api: "every write to an item, pm history-repair --salvage-tail"
+  before: A write to an item whose history ends in a cut-off line succeeded and its entry was lost
+  after: The write refuses with history_tail_incomplete before it changes the item
+  migrate: "Run the printed pm history-repair commands once, then repeat the write"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-lluzjs
+  gate_id: history-append-guard
+  negative_control: On main the write succeeds and its entry is part of an unreadable line; the new specs fail there
+  local_checks[2]: node scripts/run-tests.mjs test -- tests/unit/sdk/history/salvage-lines.spec.ts,node scripts/run-tests.mjs test -- tests/integration/history-durability.integration.spec.ts
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: "## Observed\n\nWhen the last line of an item's history is only half written, as a kill during the append leaves it, the next write to the item reports success, but its history entry is lost: `appendLineAtomic` opens the file for appending and writes the entry straight behind the broken text, without a line break in between. Both then form one line that no reader can parse.\n\nReproduced on 2026-12-27 on the build of PR #1912, and the code is the same in 2026.12.27. The history of a blocked item got `{\"ts\":\"2026-12-27T` appended without a line break. An update, an ordinary close of its blocker and a closing row of a batch each succeeded and changed the item file. The history still had two lines, and the second one began `{\"ts\":\"2026-12-27T{\"hash_algorithm\":\"sha256\",\"ts\":...`.\n\n## Why it matters\n\n- The change is in the item and nowhere in the history, which is the only source of `restore`, of the undo of a transaction and of a merge.\n- Before the write, `history-repair --salvage-tail` can take the broken tail off. Afterwards it refuses the file.\n- The write gives no warning, so nobody knows that the history needs a repair.\n\n## Possible fix\n\nThe append happens under the item's lock, so it can look at the last byte first. Where the file does not end in a line break, either refuse with the repair to run, or put a line break before the entry, so that the broken line stays on its own and the new entry is readable. The second keeps the tracker usable after a kill; the repair then has to accept a broken line that is not the last one."

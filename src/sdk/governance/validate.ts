@@ -103,7 +103,7 @@ import {
   partitionMergeReceipts,
 } from "../merge/receipts.js";
 import { buildLinkedFileRepairReport } from "./linked-file-report.js";
-import { scanStorageIntegrity } from "./storage-integrity.js";
+import { scanStorageIntegrity, type StorageIntegrityScanResult } from "./storage-integrity.js";
 import { scanTrackedRuntimeCache } from "./tracked-runtime-cache.js";
 import { scanHistoryAuthorAttribution } from "../author-attribution.js";
 import {
@@ -3155,6 +3155,24 @@ function appendInvalidMergeReceiptEvidenceWarning(
   }
 }
 
+/** One `code:count` warning for each finding that occurred, in the given order. */
+function countedWarnings(findings: ReadonlyArray<readonly [code: string, count: number]>): string[] {
+  return findings.filter(([, count]) => count > 0).map(([code, count]) => `${code}:${count}`);
+}
+
+/** The findings that prove corrupted storage, each of which fails the check. */
+function storageCorruptionWarnings(scan: StorageIntegrityScanResult): string[] {
+  return countedWarnings([
+    ["validate_storage_unreadable_items", scan.unreadable_item_files.length],
+    ["validate_storage_unreadable_item_folders", scan.unreadable_item_folders.length],
+    ["validate_storage_duplicate_item_ids", scan.duplicate_item_ids.length],
+    ["validate_storage_history_conflict_markers", scan.history_conflict_marker_streams.length],
+    ["validate_storage_unparseable_history", scan.history_unparseable_streams.length],
+    ["validate_storage_resurrected_items", scan.resurrected_items.length],
+    ["validate_storage_unparseable_config", scan.unparseable_config_files.length],
+  ]);
+}
+
 /** Build the post-merge storage-integrity check (GH-603/GH-607/GH-609/GH-611): provably corrupted storage — unreadable item documents, on-disk-vs-parsed census mismatches, history conflict markers, resurrected deletes, and unparseable config/schema files — fails validate as an error instead of hiding behind ok:true. The `history_repair_reconciliations` count is informational: it surfaces post-repair divergence without permanently failing repaired workspaces. */
 async function buildStorageIntegrityCheck(
   pmRoot: string,
@@ -3173,38 +3191,12 @@ async function buildStorageIntegrityCheck(
       ),
     },
   );
-  const warnings: string[] = [];
-  if (scan.unreadable_item_files.length > 0) {
-    warnings.push(
-      `validate_storage_unreadable_items:${scan.unreadable_item_files.length}`,
-    );
-  }
-  if (scan.duplicate_item_ids.length > 0) {
-    warnings.push(
-      `validate_storage_duplicate_item_ids:${scan.duplicate_item_ids.length}`,
-    );
-  }
-  if (scan.history_conflict_marker_streams.length > 0) {
-    warnings.push(
-      `validate_storage_history_conflict_markers:${scan.history_conflict_marker_streams.length}`,
-    );
-  }
-  if (scan.history_unparseable_streams.length > 0) {
-    warnings.push(
-      `validate_storage_unparseable_history:${scan.history_unparseable_streams.length}`,
-    );
-  }
-  if (scan.resurrected_items.length > 0) {
-    warnings.push(
-      `validate_storage_resurrected_items:${scan.resurrected_items.length}`,
-    );
-  }
-  if (scan.unparseable_config_files.length > 0) {
-    warnings.push(
-      `validate_storage_unparseable_config:${scan.unparseable_config_files.length}`,
-    );
-  }
+  const warnings = storageCorruptionWarnings(scan);
   const errorCount = warnings.length;
+  // The items are only out of reach of this process, and a file no one can read is an error of its own above, so this warns.
+  warnings.push(...countedWarnings([
+    ["validate_storage_unregistered_type_items", scan.unregistered_type_folders.reduce((sum, folder) => sum + folder.item_count, 0)],
+  ]));
   const trackedRuntimeCache = await scanTrackedRuntimeCache(pmRoot);
   if (trackedRuntimeCache.tracked_path_count > 0) {
     warnings.push(

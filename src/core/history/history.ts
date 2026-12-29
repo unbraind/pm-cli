@@ -39,6 +39,7 @@ import {
   appendHistoryEntryWithEventIndex,
   removeHistoryEventIndexForHistoryPath,
 } from "./event-index.js";
+import { historyAppendSeparator } from "./append-guard.js";
 import { classifyHistoryEvent } from "./event-classification.js";
 import { invalidateHistoryDriftCacheForPath } from "./drift-cache.js";
 import { PmCliError } from "../shared/errors.js";
@@ -851,11 +852,12 @@ async function applyHistoryAppendOverride(
   historyPath: string,
   entry: HistoryEntry,
   result: unknown,
+  recordedId: string | undefined,
 ): Promise<boolean> {
   if (result === false) return true;
   if (typeof result === "string") {
     const line = serializeHistoryLine(result, entry);
-    await appendHistoryLineWithIdentityReservation(historyPath, line);
+    await appendHistoryLineWithIdentityReservation(historyPath, line, recordedId);
     await invalidateHistoryDriftCacheForPath(historyPath);
     await removeHistoryEventIndexForHistoryPath(historyPath);
     return true;
@@ -874,14 +876,14 @@ async function applyHistoryAppendOverride(
     typeof record.line === "string" ? record.line : (record.entry ?? entry),
     entry,
   );
-  await appendHistoryLineWithIdentityReservation(nextHistoryPath, line);
+  await appendHistoryLineWithIdentityReservation(nextHistoryPath, line, recordedId, historyPath);
   await invalidateHistoryDriftCacheForPath(nextHistoryPath);
   await removeHistoryEventIndexForHistoryPath(nextHistoryPath);
   return true;
 }
 
 /** Exclusively create genesis streams at their effective destination; never remove a failed partial reservation. */
-async function appendHistoryLineWithIdentityReservation(historyPath: string, line: string): Promise<void> {
+async function appendHistoryLineWithIdentityReservation(historyPath: string, line: string, recordedId: string | undefined, usualPath = historyPath): Promise<void> {
   let record: unknown;
   try {
     record = JSON.parse(line);
@@ -890,7 +892,7 @@ async function appendHistoryLineWithIdentityReservation(historyPath: string, lin
     record = null;
   }
   if (!isRecord(record) || record.op !== "create") {
-    await appendLineAtomic(historyPath, line);
+    await appendLineAtomic(historyPath, `${await historyAppendSeparator(historyPath, recordedId, usualPath)}${line}`);
     return;
   }
   await fs.mkdir(path.dirname(historyPath), { recursive: true });
@@ -906,10 +908,16 @@ async function appendHistoryLineWithIdentityReservation(historyPath: string, lin
   }
 }
 
-/** Implements append history entry for the public runtime surface of this module. */
-export async function appendHistoryEntry(
+/** Append one entry to a history, through the service that takes the entries where a package has one. */
+export async function appendHistoryEntry(historyPath: string, entry: HistoryEntry): Promise<void> {
+  await appendItemHistoryEntry(historyPath, entry, undefined);
+}
+
+/** Append one entry as {@link appendHistoryEntry}, and name the repair in a refusal with the id as the item records it, which can differ from the file name in case. */
+export async function appendItemHistoryEntry(
   historyPath: string,
   entry: HistoryEntry,
+  recordedId: string | undefined,
 ): Promise<void> {
   const override = await runActiveServiceOverride("history_append", {
     history_path: historyPath,
@@ -917,7 +925,7 @@ export async function appendHistoryEntry(
   });
   if (
     override.handled &&
-    (await applyHistoryAppendOverride(historyPath, entry, override.result))
+    (await applyHistoryAppendOverride(historyPath, entry, override.result, recordedId))
   ) {
     return;
   }
@@ -937,6 +945,7 @@ export async function appendHistoryEntry(
       await appendHistoryLineWithIdentityReservation(
         historyPath,
         serializeHistoryLine(normalizedEntry, normalizedEntry),
+        recordedId,
       );
     },
   );

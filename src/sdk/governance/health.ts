@@ -25,6 +25,7 @@ import { resolveRuntimeStatusRegistry } from "../../core/schema/runtime-schema.j
 import {
   isFileMissingError,
   readFileIfExists,
+  decodeUtf8File,
 } from "../../core/fs/fs-utils.js";
 import {
   activateExtensions,
@@ -647,7 +648,7 @@ async function scanItemIntegrity(
     const relativePath = normalizeRelativePath(pmRoot, itemPath);
     let raw: string;
     try {
-      raw = await fs.readFile(itemPath, "utf8");
+      raw = decodeUtf8File(await fs.readFile(itemPath));
     } catch {
       unreadable.push(relativePath);
       continue;

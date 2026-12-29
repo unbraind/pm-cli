@@ -1,0 +1,21 @@
+id: pm-strict-list-snapshot
+title: A strict list is not tied to the state of the tracker it read
+description: "A strict read certifies a list as complete, but it reads the folders one after the other and looks for left-out items afterwards. An item that another process moves to another type in between can be missing from both, and a file another program changed in place is not seen in a tracker with 500 items or more."
+type: Issue
+status: open
+priority: 3
+tags[3]: completeness,concurrency,sdk
+created_at: "2026-12-29T13:28:46.552Z"
+updated_at: "2026-12-29T13:36:45.046Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: A strict list that ran beside a type change either holds the item or is not certified as complete; a strict list of 600 items sees a file that was overwritten in place; the extra time of a strict read is measured in the history read benchmark and stays within its limit
+parent: pm-8jdc
+risk: medium
+confidence: high
+expected_result: A list with the status complete holds every item that existed during the whole read
+actual_result: "A list without extensions that is paused after the items are read, while another process changes the type of a package item to Task, is empty and complete"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1933,discovered_from,"2026-12-29T13:28:46.552Z","harness:claude-code","cli:create:dep",detected
+  pm-hz2o6h,related,"2026-12-29T13:28:46.552Z","harness:claude-code","cli:create:dep",detected
+body: "## Origin\n\nFound by the reviews of PR #1935 (pm-gh1933, pm-hz2o6h). Both cases exist on main as well.\n\n## Direction\n\nCompare the signatures of the folders before and after the whole read, including the search for left-out items, and read again when they differ. For files changed in place a strict read can compare the state of each file instead of the folders. That costs one stat for each item, so it has to be measured."

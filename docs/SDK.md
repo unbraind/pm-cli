@@ -455,8 +455,24 @@ has at least one link; a reported count of zero comes only from a filesystem
 that does not count links, so it passes rather than ending locking there. While waiting on a
 peer's lock, only a missing entry (ENOENT) counts as absent. On Windows, EPERM,
 EACCES and EBUSY can mean a released lock is still delete-pending, so these
-codes do not end the acquisition at this check; the lock read that follows
-classifies the entry as before. Any other failure to inspect the entry ends the
+codes do not end the acquisition at this check. The lock read that follows
+counts an entry it cannot read there as held and waits for it with growing pauses, up to the wait
+budget; then it refuses with `lock_conflict` and the reason
+`lock_info_delete_pending`
+([pm-rv1syq](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-rv1syq.toon),
+tracker record excluded from npm). A lock file that is empty or half written can
+be one its owner is only now writing. For 10 seconds after its last change it is
+held in the same way (reason `lock_info_invalid_json`), also with `force`, and so is
+one whose date is ahead of the clock; after
+that the stale-lock policy decides, which recovers the file a crash left behind. A
+lock file that cannot be read for any other reason, such as its permissions, is
+held at any age (reason `lock_info_read_failed`, on Windows
+`lock_info_delete_pending` as above), because its owner can still be
+running and nothing says how long its lease lasts. An acquisition with force takes
+it once it is older than the TTL of the caller, on Windows as well. The refusal
+names the file to remove when no pm command is running any more
+([pm-w35ygc](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-w35ygc.toon),
+tracker record excluded from npm). Any other failure to inspect the entry ends the
 acquisition with a generic failure rather than waiting on a lock nobody can
 read. A step whose
 re-check fails refuses with the same `lock_path_unsafe` code and the fifth
@@ -3487,9 +3503,28 @@ branching on key presence. Result rows are modeled by projection:
 `ListedItem` records, tree ordering may enrich them with `ListTreeMetadata`, and
 compact or `fields` projections return `ListProjectedItem` dictionaries. Use
 `completeness.status` to distinguish an authoritative `complete` source scan,
-a `partial` scan with unreadable item/directory counts, and an `unchecked`
-derived-index page. Set `ListOptions.strictRead` (CLI `--strict-read`) when an
-automation must fail instead of accepting omissions.
+a `partial` scan, and an `unchecked` derived-index page. A partial scan counts
+the unreadable items and directories. When the tracker holds items of a type that
+nothing registers, `completeness.unregistered_type_item_count` counts those too
+([pm-gh1933](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1933.toon),
+tracker record excluded from npm). Where only a package registers a type, that happens
+to its items in every read with `noExtensions: true` (CLI `--no-extensions`) and in
+every read after the package was removed. A type that the schema of the tracker
+declares, for example through `pm schema add-type`, stays known. The field is
+absent when there are none, and each folder has a warning
+`item_list_type_unregistered:<folder>:<count>`, also on an index page. The histories
+name the items: one counts when its history does not end with its deletion, no folder
+of a known type holds it, and its file lies elsewhere in the tracker. So notes, data
+and copies a package keeps beside its items do not count. The search does not enter
+`.git`, `node_modules`, the copies in workspace snapshots or the folders below a directory link.
+Set `ListOptions.strictRead` (CLI `--strict-read`) when an
+automation must fail instead of accepting omissions. It refuses with
+`list_source_incomplete`, whose next steps name the two ways to the missing items:
+load or install the package, or declare the type with
+`pm schema add-type <Type> --folder <folder>` where that command takes its name. A type has one folder, so when it is
+known and keeps its items elsewhere, or has items in several folders, a step says
+where to move the files. Aggregates and
+`FilesLookupOptions.strictRead` refuse in the same cases.
 Use `full: true` when an integration requires complete item metadata; the overload
 then returns `ListFullResult` without an assertion or cast.
 
@@ -3553,7 +3588,7 @@ certifier read the `filters.include_body` record the list envelope carries
 ([pm-gh1728](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1728.toon),
 tracker record excluded from npm).
 The helper never infers completeness from a large limit: derived-index reads,
-terminal-state filtering, duplicate ids, cursor/session projection, compaction,
+items of an unregistered type (`unregistered_type_items`), terminal-state filtering, duplicate ids, cursor/session projection, compaction,
 and any omission receipt all prevent certification.
 
 CLI JSON consumers can add `--lean` to compact null and empty values. On

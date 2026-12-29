@@ -17,7 +17,7 @@ import { runAsExtensionCallback } from "../extensions/callback-scope.js";
 import { EXIT_CODE } from "../shared/constants.js";
 import { PmCliError, type PmCliErrorContext } from "../shared/errors.js";
 import { toErrorMessage } from "../shared/primitives.js";
-import { getLockPath, getSettingsPath, resolvePmRoot } from "../store/paths.js";
+import { getLockPath, getSettingsPath, pathFromCurrentDirectory, trackerScopeArgs } from "../store/paths.js";
 import { renderPmCommand } from "../shared/command-line.js";
 import { nowIso } from "../shared/time.js";
 
@@ -70,6 +70,13 @@ interface StaleCleanupGateOwner extends Omit<ProcessIdentity, "host_identity"> {
   token: string;
 }
 
+/** The warning of a lock whose text is no JSON, such as one whose writer has not finished. */
+const LOCK_INFO_INCOMPLETE = "lock_info_invalid_json";
+/** The warning of a lock Windows cannot read, which it may still be removing. */
+const LOCK_INFO_DELETE_PENDING = "lock_info_delete_pending";
+/** The warning of a lock that cannot be read for any other reason, such as its permissions. */
+const LOCK_INFO_READ_FAILED = "lock_info_read_failed";
+
 function parseLockInfo(raw: string): LockReadResult {
   let parsed: unknown;
   try {
@@ -77,7 +84,7 @@ function parseLockInfo(raw: string): LockReadResult {
   } catch {
     return {
       info: null,
-      warnings: ["lock_info_invalid_json"],
+      warnings: [LOCK_INFO_INCOMPLETE],
     };
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
@@ -149,9 +156,10 @@ async function readLockInfo(
         warnings: [],
       };
     }
+    // Windows denies the read of a lock whose removal has not finished, and no error code tells that from other failures.
     return {
       info: null,
-      warnings: ["lock_info_read_failed"],
+      warnings: [process.platform === "win32" ? LOCK_INFO_DELETE_PENDING : LOCK_INFO_READ_FAILED],
     };
   }
 }
@@ -521,6 +529,41 @@ async function isReclaimableLock(
   return isStaleLock(info, Math.max(ttlSeconds, info.ttl_seconds)) || (await isConfirmedDeadLock(info));
 }
 
+/** What decides whether a contender may replace a lock: its own lease, the owner it respects, and whether it forces. */
+type ReplacementPolicy = Parameters<typeof isReclaimableLock>[1] & { force: boolean };
+
+/** Whether the read of a lock failed, which says nothing about its content. */
+function isUnreadLock([defect]: readonly string[]): boolean {
+  return defect === LOCK_INFO_READ_FAILED || defect === LOCK_INFO_DELETE_PENDING;
+}
+
+/**
+ * Whether a lock whose owner is unknown still counts as held. Text that is no
+ * JSON is being written, which takes a moment. A file that cannot be read can
+ * belong to a running writer of another user, or be one Windows is still
+ * removing, and nothing says how long its lease lasts, so only force goes by
+ * its age. What is older has the stale policy decide, so a lock a crash left
+ * behind is still recovered. A date ahead of this clock proves nothing over
+ * (pm-w35ygc, pm-rv1syq).
+ */
+async function isOwnerlessLockHeld({ warnings: [defect = ""] }: LockReadResult, entryPath: string, { ttlSeconds, force }: ReplacementPolicy): Promise<boolean> {
+  const isUnread = isUnreadLock([defect]);
+  if (isUnread && !force) return true;
+  const heldMs = defect === LOCK_INFO_INCOMPLETE ? INCOMPLETE_LOCK_GRACE_MS : isUnread ? ttlSeconds * 1000 : 0;
+  if (heldMs === 0) return false;
+  try {
+    return Date.now() - (await fs.lstat(entryPath)).mtimeMs < heldMs;
+  } catch (error: unknown) {
+    // One that is gone was released, and any other failure says nothing.
+    return !isFileMissingError(error);
+  }
+}
+
+/** Whether a contender may replace the lock it has just read: no unknown owner holds it, and its lease is over. */
+async function isReplaceableLock(read: LockReadResult, entryPath: string, policy: ReplacementPolicy): Promise<boolean> {
+  return !(await isOwnerlessLockHeld(read, entryPath, policy)) && (await isReclaimableLock(read.info, policy));
+}
+
 /** Observe a built-in lock's owner lease without acquiring it or changing storage. */
 export async function hasUnexpiredLockOwner(
   pmRoot: string,
@@ -556,6 +599,8 @@ const STALE_CLEANUP_GATE_SUFFIX = ".stale-cleanup";
 type LockStepGuard = (() => Promise<void>) | undefined;
 const STALE_CLEANUP_GATE_OWNER_FILE = "owner.json";
 const STALE_CLEANUP_GATE_STALE_MS = 10_000;
+/** How long a lock without its whole content is taken for one that is being written: as long as a cleanup gate without an owner. */
+const INCOMPLETE_LOCK_GRACE_MS = STALE_CLEANUP_GATE_STALE_MS;
 const LOCK_RELEASE_GATE_WAIT_MS =
   STALE_CLEANUP_GATE_STALE_MS + LOCK_WAIT_MAX_DELAY_MS;
 
@@ -606,27 +651,38 @@ function sleepWithJitter(baseDelayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, jitteredMs));
 }
 
+/** The pm gc command for the locks below this folder, scoped to it (GH-1706). Undefined where the folder is no tracker, such as a Git directory, because pm gc cannot run there. */
+async function lockCleanupCommand(lockRoot: string, ...flags: string[]): Promise<string | undefined> {
+  try {
+    await fs.access(getSettingsPath(lockRoot));
+  } catch {
+    return undefined;
+  }
+  return renderPmCommand([...trackerScopeArgs(lockRoot), "gc", "--scope", "locks", ...flags]);
+}
+
 async function buildLockConflictError(
+  lockPath: string,
   id: string,
-  info: LockInfo | null,
+  { info, warnings: [ownerless] }: LockReadResult,
   waitedMs: number,
   ownerHandoffs = 0,
 ): Promise<PmCliError> {
   waitedMs = Math.floor(waitedMs);
+  const inspect = await lockCleanupCommand(path.dirname(path.dirname(lockPath)), "--dry-run");
   const ownerState = await inspectProcessOwner(info);
   const handoffSuffix =
     ownerHandoffs > 0 ? ` across ${ownerHandoffs} owner handoff(s)` : "";
   const waitedSuffix =
     waitedMs > 0 ? ` after waiting ${waitedMs}ms${handoffSuffix}` : "";
   return new PmCliError(
-    `Item ${id} is locked${lockOwnerSuffix(info)} (owner process ${ownerState})${waitedSuffix}`,
+    `Item ${id} is locked${lockOwnerSuffix(info)} (${ownerless === undefined ? `owner process ${ownerState}` : `owner unknown: ${ownerless}`})${waitedSuffix}`,
     EXIT_CODE.CONFLICT,
     {
       code: "lock_conflict",
       item_id: id,
-      reason: `lock_owner_${ownerState}`,
-      required:
-        "Wait for the owner to release the lock, then retry the same operation. Set PM_LOCK_WAIT_MS to a larger bounded millisecond budget when contention is expected. Inspect stale receipts with pm gc --scope locks --dry-run.",
+      reason: ownerless ?? `lock_owner_${ownerState}`,
+      required: `Wait for the owner to release the lock, then retry the same operation. Set PM_LOCK_WAIT_MS to a larger bounded millisecond budget when contention is expected.${inspect === undefined ? "" : ` Inspect stale receipts with ${inspect}.`}${ownerless === undefined ? "" : ` When no pm command is running any more, remove ${pathFromCurrentDirectory(lockPath)}.`}`,
       recovery: {
         retry_after_ms: LOCK_CONFLICT_RETRY_HINT_MS,
         ...(waitedMs > 0
@@ -660,9 +716,10 @@ function createLockWaitTracker(waitBudgetMs: number, totalCeilingMs: number) {
   let ownerHandoffs = 0;
   return {
     startedAtMs,
-    observe(info: LockInfo | null): LockWaitObservation {
+    observe({ info, warnings }: LockReadResult): LockWaitObservation {
       const nowMs = performance.now();
-      const generation = lockGenerationKey(info);
+      // A lock that cannot be read does not say that its owner has changed. One without its content is new: no owner empties its own.
+      const generation = info === null && isUnreadLock(warnings) ? observedGeneration : lockGenerationKey(info);
       if (
         observedGeneration !== undefined &&
         generation !== observedGeneration
@@ -864,20 +921,12 @@ async function staleLockCleanupStep(
   gcRemovable: boolean,
 ): Promise<string> {
   const lockRoot = path.dirname(path.dirname(lockPath));
-  const manual = `Remove ${relativeLockPath} under ${path.relative(process.cwd(), lockRoot) || "."} once its owner is confirmed gone, then retry the same command.`;
+  const manual = `Remove ${relativeLockPath} under ${pathFromCurrentDirectory(lockRoot)} once its owner is confirmed gone, then retry the same command.`;
   if (!gcRemovable) {
     return `${manual} pm gc --scope locks keeps this lock: its metadata cannot be read or dated, or its own TTL has not run out.`;
   }
-  try {
-    await fs.access(getSettingsPath(lockRoot));
-  } catch {
-    return manual;
-  }
-  const cwd = process.cwd();
-  const scope = path.resolve(resolvePmRoot(cwd)) === path.resolve(lockRoot)
-    ? []
-    : ["--pm-path", path.relative(cwd, lockRoot) || "."];
-  return `Run ${renderPmCommand([...scope, "gc", "--scope", "locks"])} (add --dry-run to preview), then retry the same command.`;
+  const cleanup = await lockCleanupCommand(lockRoot);
+  return cleanup === undefined ? manual : `Run ${cleanup} (add --dry-run to preview), then retry the same command.`;
 }
 
 /**
@@ -1430,7 +1479,7 @@ async function removeConfirmedStaleLock(params: {
       };
     }
     const ownerDead = await isConfirmedDeadLock(currentLockInfo.info);
-    if (!(await isReclaimableLock(currentLockInfo.info, params))) {
+    if (!(await isReplaceableLock(currentLockInfo, entryPath, params))) {
       return {
         lockInfo: currentLockInfo,
         shouldRetryCreate: false,
@@ -1446,8 +1495,9 @@ async function removeConfirmedStaleLock(params: {
     );
     if (params.staleRemovals >= MAX_STALE_LOCK_REMOVALS) {
       throw await buildLockConflictError(
+        params.lockPath,
         params.id,
-        currentLockInfo.info,
+        currentLockInfo,
         performance.now() - params.startedAtMs,
       );
     }
@@ -1708,7 +1758,7 @@ export async function acquireLockLease(
       const entryPath = bound.entryPath(path.basename(lockPath));
       await bound.assertStepConfined();
       let lockInfo = await readLockInfo(lockPath, true, entryPath);
-      if (await isReclaimableLock(lockInfo.info, { ttlSeconds, respectOwner: options.respectOwner })) {
+      if (await isReplaceableLock(lockInfo, entryPath, { ttlSeconds, respectOwner: options.respectOwner, force })) {
         // Native errors name the tracker path, not the descriptor path.
         const staleRemoval = await removeConfirmedStaleLock({
           directory: bound,
@@ -1733,11 +1783,12 @@ export async function acquireLockLease(
           continue;
         }
       }
-      const observation = waitTracker.observe(lockInfo.info);
+      const observation = waitTracker.observe(lockInfo);
       if (observation.exhausted) {
         throw await buildLockConflictError(
+          lockPath,
           id,
-          lockInfo.info,
+          lockInfo,
           waitBudgetMs === 0 ? 0 : observation.elapsedMs,
           observation.ownerHandoffs,
         );

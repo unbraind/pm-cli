@@ -1,0 +1,22 @@
+id: pm-types-only-client
+title: A client can load the item types of all packages without their hooks and defaults
+description: "PmClient knows all extensions or none. An import or a sync needs the item types of every package without the hooks, commands and default fields the packages also register."
+type: Feature
+status: open
+priority: 2
+tags[4]: "area:sdk",extensions,"gh:1933",package-authoring
+created_at: "2026-12-29T11:13:14.213Z"
+updated_at: "2026-12-29T12:30:39.713Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "A client opened with the types-only option lists, reads, creates and updates items of package types; No hook, command, service override or default field of a package runs or applies in that client; The registrations of the program that opens the client stay as they were, also with two clients at the same time; docs/SDK.md shows the option for an import and a sync"
+parent: pm-doxj
+risk: medium
+confidence: 80
+expected_result: "A client reads and writes items of every package type, and no hook, command or default field of a package runs"
+actual_result: "A client loads everything the packages register, or nothing with noExtensions"
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1933,discovered_from,"2026-12-29T11:13:14.213Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1905,related,"2026-12-29T12:30:39.435Z","harness:claude-code","cli:update:dep",detected
+  pm-scga6k,related,"2026-12-29T12:30:39.435Z","harness:claude-code","cli:update:dep",detected
+body: "Filed from the comments on GH-1933: https://github.com/unbraind/pm-cli/issues/1933\n\n## Need\n\nA package that imports or syncs items wants the item types of all packages, but not their hooks, default fields and overrides. Today a client has two choices: everything a package registers, or nothing with `noExtensions: true`. With nothing, the items of package types are out of reach. The read says so since the certificate counts them, but it still cannot return them.\n\nThe workaround copies `item_types` out of the active registrations, clears the extension scope and sets a registry that holds only the types. It depends on functions that are not made for this, and `runInActiveExtensionScope` changes the running host instead of opening a scope of its own.\n\n## Direction\n\n- An option for `PmClient` and the package runtime, for example `extensions: \"types\"`: load the packages, keep the item types and the item fields that decide how a file is read, and leave out hooks, commands, services and overrides.\n- `discoverExtensions` already names the item types of each package without running it (`contributions.item_types`), so the option may be able to work from the manifests alone. The folder of a type is not part of that list and would have to be added.\n- The option must hold for reads and writes of that client only, and must not change the registrations of the program around it."

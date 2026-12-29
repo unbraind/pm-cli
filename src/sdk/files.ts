@@ -22,6 +22,7 @@ import {
 } from "../core/store/item-store.js";
 import { readItemMetadataDerivedIndexStateUnder } from "../core/store/item-metadata-cache.js";
 import { queryLinkedFileMetadataIndex } from "../core/store/item-metadata-query-index.js";
+import { findUnregisteredItems, unregisteredItemSteps, unregisteredItemWarnings } from "../core/store/unregistered-items.js";
 import {
   resolvePmRoot,
   resolveWorkspaceRoot,
@@ -714,18 +715,21 @@ async function queryFilesLookupSource(params: {
     warnings,
     params.settings.schema,
   );
+  const unregistered = await findUnregisteredItems(params.pmRoot, params.typeToFolder, params.settings.schema);
+  warnings.push(...unregisteredItemWarnings(unregistered));
   const matching = matchingFilesLookupCandidates({
     metadata,
     paths: params.paths,
     scope: params.scope,
   });
   const readWarnings = warnings.filter((warning) =>
-    /^item_list_(?:item|directory)_read_failed:/u.test(warning),
+    /^item_list_(?:(?:item|directory)_read_failed|type_unregistered):/u.test(warning),
   );
   if (params.strictRead && readWarnings.length > 0) {
     throw new PmCliError(
       `Files lookup could not read every item: ${readWarnings.join("; ")}`,
       EXIT_CODE.GENERIC_FAILURE,
+      unregistered.folders.length > 0 ? { nextSteps: unregisteredItemSteps(params.pmRoot, unregistered.folders) } : undefined,
     );
   }
   const traceability = await resolveFilesLookupTraceability({
@@ -808,6 +812,8 @@ export async function runFilesLookup(
     explain: options.explain === true || options.lineRange !== undefined,
   });
   if (indexed) {
+    // An index holds the items of the known types only.
+    const unregistered = await findUnregisteredItems(pmRoot, typeRegistry.type_to_folder, settings.schema);
     return {
       paths,
       total: indexed.total,
@@ -817,7 +823,7 @@ export async function runFilesLookup(
       has_more: offset + indexed.matches.length < indexed.total,
       truncated: offset + indexed.matches.length < indexed.total,
       completeness: { status: "unchecked", source: "index" },
-      warnings: [],
+      warnings: unregisteredItemWarnings(unregistered),
       matches: indexed.matches.map((match) => ({
         item: projectFilesLookupItem(match.item),
         files: match.files,

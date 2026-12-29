@@ -575,7 +575,9 @@ describe("history durability across storage maintenance", () => {
       expect(
         inspectHistoryTail(`${original}null\n\0\0`).receipt,
       ).toMatchObject({ first_invalid_line: 2, non_record_lines: 1, discarded_bytes: 7 });
-      expect(() => inspectHistoryTail(`${original.trimEnd()}\0`)).toThrow(
+      // Padding straight behind a complete record goes, and the record stays (pm-lluzjs).
+      expect(inspectHistoryTail(`${original.trimEnd()}\0`)).toMatchObject({ prefix: original, receipt: { discarded_bytes: 1, retained_entries: 1 } });
+      expect(() => inspectHistoryTail(`${original.trimEnd()}garbage`)).toThrow(
         /potentially complete record/,
       );
       const brokenHash = (await readHistoryEntries(file, id))[0]!;

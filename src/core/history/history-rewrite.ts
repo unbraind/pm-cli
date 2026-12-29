@@ -20,7 +20,7 @@ type LoadedItem = Awaited<ReturnType<typeof readLocatedItem>> & {
   /** Whether the document was reconstructed while preserving unreadable source bytes. */
   recovered?: boolean;
 };
-type HistoryRawWriter = (filePath: string, content: string) => Promise<void>;
+type HistoryRawWriter = (filePath: string, content: string | Uint8Array) => Promise<void>;
 
 /** Documents the history rewrite subject payload exchanged by command, SDK, and package integrations. */
 export interface HistoryRewriteSubject {
@@ -192,7 +192,7 @@ export interface ExecuteHistoryRewriteParams {
 export async function writeHistoryRawWithRollback(params: {
   historyPath: string;
   nextHistoryRaw: string;
-  historyRawUnderLock: string | null;
+  historyRawUnderLock: string | Uint8Array | null;
   writeHistoryRaw?: HistoryRawWriter;
 }): Promise<void> {
   const writeHistoryRaw = params.writeHistoryRaw ?? writeFileAtomic;

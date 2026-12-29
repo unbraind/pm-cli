@@ -3960,6 +3960,21 @@
       ],
       "package_version": "2026.12.28",
       "reason": "GH-1916: read results declare how a cut page continues (new optional field continuation_kind). GH-1928: a repeated relation row names the source its caller stated (new optional field), and the durable graph cache format moves to 3 because the identity of repeated rows changed"
+    },
+    {
+      "changes": [
+        "signature ./sdk:HistorySalvageReceipt",
+        "signature ./sdk:PM_COMPLETE_LIST_FINDING_CODES",
+        "signature ./sdk:StorageIntegrityScanResult",
+        "signature ./sdk:UnreadableItemFileRow",
+        "signature ./sdk:writeFileAtomic",
+        "signature ./sdk/governance:StorageIntegrityScanResult",
+        "signature ./sdk/governance:UnreadableItemFileRow",
+        "signature ./sdk/query:PM_COMPLETE_LIST_FINDING_CODES",
+        "signature ./sdk/runtime:writeFileAtomic"
+      ],
+      "package_version": "2026.12.29",
+      "reason": "pm-gh1933, pm-hz2o6h, pm-lluzjs: only additions for readers. Two storage-integrity fields, a reason on each unreadable file, two optional salvage counts and one certificate finding code are new; writeFileAtomic also accepts bytes."
     }
   ],
   "entrypoints": {
@@ -11794,7 +11809,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "HistorySalvageReceipt",
-          "signature": "export interface HistorySalvageReceipt { first_invalid_line: number; discarded_bytes: number; discarded_sha256: string; retained_entries: number; non_record_lines?: number; }"
+          "signature": "export interface HistorySalvageReceipt { first_invalid_line: number; discarded_bytes: number; discarded_sha256: string; retained_entries: number; non_record_lines?: number; incomplete_records?: number; separated_records?: number; }"
         },
         {
           "classification": "supported",
@@ -15622,7 +15637,7 @@
           "classification": "supported",
           "kind": "value",
           "name": "PM_COMPLETE_LIST_FINDING_CODES",
-          "signature": "readonly [\"invalid_envelope\", \"source_incomplete\", \"source_unchecked\", \"filtered_corpus\", \"terminal_items_excluded\", \"strict_read_unproven\", \"page_incomplete\", \"count_mismatch\", \"projection_incomplete\", \"field_omission\", \"omission_receipt_missing\", \"omission_receipt_invalid\", \"read_output_missing\", \"read_output_invalid\", \"read_output_dimensions_incomplete\", \"budget_compaction\", \"budget_omission\", \"session_projection\", \"invalid_item_id\", \"duplicate_item_id\"]"
+          "signature": "readonly [\"invalid_envelope\", \"source_incomplete\", \"source_unchecked\", \"unregistered_type_items\", \"filtered_corpus\", \"terminal_items_excluded\", \"strict_read_unproven\", \"page_incomplete\", \"count_mismatch\", \"projection_incomplete\", \"field_omission\", \"omission_receipt_missing\", \"omission_receipt_invalid\", \"read_output_missing\", \"read_output_invalid\", \"read_output_dimensions_incomplete\", \"budget_compaction\", \"budget_omission\", \"session_projection\", \"invalid_item_id\", \"duplicate_item_id\"]"
         },
         {
           "classification": "contract_data",
@@ -23602,7 +23617,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "StorageIntegrityScanResult",
-          "signature": "export interface StorageIntegrityScanResult { item_files_on_disk: number; item_ids_on_disk: number; parsed_items: number; unreadable_item_files: UnreadableItemFileRow[]; duplicate_item_ids: DuplicateItemIdRow[]; history_streams_scanned: number; history_conflict_marker_streams: HistoryStreamIntegrityRow[]; history_unparseable_streams: HistoryStreamIntegrityRow[]; resurrected_items: ResurrectedItemRow[]; history_repair_reconciliations: number; config_files_scanned: number; unparseable_config_files: UnparseableConfigRow[]; }"
+          "signature": "export interface StorageIntegrityScanResult { item_files_on_disk: number; item_ids_on_disk: number; parsed_items: number; unreadable_item_files: UnreadableItemFileRow[]; unreadable_item_folders: string[]; unregistered_type_folders: UnregisteredItemFolder[]; duplicate_item_ids: DuplicateItemIdRow[]; history_streams_scanned: number; history_conflict_marker_streams: HistoryStreamIntegrityRow[]; history_unparseable_streams: HistoryStreamIntegrityRow[]; resurrected_items: ResurrectedItemRow[]; history_repair_reconciliations: number; config_files_scanned: number; unparseable_config_files: UnparseableConfigRow[]; }"
         },
         {
           "classification": "advanced_export",
@@ -24448,7 +24463,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "UnreadableItemFileRow",
-          "signature": "export interface UnreadableItemFileRow { path: string; id: string; }"
+          "signature": "export interface UnreadableItemFileRow { path: string; id: string; reason: string; }"
         },
         {
           "classification": "advanced_export",
@@ -25564,7 +25579,7 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "writeFileAtomic",
-          "signature": "(targetPath: string, contents: string, options?: { createParentDirectories?: boolean; mode?: number; }) => Promise<void> | calls: (targetPath: string, contents: string, options?: { createParentDirectories?: boolean; mode?: number; }) => Promise<void>"
+          "signature": "(targetPath: string, contents: string | Uint8Array, options?: { createParentDirectories?: boolean; mode?: number; }) => Promise<void> | calls: (targetPath: string, contents: string | Uint8Array, options?: { createParentDirectories?: boolean; mode?: number; }) => Promise<void>"
         },
         {
           "classification": "advanced_export",
@@ -33586,7 +33601,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "StorageIntegrityScanResult",
-          "signature": "export interface StorageIntegrityScanResult { item_files_on_disk: number; item_ids_on_disk: number; parsed_items: number; unreadable_item_files: UnreadableItemFileRow[]; duplicate_item_ids: DuplicateItemIdRow[]; history_streams_scanned: number; history_conflict_marker_streams: HistoryStreamIntegrityRow[]; history_unparseable_streams: HistoryStreamIntegrityRow[]; resurrected_items: ResurrectedItemRow[]; history_repair_reconciliations: number; config_files_scanned: number; unparseable_config_files: UnparseableConfigRow[]; }"
+          "signature": "export interface StorageIntegrityScanResult { item_files_on_disk: number; item_ids_on_disk: number; parsed_items: number; unreadable_item_files: UnreadableItemFileRow[]; unreadable_item_folders: string[]; unregistered_type_folders: UnregisteredItemFolder[]; duplicate_item_ids: DuplicateItemIdRow[]; history_streams_scanned: number; history_conflict_marker_streams: HistoryStreamIntegrityRow[]; history_unparseable_streams: HistoryStreamIntegrityRow[]; resurrected_items: ResurrectedItemRow[]; history_repair_reconciliations: number; config_files_scanned: number; unparseable_config_files: UnparseableConfigRow[]; }"
         },
         {
           "classification": "supported",
@@ -33646,7 +33661,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "UnreadableItemFileRow",
-          "signature": "export interface UnreadableItemFileRow { path: string; id: string; }"
+          "signature": "export interface UnreadableItemFileRow { path: string; id: string; reason: string; }"
         },
         {
           "classification": "supported",
@@ -37324,7 +37339,7 @@
           "classification": "supported",
           "kind": "value",
           "name": "PM_COMPLETE_LIST_FINDING_CODES",
-          "signature": "readonly [\"invalid_envelope\", \"source_incomplete\", \"source_unchecked\", \"filtered_corpus\", \"terminal_items_excluded\", \"strict_read_unproven\", \"page_incomplete\", \"count_mismatch\", \"projection_incomplete\", \"field_omission\", \"omission_receipt_missing\", \"omission_receipt_invalid\", \"read_output_missing\", \"read_output_invalid\", \"read_output_dimensions_incomplete\", \"budget_compaction\", \"budget_omission\", \"session_projection\", \"invalid_item_id\", \"duplicate_item_id\"]"
+          "signature": "readonly [\"invalid_envelope\", \"source_incomplete\", \"source_unchecked\", \"unregistered_type_items\", \"filtered_corpus\", \"terminal_items_excluded\", \"strict_read_unproven\", \"page_incomplete\", \"count_mismatch\", \"projection_incomplete\", \"field_omission\", \"omission_receipt_missing\", \"omission_receipt_invalid\", \"read_output_missing\", \"read_output_invalid\", \"read_output_dimensions_incomplete\", \"budget_compaction\", \"budget_omission\", \"session_projection\", \"invalid_item_id\", \"duplicate_item_id\"]"
         },
         {
           "classification": "supported",
@@ -41572,7 +41587,7 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "writeFileAtomic",
-          "signature": "(targetPath: string, contents: string, options?: { createParentDirectories?: boolean; mode?: number; }) => Promise<void> | calls: (targetPath: string, contents: string, options?: { createParentDirectories?: boolean; mode?: number; }) => Promise<void>"
+          "signature": "(targetPath: string, contents: string | Uint8Array, options?: { createParentDirectories?: boolean; mode?: number; }) => Promise<void> | calls: (targetPath: string, contents: string | Uint8Array, options?: { createParentDirectories?: boolean; mode?: number; }) => Promise<void>"
         }
       ],
       "types": "dist/sdk/runtime.d.ts"
@@ -42634,6 +42649,7 @@
     "history_replay_invalid",
     "history_salvage_refused",
     "history_stream_over_compact_threshold",
+    "history_tail_incomplete",
     "history_target_out_of_range",
     "history_timestamp_invalid",
     "history_transaction_unfinished",
@@ -42968,7 +42984,9 @@
     "validate_storage_tracked_runtime_cache_files",
     "validate_storage_unparseable_config",
     "validate_storage_unparseable_history",
+    "validate_storage_unreadable_item_folders",
     "validate_storage_unreadable_items",
+    "validate_storage_unregistered_type_items",
     "vectorization_embedding_identity_changed",
     "vectorization_stale_items_remaining",
     "visible_surface_ceiling_exceeded",

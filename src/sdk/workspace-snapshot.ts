@@ -19,7 +19,7 @@ import path from "node:path";
 import { isFileMissingError, writeFileAtomic } from "../core/fs/fs-utils.js";
 import { appendWorkspaceAuditEvent } from "../core/history/workspace-history.js";
 import { waitForStaleCleanupGate } from "../core/lock/lock.js";
-import { getLockPath } from "../core/store/paths.js";
+import { getLockPath, WORKSPACE_SNAPSHOT_FOLDER } from "../core/store/paths.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { withHostEnvironmentBoundary } from "./environment/host-environment-errors.js";
@@ -36,7 +36,6 @@ export const WORKSPACE_SNAPSHOT_ACTIONS = [
   "restore",
   "delete",
 ] as const;
-const SNAPSHOT_RUNTIME_PATH = path.join("runtime", "workspace-snapshots");
 const EXCLUDED_ROOT_NAMES = new Set([
   "checkpoints",
   "locks",
@@ -413,7 +412,7 @@ async function withSnapshotFilesystemGuard<T>(
 }
 
 function snapshotStore(pmRoot: string): string {
-  return path.join(pmRoot, SNAPSHOT_RUNTIME_PATH);
+  return path.join(pmRoot, WORKSPACE_SNAPSHOT_FOLDER);
 }
 
 function workspaceSnapshotNotFound(target: string): PmCliError {
@@ -837,7 +836,7 @@ export async function restoreWorkspaceSnapshotWithRecovery(
       await mkdir(staging as string, { recursive: true });
       await cp(source, staging as string, { recursive: true, force: false });
       await mkdir(path.join(staging as string, "runtime"), { recursive: true });
-      await cp(store, path.join(staging as string, SNAPSHOT_RUNTIME_PATH), {
+      await cp(store, path.join(staging as string, WORKSPACE_SNAPSHOT_FOLDER), {
         recursive: true,
         force: false,
       });

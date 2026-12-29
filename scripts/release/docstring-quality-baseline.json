@@ -46,7 +46,7 @@
     "src/core/history/history-rewrite.ts": 30,
     "src/core/history/history-storage-stats.ts": 15,
     "src/core/history/history-stream-policy.ts": 5,
-    "src/core/history/history.ts": 4,
+    "src/core/history/history.ts": 3,
     "src/core/history/replay.ts": 26,
     "src/core/io/body-file.ts": 1,
     "src/core/item/actionability.ts": 2,

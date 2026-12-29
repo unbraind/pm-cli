@@ -24748,6 +24748,7 @@
       "owned_states": [],
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [
+        "sdk/history/salvage-lines.ts",
         "sdk/history/salvage.ts"
       ],
       "stability": "provisional"
@@ -24768,6 +24769,23 @@
         "core/diagnostics/remediation.ts"
       ],
       "stability": "stable"
+    },
+    {
+      "aliases": [],
+      "canonical_code": "history_tail_incomplete",
+      "class": "generic_failure",
+      "code": "history_tail_incomplete",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "History tail incomplete condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "core/history/append-guard.ts"
+      ],
+      "stability": "provisional"
     },
     {
       "aliases": [],
@@ -30663,6 +30681,23 @@
     },
     {
       "aliases": [],
+      "canonical_code": "validate_storage_unreadable_item_folders",
+      "class": "generic_failure",
+      "code": "validate_storage_unreadable_item_folders",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "Validate storage unreadable item folders condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "core/diagnostics/remediation.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "validate_storage_unreadable_items",
       "class": "generic_failure",
       "code": "validate_storage_unreadable_items",
@@ -30677,6 +30712,23 @@
         "core/diagnostics/remediation.ts"
       ],
       "stability": "stable"
+    },
+    {
+      "aliases": [],
+      "canonical_code": "validate_storage_unregistered_type_items",
+      "class": "generic_failure",
+      "code": "validate_storage_unregistered_type_items",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "Validate storage unregistered type items condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "core/diagnostics/remediation.ts"
+      ],
+      "stability": "provisional"
     },
     {
       "aliases": [],

@@ -1,0 +1,23 @@
+id: pm-telemetry-rate-source
+title: "The telemetry gate's error rate measures the refusals package suites provoke, not failures of users"
+description: "13,584 of the 16,954 failed commands of one week come from automation and are typed refusals of package commands. The gate refuses at 6 percent for that reason alone."
+type: Task
+status: open
+priority: 3
+tags[2]: "area:telemetry",release-gates
+created_at: "2026-12-29T11:14:39.234Z"
+updated_at: "2026-12-29T12:30:40.694Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: The gate's rate leaves out runs marked as tests and does not count typed refusals as failures; The gate output shows the rate for each source; A fixture with many typed refusals passes and one with crashes refuses
+parent: pm-5oj5
+risk: low
+confidence: 85
+expected_result: The gate turns red when commands fail for their users
+actual_result: It turns red when package suites provoke more refusals
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gsoe,related,"2026-12-29T12:30:40.396Z","harness:claude-code","cli:update:dep",detected
+  pm-xq09zu,related,"2026-12-29T12:30:40.396Z","harness:claude-code","cli:update:dep",detected
+files[1]{path,scope,note}:
+  scripts/release/sentry-telemetry-gate.mjs,project,computes and judges the rate
+body: "## Observed\n\nThe Sentry and telemetry gate refuses with a finish error rate above 6 % over seven days. It was 6.61 % when it was first noticed on 2026-12-29. The hosted scheduled releases run the gate without telemetry, so no release is blocked; a local run is.\n\nThe rate for the seven days up to 2026-12-29, from the telemetry store:\n\n| Source | Finished commands | Failed |\n| --- | --- | --- |\n| automation | 210100 | 13584 (6.5 %) |\n| test | 7458 | 3370 (45 %) |\n| user | 1 | 0 |\n\nThe failures are refusals: `invalid_command_usage`, `item_not_found`, `conflict`, HTTP 403, 404 and 405 answers of a GitHub import, and similar ones. Almost all come from commands of packages, and the counts are multiples of 8, 11 and 16, as suites give that repeat the same refusals in every run. The failures of the core commands `test` and `contracts` in the top 25 are refusals as well.\n\n## Why it matters\n\nThe gate is meant to notice a release that breaks commands for its users. With one user command in a week, it measures how many refusals the suites of the packages check. It turns red when a package adds such tests, and a real rise in one command would not show.\n\n## Direction\n\n- Judge the rate by what is not expected: leave out the source `test`, and count typed refusals (usage, not found, conflict) apart from failures without a typed code and from crashes.\n- Or have the suites of the packages mark their runs as tests, so that `automation` holds real work only.\n- Report the rate for each source beside the total, so that a red gate names where the failures come from."

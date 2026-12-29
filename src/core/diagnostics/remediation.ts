@@ -191,7 +191,19 @@ export const REMEDIATION_REGISTRY: readonly RemediationEntry[] = Object.freeze([
     code: "validate_storage_unreadable_items",
     command: "pm validate --check-storage-integrity --verbose-diagnostics",
     summary:
-      "An on-disk item file cannot be parsed (for example a botched merge resolution with stale TOON count headers); repair or restore the file at the reported path — list commands silently skip it while pm get hard-errors.",
+      "An on-disk item file cannot be parsed or is not valid UTF-8 (for example a botched merge resolution with stale TOON count headers); repair or restore the file at the reported path, for the reason beside it. A file whose reason names a newer format version is not judged: keep it as it is and upgrade pm. Lists leave it out and count it as unreadable, and pm get refuses it.",
+  },
+  {
+    code: "validate_storage_unreadable_item_folders",
+    command: "pm validate --check-storage-integrity --verbose-diagnostics",
+    summary:
+      "A folder of the tracker exists and cannot be listed, so its items are missing from every read; make the reported folder readable for the user that runs pm.",
+  },
+  {
+    code: "validate_storage_unregistered_type_items",
+    command: "pm validate --check-storage-integrity --verbose-diagnostics",
+    summary:
+      "A folder holds items of a type that nothing registers, so every read leaves them out. Load the package that registers the type (repeat without --no-extensions, or install it with pm package install), or declare the type with pm schema add-type <Type> --folder <folder>.",
   },
   {
     code: "validate_storage_duplicate_item_ids",

@@ -8,8 +8,9 @@ Tracked by [pm-96fsma](../.agents/pm/issues/pm-96fsma.toon),
 [pm-nb4zwz](../.agents/pm/issues/pm-nb4zwz.toon),
 [pm-jbplbq](../.agents/pm/issues/pm-jbplbq.toon),
 [pm-gh1715](../.agents/pm/issues/pm-gh1715.toon),
-[pm-3os5p6](../.agents/pm/issues/pm-3os5p6.toon), and
-[pm-rpucvb](../.agents/pm/issues/pm-rpucvb.toon).
+[pm-3os5p6](../.agents/pm/issues/pm-3os5p6.toon),
+[pm-rpucvb](../.agents/pm/issues/pm-rpucvb.toon), and
+[pm-lluzjs](../.agents/pm/issues/pm-lluzjs.toon).
 
 Project management depends on trustworthy context. History is not just an
 activity feed: it is the reconstructable source for prior item states, including
@@ -71,6 +72,22 @@ state just as text-shape diagnostics do.
 
 ## Recover an invalid history tail
 
+A kill or a full disk can cut off the write of a history entry, which leaves a
+last line without its end. The next write to that item refuses before it changes
+the item, because an entry written behind the incomplete line could not be read.
+An update and a delete refuse with `history_tail_incomplete` (exit 1) and name the
+repair: the salvage, and then `pm history-repair <id> --append-only`, which records
+a change the item already holds and does nothing when there is none. The unblocking
+that a close triggers reports the same refusal as an `auto_unblock_failed` warning.
+`commitItemMutations` reads the history of each item before it writes, so its row
+refuses with `history_json_invalid` and names the salvage preview. When only the line break of a
+complete last record is missing, a single write adds it and goes on.
+
+`pm history-repair` works on the usual history of an item only. Where the
+`history_append` service of a package names another file, the refusal names it too. Restore it, or repair it with
+the package, and compare it with the item before you repeat the command, because
+the item can hold a change that the file lacks.
+
 Keep a local backup before applying destructive history maintenance. Preview
 exactly one stream, inspect the receipt, then explicitly apply:
 
@@ -100,18 +117,37 @@ The salvage record is planned before the lock, so a preview refuses wherever
 the write would, for example on a digest algorithm this pm cannot compute. A
 broken stream that declares no hash epoch keeps its salvage record implicit. A string,
 an array or a complete malformed object might encode one, so salvage refuses
-those. A truncated object at the tail, such as `{"ts":`, is part of the invalid
-suffix after the verified prefix and is discarded with it.
-The receipt records the first discarded physical line, discarded UTF-8 byte
-count, SHA-256 of the discarded bytes in file order, retained record count, and
-`non_record_lines` when scalar lines were removed. An appended `history_salvage`
+those.
+
+A record that stops before its end, such as `{"ts":`, holds no complete record
+either, wherever the cut is, also inside a character. Salvage removes it like a
+scalar line: anywhere in the stream, also as its only line, and without a verified
+prefix. Up to 2026.12.29 the next write put its entry straight behind such a
+fragment. Salvage takes that line apart, removes the fragment and keeps the entry
+with its bytes unchanged. Two complete records on one line get a line each, and
+zero bytes behind a complete record go while the record stays.
+An item can hold a value that looks like a record, and a record written behind a cut
+that a value can follow reads the same. Nothing says which of the two it is, so
+salvage refuses an incomplete record with a complete one in it. It also refuses any other line it
+cannot take apart that has an opening bracket and a closing one behind it.
+A write changes the item before it records the change. When the cut fell in
+between, the item holds a change its history does not, and the result warns with
+`history_item_ahead` and names `pm history-repair <id> --append-only`, which
+records it. When the cut fell into the first record of an item that exists, no record
+is left to compare with, so the result warns with `history_stream_empty` instead.
+
+The receipt records the first changed physical line, discarded byte
+count, SHA-256 of the discarded bytes in file order, retained record count,
+`non_record_lines` when scalar lines were removed, `incomplete_records` when
+fragments were, and `separated_records` when records shared a line. An appended `history_salvage`
 event records that receipt without copying potentially private damaged contents.
 Salvage does not rehash prior entries, reconcile item state, or normalize
 provenance. It refuses bulk selection, conflicting repair modes, merge conflict
 markers, parseable records after corruption, and potentially complete records
 with attached corruption. Recover those cases from version control or a backup.
-Non-UTF-8 streams are also refused, so receipt hashes and rollback snapshots
-always describe the original bytes rather than a lossy decoded approximation.
+A line that is not UTF-8 is refused too, unless it is a record cut off before its
+end. Salvage reads the stream as bytes, so receipt hashes and a rollback always
+describe the original bytes rather than a lossy decoded approximation.
 
 Every reader that goes through the shared history decoder refuses a history
 line that is valid JSON but not an object with `history_record_invalid`. The

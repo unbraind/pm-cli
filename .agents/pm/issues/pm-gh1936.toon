@@ -1,0 +1,24 @@
+id: pm-gh1936
+title: "GH-1936: duplicate_of stays after reopening an item, and no command can remove it"
+description: "pm close <id> --duplicate-of <other> stores duplicate_of. Reopening the item removes close_reason and keeps duplicate_of, a later close for another reason keeps it as well, and neither pm update --unset duplicate_of nor pm update --field duplicate_of= takes the field. An item that was marked by mistake, or that turned out to be a report of its own, points to the other item for good. Programs read the field as a fact: the pm-jev package uses it as ground truth for its duplicate benchmark. pm close --duplicate-of also refuses such an item as a target and tells the user to clear its duplicate_of metadata, which no command does."
+type: Issue
+status: open
+priority: 2
+tags[5]: close,data-quality,"gh:1936",lifecycle,reopen
+created_at: "2026-12-29T14:57:31.421Z"
+updated_at: "2026-12-29T14:57:32.556Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: Reopening an item removes duplicate_of together with close_reason; closing it again without --duplicate-of leaves no duplicate_of; pm update --unset duplicate-of removes the field from a closed item and is recorded in its history; the refusal of a duplicate target names this command; the relation to the other item that the close added is decided and documented; specs run the steps of the report
+parent: pm-33cw
+risk: low
+confidence: high
+severity: medium
+expected_result: "Reopening an item, or closing it for another reason, removes duplicate_of, and a command removes it from a closed item"
+actual_result: status open or closed with another close_reason still carries duplicate_of; --unset duplicate_of and --field duplicate_of= are refused
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-tfqxgq,related,"2026-12-29T14:57:31.421Z","harness:claude-code","cli:create:dep",detected
+  pm-xnkd,related,"2026-12-29T14:57:31.421Z","harness:claude-code","cli:create:dep",detected
+notes[1]{created_at,author,text}:
+  "2026-12-29T14:57:32.556Z","harness:claude-code","Reproduced on 2026-12-29 with the current build in a new tracker, with the steps of the report. After the reopen the item reads `status: open`, no `close_reason`, and `duplicate_of` still names the other item. After the second close it reads `close_reason: Done on its own` and the same `duplicate_of`.\n\nWhere to start: `src/sdk/lifecycle/close.ts` writes the field and lists it in the changed fields. The fields that a reopen removes are `CLOSURE_EVIDENCE` in the same file and the close-time evidence in the update path. pm-tfqxgq changes the same step for the expected and actual result, so do both together."
+body: ""

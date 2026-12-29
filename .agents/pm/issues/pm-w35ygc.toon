@@ -2,11 +2,13 @@ id: pm-w35ygc
 title: "A lock file read between its creation and its first content counts as abandoned, so a waiting writer takes over a lock that was just taken"
 description: "acquireLock creates the lock file exclusively and writes the owner into it afterwards. A waiting writer that reads the file in between finds no content. The lock then has no time of creation, counts as infinitely old and is removed at once, whatever its real age. Both writers then believe that they own the item, until the fence of the first one refuses its commit."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[3]: concurrency,data-integrity,locks
 created_at: "2026-12-29T03:09:03.112Z"
-updated_at: "2026-12-29T03:09:03.112Z"
+updated_at: "2026-12-29T13:28:44.329Z"
+closed_at: "2026-12-29T12:55:51.302Z"
+completed_at: "2026-12-29T12:55:51.302Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: A writer that meets an empty or half-written lock file younger than the grace period waits as for any other lock; an older one is recovered as today; a test holds the file empty for a moment while another writer waits and proves that neither writer fails; the lock acquisition time without contention stays the same
@@ -14,8 +16,36 @@ parent: pm-doxj
 risk: medium
 confidence: 90
 severity: medium
+resolution: "A lock file that is empty or half written is held for 10 seconds after its last change, and one that cannot be read at any age unless it is forced, because nothing says how long the lease of its owner lasts. A writer waits for both as for any other lock."
 expected_result: The waiting writer waits until the owner is written
-actual_result: It removes the lock at once and the first writer fails with lock_lost
-files[1]{path,scope,note}:
+actual_result: "The second writer waits, and both writes succeed. After 10 seconds the stale-lock policy decides as before."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-rv1syq,related,"2026-12-29T12:31:54.437Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-29T11:14:47.292Z","harness:claude-code","Correction to the description: the defect is narrower than it says. `createLockFile` holds the cleanup gate of the lock while the file is still empty, so a waiting writer of the same version cannot remove it in that moment. What was open: a gate older than its own 10 seconds, a writer that is frozen or killed between the two steps, and a lock file that something rewrites in place, as the hosted test run did. The fix covers each of these: the file counts as held for 10 seconds after its last change, at the first read and at the second one under the gate, also with force.\n"
+notes[2]{created_at,author,text}:
+  "2026-12-29T12:49:38.705Z","harness:claude-code","Decision: whether a lock without readable content is held is one rule in `isOwnerlessLockHeld`.\n\n- An empty or half-written file is held for 10 seconds after its last change, also with force, because its owner can be writing it. After that the stale-lock policy decides as before.\n- A file that cannot be read for another reason is held until it is older than the lease of the caller, because its owner can still run.\n- A date ahead of the clock proves nothing over. The refusal names the manual removal for the case that no pm command runs any more.\n- Without contention nothing changes: the rule runs only after the exclusive create has failed."
+  "2026-12-29T13:28:44.328Z","harness:claude-code","Change after the review of the pull request: a lock that cannot be read is held at any age on every system, not only until it is older than the lease of the caller. Two users can share a tracker with different leases, and the second one could take the lock of a running writer after its own short lease. With force the age still decides.\n\nA read that fails now and then no longer counts as a change of owner, so a wait that follows progress ends."
+files[2]{path,scope,note}:
   src/core/lock/lock.ts,project,createLockFile and isStaleLock
+  tests/unit/core/lock/lock-in-transition.spec.ts,project,locks without an owner
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref},note}:
+  node scripts/run-tests.mjs test -- tests/unit/core/lock/lock-in-transition.spec.ts,project,300,"harness:claude-code","2026-12-29T11:13:29.197Z",local_mutation,fix/records-never-lost-or-vouched-wrongly,empty and half-written locks
+docs[2]{path,scope,note}:
+  docs/CONFIGURATION.md,project,wait budget
+  docs/SDK.md,project,locks without content
+close_reason: A waiting writer no longer takes over a lock file that is only now being written
+contract_change:
+  api: acquireLock and every command that takes an item lock
+  before: A lock file without readable content counted as abandoned at once
+  after: "An empty or half-written one is held for 10 seconds, and one that cannot be read until it is removed or forced; a writer that does not wait gets lock_conflict with the reason"
+  migrate: "Nothing for commands that wait. When no pm command is running any more, remove the lock file the refusal names"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-w35ygc
+  gate_id: lock-in-transition
+  negative_control: On main the waiting writer removes the lock and the first writer fails with lock_lost; the new specs fail there
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/core/lock/lock-in-transition.spec.ts
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: "## Observed\n\nWith an empty lock file created a moment earlier, `pm update <id> --title Changed` finishes in 0.4 s: it removes the file, takes the lock and writes. A lock with a complete owner of the same age makes it wait and then refuse.\n\nA hosted test run met the same rule on 2026-12-29: a spec overwrote a lock file in place, the waiting batch read it half written, took it over, and the spec then missed its file.\n\n## Where\n\n- `createLockFile` in `src/core/lock/lock.ts` opens the entry with `wx`, verifies it, reads the identity of the process, and only then writes the owner.\n- `isStaleLock` in the same file returns true for a lock without readable information, because its age is infinite.\n\n## What protects the data today\n\nThe fence checks the token before each commit, so the first writer gets `lock_lost` and does not write over the second. The cost is a failed command for a writer that did everything right.\n\n## Direction\n\n- Give a lock without readable content the age of its file: it is abandoned only after a short grace period, so a crash between the two steps is still recovered.\n- Or create the lock complete: write the owner to a file of its own and link it into place, where the file system supports that, as the cleanup gate already does."

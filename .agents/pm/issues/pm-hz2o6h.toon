@@ -2,19 +2,56 @@ id: pm-hz2o6h
 title: "pm validate reports an item file that is not valid UTF-8 as readable, while pm get, mutations and schema add-field refuse it"
 description: "Storage integrity (src/sdk/governance/storage-integrity.ts, run by the default pm validate and by --check-storage-integrity) decodes item files with replacement characters. An item file holding a byte that is not valid UTF-8 (0xff inside a quoted title) therefore counts as parsed, and pm validate returns ok with unreadable_item_files []. pm list also reads it, showing U+FFFD. But readLocatedItemSnapshot (item-store.ts) refuses it with item_document_encoding_invalid, so pm get, every mutation and the item source scan used by schema add-field (item-source-scan.ts isUtf8) refuse the same file. The validation an agent runs to find what blocks a write misses exactly this cause. Found in Codex review round 6 on PR #1848: the schema_field_unchecked_items refusal had to qualify its 'pm validate reports most such files' hint."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: "area:validate",encoding,storage-integrity,ux
 created_at: "2026-12-12T02:45:45.710Z"
-updated_at: "2026-12-14T01:56:12.878Z"
+updated_at: "2026-12-29T14:00:09.627Z"
+closed_at: "2026-12-29T12:55:46.499Z"
+completed_at: "2026-12-29T12:55:46.499Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: "storage-integrity's unreadable_item_files includes every item file the item store refuses as invalid UTF-8, with a test that writes a 0xff byte into an otherwise valid item; pm list and pm get agree on whether such a file is readable, and the choice is documented in docs/COMMANDS.md; pm validate also reports a type folder it cannot list (listItemFilesOnDisk in storage-integrity skips one today, while the same folder raises schema_field_unchecked_items), and only once both hold may the schema_field_unchecked_items next step say pm validate lists the files with no qualification"
 parent: pm-8jdc
 risk: medium
 confidence: high
-expected_result: "pm validate (storage integrity) lists an item file that is not valid UTF-8 under unreadable_item_files, with a reason naming the encoding, the same files the item store refuses. pm list reports it as unreadable instead of rendering replacement characters, or the two readers agree some other declared way."
-actual_result: "In a sandbox: printf a 0xff byte into a task's title. pm list shows title 'a � b' and completeness unreadable_item_count 0. pm validate --json has no unreadable_item_files entry. pm get <id> and schema add-field refuse it (item_document_encoding_invalid and schema_field_unchecked_items)."
+resolution: "The lists, pm get, pm validate and the migration of older Markdown files decode item files with one function that refuses bytes that are not UTF-8. pm validate names each such file with its reason, and each type folder it cannot list. A list that left out a file says so on every read, also from the cache."
+expected_result: "pm validate lists an item file that is not valid UTF-8 under unreadable_item_files with a reason that names the encoding, and pm list reports it as unreadable"
+actual_result: "With a 0xff byte in the title, pm list counts one unreadable item, pm validate names the file and its encoding, and pm get refuses it as before."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1846,discovered_from,"2026-12-12T02:45:45.710Z","harness:claude-code","cli:create:dep",detected
+notes[4]{created_at,author,text}:
+  "2026-12-29T11:14:52.828Z","harness:claude-code","Decision: a file that is not UTF-8 is unreadable everywhere. Lists used to decode it with replacement characters, which showed a text the file does not hold, and the next update refused the item anyway. The version of the metadata cache goes up by one, so a text an earlier release cached that way is not used again."
+  "2026-12-29T12:49:40.038Z","harness:claude-code","Addition after the reviews: a list that left out a file says so every time, not only on the first read. The metadata cache used to publish an index without the file, and the next list took that index for the whole tracker. A read that left something out now stores its cache without the directory signatures and withdraws the index, also when another read publishes a complete one at the same moment."
+  "2026-12-29T13:28:45.154Z","harness:claude-code","Addition after the review of the pull request: the migration from Markdown to TOON decoded the old file with replacement characters, wrote them into the new file and then removed the old one. It now keeps a file that is not valid UTF-8 and says so in `item_format_migration_skipped`.\n\nA list of a tracker with 500 items or more goes by the state of its folders, so it does not see a file another program changed in place. This is the documented behavior of the index (docs/PERFORMANCE.md) and now also stands in docs/MERGE_SAFETY.md."
+  "2026-12-29T14:00:08.318Z","harness:claude-code","Addition after the second review: `pm reindex` takes no row from the index any more and reads every item file. The documentation named it as the way to make a file edited in place seen, and it did not do that in a tracker with 500 items or more, also not on main."
+files[8]{path,scope,note}:
+  src/core/fs/fs-utils.ts,project,decodeUtf8File
+  src/core/store/item-format-migration.ts,project,the migration keeps a file it cannot decode
+  src/core/store/item-metadata-cache.ts,project,lists refuse bytes that are not UTF-8
+  src/sdk/governance/reindex.ts,project,a reindex reads every file
+  src/sdk/governance/storage-integrity.ts,project,reason per file and unreadable folders
+  src/sdk/governance/validate.ts,project,warnings
+  tests/unit/core/store/metadata-cache-omissions.spec.ts,project,every list says what it left out
+  tests/unit/sdk/storage-integrity.spec.ts,project,list and get and validate agree
+tests[2]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref},note}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/storage-integrity.spec.ts,project,300,"harness:claude-code","2026-12-29T11:13:38.339Z",local_mutation,fix/records-never-lost-or-vouched-wrongly,reasons and folders
+  node scripts/run-tests.mjs test -- tests/unit/core/store/metadata-cache-omissions.spec.ts,project,300,"harness:claude-code","2026-12-29T12:31:52.353Z",local_mutation,fix/records-never-lost-or-vouched-wrongly,cached and concurrent lists
+docs[2]{path,scope,note}:
+  docs/COMMANDS.md,project,schema add-field refusal
+  docs/MERGE_SAFETY.md,project,one rule for list and get and validate
+close_reason: "Lists, pm get and pm validate now agree that an item file that is not valid UTF-8 is unreadable"
+contract_change:
+  api: pm list and the SDK list functions
+  before: An item file that is not valid UTF-8 was listed with replacement characters in its text
+  after: "The file is left out, counted in completeness.unreadable_item_count and named by pm validate"
+  migrate: Restore the file from version control or save it as UTF-8
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-hz2o6h
+  gate_id: item-encoding-one-rule
+  negative_control: On main pm list shows the title with a replacement character and validate has no entry; the new specs fail there
+  local_checks[2]: node scripts/run-tests.mjs test -- tests/unit/sdk/storage-integrity.spec.ts,node scripts/run-tests.mjs test -- tests/unit/core/store/metadata-cache-omissions.spec.ts
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

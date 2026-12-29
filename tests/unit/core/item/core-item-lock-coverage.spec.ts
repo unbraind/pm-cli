@@ -747,6 +747,8 @@ describe("core/lock/lock additional branch coverage", () => {
       const id = "pm-lock-malformed";
       const lockPath = getLockPath(pmPath, id);
       await fs.writeFile(lockPath, "{not-valid-json", "utf8");
+      // A younger one can be a lock that is only now being written (pm-w35ygc).
+      await fs.utimes(lockPath, new Date(STALE_TS), new Date(STALE_TS));
 
       await expect(
         acquireLock(pmPath, id, 60, "owner-a", false),
@@ -786,8 +788,9 @@ describe("core/lock/lock additional branch coverage", () => {
         context: {
           code: "stale_lock_requires_override",
           details: { lock_id: id, lock_path: `locks/${id}.lock` },
+          // Only PM_PATH selects this tracker, which can be set for this one command, so the step names it.
           nextSteps: [
-            "Run pm gc --scope locks (add --dry-run to preview), then retry the same command.",
+            `Run ${renderPmCommand(["--pm-path", path.relative(process.cwd(), pmPath), "gc", "--scope", "locks"])} (add --dry-run to preview), then retry the same command.`,
           ],
         },
       });
@@ -842,6 +845,13 @@ describe("core/lock/lock additional branch coverage", () => {
         expect((here as PmCliError).context.nextSteps).toEqual([
           "Run pm --pm-path . gc --scope locks (add --dry-run to preview), then retry the same command.",
         ]);
+        // Without PM_PATH, which selects another tracker here, the directory is enough.
+        vi.stubEnv("PM_PATH", undefined);
+        const alone = await acquireLock(otherRoot, id, 60, "owner-a", false).catch((error: unknown) => error as PmCliError);
+        vi.unstubAllEnvs();
+        expect((alone as PmCliError).context.nextSteps).toEqual([
+          "Run pm gc --scope locks (add --dry-run to preview), then retry the same command.",
+        ]);
         process.chdir(plainRoot);
         const plainHere = await acquireLock(plainRoot, "merge-driver-config", 60, "owner-a", false).catch((error: unknown) => error as PmCliError);
         expect((plainHere as PmCliError).context.nextSteps).toEqual([
@@ -877,7 +887,8 @@ describe("core/lock/lock additional branch coverage", () => {
           acquireLock(pmPath, id, 60, "owner-a", false),
         ).rejects.toMatchObject({
           exitCode: EXIT_CODE.CONFLICT,
-          message: expect.stringContaining("lock_info_read_failed"),
+          // Windows denies the read of a lock it is still removing with the same code.
+          message: expect.stringContaining(process.platform === "win32" ? "lock_info_delete_pending" : "lock_info_read_failed"),
         });
       } finally {
         readSpy.mockRestore();
