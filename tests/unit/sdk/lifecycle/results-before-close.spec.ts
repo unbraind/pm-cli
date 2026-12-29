@@ -45,7 +45,7 @@ describe("the results an item held before it was closed", () => {
       expect(updated.changed_fields).toEqual(expect.arrayContaining(["expected_result", "actual_result", "resolution"]));
       expect(updated.warnings).toEqual([
         expect.stringMatching(/^terminal_evidence_cleared:[^:]+:closed_at,completed_at,close_reason,resolution,expected_result,actual_result:/u),
-        `earlier_results_restored:${id}:expected_result,actual_result:the item holds again what it held before it ended`,
+        `earlier_results_restored:${id}:expected_result,actual_result:the item holds again what its history records before it ended`,
       ]);
       // A second round starts from the same defect.
       await close({ ...EVIDENCE, expectedResult: "Second proof" });
@@ -163,6 +163,7 @@ describe("resultsBeforeEnd", () => {
     ["an active item", [created], undefined],
     ["no history", [], undefined],
     ["an item created as closed", [entry("create", set("id", "pm-a"), set("status", "closed"), set("expected_result", "E"))], undefined],
+    ["an item restored after its deletion", [created, closed, entry("delete", { op: "remove", path: "/metadata/status" }, { op: "remove", path: "/metadata/expected_result" }), entry("restore", set("status", "closed"), set("expected_result", "Proof"))], { expected_result: "E" }],
     ["an item created again as closed after its deletion", [created, entry("delete", { op: "remove", path: "/metadata/status" }), entry("create", set("status", "closed"))], undefined],
     ["the state around a damaged record", [created, entry("update", { op: "remove", path: "/metadata/none" }), closed], { expected_result: "E" }],
     ["a record of the whole item", [entry("create", { op: "replace", path: "", value: { metadata: { status: "open", expected_result: "E" }, body: "" } }), closed], { expected_result: "E" }],

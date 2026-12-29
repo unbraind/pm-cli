@@ -10,7 +10,7 @@ import {
   readRoutedItemMetadata,
   withFieldCloseReason,
 } from "./repeated-terminal-state.js";
-import { mayUnsetDuplicateMark } from "./duplicate-mark.js";
+import { dropEarlierDuplicateMark, mayUnsetDuplicateMark, readEarlierDuplicateMark } from "./duplicate-mark.js";
 import { clearTerminalEvidence, clearedTerminalEvidenceWarnings, readReturningResults, terminalEvidenceSnapshot, type ItemResults } from "./terminal-evidence.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
@@ -2330,10 +2330,12 @@ function applyStatusAndCloseReasonMutations(
     previousStatusNormalized,
     changedFields,
   );
-  // Only a closure sets the mark, so an update has no value for it to store.
+  // Only a closure sets the mark, so an update has no value for it to store. What pm wrote for it is not true without it.
   if (context.clearItemMetadataKeys.has("duplicate_of")) {
+    const mark = readEarlierDuplicateMark(document.metadata);
+    dropEarlierDuplicateMark(document.metadata, mark, new Set(context.options.closeReason === undefined ? [] : ["close_reason"]));
     delete document.metadata.duplicate_of;
-    changedFields.push("duplicate_of");
+    changedFields.push("duplicate_of", ...Object.keys(mark));
   }
 }
 

@@ -43,7 +43,7 @@ import {
 import type { ItemDeferredField, ItemDocument, ItemMetadata } from "../../types/index.js";
 import { settleCompletionTime } from "./completion-time.js";
 import { dropEarlierDuplicateMark, duplicateEvidence, isMarkedDuplicate, mayUnsetDuplicateMark, readEarlierDuplicateMark, schemaStoresDuplicateMark } from "./duplicate-mark.js";
-import { readRecordedTestFailures } from "./recorded-test-failures.js";
+import { readFailedTestRuns } from "./recorded-test-failures.js";
 import { linkedTestsHaveSameIdentity } from "../test/entry.js";
 import { isCloseStatus, isDoneStatus } from "../../core/item/status.js";
 import { deferrableItemFieldByKey, outstandingDeferredFields } from "../../core/item/deferred-fields.js";
@@ -872,28 +872,24 @@ function collectFailedTestWarnings(
 ): string[] {
   if (!context.recordsTestRuns || isMarkedDuplicate(metadata)) return [];
   const tests = metadata.tests?.filter((test) => context.foundTests?.some((found) => linkedTestsHaveSameIdentity(found, test)));
-  const failures = readRecordedTestFailures({ tests, test_runs: metadata.test_runs });
-  if (failures === undefined) return [];
+  const failures = readFailedTestRuns({ tests, test_runs: metadata.test_runs }).join(", ");
+  if (failures === "") return [];
   const { id } = metadata;
-  const count = `${failures.failed} of ${failures.total}`;
   const rerun = renderPmCommand([...context.commandScope, "test", id, "--run", ...callerIdentityTokens(context.options)]);
-  if (validateCloseMode === "warn") return [`close_linked_test_failed:${id}:${count}:${rerun}`];
+  if (validateCloseMode === "warn") return [`close_linked_test_failed:${id}:${failures}:${rerun}`];
   // The recorded run is a change of the item, so a guard on the revision before it refuses the repeated write.
   const isGuarded = activeItemRevisionExpectations(context.pmRoot)?.length !== 0;
   const required = `Record a passing run of all linked tests with ${rerun}, then repeat the same ${context.routed ? "update" : "close"}${isGuarded ? " with the item_hash that pm get reports after the run" : ""}.`;
-  const exception = repeatClose(id, ["<why the failed run does not count>"], context, new Set(["--validate-close"]));
-  throw new PmCliError(`Cannot close item ${id}: ${count} linked tests failed when they last ran (${failures.runs.join(", ")}).`, EXIT_CODE.USAGE, {
+  const retry = repeatClose(id, ["<why the failed run does not count>"], context, new Set(["--validate-close"]));
+  const exception = typeof retry === "string"
+    ? `Where the failure does not count, repeat the same SDK close with validateClose "warn" and the reason why; ${retry}.`
+    : `Where the failure does not count, ${context.routed ? "only pm close takes the reason why. It stores none of the other edits of this update" : "close with the reason why"}: ${renderPmCommand([...retry, "--validate-close", "warn"])}`;
+  throw new PmCliError(`Cannot close item ${id}: its linked tests failed when they last ran (${failures}).`, EXIT_CODE.USAGE, {
     code: "close_linked_test_failed",
     required,
     why: "The item would say that its work is done while its own record says that a test failed.",
     recovery: { next_best_command: rerun },
-    nextSteps: [
-      required,
-      typeof exception === "string"
-        ? `Where the failure does not count, repeat the same SDK close with validateClose "warn" and the reason why; ${exception}.`
-        : `Where the failure does not count, close with the reason why: ${renderPmCommand([...exception, "--validate-close", "warn"])}`,
-      ...(context.routed ? [`After that close, repeat this update without its status, close reason, completion time and assignee, which the close settles, to store the other edits it has${isGuarded ? ", with the item_hash that pm get reports then" : ""}.`] : []),
-    ],
+    nextSteps: [required, exception],
   });
 }
 

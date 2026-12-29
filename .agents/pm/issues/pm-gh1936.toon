@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: close,data-quality,"gh:1936",lifecycle,reopen
 created_at: "2026-12-29T14:57:31.421Z"
-updated_at: "2026-12-29T20:40:48.492Z"
+updated_at: "2026-12-29T20:57:36.569Z"
 closed_at: "2026-12-29T20:28:54.005Z"
 completed_at: "2026-12-29T20:28:54.005Z"
 author: "harness:claude-code"
@@ -22,9 +22,10 @@ actual_result: "With the steps of the report the item has no duplicate_of after 
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-tfqxgq,related,"2026-12-29T14:57:31.421Z","harness:claude-code","cli:create:dep",detected
   pm-xnkd,related,"2026-12-29T14:57:31.421Z","harness:claude-code","cli:create:dep",detected
-notes[2]{created_at,author,text}:
+notes[3]{created_at,author,text}:
   "2026-12-29T14:57:32.556Z","harness:claude-code","Reproduced on 2026-12-29 with the current build in a new tracker, with the steps of the report. After the reopen the item reads `status: open`, no `close_reason`, and `duplicate_of` still names the other item. After the second close it reads `close_reason: Done on its own` and the same `duplicate_of`.\n\nWhere to start: `src/sdk/lifecycle/close.ts` writes the field and lists it in the changed fields. The fields that a reopen removes are `CLOSURE_EVIDENCE` in the same file and the close-time evidence in the update path. pm-tfqxgq changes the same step for the expected and actual result, so do both together."
   "2026-12-29T19:36:40.675Z","harness:claude-code","Decision on the relation: close --duplicate-of adds no dependency. duplicate_of is identity of the record (docs/DEPENDENCY_KIND_CONTRACT.md), so nothing else has to be removed with the mark.\n\nThe mark goes with the closure that set it: a reopen, an update to active work, a copy and a closure for another reason (also with --force) remove it, together with the resolution and results that pm itself wrote for the mark. Texts of the user stay. pm update --unset duplicate-of removes only the mark, and --close-reason in the same command corrects the reason."
+  "2026-12-29T20:57:36.569Z","harness:claude-code","Changed during the review of PR #1937: pm update --unset duplicate-of now also removes the close reason and the evidence that pm wrote for the mark, because they are not true without it. What the same command supplies stays. This replaces the sentence in the first note that the unset removes only the mark."
 files[7]{path,scope}:
   src/core/item/item-format.ts,project
   src/sdk/lifecycle/close.ts,project

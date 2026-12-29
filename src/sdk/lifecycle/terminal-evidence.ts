@@ -19,6 +19,7 @@ import { TERMINAL_EVIDENCE_METADATA_KEYS } from "../../core/item/item-format.js"
 import { isTerminalStatus, normalizeStatusInput } from "../../core/item/status.js";
 import type { RuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
 import { getHistoryPath } from "../../core/store/paths.js";
+import { isMarkedDuplicate } from "./duplicate-mark.js";
 import type { HistoryEntry, ItemMetadata } from "../../types/index.js";
 
 const RESULT_KEYS = ["expected_result", "actual_result"] as const;
@@ -43,13 +44,13 @@ function resultsOf(metadata: Readonly<Record<string, unknown>>): ItemResults {
 export function resultsBeforeEnd(history: readonly HistoryEntry[], statusRegistry: RuntimeStatusRegistry): ItemResults | undefined {
   let lastActive: ItemResults | undefined;
   let ended = false;
-  followRecordedFields(history, ["status", ...RESULT_KEYS], (values) => {
-    const { status } = values;
-    // A deletion leaves a state without a status, and what comes after it is another item.
-    if (typeof status !== "string") lastActive = undefined;
-    // A status the workspace no longer has does not say whether the item was active.
-    else if (normalizeStatusInput(status, statusRegistry) !== undefined && !isTerminalStatus(status, statusRegistry)) lastActive = resultsOf(values);
-    ended = typeof status === "string" && isTerminalStatus(status, statusRegistry);
+  followRecordedFields(history, ["status", ...RESULT_KEYS], (values, op) => {
+    const status = typeof values.status === "string" ? values.status : "";
+    ended = isTerminalStatus(status, statusRegistry);
+    // An item created after a deletion is another one; a restored one goes on from its history.
+    if (op === "create") lastActive = undefined;
+    // A deleted item has no status, and one the workspace no longer has does not say whether the item was active.
+    if (!ended && normalizeStatusInput(status, statusRegistry) !== undefined) lastActive = resultsOf(values);
   });
   return ended ? lastActive : undefined;
 }
@@ -105,7 +106,7 @@ export function clearedTerminalEvidenceWarnings(
     ...(cleared.length === 0 || recorded
       ? []
       : [`terminal_evidence_cleared:${metadata.id}:${cleared.join(",")}:pm item reopen ${metadata.id} "<reason>" keeps the closure as recurrence evidence`]),
-    ...(restored.length === 0 ? [] : [`earlier_results_restored:${metadata.id}:${restored.join(",")}:the item holds again what it held before it ended`]),
+    ...(restored.length === 0 ? [] : [`earlier_results_restored:${metadata.id}:${restored.join(",")}:the item holds again what its history records before it ended`]),
   ];
 }
 
@@ -135,7 +136,7 @@ export function clearTerminalEvidence(
   returned?: ItemResults,
 ): void {
   for (const key of TERMINAL_EVIDENCE_METADATA_KEYS) {
-    if (metadata[key] === undefined) {
+    if (metadata[key] === undefined || (key === "duplicate_of" && !isMarkedDuplicate(metadata))) {
       continue;
     }
     delete metadata[key];

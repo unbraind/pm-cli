@@ -95,7 +95,7 @@ its linked tests. A close reads them and starts no test itself. When a linked
 test failed in the newest recorded run that included it:
 
 - `--validate-close warn` closes the item and reports
-  `close_linked_test_failed:<id>:<failed> of <total>:pm test <id> --run`.
+  `close_linked_test_failed:<id>:<failed> of <total> tests in <run>:pm test <id> --run`.
 - `--validate-close strict` refuses with `close_linked_test_failed` (exit 2) and
   writes nothing. Either record a passing run with
   `recovery.next_best_command` and repeat the close, or close with
@@ -105,10 +105,11 @@ A strict close refuses missing evidence, deferred fields and open children
 first and judges the runs after them. The recorded run changes the item: a close
 with `--expect-hash` needs the `item_hash` that `pm get` reports after it.
 
-A run stores one outcome for all of its tests. A later run of only some tests
-(`--match`, `--only-index`) therefore does not clear the others, and neither
-does a run of one of two tests with the same command: run them all before the
-close. Tests that were never recorded or are no longer linked count for nothing.
+A run stores one outcome for all of its tests and up to 32 of their commands. A
+later run of only some tests (`--match`, `--only-index`) therefore does not
+clear the others, and neither does a run of one of two tests with the same
+command: run them all before the close. A run of more than 32 tests speaks for
+every linked test that it does not list. Tests that were never recorded or are no longer linked count for nothing.
 The check leaves out duplicates, whose work another item tracks, a test that the
 closing update itself links, and workspaces that do not record runs. An update, a bulk close, an item transaction, the SDK
 and MCP close through the same check.

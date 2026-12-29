@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
 import { isMarkedDuplicate } from "../../../../src/sdk/lifecycle/duplicate-mark.js";
-import { readRecordedTestFailures } from "../../../../src/sdk/lifecycle/recorded-test-failures.js";
+import { readFailedTestRuns } from "../../../../src/sdk/lifecycle/recorded-test-failures.js";
 import { closeItem, runClose, type CloseCommandOptions } from "../../../../src/sdk/lifecycle/close.js";
 import { runUpdate } from "../../../../src/sdk/lifecycle/update.js";
 import { renderPmCommand } from "../../../../src/sdk/command-line.js";
@@ -28,31 +28,37 @@ const run = (id: string, status: ItemTestRunSummary["status"], commands: string[
 const item = (commands: Array<string | undefined>, test_runs?: ItemTestRunSummary[]): Pick<ItemMetadata, "tests" | "test_runs"> =>
   ({ tests: commands.map((command) => ({ command, path: "a.spec.ts", scope: "project" })), test_runs });
 
-describe("readRecordedTestFailures", () => {
-  it.each([
-    ["no linked test", {}, undefined],
-    ["no recorded run", item(["a"]), undefined],
-    ["a passing newest run", item(["a"], [run("1", "failed", ["a"]), run("2", "passed", ["a"])]), undefined],
-    ["a failing newest run", item(["a"], [run("1", "passed", ["a"]), run("2", "failed", ["a"])]), { failed: 1, total: 1, runs: ["2"] }],
-    ["a later run of another test", item(["a", " b "], [run("1", "failed", ["a", "b"], { passed: 1 }), run("2", "passed", ["b"])]), { failed: 1, total: 2, runs: ["1"] }],
-    ["failures in two runs", item(["a", "b"], [run("1", "failed", ["a"]), run("2", "failed", ["b"])]), { failed: 2, total: 2, runs: ["2", "1"] }],
-    ["a run of a test that is no longer linked", item(["b"], [run("1", "failed", ["a"])]), undefined],
-    ["a link without a command", item([undefined], [run("1", "failed", ["a"])]), undefined],
-    ["a run that stores no commands", item(["a"], [run("1", "failed", undefined)]), { failed: 1, total: 1, runs: ["1"] }],
-    ["a failed run with more commands than it stores", item(["last"], [run("1", "failed", MANY, { passed: 32 })]), { failed: 1, total: 33, runs: ["1"] }],
-    ["a passed run of exactly as many tests as it stores", item(["a", ...MANY], [run("1", "failed", ["a"]), run("2", "passed", MANY, { passed: 32 })]), { failed: 1, total: 1, runs: ["1"] }],
-    ["a passed run of some tests that stores not all of them", item(["a", ...MANY, "x", "y"], [run("1", "failed", ["a"]), run("2", "passed", MANY, { passed: 33 })]), { failed: 1, total: 1, runs: ["1"] }],
-    ["a passed run of all tests that stores not all of them", item([...MANY, "a"], [run("1", "failed", ["a"]), run("2", "passed", MANY, { passed: 33 })]), undefined],
-    ["a passed run that stores no commands", item(["a"], [run("1", "failed", ["a"]), run("2", "passed", undefined)]), undefined],
-    ["a run that only skipped a test without a command", item(["a", undefined], [run("1", "failed", ["a"]), run("2", "passed", undefined, { passed: 0, skipped: 1 })]), { failed: 1, total: 1, runs: ["1"] }],
-    ["a passed run that skipped the test", item(["a"], [run("1", "failed", ["a"]), run("2", "passed", ["a"], { passed: 0, skipped: 1 })]), { failed: 1, total: 1, runs: ["1"] }],
-    ["a passed run that skipped only a test without a command", item(["a", undefined], [run("1", "failed", ["a"]), run("2", "passed", ["a"], { skipped: 1 })]), undefined],
-    ["a run of one of two tests with the same command", item(["a", "a"], [run("1", "failed", ["a"]), run("2", "passed", ["a"])]), { failed: 1, total: 1, runs: ["1"] }],
-    ["a run of both tests with the same command", item(["a", "a"], [run("1", "failed", ["a"]), run("2", "passed", ["a", "a"], { passed: 2 })]), undefined],
-    ["a stopped and a canceled run after a failure", item(["a"], [run("1", "failed", ["a"]), run("2", "stopped", ["a"]), run("3", "canceled", ["a"])]), { failed: 1, total: 1, runs: ["1"] }],
-    ["a run that failed for a skipped test", item(["a"], [run("1", "failed", ["a"], { failed: 0, passed: 1, skipped: 1, fail_on_skipped_triggered: true })]), { failed: 1, total: 2, runs: ["1"] }],
+describe("readFailedTestRuns", () => {
+  const failedA = run("1", "failed", ["a"]);
+  const A = ["1 of 1 tests in 1"];
+  it.each<[string, Parameters<typeof readFailedTestRuns>[0], string[]]>([
+    ["no linked test", {}, []],
+    ["no recorded run", item(["a"]), []],
+    ["a passing newest run", item(["a"], [failedA, run("2", "passed", ["a"])]), []],
+    ["a failing newest run", item(["a"], [run("1", "passed", ["a"]), run("2", "failed", ["a"])]), ["1 of 1 tests in 2"]],
+    ["a later run of another test", item(["a", " b "], [run("1", "failed", ["a", "b"], { passed: 1 }), run("2", "passed", ["b"])]), ["1 of 2 tests in 1"]],
+    ["failures in two runs", item(["a", "b"], [failedA, run("2", "failed", ["b"])]), ["1 of 1 tests in 2", ...A]],
+    ["a run of a test that is no longer linked", item(["b"], [failedA]), []],
+    ["a link without a command", item([undefined], [failedA]), []],
+    ["a stopped and a canceled run after a failure", item(["a"], [failedA, run("2", "stopped", ["a"]), run("3", "canceled", ["a"])]), A],
+    ["a run that failed for a skipped test", item(["a"], [run("1", "failed", ["a"], { failed: 0, passed: 1, skipped: 1, fail_on_skipped_triggered: true })]), ["1 of 2 tests in 1"]],
+    // One command, two tests.
+    ["a run of one of two tests with the same command", item(["a", "a"], [failedA, run("2", "passed", ["a"])]), A],
+    ["a run of both tests with the same command", item(["a", "a"], [failedA, run("2", "passed", ["a", "a"], { passed: 2 })]), []],
+    // Skipped tests.
+    ["a passed run that skipped the test", item(["a"], [failedA, run("2", "passed", ["a"], { passed: 0, skipped: 1 })]), A],
+    ["a passed run that skipped only a test without a command", item(["a", undefined], [failedA, run("2", "passed", ["a"], { skipped: 1 })]), []],
+    ["a run that only skipped a test without a command", item(["a", undefined], [failedA, run("2", "passed", undefined, { passed: 0, skipped: 1 })]), A],
+    // Runs that list none or not all of their commands.
+    ["a failed run that stores no commands", item(["a"], [run("1", "failed", undefined)]), A],
+    ["a passed run that stores no commands", item(["a"], [failedA, run("2", "passed", undefined)]), []],
+    ["a passed run of exactly as many tests as it stores", item(["a", ...MANY], [failedA, run("2", "passed", MANY, { passed: 32 })]), A],
+    ["a failed run of more tests than it stores", item(["last"], [run("1", "failed", MANY, { passed: 32 })]), ["1 of 33 tests in 1"]],
+    ["a passed run of more tests than it stores, for a test it does not list", item(["a"], [failedA, run("2", "passed", MANY, { passed: 33 })]), []],
+    ["the same run, for a test it lists", item(["c0", "z"], [run("1", "failed", ["c0"]), run("2", "passed", MANY, { passed: 33 })]), []],
+    ["the same run with skipped tests", item(["c0"], [run("1", "failed", ["c0"]), run("2", "passed", MANY, { passed: 31, skipped: 2 })]), A],
   ])("reads %s", (_name, metadata, expected) => {
-    expect(readRecordedTestFailures(metadata)).toEqual(expected);
+    expect(readFailedTestRuns(metadata)).toEqual(expected);
   });
 });
 
@@ -90,7 +96,7 @@ describe("a closure over a recorded test failure", () => {
   it("is refused by strict with both ways out, and goes through after a passing run of all tests", async () => {
     await withFailedRun(async ({ context, client, id }) => {
       const error = await refused(runClose(id, "Done; linked test passed.", { ...EVIDENCE, validateClose: "strict" }, { path: context.pmPath }));
-      expect(error.message).toMatch(new RegExp(`^Cannot close item ${id}: 1 of 2 linked tests failed when they last ran \\(test-[^)]+\\)\\.$`, "u"));
+      expect(error.message).toMatch(new RegExp(`^Cannot close item ${id}: its linked tests failed when they last ran \\(1 of 2 tests in test-[^)]+\\)\\.$`, "u"));
       const rerun = error.context.recovery?.next_best_command;
       expect(rerun).toMatch(new RegExp(` test ${id} --run$`, "u"));
       expect(error.context).toMatchObject({
@@ -182,7 +188,7 @@ describe("a closure over a recorded test failure", () => {
       const scope = { path: context.pmPath };
       const reopen = () => client.update(id, { status: "open" });
       const warned = await runClose(id, "The service is gone", { ...EVIDENCE, validateClose: "warn" }, scope);
-      expect(warned.warnings).toEqual([expect.stringMatching(new RegExp(`^close_linked_test_failed:${id}:1 of 2:.* test ${id} --run$`, "u"))]);
+      expect(warned.warnings).toEqual([expect.stringMatching(new RegExp(`^close_linked_test_failed:${id}:1 of 2 tests in [^:]+:.* test ${id} --run$`, "u"))]);
       await reopen();
       expect((await runClose(id, "Done", { validateClose: "off" }, scope)).warnings).toEqual([]);
       await reopen();
@@ -202,12 +208,12 @@ describe("a closure over a recorded test failure", () => {
       expect(updated.context).toMatchObject({
         code: "close_linked_test_failed",
         required: expect.stringMatching(/then repeat the same update\.$/u),
-        nextSteps: [expect.any(String), expect.any(String), "After that close, repeat this update without its status, close reason, completion time and assignee, which the close settles, to store the other edits it has."],
+        nextSteps: [expect.any(String), expect.stringMatching(/only pm close takes the reason why\. It stores none of the other edits of this update: .*--validate-close warn$/u)],
       });
       const owner = { pmRoot: context.pmPath };
       const guards = [{ id, itemHash: (await readItemRevision(id, owner)).item_hash }];
       const guarded = await refused(withExpectedItemRevisions(guards, () => runUpdate(id, { status: "closed", closeReason: "Done", ...EVIDENCE }, { path: context.pmPath }), owner));
-      expect(guarded.context.nextSteps![2]).toMatch(/the other edits it has, with the item_hash that pm get reports then\.$/u);
+      expect(guarded.context.required).toMatch(/then repeat the same update with the item_hash that pm get reports after the run\.$/u);
       expect((await client.get(id)).item).toMatchObject({ status: "open", title: "Tested work" });
       expect((await refused(client.close(id, "Done", EVIDENCE))).context.code).toBe("close_linked_test_failed");
     });

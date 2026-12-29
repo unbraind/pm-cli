@@ -91,8 +91,11 @@ describe("the duplicate mark", () => {
 
   it("can be unset on a closed item, which stays closed and records the change", async () => {
     await withDuplicate(async ({ context, client, canonical, duplicate }) => {
-      const unset = await client.update(duplicate, { unset: ["duplicate-of"], closeReason: "Measured, not a duplicate" });
-      expect(unset.changed_fields).toEqual(expect.arrayContaining(["duplicate_of", "close_reason"]));
+      const unset = await client.update(duplicate, { unset: ["duplicate-of"], closeReason: "Measured, not a duplicate", resolution: "Built" });
+      expect(unset.changed_fields).toEqual(expect.arrayContaining(["duplicate_of", "close_reason", "resolution", "expected_result", "actual_result"]));
+      expect(unset.item).toMatchObject({ resolution: "Built" });
+      // What pm wrote for the mark is not true without it.
+      for (const field of ["expected_result", "actual_result"]) expect(unset.item).not.toHaveProperty(field);
       expect(await read(client, duplicate)).toMatchObject({ status: "closed", close_reason: "Measured, not a duplicate" });
       expect(await read(client, duplicate)).not.toHaveProperty("duplicate_of");
       const last = JSON.parse((await readFile(path.join(context.pmPath, "history", `${duplicate}.jsonl`), "utf8")).trim().split("\n").at(-1)!) as { op: string; patch: unknown[] };
@@ -188,6 +191,9 @@ describe("a schema field that stores the duplicate mark", () => {
       const id = await create(client, "Numbered");
       await client.update(id, { status: "closed", closeReason: "Done", sameAs: 42 } as never);
       expect((await runClose(id, "Again", { force: true }, { path: context.pmPath })).item).toMatchObject({ close_reason: "Again", duplicate_of: 42 });
+      expect((await runCopy(id, {}, { path: context.pmPath })).item).toMatchObject({ duplicate_of: 42 });
+      expect((await client.update(id, { status: "open" })).item).toMatchObject({ duplicate_of: 42 });
+      expect((await client.update(id, { unset: ["duplicate-of"] })).item).not.toHaveProperty("duplicate_of");
     });
   });
 
