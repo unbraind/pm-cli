@@ -58,7 +58,7 @@ export interface ReopenResult {
   warnings: string[];
   /** Immutable recurrence transition receipt. */
   recurrence: RecurrenceReceipt;
-  /** Executable planning recovery when the caller has not supplied a current expectation. */
+  /** Executable planning recovery when the reopened item has no expectation: the caller gave none, and none returned from before the end. */
   recovery?: PmCliErrorRecoveryPayload;
 }
 

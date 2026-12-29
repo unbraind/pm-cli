@@ -14,7 +14,7 @@
  * (pm-tfqxgq).
  */
 import { readHistoryEntries } from "../../core/history/read.js";
-import { walkRecordedStates } from "../../core/history/replay.js";
+import { followRecordedFields } from "../../core/history/replay.js";
 import { TERMINAL_EVIDENCE_METADATA_KEYS } from "../../core/item/item-format.js";
 import { isTerminalStatus } from "../../core/item/status.js";
 import type { RuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
@@ -43,17 +43,17 @@ function resultsOf(metadata: Readonly<Record<string, unknown>>): ItemResults {
 export function resultsBeforeEnd(history: readonly HistoryEntry[], statusRegistry: RuntimeStatusRegistry): ItemResults | undefined {
   let lastActive: ItemResults | undefined;
   let ended = false;
-  const applied = walkRecordedStates(history, ({ metadata }) => {
-    const { status } = metadata;
+  followRecordedFields(history, ["status", ...RESULT_KEYS], (values) => {
+    const { status } = values;
     ended = typeof status === "string" && isTerminalStatus(status, statusRegistry);
     // A deletion leaves a state without a status, and what comes after it is another item.
-    if (!ended) lastActive = typeof status === "string" ? resultsOf(metadata) : undefined;
+    if (!ended) lastActive = typeof status === "string" ? resultsOf(values) : undefined;
   });
-  return applied && ended ? lastActive : undefined;
+  return ended ? lastActive : undefined;
 }
 
-/** The results of the last active state that the closure of an ended item replaced with its evidence. */
-export function resultsReplacedByEnd(metadata: ItemMetadata, history: readonly HistoryEntry[], statusRegistry: RuntimeStatusRegistry): ItemResults | undefined {
+/** The results of the last active state that differ from the ones the ended item holds now. */
+export function resultsReplacedSinceEnd(metadata: ItemMetadata, history: readonly HistoryEntry[], statusRegistry: RuntimeStatusRegistry): ItemResults | undefined {
   if (!isTerminalStatus(metadata.status, statusRegistry)) return undefined;
   const before = resultsBeforeEnd(history, statusRegistry) ?? {};
   const replaced = RESULT_KEYS.filter((key) => before[key] !== undefined && before[key] !== metadata[key]);

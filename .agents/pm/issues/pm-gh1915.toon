@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[5]: agent-ux,"gh:1915",governance,lifecycle,linked-tests
 created_at: "2026-12-27T06:52:48.763Z"
-updated_at: "2026-12-29T19:15:22.823Z"
+updated_at: "2026-12-29T19:36:48.628Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#f31249663cd1475ebfca797b"
 author: "harness:claude-code"
@@ -23,6 +23,14 @@ dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1469,related,"2026-12-27T06:52:48.763Z","harness:claude-code","cli:create:dep",detected
 comments[1]{created_at,author,text}:
   "2026-12-27T06:52:50.331Z","harness:claude-code","Reproduced on the current build in an empty folder: the linked test run exits 5 and is recorded, and the close with --validate-close strict exits 0 without a warning. No module under src/sdk/lifecycle reads test_runs for a close. pm-gh1469 asks for more, a proof of what a test shows; this item only stops a close from passing over a failure that is stored already.\n"
-files[1]{path,scope}:
+notes[1]{created_at,author,text}:
+  "2026-12-29T19:36:48.627Z","harness:claude-code","Decisions: (1) A stored run has one outcome for all its tests. An outcome for each test would be a new stored key, which changes the item hash that older releases calculate, so a later run of only some tests does not clear the others. (2) The stated reason for an exception is the close reason of a close with --validate-close warn, as for the other strict refusals; no new flag. (3) Runs count only while test-result-tracking is on, because otherwise no passing run could take the place of the failure. (4) A closure as a duplicate is exempt: another item tracks the work."
+files[3]{path,scope}:
   src/sdk/lifecycle/close.ts,project
+  src/sdk/lifecycle/recorded-test-failures.ts,project
+  tests/unit/sdk/lifecycle/recorded-test-failures.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/recorded-test-failures.spec.ts,project,300,"harness:claude-code","2026-12-29T19:36:46.659Z",local_mutation,fix/closing-evidence-follows-the-lifecycle
+docs[1]{path,scope}:
+  docs/CLOSE_EVIDENCE_RECOVERY.md,project
 body: ""

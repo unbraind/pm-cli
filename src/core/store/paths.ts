@@ -299,12 +299,30 @@ export function pathFromCurrentDirectory(target: string): string {
   }
 }
 
+const stagedTrackers = new Map<string, string>();
+
+/**
+ * Name the tracker a disposable copy stands for, so that a command printed
+ * while pm works on the copy acts on the tracker itself (pm-gh1915). The
+ * returned function ends this before the copy is deleted.
+ */
+export function registerStagedTracker(stagedRoot: string, pmRoot: string): () => void {
+  stagedTrackers.set(stagedRoot, pmRoot);
+  return () => void stagedTrackers.delete(stagedRoot);
+}
+
+/** The tracker a printed command has to select for this root: the one a staged copy stands for, else the root itself. */
+export function trackerForCommands(pmRoot: string): string {
+  return stagedTrackers.get(pmRoot) ?? pmRoot;
+}
+
 /**
  * The global arguments that make a printed command act on this tracker: none
  * where the current directory selects it (GH-1706). PM_PATH may be set for one
  * command only, so the command has to reach this tracker with it and without it.
  */
-export function trackerScopeArgs(pmRoot: string): string[] {
+export function trackerScopeArgs(root: string): string[] {
+  const pmRoot = trackerForCommands(root);
   const isSelectedBy = (lookup: (directory: string) => string): boolean => {
     try {
       return path.resolve(lookup(process.cwd())) === path.resolve(pmRoot);

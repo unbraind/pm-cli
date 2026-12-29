@@ -178,7 +178,7 @@ const HELP_BY_COMMAND_PATH: Record<string, HelpBundle> = {
   "item reopen": {
     why: "Reopens recurring work while archiving earlier closure evidence and declaring its current planning outcome.",
     examples: ['pm item reopen pm-a1b2 "The failure recurred" --expected-result "The recurrence regression passes"'],
-    tips: ["Without --expected-result, follow recovery.suggested_retry_args to restore current planning before claiming the item."],
+    tips: ["Without --expected-result the item gets back the expectation it held before it ended; when it held none, follow recovery.suggested_retry_args before claiming the item."],
   },
   ops: {
     why: "Groups workspace diagnostics, quality checks, and maintenance under one discoverable command.",
@@ -675,7 +675,7 @@ const HELP_BY_COMMAND_PATH: Record<string, HelpBundle> = {
       "Children are type-agnostic and include bounded deterministic samples plus continuation metadata when a parent has direct children.",
       "Use --at <version|timestamp> for a verified read-only historical projection; reconstructed/as_of fields distinguish it from current state.",
       "JSON output shape is { item, linked, claim_state, schedule, children }; body is nested at item.body (parity with list --include-body).",
-      "On a closed item, results_before_close holds the expected and actual result its closure replaced with evidence; reopening brings them back.",
+      "On a closed item, results_before_close holds the expected and actual result of its last active state where they differ from the current ones; reopening brings them back.",
     ],
   },
   history: {

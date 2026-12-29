@@ -284,27 +284,31 @@ export function tryApplyReplayPatch(
 }
 
 /**
- * Replay a stream in one pass and show `visit` the state after each record.
- * The states share one document that the next record changes, so `visit` copies
- * what it keeps. Returns false where a record does not apply; hashes are not
- * checked, which stays the task of the verifying readers.
+ * Follow some top-level metadata fields through a stream and show `visit` their
+ * values after each record; the values share one object. pm records a change of
+ * such a field as one add, replace or remove of the field or of all metadata,
+ * so nothing else in the stream matters, and a damaged record elsewhere does
+ * not either. Hashes are not checked, which stays the task of the verifying
+ * readers.
  */
-export function walkRecordedStates(
+export function followRecordedFields(
   history: readonly HistoryEntry[],
-  visit: (state: Readonly<ReplayDocument>) => void,
-): boolean {
-  let state = cloneEmptyReplayDocument();
-  for (const entry of history) {
-    try {
-      const applied: unknown = jsonPatch.applyPatch(state, normalizeReplayPatchOps(entry.patch) as jsonPatch.Operation[], true, true).newDocument;
-      if (!isReplayDocumentShape(applied)) return false;
-      state = applied;
-    } catch {
-      return false;
+  fields: readonly string[],
+  visit: (values: Readonly<Record<string, unknown>>) => void,
+): void {
+  const values: Record<string, unknown> = {};
+  const assign = (source: unknown): void => {
+    for (const field of fields) values[field] = (source as Record<string, unknown> | null | undefined)?.[field];
+  };
+  for (const { patch } of history) {
+    for (const { path, op, value } of normalizeReplayPatchOps(patch)) {
+      const stored = op === "remove" ? undefined : value;
+      if (path === "/metadata") assign(stored);
+      else if (path === "") assign((stored as { metadata?: unknown } | null | undefined)?.metadata);
+      else if (fields.some((field) => path === `/metadata/${field}`)) values[path.slice("/metadata/".length)] = stored;
     }
-    visit(state);
+    visit(values);
   }
-  return true;
 }
 
 /** Return the distinct supported hash epochs explicitly declared by a stream. */

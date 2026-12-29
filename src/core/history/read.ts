@@ -7,13 +7,21 @@
  * maintenance APIs from depending on presentation-layer modules.
  */
 import fs from "node:fs/promises";
+import path from "node:path";
 import type { BigIntStats } from "node:fs";
 import { isFileAbsentError } from "../fs/fs-utils.js";
 import { runActiveOnReadHooks } from "../extensions/index.js";
 import { EXIT_CODE } from "../shared/constants.js";
 import { findFirstMergeConflictMarker } from "../shared/conflict-markers.js";
 import { PmCliError } from "../shared/errors.js";
+import { renderPmCommand } from "../shared/command-line.js";
+import { trackerScopeArgs } from "../store/paths.js";
 import type { HistoryEntry } from "../../types/index.js";
+
+/** Render a command for the tracker whose history folder holds this stream. */
+function historyCommand(historyPath: string, ...tokens: string[]): string {
+  return renderPmCommand([...trackerScopeArgs(path.dirname(path.dirname(historyPath))), ...tokens]);
+}
 
 /** Exact bytes and decoded entries from one read, suitable for optimistic concurrency checks. */
 export interface HistoryStreamSnapshot {
@@ -91,8 +99,8 @@ async function decodeHistorySnapshot(
         required: "Repair the history stream by resolving merge-conflict markers.",
         why: "Conflict markers break JSONL parsing and invalidate deterministic audit history.",
         examples: [
-          `pm history ${itemId}`,
-          `pm restore ${itemId} <timestamp-or-version>`,
+          historyCommand(historyPath, "history", itemId),
+          historyCommand(historyPath, "restore", itemId, "<timestamp-or-version>"),
         ],
         nextSteps: ["Resolve or restore the history file, then rerun the command."],
       },
@@ -114,7 +122,7 @@ async function decodeHistorySnapshot(
         EXIT_CODE.GENERIC_FAILURE,
         {
           code: "history_json_invalid",
-          nextSteps: [`Run pm history-repair ${itemId} --salvage-tail --dry-run to check whether only an invalid suffix is damaged.`],
+          nextSteps: [`Run ${historyCommand(historyPath, "history-repair", itemId, "--salvage-tail", "--dry-run")} to check whether only an invalid suffix is damaged.`],
         },
       );
     }
@@ -130,7 +138,7 @@ async function decodeHistorySnapshot(
           details: { line: index + 1 },
           required: "Every history line must be one JSON object record.",
           nextSteps: [
-            `Run pm history-repair ${itemId} --salvage-tail --dry-run: it removes a line that cannot hold a record (a JSON null, boolean or number) and keeps every record.`,
+            `Run ${historyCommand(historyPath, "history-repair", itemId, "--salvage-tail", "--dry-run")}: it removes a line that cannot hold a record (a JSON null, boolean or number) and keeps every record.`,
             "Otherwise recover the line from version control or a backup.",
           ],
         },

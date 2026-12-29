@@ -41,6 +41,7 @@ import {
 } from "../lifecycle-policy.js";
 import type { ItemDeferredField, ItemDocument, ItemMetadata } from "../../types/index.js";
 import { settleCompletionTime } from "./completion-time.js";
+import { dropEarlierDuplicateMark, duplicateEvidence, schemaStoresDuplicateMark } from "./duplicate-mark.js";
 import { readRecordedTestFailures } from "./recorded-test-failures.js";
 import { isCloseStatus, isDoneStatus } from "../../core/item/status.js";
 import { deferrableItemFieldByKey, outstandingDeferredFields } from "../../core/item/deferred-fields.js";
@@ -110,8 +111,8 @@ interface CloseMutationContext {
   routed: boolean;
   options: CloseOperationOptions;
   duplicateOf: string | undefined;
-  /** Metadata keys the schema fields of a closing update store a value for. */
-  suppliedKeys: ReadonlySet<string> | undefined;
+  /** What the item lost with the duplicate mark of an earlier closure. */
+  droppedMark: Readonly<Record<string, unknown>>;
   /** Whether the workspace stores the runs of linked tests on their items. */
   recordsTestRuns: boolean;
   validateCloseMode: ValidateCloseMode;
@@ -692,29 +693,6 @@ function applyInlineCloseFields(
   return changedFields;
 }
 
-/** The evidence a closure as a duplicate stores where the caller gives none. */
-function duplicateEvidence(duplicateOf: string): Array<{ key: CloseInlineFieldKey; value: string }> {
-  return [
-    { key: "resolution", value: `Duplicate of ${duplicateOf}` },
-    { key: "expected_result", value: `Canonical item ${duplicateOf} tracks the work.` },
-    { key: "actual_result", value: `Closed as duplicate of ${duplicateOf}.` },
-  ];
-}
-
-/**
- * Drop the mark of an earlier closure as a duplicate, with the evidence pm
- * wrote for it, so that a closure for another reason never says that the item
- * is a duplicate (GH-1936). A mark that a schema field of the closing update
- * supplies belongs to this closure.
- */
-function dropEarlierDuplicateMark(metadata: ItemMetadata, duplicateOf: string | undefined, supplied: ReadonlySet<string> | undefined): string[] {
-  const earlier = metadata.duplicate_of?.trim();
-  if (earlier === undefined || earlier === duplicateOf || supplied?.has("duplicate_of") === true) return [];
-  const written = duplicateEvidence(earlier).filter(({ key, value }) => metadata[key] === value).map(({ key }) => key);
-  for (const key of ["duplicate_of", ...written] as const) delete metadata[key];
-  return ["duplicate_of", ...written];
-}
-
 function applyDuplicateCloseMetadata(
   metadata: ItemMetadata,
   duplicateOf: string | undefined,
@@ -752,6 +730,27 @@ function suppliedCloseOptionTokens(options: CloseOperationOptions, missingFlags:
   return options.force === true ? [...tokens, "--force"] : tokens;
 }
 
+/** What repeating a refused close on the command line depends on. */
+type CloseRetryContext = Pick<CloseMutationContext, "pmRoot" | "commandScope" | "options">;
+
+/**
+ * The refused close as command-line tokens, with the given reason and without
+ * the omitted flags, or the cause why no command can repeat it.
+ */
+function repeatClose(id: string, reason: readonly string[], context: CloseRetryContext, omit: ReadonlySet<string>): string[] | string {
+  // An SDK-only lifecycle override (requireCloseReason, orderingEdges) has no CLI spelling, so a CLI close
+  // would perform a different transition: retry the SDK call itself, with the evidence supplied.
+  const overrides = Object.entries(context.options.lifecyclePolicy ?? {}).filter(([, value]) => value !== undefined).map(([key]) => key);
+  if (overrides.length > 0) return `its lifecyclePolicy override (${overrides.join(", ")}) has no CLI spelling`;
+  // An explicitly blank author is attributed differently from an omitted one, and pm close refuses an empty --author.
+  if (context.options.author?.trim() === "") return "its explicitly blank author has no CLI spelling (pm close refuses an empty --author)";
+  // An SDK or MCP guard never reaches argv, so the retry carries every revision the active scopes expect
+  // on this tracker, including guards on dependents the close would auto-unblock.
+  const guards = activeItemRevisionExpectations(context.pmRoot);
+  if (guards === undefined) return "its revision guards cannot be replayed as typed (nested revision guards expect different revisions of one item, or a write in the same operation advanced a guarded revision)";
+  return [...context.commandScope, "close", id, ...reason, ...suppliedCloseOptionTokens(context.options, omit), ...guards.map((guard) => `--expect-hash=${guard}`)];
+}
+
 /**
  * Refuse a strict close that lacks close evidence (pm-gh1676). pm close accepts
  * every missing field itself, so the retry is the same close with the missing
@@ -765,7 +764,7 @@ function suppliedCloseOptionTokens(options: CloseOperationOptions, missingFlags:
 function closeValidationMissingFieldsError(
   metadata: ItemMetadata,
   missingFields: ReadonlyArray<(typeof CLOSE_VALIDATION_FIELDS)[number]>,
-  context: Pick<CloseMutationContext, "pmRoot" | "commandScope" | "closeReason" | "options">,
+  context: CloseRetryContext & Pick<CloseMutationContext, "closeReason">,
 ): PmCliError {
   const missingLabels = missingFields.map((field) => field.label);
   const missingFlags = missingFields.map((field) => `--${field.key.replaceAll("_", "-")}`);
@@ -773,33 +772,17 @@ function closeValidationMissingFieldsError(
   const updateTokens = [...context.commandScope, "update", metadata.id, ...placeholders];
   const message = `Cannot close item ${metadata.id}: missing ${missingLabels.join(", ")}. Populate fields or use --validate-close warn.`;
   const warnStep = "Use --validate-close warn only when governance permits an evidenced exception.";
-  // An SDK-only lifecycle override (requireCloseReason, orderingEdges) has no CLI spelling, so a CLI close
-  // would perform a different transition: retry the SDK call itself, with the evidence supplied.
-  const overrides = Object.entries(context.options.lifecyclePolicy ?? {}).filter(([, value]) => value !== undefined).map(([key]) => key);
-  // An SDK or MCP guard never reaches argv, so the retry carries every revision the active scopes expect
-  // on this tracker, including guards on dependents the close would auto-unblock.
-  const expectations = activeItemRevisionExpectations(context.pmRoot);
-  // An explicitly blank author is attributed differently from an omitted one, and pm close refuses an empty --author.
-  const blankAuthor = typeof context.options.author === "string" && context.options.author.trim().length === 0;
-  const unreplayable = overrides.length > 0
-    ? `its lifecyclePolicy override (${overrides.join(", ")}) has no CLI spelling`
-    : blankAuthor
-      ? "its explicitly blank author has no CLI spelling (pm close refuses an empty --author)"
-      : expectations === undefined
-      ? "its revision guards cannot be replayed as typed (nested revision guards expect different revisions of one item, or a write in the same operation advanced a guarded revision)"
-      : undefined;
-  if (unreplayable !== undefined) {
+  const reason = context.closeReason === undefined ? [] : [`--reason=${context.closeReason}`];
+  const retry = repeatClose(metadata.id, reason, context, new Set(missingFlags));
+  if (typeof retry === "string") {
     return new PmCliError(message, EXIT_CODE.USAGE, {
       code: "close_validation_missing_fields",
-      required: `Pass ${missingFields.map((field) => field.key).join(", ")} on the same SDK close; ${unreplayable}, so no CLI retry reproduces it.`,
+      required: `Pass ${missingFields.map((field) => field.key).join(", ")} on the same SDK close; ${retry}, so no CLI retry reproduces it.`,
       recovery: { missing: missingFlags, next_best_command: renderPmCommand(updateTokens) },
       nextSteps: ["Retry the same SDK close with the missing evidence supplied, inside the same lifecycle policy and revision guards.", warnStep],
     });
   }
-  const reason = context.closeReason === undefined ? [] : [`--reason=${context.closeReason}`];
-  // A replayable close has typed guards: an undefined expectation set took the unreplayable branch above.
-  const guards = expectations!.map((guard) => `--expect-hash=${guard}`);
-  const closeTokens = [...context.commandScope, "close", metadata.id, ...reason, ...suppliedCloseOptionTokens(context.options, new Set(missingFlags)), ...guards, ...placeholders];
+  const closeTokens = [...retry, ...placeholders];
   return new PmCliError(message, EXIT_CODE.USAGE, {
     code: "close_validation_missing_fields",
     // Truthful whether or not a host keeps the retry: the CLI withdraws it for commands (close-task)
@@ -871,17 +854,19 @@ function collectDeferredFieldCloseWarnings(
 function collectFailedTestWarnings(
   metadata: ItemMetadata,
   validateCloseMode: Exclude<ValidateCloseMode, "off">,
-  context: Pick<CloseMutationContext, "commandScope" | "duplicateOf" | "recordsTestRuns" | "routed">,
+  context: CloseRetryContext & Pick<CloseMutationContext, "recordsTestRuns" | "routed">,
 ): string[] {
-  if (!context.recordsTestRuns || context.duplicateOf !== undefined) return [];
+  if (!context.recordsTestRuns || metadata.duplicate_of !== undefined) return [];
   const failures = readRecordedTestFailures(metadata);
   if (failures === undefined) return [];
   const { id } = metadata;
   const count = `${failures.failed} of ${failures.total}`;
   const rerun = renderPmCommand([...context.commandScope, "test", id, "--run"]);
   if (validateCloseMode === "warn") return [`close_linked_test_failed:${id}:${count}:${rerun}`];
-  const required = `Record a passing run of all linked tests with ${rerun}, then repeat the same ${context.routed ? "update" : "close"}.`;
-  const exception = renderPmCommand([...context.commandScope, "close", id, "<why the failed run does not count>", "--validate-close", "warn"]);
+  // The recorded run is a change of the item, so a guard on the revision before it refuses the repeated write.
+  const isGuarded = activeItemRevisionExpectations(context.pmRoot)?.length !== 0;
+  const required = `Record a passing run of all linked tests with ${rerun}, then repeat the same ${context.routed ? "update" : "close"}${isGuarded ? " with the item_hash that pm get reports after the run" : ""}.`;
+  const exception = repeatClose(id, ["<why the failed run does not count>"], context, new Set(["--validate-close"]));
   throw new PmCliError(`Cannot close item ${id}: ${count} linked tests failed when they last ran (${failures.runs.slice(0, 3).join(", ")}${failures.runs.length > 3 ? ", ..." : ""}).`, EXIT_CODE.USAGE, {
     code: "close_linked_test_failed",
     required,
@@ -889,7 +874,9 @@ function collectFailedTestWarnings(
     recovery: { next_best_command: rerun },
     nextSteps: [
       required,
-      `Where the failure does not count, close with the reason why: ${exception}`,
+      typeof exception === "string"
+        ? `Where the failure does not count, repeat the same SDK close with validateClose "warn" and the reason why; ${exception}.`
+        : `Where the failure does not count, close with the reason why: ${renderPmCommand([...exception, "--validate-close", "warn"])}`,
       ...(context.routed ? ["That close stores no other edits, so store the ones of this update first."] : []),
     ],
   });
@@ -899,7 +886,7 @@ function collectCloseValidationWarnings(
   metadata: ItemMetadata,
   validateCloseMode: ValidateCloseMode,
   activeChildIds: string[],
-  context: Pick<CloseMutationContext, "pmRoot" | "commandScope" | "closeReason" | "options" | "routed" | "duplicateOf" | "recordsTestRuns">,
+  context: Pick<CloseMutationContext, "pmRoot" | "commandScope" | "closeReason" | "options" | "routed" | "recordsTestRuns">,
 ): string[] {
   const warnings: string[] = [];
   if (validateCloseMode !== "off") {
@@ -1006,7 +993,6 @@ function mutateCloseMetadata(
   metadata: ItemMetadata,
   context: CloseMutationContext,
 ): { changedFields: string[]; warnings?: string[] } {
-  const droppedMark = dropEarlierDuplicateMark(metadata, context.duplicateOf, context.suppliedKeys);
   const inlineChangedFields = applyInlineCloseFields(metadata, context.options);
   const duplicateFallbackFields = applyDuplicateCloseMetadata(
     metadata,
@@ -1032,7 +1018,7 @@ function mutateCloseMetadata(
     ...(shouldWriteCompletedAt ? ["completed_at"] : []),
     ...applyCloseReason(metadata, context.closeReason),
     ...inlineChangedFields,
-    ...droppedMark,
+    ...Object.keys(context.droppedMark).filter((key) => context.droppedMark[key] !== (metadata as unknown as Record<string, unknown>)[key]),
   ];
   if (shouldCompletePlanOnClose(metadata)) {
     metadata.plan_mode = "completed";
@@ -1291,12 +1277,16 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
   let completion!: CloseCompletionReceipt;
   let releasedClaim: ReleasedClaimReceipt | undefined;
   let foundOwnership: ClaimOwnership;
+  let droppedMark: Readonly<Record<string, unknown>> = {};
   let transitionWarnings: string[] = [];
   /** Judge the item as the lock found it, before its first edit. */
   const meetLockedItem = (document: ItemDocument): void => {
     releasedClaim = undefined;
     foundOwnership = { assignee: document.metadata.assignee, claim_principal: document.metadata.claim_principal };
     assertNotClosedYet(document, plan, edits !== undefined);
+    // Only a workspace whose own field stores the mark has active items that hold one on purpose.
+    const isOfEarlierClosure = isTerminalStatus(document.metadata.status, statusRegistry) || !schemaStoresDuplicateMark(settings.schema);
+    droppedMark = isOfEarlierClosure ? dropEarlierDuplicateMark(document.metadata) : {};
   };
   // The plan holds a storage id, which a second lookup could take for a spelling of another item.
   const result = await runWithExactItemLookup(pmRoot, plan.id, () => mutateItemWithHistoryContextResolver({
@@ -1337,7 +1327,7 @@ export async function writeClose(plan: ClosePlan, edits?: ClosingEdits): Promise
           routed,
           options,
           duplicateOf: plan.duplicateOf,
-          suppliedKeys: edits?.suppliedKeys,
+          droppedMark,
           recordsTestRuns: settings.testing.record_results_to_items === true,
           validateCloseMode: plan.validateCloseMode,
           activeChildIds,

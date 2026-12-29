@@ -4,12 +4,16 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
 import { readRecordedTestFailures } from "../../../../src/sdk/lifecycle/recorded-test-failures.js";
-import { runClose, type CloseCommandOptions } from "../../../../src/sdk/lifecycle/close.js";
+import { closeItem, runClose, type CloseCommandOptions } from "../../../../src/sdk/lifecycle/close.js";
 import { runUpdate } from "../../../../src/sdk/lifecycle/update.js";
+import { renderPmCommand } from "../../../../src/sdk/command-line.js";
+import { readItemRevision, withExpectedItemRevisions } from "../../../../src/sdk/lifecycle/item-revision.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
 import type { ItemMetadata, ItemTestRunSummary } from "../../../../src/types/index.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
 
+/** As many commands as a run stores. */
+const MANY = Array.from({ length: 32 }, (_, index) => `c${index}`);
 const FAIL = 'node -e "process.exit(5)"';
 const PASS = 'node -e "process.exit(0)"';
 const EVIDENCE: CloseCommandOptions = { resolution: "Built", expectedResult: "Works", actualResult: "Works" };
@@ -34,7 +38,13 @@ describe("readRecordedTestFailures", () => {
     ["a run of a test that is no longer linked", item(["b"], [run("1", "failed", ["a"])]), undefined],
     ["a link without a command", item([undefined], [run("1", "failed", ["a"])]), undefined],
     ["a run that stores no commands", item(["a"], [run("1", "failed", undefined)]), { failed: 1, total: 1, runs: ["1"] }],
-    ["a run with more commands than it stores", item(["last"], [run("1", "failed", Array.from({ length: 32 }, (_, index) => `c${index}`), { passed: 32 })]), { failed: 1, total: 33, runs: ["1"] }],
+    ["a failed run with more commands than it stores", item(["last"], [run("1", "failed", MANY, { passed: 32 })]), { failed: 1, total: 33, runs: ["1"] }],
+    ["a passed run of exactly as many tests as it stores", item(["a", ...MANY], [run("1", "failed", ["a"]), run("2", "passed", MANY, { passed: 32 })]), { failed: 1, total: 1, runs: ["1"] }],
+    ["a passed run of some tests that stores not all of them", item(["a", ...MANY, "x", "y"], [run("1", "failed", ["a"]), run("2", "passed", MANY, { passed: 33 })]), { failed: 1, total: 1, runs: ["1"] }],
+    ["a passed run of all tests that stores not all of them", item([...MANY, "a"], [run("1", "failed", ["a"]), run("2", "passed", MANY, { passed: 33 })]), undefined],
+    ["a passed run that stores no commands", item(["a"], [run("1", "failed", ["a"]), run("2", "passed", undefined)]), undefined],
+    ["a run of one of two tests with the same command", item(["a", "a"], [run("1", "failed", ["a"]), run("2", "passed", ["a"])]), { failed: 1, total: 1, runs: ["1"] }],
+    ["a run of both tests with the same command", item(["a", "a"], [run("1", "failed", ["a"]), run("2", "passed", ["a", "a"], { passed: 2 })]), undefined],
     ["a stopped and a canceled run after a failure", item(["a"], [run("1", "failed", ["a"]), run("2", "stopped", ["a"]), run("3", "canceled", ["a"])]), { failed: 1, total: 1, runs: ["1"] }],
     ["a run that failed for a skipped test", item(["a"], [run("1", "failed", ["a"], { failed: 0, passed: 1, skipped: 1, fail_on_skipped_triggered: true })]), { failed: 1, total: 2, runs: ["1"] }],
   ])("reads %s", (_name, metadata, expected) => {
@@ -46,6 +56,12 @@ async function recordRuns(context: TempPmContext, enabled: boolean): Promise<voi
   const file = path.join(context.pmPath, "settings.json");
   const settings = JSON.parse(await readFile(file, "utf8")) as { testing?: Record<string, unknown> };
   await writeFile(file, JSON.stringify({ ...settings, testing: { ...settings.testing, record_results_to_items: enabled } }));
+}
+
+async function strictByDefault(context: TempPmContext): Promise<void> {
+  const file = path.join(context.pmPath, "settings.json");
+  const settings = JSON.parse(await readFile(file, "utf8")) as { governance?: Record<string, unknown> };
+  await writeFile(file, JSON.stringify({ ...settings, governance: { ...settings.governance, preset: "custom", close_validation_default: "strict" } }));
 }
 
 /** An item with a failing and a passing linked test, both run and recorded. */
@@ -76,7 +92,7 @@ describe("a closure over a recorded test failure", () => {
       expect(error.context).toMatchObject({
         code: "close_linked_test_failed",
         required: `Record a passing run of all linked tests with ${rerun}, then repeat the same close.`,
-        nextSteps: [expect.any(String), expect.stringContaining(`close ${id} "<why the failed run does not count>" --validate-close warn`)],
+        nextSteps: [expect.any(String), expect.stringMatching(new RegExp(` close ${id} "<why the failed run does not count>" .*--validate-close warn$`, "u"))],
       });
       expect((await client.get(id)).item).toMatchObject({ status: "open" });
 
@@ -88,6 +104,45 @@ describe("a closure over a recorded test failure", () => {
       expect(context.runCli(["test", id, "--run", "--json"]).code).toBe(0);
       const closed = await runClose(id, "Done", { ...EVIDENCE, validateClose: "strict" }, { path: context.pmPath });
       expect(closed).toMatchObject({ item: { status: "closed" }, warnings: [] });
+    });
+  });
+
+  it("prints an exception close that runs as it stands, also for a repeated closure with a guard", async () => {
+    await withFailedRun(async ({ context, id }) => {
+      const scope = { path: context.pmPath };
+      const owner = { pmRoot: context.pmPath };
+      await runClose(id, "First", { ...EVIDENCE, validateClose: "off" }, scope);
+      const itemHash = (await readItemRevision(id, owner)).item_hash;
+      const error = await refused(withExpectedItemRevisions([{ id, itemHash }], () => runClose(id, "Second", { ...EVIDENCE, force: true, validateClose: "strict" }, scope), owner));
+      expect(error.context.required).toMatch(/then repeat the same close with the item_hash that pm get reports after the run\.$/u);
+      const printed = error.context.nextSteps![1]!.replace(/^[^:]+: /u, "");
+      const tokens = ["--pm-path", context.pmPath, "close", id, "<why the failed run does not count>", "--resolution=Built", "--expected-result=Works", "--actual-result=Works", "--force", `--expect-hash=${id}=${itemHash}`, "--validate-close", "warn"];
+      expect(printed).toBe(renderPmCommand(tokens));
+      const closed = context.runCli([...tokens.map((token) => (token.startsWith("<") ? "The service is gone" : token)), "--json"], { expectJson: true });
+      expect(closed.code, closed.stderr).toBe(0);
+      expect(closed.stdout).toContain("close_linked_test_failed");
+
+      const unreplayable = await refused(closeItem(id, "Third", { ...EVIDENCE, force: true, validateClose: "strict", lifecyclePolicy: { requireCloseReason: false } }, scope));
+      expect(unreplayable.context.nextSteps![1]).toMatch(/repeat the same SDK close with validateClose "warn" and the reason why; its lifecyclePolicy override/u);
+    });
+  });
+
+  it("names the tracker itself in the refusal of a preview", async () => {
+    await withFailedRun(async ({ context, client, id }) => {
+      await strictByDefault(context);
+      await client.update(id, EVIDENCE);
+      const error = await refused(client.previewItemMutations({ transactionId: "review", mutations: [{ op: "close", id, reason: "Done" }] }));
+      expect(error.context).toMatchObject({ code: "close_linked_test_failed", recovery: { next_best_command: renderPmCommand(["--pm-path", context.pmPath, "test", id, "--run"]) } });
+      expect(JSON.stringify(error.context)).not.toContain("pm-transaction-preview");
+    });
+  });
+
+  it("does not judge a duplicate whose mark a schema field of the closing update stores", async () => {
+    await withFailedRun(async ({ context, client, id }) => {
+      await strictByDefault(context);
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "same_as", metadata_key: "duplicate_of", type: "string", commands: ["update"], cli_flag: "same-as" }] }));
+      const canonical = (await client.create({ title: "Canonical", type: "Task", createMode: "progressive" } as never)).item.id;
+      expect((await client.update(id, { status: "closed", closeReason: "Duplicate", sameAs: canonical, ...EVIDENCE } as never)).item).toMatchObject({ status: "closed", duplicate_of: canonical });
     });
   });
 
@@ -111,9 +166,7 @@ describe("a closure over a recorded test failure", () => {
 
   it("is judged the same way for an update that closes the item, the client and MCP", async () => {
     await withFailedRun(async ({ context, client, id }) => {
-      const file = path.join(context.pmPath, "settings.json");
-      const settings = JSON.parse(await readFile(file, "utf8")) as { governance?: Record<string, unknown> };
-      await writeFile(file, JSON.stringify({ ...settings, governance: { ...settings.governance, preset: "custom", close_validation_default: "strict" } }));
+      await strictByDefault(context);
       const updated = await refused(runUpdate(id, { status: "closed", closeReason: "Done", ...EVIDENCE, title: "Renamed" }, { path: context.pmPath }));
       expect(updated.context).toMatchObject({
         code: "close_linked_test_failed",

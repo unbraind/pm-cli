@@ -41,8 +41,9 @@ history retains the exact closure values.
 describe the defect or the plan; `pm close --expected-result ... --actual-result ...`
 stores its evidence in the same two fields. The history keeps both, so:
 
-- `pm get` of a closed item shows the replaced values in `results_before_close`
-  (absent when the closure replaced neither).
+- `pm get` of a closed item shows the values of its last active state in
+  `results_before_close`, as far as they differ from the current ones. A closure
+  that stored evidence makes the difference, and so does a later correction.
 - A return to active work, through `pm item reopen` or `pm update --status open`,
   brings back the values of the last active state, and the warning
   `earlier_results_restored:<id>:<fields>:...` names them. A value given with the

@@ -86,7 +86,7 @@ import {
   matchesDependencySelector,
 } from "./dependency-removal.js";
 import { addDependencies, mergeDependencies } from "./dependency-additions.js";
-import { readCompletionTime, schemaFieldValue, settleCompletionTime } from "./completion-time.js";
+import { admitCompletionField, readCompletionTime, settleCompletionTime } from "./completion-time.js";
 
 /**
  * Structural twin of dependency-removal's selector, declared locally so the
@@ -418,6 +418,14 @@ export function assertUpdateUnsetFieldsSupported(
 }
 
 /** Resolve `--unset` tokens; runtime fields resolve under the invoking command scope (`update` or `update_many`). */
+/** The core field a token names, unless it is the duplicate mark and a schema field that stores it may not be unset. */
+function admittedCoreUnset(token: string, registry: RuntimeFieldRegistry | undefined): UpdateUnsetFieldDefinition | undefined {
+  const definition = UPDATE_UNSET_ALIAS_MAP.get(token);
+  const isKept = definition?.metadataKey === "duplicate_of" &&
+    registry?.definitions.some((field) => field.metadata_key === "duplicate_of" && field.allow_unset === false) === true;
+  return isKept ? undefined : definition;
+}
+
 function parseUpdateUnsetTargets(
   raw: string[] | undefined,
   runtimeFieldRegistry?: RuntimeFieldRegistry,
@@ -437,7 +445,7 @@ function parseUpdateUnsetTargets(
         );
       });
       const definition =
-        UPDATE_UNSET_ALIAS_MAP.get(trimmed) ??
+        admittedCoreUnset(trimmed, runtimeFieldRegistry) ??
         commands
           .map((command) => resolveRuntimeUnsetFieldDefinition(trimmed, command, runtimeFieldRegistry))
           .find((resolved) => resolved !== undefined) ??
@@ -2940,7 +2948,7 @@ function applyRuntimeAndRegisteredFieldMutations(
   );
   // The closure stores its status after these edits, which are part of it.
   const status = context.closing ? context.statusRegistry.close_status : metadataRecord.status as ItemStatus;
-  for (const [fieldKey, suppliedValue] of Object.entries(
+  for (const [fieldKey, fieldValue] of Object.entries(
     context.runtimeFieldUpdates,
   )) {
     if (context.clearItemMetadataKeys.has(fieldKey)) {
@@ -2954,7 +2962,7 @@ function applyRuntimeAndRegisteredFieldMutations(
         EXIT_CODE.USAGE,
       );
     }
-    const fieldValue = schemaFieldValue(fieldKey, suppliedValue, context.runtimeFieldRegistry.definitions, status, context.statusRegistry, context.nowIso);
+    if (fieldKey === "completed_at") admitCompletionField(fieldValue, context.runtimeFieldRegistry.definitions, status, context.statusRegistry);
     if (stableValueEquals(metadataRecord[fieldKey], fieldValue)) {
       continue;
     }

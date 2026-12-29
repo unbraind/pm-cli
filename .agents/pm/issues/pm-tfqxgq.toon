@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[5]: agent-ux,close,data-quality,lifecycle,reopen
 created_at: "2026-11-29T19:14:10.155Z"
-updated_at: "2026-12-29T19:15:21.893Z"
+updated_at: "2026-12-29T19:36:32.810Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#f31249663cd1475ebfca797b"
 author: "harness:claude-code"
@@ -20,4 +20,19 @@ actual_result: "close overwrites them with evidence and a reopen removes them, s
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-9arkag,related,"2026-11-29T19:14:10.155Z","harness:claude-code","cli:create:dep",detected
   pm-wenq,related,"2026-11-29T19:14:10.155Z","harness:claude-code","cli:create:dep",detected
+notes[1]{created_at,author,text}:
+  "2026-12-29T19:36:32.810Z","harness:claude-code","Decision: the history is the source of the earlier results, not a new stored field. It says what the last active state held, so it also works for the 708 closed items of this tracker whose results a close had replaced already, it needs no format change, and it tells evidence without an earlier value (goes) from a value the closure left alone (stays). Rejected: separate evidence fields, because validation, policies and packages read the evidence in expected_result and actual_result of closed items; a stored copy at close time, because it says nothing about items that are closed today.\n\nChecked against the verifying replay: for 3,175 ended items of this tracker with an earlier active state both give the same results, at about 0.45 ms for a history.\n\nWhere the history records no active state before the end (created or imported as closed, compacted), nothing returns and the reopen receipt asks for an expectation as before."
+files[7]{path,scope}:
+  src/core/history/replay.ts,project
+  src/sdk/lifecycle/copy.ts,project
+  src/sdk/lifecycle/reopen.ts,project
+  src/sdk/lifecycle/terminal-evidence.ts,project
+  src/sdk/lifecycle/update.ts,project
+  src/sdk/query/get.ts,project
+  tests/unit/sdk/lifecycle/results-before-close.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/results-before-close.spec.ts,project,300,"harness:claude-code","2026-12-29T19:36:30.253Z",local_mutation,fix/closing-evidence-follows-the-lifecycle
+docs[2]{path,scope}:
+  docs/COMMANDS.md,project
+  docs/RECURRENCE_RECOVERY_CONTRACTS.md,project
 body: ""

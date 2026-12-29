@@ -128,13 +128,67 @@ describe("the duplicate mark", () => {
     });
   });
 
-  it("belongs to the closure when a schema field of the closing update stores it", async () => {
-    await withDuplicate(async ({ context, client, canonical }) => {
-      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "same_as", metadata_key: "duplicate_of", type: "string", commands: ["update"], cli_flag: "same-as" }] }));
+  it("takes the reason and evidence pm wrote for it along, and nothing the closing request stores", async () => {
+    await withDuplicate(async ({ context, client, canonical, duplicate }) => {
+      const kept = await client.update(duplicate, { force: true, status: "closed", closeReason: "Reviewed", resolution: `Duplicate of ${canonical}` });
+      expect(kept.item).toMatchObject({ close_reason: "Reviewed", resolution: `Duplicate of ${canonical}` });
+      for (const field of ["duplicate_of", "expected_result", "actual_result"]) expect(kept.item).not.toHaveProperty(field);
+
+      const other = await create(client, "Closed again without a reason");
+      await runClose(other, undefined, { duplicateOf: canonical }, { path: context.pmPath });
+      const file = path.join(context.pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(file, "utf8")) as { governance?: Record<string, unknown> };
+      await writeFile(file, JSON.stringify({ ...settings, governance: { ...settings.governance, preset: "custom", require_close_reason: false } }));
+      const bare = await runClose(other, undefined, { force: true, validateClose: "off" }, { path: context.pmPath });
+      expect(bare.changed_fields).toContain("close_reason");
+      for (const field of ["close_reason", "duplicate_of", "resolution"]) expect(bare.item).not.toHaveProperty(field);
+    });
+  });
+});
+
+describe("a schema field that stores the duplicate mark", () => {
+  const storeField = (context: TempPmContext, field: Record<string, unknown> = {}) => writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({
+    fields: [{ key: "same_as", metadata_key: "duplicate_of", type: "string", commands: ["update"], cli_flag: "same-as", ...field }],
+  }));
+
+  it("sets it with the closure, also in place of an earlier one", async () => {
+    await withDuplicate(async ({ context, client, canonical, duplicate }) => {
+      await storeField(context);
       const id = await create(client, "Closed through a field");
-      const result = context.runCli(["update", id, "--status", "closed", "--close-reason", "Same report", "--same-as", canonical, "--json"], { expectJson: true });
-      expect(result.code, result.stderr).toBe(0);
-      expect(await read(client, id)).toMatchObject({ status: "closed", duplicate_of: canonical });
+      expect((await client.update(id, { status: "closed", closeReason: "Same report", sameAs: canonical } as never)).item).toMatchObject({ status: "closed", duplicate_of: canonical });
+      const moved = await client.update(duplicate, { force: true, status: "closed", closeReason: "Same as the other", sameAs: id } as never);
+      expect(moved.item).toMatchObject({ duplicate_of: id });
+      for (const field of ["resolution", "expected_result", "actual_result"]) expect(moved.item).not.toHaveProperty(field);
+    });
+  });
+
+  it("keeps its value on active work through a close and a copy", async () => {
+    await withDuplicate(async ({ context, client, canonical }) => {
+      await storeField(context);
+      const id = await create(client, "Marked on purpose");
+      await client.update(id, { sameAs: canonical } as never);
+      expect((await runCopy(id, {}, { path: context.pmPath })).item).toMatchObject({ duplicate_of: canonical });
+      expect((await runClose(id, "Done", {}, { path: context.pmPath })).item).toMatchObject({ duplicate_of: canonical });
+    });
+  });
+
+  it("can hold a number, which no closure reads as an item", async () => {
+    await withDuplicate(async ({ context, client }) => {
+      await storeField(context, { type: "number" });
+      const id = await create(client, "Numbered");
+      await client.update(id, { status: "closed", closeReason: "Done", sameAs: 42 } as never);
+      expect((await runClose(id, "Again", { force: true }, { path: context.pmPath })).item).toMatchObject({ close_reason: "Again", duplicate_of: 42 });
+    });
+  });
+
+  it("decides whether its value may be unset, in every spelling", async () => {
+    await withDuplicate(async ({ context, client, canonical }) => {
+      await storeField(context, { allow_unset: false });
+      const id = await create(client, "Kept");
+      await client.update(id, { sameAs: canonical } as never);
+      for (const spelling of ["duplicate_of", "duplicate-of", "same-as"]) await expect(client.update(id, { unset: [spelling] })).rejects.toThrow(/unset/iu);
+      await storeField(context);
+      expect((await client.update(id, { unset: ["duplicate-of"] })).item).not.toHaveProperty("duplicate_of");
     });
   });
 });

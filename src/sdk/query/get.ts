@@ -28,7 +28,7 @@ import {
 import { readHistoryEntries } from "../history-read.js";
 import { hashDocument } from "../../core/history/history.js";
 import { isTerminalStatus } from "../../core/item/status.js";
-import { resultsReplacedByEnd, type ItemResults } from "../lifecycle/terminal-evidence.js";
+import { resultsReplacedSinceEnd, type ItemResults } from "../lifecycle/terminal-evidence.js";
 import { renderPmCommand } from "../command-line.js";
 import { recordContextUsageTouches } from "../context-usage.js";
 import { collectBlockedByIds, type ResolvedBlocker } from "../actionability.js";
@@ -161,10 +161,11 @@ export interface GetResult extends Partial<PmReadOutputMetadata> {
     closed_count: number;
   };
   /**
-   * The expected and actual result that an ended item held before its closure
-   * stored evidence in the same fields, read from the item's history. Absent
-   * where the closure replaced neither, or the history no longer shows the time
-   * before it.
+   * The expected and actual result of the item's last active state, by its
+   * history, as far as they differ from the ones the ended item holds now: a
+   * closure stores its evidence in the same fields, and so does a later
+   * correction. Absent where they are the same, or the history no longer shows
+   * the time before the end.
    */
   results_before_close?: ItemResults;
   /** True when the item was reconstructed from immutable history. */
@@ -475,11 +476,11 @@ function projectedMetadataValue(
 
 /**
  * Whether a selector names a derived facet whose owner attaches it, rather than a
- * metadata field. The revision facet is the bare `item_hash`: its item-qualified
+ * metadata field. `item_hash` and `results_before_close` name the facet: their item-qualified
  * spelling still projects a custom metadata field of that name.
  */
 function isGetFacetSelector(field: string, normalized: string): boolean {
-  if (field === "item.item_hash") return false;
+  if (field === "item.item_hash" || field === "item.results_before_close") return false;
   const dot = normalized.indexOf(".");
   return dot === -1 ? GET_FACET_ROOTS.has(normalized) : GET_NESTED_FACET_ROOTS.has(normalized.slice(0, dot));
 }
@@ -670,7 +671,7 @@ function shouldIncludeGetField(params: {
   fieldProjection: boolean;
   depth: GetDepth;
   fields: string[] | null;
-  field: "body" | "linked" | "claim_state" | "results_before_close";
+  field: "body" | "linked" | "claim_state";
 }): boolean {
   const { fieldProjection, depth, fields, field } = params;
   if (fieldProjection) {
@@ -694,7 +695,7 @@ async function resolveGetHistoryFacets(
     : recorded;
   return {
     ...(include.claimState ? { claimState: resolveClaimStateContext(context.metadata.assignee, history) } : {}),
-    ...(include.results ? { results: resultsReplacedByEnd(context.metadata, history, resolveRuntimeStatusRegistry(context.settings.schema)) } : {}),
+    ...(include.results ? { results: resultsReplacedSinceEnd(context.metadata, history, resolveRuntimeStatusRegistry(context.settings.schema)) } : {}),
   };
 }
 
@@ -712,7 +713,7 @@ function selectGetFacets(context: GetItemContext, projection: ResolvedGetProject
     body: shouldIncludeGetField({ ...projection, field: "body" }),
     linked: shouldIncludeGetField({ ...projection, field: "linked" }),
     claimState: shouldIncludeGetField({ ...projection, field: "claim_state" }),
-    results: shouldIncludeGetField({ ...projection, field: "results_before_close" }),
+    results: projection.fields?.includes("results_before_close") ?? projection.depth !== "brief",
     children:
       context.historical === undefined &&
       (projection.fieldProjection

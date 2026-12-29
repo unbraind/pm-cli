@@ -6,8 +6,7 @@ import { isDoneStatus } from "../../../../src/core/item/status.js";
 import { resolveRuntimeStatusRegistry } from "../../../../src/core/schema/runtime-schema.js";
 import { readSettings } from "../../../../src/core/store/settings.js";
 import { mutateItem } from "../../../../src/core/store/item-store.js";
-import { SETTINGS_DEFAULTS } from "../../../../src/core/shared/constants.js";
-import { schemaFieldValue, settleCompletionTime } from "../../../../src/sdk/lifecycle/completion-time.js";
+import { settleCompletionTime } from "../../../../src/sdk/lifecycle/completion-time.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
 import type { ItemMetadata } from "../../../../src/types/index.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
@@ -175,7 +174,7 @@ describe("a schema field that stores completed_at", () => {
   it("follows the rule of --completed-at on create and on update", async () => {
     await withField(async (client) => {
       await expect(create(client, { finishedOn: day })).rejects.toMatchObject(refusedField("open"));
-      expect(await create(client, { status: "closed", closeReason: "Done", finishedOn: "2026-01-02" })).toMatchObject({ completed_at: day });
+      expect(await create(client, { status: "closed", closeReason: "Done", finishedOn: day })).toMatchObject({ completed_at: day });
       const stamped = await create(client, { newState: "closed", closeReason: "Done", finishedOn: " " });
       expect(stamped.completed_at).toBe(stamped.created_at);
 
@@ -185,12 +184,14 @@ describe("a schema field that stores completed_at", () => {
       // A closing update stores the time with the closure, and a closed item takes a corrected one without another closure.
       const closed = await client.update(id, { newState: "closed", closeReason: "Done", finishedOn: day } as never);
       expect(closed.item).toMatchObject({ status: "closed", completed_at: day });
-      const corrected = await client.update(id, { finishedOn: "2026-01-03" } as never);
-      expect(corrected.item).toMatchObject({ completed_at: "2026-01-03T00:00:00.000Z", closed_at: closed.item.closed_at });
+      // The text stays as given, since the field can limit its values to certain texts.
+      const corrected = await client.update(id, { finishedOn: "2026-01-03T00:00:00Z" } as never);
+      expect(corrected.item).toMatchObject({ completed_at: "2026-01-03T00:00:00Z", closed_at: closed.item.closed_at });
       expect(corrected.changed_fields).toEqual(["completed_at"]);
       // A reopen in the same request would leave a time on open work.
       await expect(client.update(id, { status: "open", finishedOn: day } as never)).rejects.toMatchObject(refusedField("open"));
-      expect(await read(client, id)).toMatchObject({ status: "closed", completed_at: "2026-01-03T00:00:00.000Z" });
+      expect(await read(client, id)).toMatchObject({ status: "closed", completed_at: "2026-01-03T00:00:00Z" });
+      await expect(client.update(id, { finishedOn: "someday" } as never)).rejects.toThrow(/completed_at must be a valid ISO timestamp/u);
     });
   });
 
@@ -204,11 +205,5 @@ describe("a schema field that stores completed_at", () => {
       await expect(client.update(id, { newState: "closed", closeReason: "Done", finishedOn: day } as never)).rejects.toMatchObject({ context: { code: "close_validation_missing_fields" } });
       expect(await read(client, id)).toEqual(before);
     });
-  });
-
-  it("leaves a value of another kind to the validation of the document", () => {
-    const registry = resolveRuntimeStatusRegistry(SETTINGS_DEFAULTS.schema);
-    expect(schemaFieldValue("completed_at", 5, [], "open", registry, day)).toBe(5);
-    expect(schemaFieldValue("summary", "text", [], "open", registry, day)).toBe("text");
   });
 });

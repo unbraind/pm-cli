@@ -5,9 +5,11 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { walkRecordedStates } from "../../../../src/core/history/replay.js";
+import { followRecordedFields } from "../../../../src/core/history/replay.js";
 import { resolveRuntimeStatusRegistry } from "../../../../src/core/schema/runtime-schema.js";
 import { SETTINGS_DEFAULTS } from "../../../../src/core/shared/constants.js";
+import { trackerScopeArgs } from "../../../../src/core/store/paths.js";
+import { renderPmCommand } from "../../../../src/sdk/command-line.js";
 import { runClose } from "../../../../src/sdk/lifecycle/close.js";
 import { runCopy } from "../../../../src/sdk/lifecycle/copy.js";
 import { resultsBeforeEnd } from "../../../../src/sdk/lifecycle/terminal-evidence.js";
@@ -134,6 +136,17 @@ describe("results_before_close of pm get", () => {
   });
 });
 
+describe("a schema field with the name of the facet", () => {
+  it("is still read by its item-qualified name", async () => {
+    await withIssue(async ({ context, client, id, close, get }) => {
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "results_before_close", metadata_key: "results_before_close", type: "string", commands: ["update"], cli_flag: "results-before-close" }] }));
+      await client.update(id, { resultsBeforeClose: "custom" } as never);
+      await close();
+      expect(await get({ fields: "item.results_before_close" })).toEqual({ item: { id, results_before_close: "custom" } });
+    });
+  });
+});
+
 describe("resultsBeforeEnd", () => {
   const registry = resolveRuntimeStatusRegistry(SETTINGS_DEFAULTS.schema);
   const entry = (op: string, ...patch: HistoryPatchOp[]): HistoryEntry => ({ ts: "2026-01-01T00:00:00.000Z", author: "a", op, patch, before_hash: "", after_hash: "" });
@@ -149,19 +162,20 @@ describe("resultsBeforeEnd", () => {
     ["no history", [], undefined],
     ["an item created as closed", [entry("create", set("id", "pm-a"), set("status", "closed"), set("expected_result", "E"))], undefined],
     ["an item created again as closed after its deletion", [created, entry("delete", { op: "remove", path: "/metadata/status" }), entry("create", set("status", "closed"))], undefined],
-    ["a record that does not apply", [created, entry("update", { op: "remove", path: "/metadata/none" }), closed], undefined],
-    ["a record that leaves no item", [created, entry("update", { op: "replace", path: "", value: "text" }), closed], undefined],
+    ["the state around a damaged record", [created, entry("update", { op: "remove", path: "/metadata/none" }), closed], { expected_result: "E" }],
+    ["a record of the whole item", [entry("create", { op: "replace", path: "", value: { metadata: { status: "open", expected_result: "E" }, body: "" } }), closed], { expected_result: "E" }],
+    ["a record of all metadata", [created, entry("update", { op: "replace", path: "/metadata", value: { status: "open", actual_result: "A" } }), closed], { actual_result: "A" }],
+    ["a record that leaves no item", [created, entry("delete", { op: "remove", path: "/metadata" }), entry("create", { op: "replace", path: "", value: null }), entry("create", set("status", "closed"))], undefined],
   ])("reads %s", (_name, history, expected) => {
     expect(resultsBeforeEnd(history, registry)).toEqual(expected);
   });
 
-  it("walks every record once and leaves the records as they were", () => {
-    const tagged = entry("create", set("tags", ["a"]), set("status", "open"));
-    const history = [tagged, entry("update", { op: "add", path: "/metadata/tags/-", value: "b" })];
+  it("shows the named fields after every record and leaves the records as they were", () => {
+    const history = [entry("create", set("status", "open"), set("title", "T")), entry("update", set("title", "U")), entry("close", set("status", "closed"))];
     const before = structuredClone(history);
-    const seen: string[] = [];
-    expect(walkRecordedStates(history, ({ metadata }) => seen.push(JSON.stringify(metadata.tags)))).toBe(true);
-    expect(seen).toEqual(['["a"]', '["a","b"]']);
+    const seen: unknown[] = [];
+    followRecordedFields(history, ["status"], (values) => seen.push({ ...values }));
+    expect(seen).toEqual([{ status: "open" }, { status: "open" }, { status: "closed" }]);
     expect(history).toEqual(before);
   });
 });
@@ -172,7 +186,9 @@ describe("an unreadable history", () => {
       await close();
       const file = path.join(context.pmPath, "history", `${id}.jsonl`);
       await writeFile(file, `not json\n${await readFile(file, "utf8")}`);
-      await expect(client.update(id, { status: "open" })).rejects.toMatchObject({ context: { code: "history_json_invalid" } });
+      const repair = renderPmCommand([...trackerScopeArgs(context.pmPath), "history-repair", id, "--salvage-tail", "--dry-run"]);
+      await expect(client.update(id, { status: "open" })).rejects.toMatchObject({ context: { code: "history_json_invalid", nextSteps: [expect.stringContaining(repair)] } });
+      await expect(runCopy(id, {}, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "history_json_invalid" } });
       expect((await get({ fields: "id,status" })).item).toMatchObject({ status: "closed" });
     });
   });

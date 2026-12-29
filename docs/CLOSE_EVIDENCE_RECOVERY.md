@@ -101,9 +101,15 @@ test failed in the newest recorded run that included it:
   `recovery.next_best_command` and repeat the close, or close with
   `--validate-close warn` and say in the reason why the failure does not count.
 
+A strict close reports missing evidence, deferred fields and open children
+first, each with its own code, and judges the runs after them. The recorded run
+changes the item: a close with `--expect-hash` needs the `item_hash` that
+`pm get` reports after it.
+
 A run stores one outcome for all of its tests. A later run of only some tests
-(`--match`, `--only-index`) therefore does not clear the others: run them all
-before the close. Tests that were never recorded or are no longer linked count
-for nothing. Neither does a close with `--duplicate-of`, because another item
-tracks the work, nor a workspace that does not record runs. An update, a bulk
-close, an item transaction, the SDK and MCP close through the same check.
+(`--match`, `--only-index`) therefore does not clear the others, and neither
+does a run of one of two tests with the same command: run them all before the
+close. Tests that were never recorded or are no longer linked count for nothing.
+The check leaves out duplicates, whose work another item tracks, and workspaces
+that do not record runs. An update, a bulk close, an item transaction, the SDK
+and MCP close through the same check.

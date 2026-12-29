@@ -12,32 +12,39 @@ import { PmCliError } from "../../core/shared/errors.js";
 import { resolveIsoOrRelative } from "../../core/shared/time.js";
 import type { ItemMetadata, ItemStatus } from "../../types/index.js";
 
-/** Read a completion time given for an item, or refuse it and name the statuses that take one. `flag` is the option that gave it. */
-export function readCompletionTime(given: string, status: ItemStatus, registry: RuntimeStatusRegistry, now: string, flag = "--completed-at"): string {
-  if (!isDoneStatus(status, registry)) {
-    const done = [...new Set([registry.close_status, ...registry.terminal_done_statuses])].join(", ");
-    throw new PmCliError(
-      `${flag} needs a status that means the work was done (${done}); the status of this item is ${status}.`,
-      EXIT_CODE.USAGE,
-      {
-        code: "invalid_argument_value",
-        field: "completed_at",
-        required: `The status has to be one of: ${done}.`,
-        nextSteps: [`Leave out ${flag}, or move the item to one of these statuses in the same command.`],
-      },
-    );
-  }
-  return resolveIsoOrRelative(given, new Date(now), flag.replace(/^--/u, ""));
+/** Refuse a completion time for a status that does not mean the work was done, and name the statuses that do. `flag` is the option that gave the time. */
+function assertDoneForCompletionTime(status: ItemStatus, registry: RuntimeStatusRegistry, flag: string): void {
+  if (isDoneStatus(status, registry)) return;
+  const done = [...new Set([registry.close_status, ...registry.terminal_done_statuses])].join(", ");
+  throw new PmCliError(
+    `${flag} needs a status that means the work was done (${done}); the status of this item is ${status}.`,
+    EXIT_CODE.USAGE,
+    {
+      code: "invalid_argument_value",
+      field: "completed_at",
+      required: `The status has to be one of: ${done}.`,
+      nextSteps: [`Leave out ${flag}, or move the item to one of these statuses in the same command.`],
+    },
+  );
+}
+
+/** Read a completion time given for an item, or refuse it and name the statuses that take one. */
+export function readCompletionTime(given: string, status: ItemStatus, registry: RuntimeStatusRegistry, now: string): string {
+  assertDoneForCompletionTime(status, registry, "--completed-at");
+  return resolveIsoOrRelative(given, new Date(now), "completed-at");
 }
 
 /**
- * The value a schema field stores under its metadata key. A field that stores
- * `completed_at` follows the rule of `--completed-at` for the status the write
- * leaves, so it never dates work that is not done (pm-somai8).
+ * Hold a schema field that stores `completed_at` to the rule of
+ * `--completed-at` for the status the write leaves, so it never dates work that
+ * is not done (pm-somai8). The value stays as given: the field can limit its
+ * texts, and the validation of the document judges them. Returns false for an
+ * empty one, which stores no time.
  */
-export function schemaFieldValue(key: string, value: unknown, fields: readonly RuntimeFieldDefinitionResolved[], status: ItemStatus, registry: RuntimeStatusRegistry, now: string): unknown {
-  if (key !== "completed_at" || typeof value !== "string") return value;
-  return readCompletionTime(value, status, registry, now, `--${fields.find((field) => field.metadata_key === key)!.cli_flag}`);
+export function admitCompletionField(value: unknown, fields: readonly RuntimeFieldDefinitionResolved[], status: ItemStatus, registry: RuntimeStatusRegistry): boolean {
+  if (String(value ?? "").trim() === "") return false;
+  assertDoneForCompletionTime(status, registry, `--${fields.find((field) => field.metadata_key === "completed_at")!.cli_flag}`);
+  return true;
 }
 
 /** The completion time a new item stores: the given one, else the time of the create for a done status. */

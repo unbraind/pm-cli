@@ -163,7 +163,7 @@ import type {
   SharedLinkedResourceOptions,
 } from "./mutation-command-options.js";
 import { addDependencies } from "./dependency-additions.js";
-import { completionTimeOfCreate, schemaFieldValue } from "./completion-time.js";
+import { admitCompletionField, completionTimeOfCreate } from "./completion-time.js";
 import { ensureEnumValue } from "./recurrence-parsers.js";
 import {
   requireDependencyKind,
@@ -2399,11 +2399,8 @@ function settleCreateCloseReason(status: ItemStatus, statusRegistry: RuntimeStat
 }
 
 /** Judge the completion time a create schema field stores. An empty one never erases the time the create gives the item. */
-function settleCreateCompletionField(runtimeValues: Record<string, unknown>, fieldRegistry: RuntimeFieldRegistry, status: ItemStatus, statusRegistry: RuntimeStatusRegistry, nowValue: string): void {
-  const { completed_at: given } = runtimeValues;
-  if (given === undefined) return;
-  if (String(given).trim() === "") delete runtimeValues.completed_at;
-  else runtimeValues.completed_at = schemaFieldValue("completed_at", given, fieldRegistry.definitions, status, statusRegistry, nowValue);
+function settleCreateCompletionField(runtimeValues: Record<string, unknown>, fieldRegistry: RuntimeFieldRegistry, status: ItemStatus, statusRegistry: RuntimeStatusRegistry): void {
+  if (!admitCompletionField(runtimeValues.completed_at, fieldRegistry.definitions, status, statusRegistry)) delete runtimeValues.completed_at;
 }
 
 /**
@@ -3261,7 +3258,7 @@ export async function runCreate(
     status === statusRegistry.close_status ? nowValue : undefined;
   const completedAt = closeReasonResolution.completedAt;
   validationWarnings.push(...closeReasonResolution.warnings);
-  settleCreateCompletionField(runtimeCreateFieldValues.values, runtimeFieldRegistry, status, statusRegistry, nowValue);
+  settleCreateCompletionField(runtimeCreateFieldValues.values, runtimeFieldRegistry, status, statusRegistry);
 
   const itemMetadata: ItemMetadata = normalizeItemMetadataWithStatusRegistry({
     id,

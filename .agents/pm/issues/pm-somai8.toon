@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[4]: fields,lifecycle,schema,status
 created_at: "2026-12-23T10:28:42.816Z"
-updated_at: "2026-12-29T19:30:58.856Z"
+updated_at: "2026-12-29T19:36:53.792Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#f31249663cd1475ebfca797b"
 author: "harness:claude-code"
@@ -23,4 +23,13 @@ dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-tjj008,discovered_from,"2026-12-23T10:28:42.816Z","harness:claude-code","cli:create:dep",detected
 comments[1]{created_at,author,text}:
   "2026-12-23T10:43:40.883Z","harness:claude-code","Related bulk case left as is: an item created as canceled with an assignee keeps that claim when update-many repeats the canceled status, because an equal status plans no change and the row is skipped with no_effect. The plain status option is skipped the same way on 2026.12.23. Before the status-storing field was settled, naming the status in a second spelling through the option and the field together happened to make the row actionable and cleared the claim. A repeated cancellation could count a remaining claim as a change."
+notes[1]{created_at,author,text}:
+  "2026-12-29T19:36:53.791Z","harness:claude-code","State found on 2026-12-29: the single closing write (pm-9u18ud, PR #1906) had already fixed the refused close that left a completion time behind, and the correction of a closed item. Open was the rule itself: a field storing completed_at was stored on open and canceled items. It now follows the rule of --completed-at (pm-gh1931) for the status the write leaves, and the refusal names the flag of the field.\n\nclose_reason: PR #1906 decided for create that a schema field keeps what it stores in a status that is not closed, so nothing changes there. This replaces the part of the acceptance criteria that names close_reason."
+files[4]{path,scope}:
+  src/sdk/lifecycle/completion-time.ts,project
+  src/sdk/lifecycle/create.ts,project
+  src/sdk/lifecycle/update.ts,project
+  tests/unit/sdk/lifecycle/completion-time.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/completion-time.spec.ts,project,300,"harness:claude-code","2026-12-29T19:36:52.277Z",local_mutation,fix/closing-evidence-follows-the-lifecycle
 body: ""
