@@ -119,10 +119,13 @@ declares `read_only` changed a file of the tracker the test gives it with `pmRoo
 command that core knew nothing about. Add the declaration to the commands that
 only read; without it they need the project's own pm.
 
-The CLI judges an invocation twice. Before it loads, it refuses what the typed
+The CLI judges an invocation twice. Where the project of the selected tracker or
+of the current folder pins another pm, it refuses before it loads what the typed
 arguments say is a write, so that an option only a newer pm knows leads to a
-useful answer. This also holds for a command that a package replaces with a reader. When the command is dispatched, it judges the operands and options
-the handler receives, after every extension override. A package handler is judged
+useful answer. This also holds for a command that a package replaces with a
+reader. When the command is dispatched, it judges the operands and options the
+handler receives, after every extension override, and every project they name:
+`pm package init <folder>` in another project is refused here. A package handler is judged
 by the tracker its `context.sdk` is bound to.
 
 ### What an older pm leaves out beside a read

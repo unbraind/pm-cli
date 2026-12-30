@@ -29,6 +29,10 @@
 
 - Adopt tar 8.2.3 and minimatch 11.0.25+ for GHSA-q375-c72j-q2hj and GHSA-p9q2-3w37-w9wr before they block the 2026-12-30 cut ([pm-advisories-2026-12-30](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-advisories-2026-12-30.toon))
 
+### Other
+
+- Keep the npm package below its size limit by leaving out build scripts that cannot run there ([pm-package-build-scripts](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-package-build-scripts.toon))
+
 ## 2026.12.29 - 2026-12-29
 
 ### Changed (SDK contract)

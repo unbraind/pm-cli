@@ -1,0 +1,33 @@
+id: pm-package-build-scripts
+title: Keep the npm package below its size limit by leaving out build scripts that cannot run there
+description: "Found 2026-12-30 when PR 1939 failed Gates (static): unpacked_size 20,012,400 of 20,000,000 bytes. The package lists six build scripts so that a packed install can build itself again, but it ships neither the sources nor TypeScript or esbuild, so none of them can run there."
+type: Task
+status: closed
+priority: 1
+tags[4]: artifact,npm,package-size,release
+created_at: "2026-12-30T04:08:11.107Z"
+updated_at: "2026-12-30T04:10:39.393Z"
+closed_at: "2026-12-30T04:10:39.360Z"
+completed_at: "2026-12-30T04:10:39.360Z"
+author: "harness:claude-code"
+acceptance_criteria: "The npm package holds no script that needs the sources of the repository; The package artifact gate passes with the limit of 20,000,000 bytes unchanged; A global install of the packed file still runs, and its SDK entries import"
+parent: pm-998juj
+risk: low
+confidence: high
+resolution: package.json files drops the six build scripts and two unbundled modules that no entry loads; a spec allows only the two installer scripts
+expected_result: "The package holds only what an install can use and stays below 20,000,000 bytes"
+actual_result: "19,977,540 bytes with the limit unchanged; a clean npm install of the packed file runs init, create and health, and all 11 module entries import"
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-1o4d8t,discovered_from,"2026-12-30T04:08:11.107Z","harness:claude-code","cli:create:dep",detected
+  pm-998juj,implements,"2026-12-30T04:08:11.107Z","harness:claude-code","cli:create:dep",detected
+  pm-dwy8kb,related,"2026-12-30T04:08:11.107Z","harness:claude-code","cli:create:dep",detected
+notes[1]{created_at,author,text}:
+  "2026-12-30T04:10:38.588Z","harness:claude-code","Measured with the packer itself, because npm pack --dry-run counts declarations that packing leaves out: 20,012,400 bytes in hosted CI before, 19,977,540 locally after. Left in on purpose: docs/agent-task-transcripts.json and docs/agent-task-token-baseline.json, which docs/OUTPUT_TOKEN_ACCOUNTING.md names as shipped. Also left out now: dist/sdk/governance/observability-joins.js and dist/sdk/extension/harness-read-surfaces.js, whose exports ship in the bundled SDK entries."
+files[2]{path,scope}:
+  package.json,project
+  tests/integration/release-readiness-runtime.spec.ts,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/integration/release-readiness-runtime.spec.ts,project,"harness:claude-code","2026-12-30T04:10:37.028Z",local_mutation,fix/version-pin-guard-2026-12-30
+  node scripts/release/package-artifact-gate.mjs,project,"harness:claude-code","2026-12-30T04:10:37.816Z",local_mutation,fix/version-pin-guard-2026-12-30
+close_reason: The package no longer lists the build scripts
+body: ""
