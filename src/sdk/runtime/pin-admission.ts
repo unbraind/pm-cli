@@ -10,7 +10,7 @@ import { resolvePmRoot } from "../../core/store/paths.js";
 import { admitDispatchedCommand, admitTrackerAccess, type DispatchedCommand, type TrackerAccess } from "../environment/dispatched-writes.js";
 import type { ProjectRuntimeCompatibilityWarning } from "../environment/project-runtime-judgement.js";
 import { reportRuntimeWarning } from "../environment/runtime-warnings.js";
-import { describeActionCommand, type ActionCall } from "./action-command.js";
+import { describeActionCommand, type ActionCall, type TrackerSelection } from "./action-command.js";
 
 /** Version of the code that runs. It is read when the module loads, because an upgrade replaces the files under a running server. */
 const EXECUTING_VERSION = resolvePmCliVersion(import.meta.url, ["../../.."]);
@@ -24,10 +24,11 @@ function admit(judge: (executingVersion: string) => ProjectRuntimeCompatibilityW
   if (warning !== undefined) reportRuntimeWarning(warning);
 }
 
-/** Refuse a native action that changes a project whose pins the running pm does not fit. It runs in `cwd` and selects a tracker with `path`. */
-export function admitActionWrites(action: string, call: ActionCall, { cwd = process.cwd(), path }: Pick<DispatchedCommand, "cwd" | "path">): void {
-  const { command, operands, options, path: opened = path } = describeActionCommand(action, call);
-  admit((version) => admitDispatchedCommand(version, { command, args: operands, options, cwd, path: opened, pmRoot: resolvePmRoot(cwd, opened), previewOption: PREVIEW_OPTION }));
+/** Refuse a native action that changes a project whose pins the running pm does not fit. `selected` is the tracker the call selects. */
+export function admitActionWrites(action: string, call: ActionCall, selected: TrackerSelection): void {
+  const { command, operands, options, selection = selected } = describeActionCommand(action, call);
+  const { cwd = process.cwd(), path } = selection;
+  admit((version) => admitDispatchedCommand(version, { command, args: operands, options, cwd, path, pmRoot: resolvePmRoot(cwd, path), previewOption: PREVIEW_OPTION }));
 }
 
 /** Refuse a package command in the same way, by what its package declares about it. */

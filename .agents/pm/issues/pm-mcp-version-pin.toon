@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[3]: "area:mcp","area:sdk",runtime-compatibility
 created_at: "2026-12-30T00:52:49.758Z"
-updated_at: "2026-12-30T17:49:21.137Z"
+updated_at: "2026-12-30T18:17:26.369Z"
 closed_at: "2026-12-30T17:16:04.111Z"
 completed_at: "2026-12-30T17:16:04.111Z"
 author: "harness:claude-code"
@@ -31,7 +31,7 @@ comments[4]{created_at,author,text}:
   "2026-12-30T17:49:21.137Z","harness:claude-code","The second review and the bots found the same class again, at a finer grain: the reading of an action still passed every option on, and the rules of the command line count spellings and values the handler never reads. A reading now names each option that decides a write, in the place and meaning of its handler, and leaves out the rest. So an unread option can neither add a write nor take one away, and one that cannot be turned into text no longer breaks a read.\n\nAlso changed: the options are judged after include modes are applied, because `outputInclude: \"full\"` turns on what `health` reads; `init` starts from the folder the request names; `events` is judged by the tracker it opens; a listener hears a warning after the call, so it cannot change what was judged.\n\nNot followed, with the reason in the thread: a retry of a committed transaction is refused like the command `item mutate`, and `itemTransactions.status` reads its receipt; the index of `graph` is a cache that every read refreshes; a relative output of `history attest` follows a caller that moves its process during the call, as every handler does.\n"
 learnings[1]{created_at,author,text}:
   "2026-12-30T17:01:23.793Z","harness:claude-code","A second model of what a handler reads is wrong wherever the handler has a habit of its own. Run the real handler on contradictory input and compare what changed on disk with the verdict: that found in one run what a review had to list case by case."
-files[15]:
+files[16]:
   - path: src/mcp/server-runtime.ts
     scope: project
   - path: src/mcp/server.ts
@@ -40,6 +40,8 @@ files[15]:
   - path: src/sdk/environment/dispatched-writes.ts
     scope: project
   - path: src/sdk/environment/runtime-warnings.ts
+    scope: project
+  - path: src/sdk/environment/written-projects.ts
     scope: project
   - path: src/sdk/runtime-primitives.ts
     scope: project

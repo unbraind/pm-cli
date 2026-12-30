@@ -42,6 +42,27 @@ export interface HistorySubject {
   located: Awaited<ReturnType<typeof locateItem>>;
 }
 
+/**
+ * Whether the folder of a file lists it in exactly this spelling. Where the file system
+ * ignores case, a file exists under every other one as well. A folder that may be entered
+ * but not listed tells nothing, so the file that was found counts.
+ */
+async function isListedAsSpelled(file: string): Promise<boolean> {
+  const name = path.basename(file);
+  return (await readdir(path.dirname(file)).catch(() => [name])).includes(name);
+}
+
+/**
+ * Whether a proven storage id is another spelling of the stream of the governed
+ * documents. Where the file system ignores case, that stream answers to it, also as
+ * the history of an item which bears the name, and a change would rewrite it.
+ */
+async function misspellsWorkspaceStream(pmRoot: string, id: string): Promise<boolean> {
+  if (id === WORKSPACE_HISTORY_ID || id.toLowerCase() !== WORKSPACE_HISTORY_ID) return false;
+  const historyPath = getHistoryPath(pmRoot, id);
+  return await pathExists(historyPath) && !(await isListedAsSpelled(historyPath));
+}
+
 /** Resolve a current item first, then retained streams under normalized and raw legacy IDs. */
 export async function resolveHistorySubject(
   pmRoot: string,
@@ -57,6 +78,7 @@ export async function resolveHistorySubject(
   if (id === WORKSPACE_HISTORY_ID && (await pathExists(getWorkspaceHistoryPath(pmRoot)))) {
     return { id: WORKSPACE_HISTORY_ID, historyPath: getWorkspaceHistoryPath(pmRoot), located: null };
   }
+  if (exact && await misspellsWorkspaceStream(pmRoot, id)) throw new PmCliError(`Item ${id} not found`, EXIT_CODE.NOT_FOUND);
   const located = await locateItem(
     pmRoot,
     id,
@@ -82,8 +104,7 @@ export async function resolveHistorySubject(
       : [normalizedId, rawNormalizedId];
   for (const candidateId of candidateIds) {
     const historyPath = getHistoryPath(pmRoot, candidateId);
-    // The folder tells the spelling: where the file system ignores case, a file exists under every other one as well.
-    if (await pathExists(historyPath) && (await readdir(path.dirname(historyPath))).includes(path.basename(historyPath))) {
+    if (await pathExists(historyPath) && await isListedAsSpelled(historyPath)) {
       return {
         id: candidateId,
         historyPath,

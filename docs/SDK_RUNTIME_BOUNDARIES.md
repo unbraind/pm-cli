@@ -54,9 +54,18 @@ const pm = new PmClient({ pmRoot, onRuntimeWarning: (warning) => log.warn(warnin
 
 A program that loads the SDK the project pins never meets the refusal. The
 functions behind the client, such as `runCreate`, judge nothing. A host that calls
-them directly asks first with `admitTracker(pmRoot, { writes: true })`, or with
-`writes: false` for a read; `runWithRuntimeWarnings(receive, call)` hands it the
-warnings of a call once that has ended.
+them directly asks first with `admitTracker`, in the scope that keeps a read from
+adding anything to the tracker:
+
+```ts
+const history = await runWithRuntimeWarnings(
+  (warning) => log.warn(warning.message),
+  () => runWithTrackerProtection(async () => {
+    admitTracker(pmRoot, { writes: false }); // true throws where the project pins a newer pm
+    return runHistory(id, {}, { path: pmRoot });
+  }),
+);
+```
 
 The pin that counts belongs to the tracker a command acts on, not to the folder
 it runs in. The CLI finds that tracker as every command does (`--pm-path`, then

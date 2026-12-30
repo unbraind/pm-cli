@@ -246,8 +246,22 @@ describe("an SDK client of an older pm in a pinned project", () => {
     const client = new PmClient({ pmRoot: trackerOf(free), onRuntimeWarning: (warning) => warnings.push(warning) });
     await client.run("events", { options: { limit: 1 } } as never);
     expect(warnings).toEqual([]);
-    await client.run("events", { options: { limit: 1, path: trackerOf(pinned) } } as never);
-    expect(warnings).toHaveLength(1);
+    const elsewhere = [{ path: trackerOf(pinned) }, { cwd: pinned, path: path.join(".agents", "pm") }, { cwd: pinned, path: "" }];
+    for (const [index, place] of elsewhere.entries()) {
+      await client.run("events", { options: { limit: 1, ...place } } as never);
+      expect(warnings, JSON.stringify(place)).toHaveLength(index + 1);
+    }
+  });
+
+  it("keeps the outcome of a read when the listener fails", async () => {
+    const emitted = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+    const failures = [new Error("listener"), "listener"];
+    for (const failure of failures) {
+      const client = new PmClient({ pmRoot: trackerOf(pinned), onRuntimeWarning: () => { throw failure; } });
+      await expect(client.get("t-one")).resolves.toMatchObject({ item: { id: "t-one" } });
+      await expect(client.get("t-none")).rejects.toMatchObject({ context: { code: expect.not.stringContaining("listener") } });
+    }
+    expect(emitted.mock.calls.map(([warning]) => warning)).toEqual([failures[0], failures[0], "listener", "listener"]);
   });
 
   it("offers the preview of an action in the words of the SDK, and only where there is one", async () => {

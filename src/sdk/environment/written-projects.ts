@@ -75,11 +75,15 @@ function hasMergeFence(checkout: string): boolean {
 
 /**
  * The projects of a file or folder a command names. Some handlers replace the name
- * itself and others write to the place it leads to, and some take blanks around it
- * away, so each of these places counts.
+ * itself, others write to the place it leads to, some shorten it before they do, and
+ * some take blanks around it away, so each of these places counts.
  */
 function discoverNamedProjects(cwd: string, name: string): TrackerProjectRuntime[] {
-  return [name, name.trim()].flatMap((target) => [path.resolve(cwd, target), followWrittenPath(cwd, target)]).map(discoverFolderProjectRuntime);
+  const places = [name, name.trim()].flatMap((target) => {
+    const shortened = path.resolve(cwd, target);
+    return [shortened, followWrittenPath(cwd, target), followWrittenPath(cwd, shortened)];
+  });
+  return [...new Set(places)].map(discoverFolderProjectRuntime);
 }
 
 /** The projects of a new or existing tracker, and the checkout when `pm init` writes there as well. */

@@ -7,7 +7,21 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ProjectRuntimeCompatibilityWarning } from "./project-runtime-judgement.js";
 
-const receivers = new AsyncLocalStorage<(warning: ProjectRuntimeCompatibilityWarning) => unknown>();
+type WarningReceivers = AsyncLocalStorage<(warning: ProjectRuntimeCompatibilityWarning) => unknown>;
+
+/** One store per process: the entry points of the SDK are bundles of their own, and a listener set through one hears a client of another. */
+const RECEIVERS_KEY = Symbol.for("@unbrained/pm-cli/runtime-warning-receivers");
+const registry = globalThis as typeof globalThis & { [RECEIVERS_KEY]?: WarningReceivers };
+const receivers: WarningReceivers = (registry[RECEIVERS_KEY] ??= new AsyncLocalStorage());
+
+/** Tell a listener. What it throws is a warning of the process, and neither the result of the call nor its error. */
+function tell(receive: (warning: ProjectRuntimeCompatibilityWarning) => void, warning: ProjectRuntimeCompatibilityWarning): void {
+  try {
+    receive(warning);
+  } catch (error) {
+    process.emitWarning(error instanceof Error ? error : String(error));
+  }
+}
 
 /**
  * Run one call and pass each warning about the running pm to `receive`, once for each
@@ -18,7 +32,7 @@ export async function runWithRuntimeWarnings<T>(receive: (warning: ProjectRuntim
   try {
     return await receivers.run((warning) => warnings.set(`${warning.project_version} ${warning.source}`, warning), run);
   } finally {
-    for (const warning of warnings.values()) receive(warning);
+    for (const warning of warnings.values()) tell(receive, warning);
   }
 }
 

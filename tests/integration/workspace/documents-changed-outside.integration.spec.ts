@@ -1,5 +1,5 @@
 /** Settling a workspace document that was changed outside pm (GH-1944). */
-import { appendFile, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, chmod, copyFile, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fsUtils from "../../../src/core/fs/fs-utils.js";
@@ -177,17 +177,39 @@ describe("a workspace document changed outside pm", () => {
       expect(await resolveHistorySubject(pmPath, "_workspace", settings, typeRegistry.type_to_folder)).toMatchObject({ id: "_workspace", located: null });
       await runWithExactItemLookup(pmPath, "_WORKSPACE", async () => {
         await expect(resolveHistorySubject(pmPath, "_WORKSPACE", settings, typeRegistry.type_to_folder)).rejects.toThrow("not found");
-        // A file system that ignores case finds the file under every spelling.
+        // A file system that ignores case finds the files under every spelling, the one of the item as well.
+        await copyFile(path.join(pmPath, "chores", "_workspace.toon"), path.join(pmPath, "chores", "_WORKSPACE.copy"));
+        await rename(path.join(pmPath, "chores", "_WORKSPACE.copy"), path.join(pmPath, "chores", "_WORKSPACE.toon"));
         const exists = vi.spyOn(fsUtils, "pathExists").mockImplementation(async (target) => path.basename(target) === "_WORKSPACE.jsonl");
         await expect(resolveHistorySubject(pmPath, "_WORKSPACE", settings, typeRegistry.type_to_folder)).rejects.toThrow("not found");
         expect(exists).toHaveBeenCalledWith(expect.stringContaining("_WORKSPACE.jsonl"));
         exists.mockRestore();
+        // Where case counts, an item under that spelling with a stream of its own is one as every other.
+        if (await fsUtils.pathExists(path.join(pmPath, "chores", "_Workspace.toon"))) return;
+        await writeFile(path.join(pmPath, "history", "_WORKSPACE.jsonl"), "");
+        expect(await resolveHistorySubject(pmPath, "_WORKSPACE", settings, typeRegistry.type_to_folder)).toMatchObject({ id: "_WORKSPACE", located: { type: "Chore" } });
+        await rm(path.join(pmPath, "history", "_WORKSPACE.jsonl"));
+        await rm(path.join(pmPath, "chores", "_WORKSPACE.toon"));
       });
       expect(await runHistoryCompact("_workspace", { before: "2", message: "short" }, global)).toMatchObject({ id: "_workspace" });
       await appendFile(getWorkspaceHistoryPath(pmPath), '{"ts":"2026-');
       expect(await runHistoryRepair("_workspace", { salvageTail: true }, global)).toMatchObject({ id: "_workspace", changed: true });
       expect(await stored()).toMatchObject({ author_default: "second" });
       expect((await inspectWorkspaceHistoryState(pmPath)).ok).toBe(true);
+    });
+  });
+
+  it.runIf(process.platform !== "win32" && process.getuid?.() !== 0)("reads a retained stream in a folder that may be entered but not listed", async () => {
+    await withTracker(async ({ pmPath }) => {
+      const { settings, typeRegistry } = await resolveHistoryWorkspace(pmPath);
+      const folder = path.join(pmPath, "history");
+      await writeFile(path.join(folder, "pm-gone.jsonl"), "");
+      await chmod(folder, 0o311);
+      try {
+        expect(await resolveHistorySubject(pmPath, "pm-gone", settings, typeRegistry.type_to_folder)).toMatchObject({ id: "pm-gone", located: null });
+      } finally {
+        await chmod(folder, 0o755);
+      }
     });
   });
 

@@ -192,6 +192,9 @@ describe("CLI torn-bundle diagnosis", () => {
     const snapshot = readCliBundleManifestSnapshot(fixture.cliPath);
     const missing = (file: string) => Object.assign(new Error(`Cannot find module '${file}'`), { code: "ERR_MODULE_NOT_FOUND", url: pathToFileURL(file).href });
     expect(diagnoseCliBundleIntegrityFailure(missing(path.join(fixture.bundleRoot, "cli-boundary.js")), snapshot, fixture.cliPath)).toMatchObject({ code: "bundle_integrity_torn_install", reason: "file_missing" });
+    // Bun tells the words of the import and the file that has it.
+    const onBun = Object.assign(new Error("Cannot find module './cli-bundle/cli-boundary.js'"), { code: "ERR_MODULE_NOT_FOUND", specifier: "./cli-bundle/cli-boundary.js", referrer: fixture.cliPath });
+    expect(diagnoseCliBundleIntegrityFailure(onBun, snapshot, fixture.cliPath)).toMatchObject({ reason: "file_missing" });
     // A module missing elsewhere, such as a dependency, says nothing about the bundle.
     expect(diagnoseCliBundleIntegrityFailure(missing(path.join(fixture.root, "node_modules", "commander", "index.js")), snapshot, fixture.cliPath)).toBeUndefined();
 

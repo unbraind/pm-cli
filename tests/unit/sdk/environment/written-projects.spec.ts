@@ -64,6 +64,13 @@ describe("a file or folder a command names", () => {
     expect(followWrittenPath(pinned, "./a//../b")).toBe(path.join(pinned, "b"));
   });
 
+  it.runIf(process.platform !== "win32")("counts the end of a link whose name a handler shortens before it writes", async () => {
+    const [pinned, free, other] = [await folder("pinned", "2099.1.1"), await folder("free", "2026.1.1"), await folder("other/tmp")];
+    await symlink(other, path.join(free, "tmp"));
+    await symlink(path.join(pinned, "result.json"), path.join(free, "result"));
+    expect(write(free, "tmp/../result")).toContain("pinned@2099.1.1");
+  });
+
   it("ends at a loop of links", async () => {
     await symlink("b", path.join(root, "a"));
     await symlink("a", path.join(root, "b"));

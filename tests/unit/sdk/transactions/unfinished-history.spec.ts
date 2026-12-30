@@ -339,7 +339,10 @@ describe("histories that an unfinished transaction needs (pm-1o19vg)", () => {
         try { return await read(); } finally { reads.now -= 1; }
       };
       expect(await unfinishedTransactionsOf(context.pmPath, "pm-update", "pm-")).toEqual(["batch", ...copies]);
-      expect(reads).toEqual({ now: 0, most: 16, all: 61 });
+      expect(reads).toMatchObject({ now: 0, all: 61 });
+      // How many overlap at once is up to the machine; the limit is not.
+      expect(reads.most).toBeGreaterThan(1);
+      expect(reads.most).toBeLessThanOrEqual(16);
     });
   });
 

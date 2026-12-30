@@ -1,4 +1,5 @@
 import {
+  chmod,
   cp,
   lstat,
   mkdir,
@@ -117,17 +118,47 @@ describe("extension install copy containment", () => {
     tempRoots.push(root);
     const [source, destination] = [path.join(root, "source"), path.join(root, "installed")];
     await mkdir(source);
-    await writeFile(path.join(source, "left-out"), "x");
-    await symlink(path.join(source, "left-out"), path.join(source, "kept"));
+    await mkdir(path.join(source, ".git"));
+    await writeFile(path.join(source, ".git", "left-out"), "x");
+    // Another name for the folder the copy leaves out, as its other spelling is where the file system ignores case.
+    await symlink(".git", path.join(source, "GIT"));
+    await symlink(path.join(source, "GIT", "left-out"), path.join(source, "kept"));
     await symlink(path.join(source, "missing"), path.join(source, "dangling"));
-    // As with another spelling of an excluded name, where the file system ignores case: the filter lets it pass.
-    const partial = async (...args: Parameters<typeof cp>) => {
-      await cp(...args);
-      await rm(path.join(destination, "left-out"));
-    };
-    await _testOnly.copyExtensionDirectoryWithoutSelfNesting(source, destination, partial as typeof cp);
+    await _testOnly.copyExtensionDirectoryWithoutSelfNesting(source, destination, cp);
+    expect(await readlink(path.join(destination, "kept"))).toBe(path.join(source, "GIT", "left-out"));
     expect(await readFile(path.join(destination, "kept"), "utf8")).toBe("x");
     expect(await readlink(path.join(destination, "dangling"))).toBe("missing");
+  });
+
+  it.runIf(process.platform !== "win32").each([["beside", "installed"], ["inside", "source/.agents/pm/extensions/demo"]])("rewrites links that lead through each other, with the destination %s the source", async (_, place) => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "pm-extension-copy-chain-")));
+    tempRoots.push(root);
+    const [source, destination] = [path.join(root, "source"), path.join(root, place)];
+    for (const folder of ["nested/subdir", "nested/lib"]) await mkdir(path.join(source, folder), { recursive: true });
+    await writeFile(path.join(source, "nested", "lib", "tool"), "tool");
+    // The links of the copy lead back to the source until each one is rewritten, in whatever order that happens.
+    await symlink("z/tool", path.join(source, "a"));
+    await symlink("nested/subdir", path.join(source, "middle"));
+    await symlink("middle/../lib", path.join(source, "z"));
+    await _testOnly.copyExtensionDirectoryWithoutSelfNesting(source, destination, cp);
+    expect(await Promise.all(["a", "middle", "z"].map((name) => readlink(path.join(destination, name))))).toEqual(["z/tool", "nested/subdir", "middle/../lib"]);
+  });
+
+  it.runIf(process.platform !== "win32")("rewrites a link in a read-only folder, which stays read-only", async () => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "pm-extension-copy-readonly-")));
+    tempRoots.push(root);
+    const [source, destination] = [path.join(root, "source"), path.join(root, "installed")];
+    for (const folder of ["lib", "bin"]) await mkdir(path.join(source, folder), { recursive: true });
+    await writeFile(path.join(source, "lib", "tool"), "tool");
+    await symlink("../lib/tool", path.join(source, "bin", "tool"));
+    await chmod(path.join(source, "bin"), 0o555);
+    try {
+      await _testOnly.copyExtensionDirectoryWithoutSelfNesting(source, destination, cp);
+      expect(await readlink(path.join(destination, "bin", "tool"))).toBe("../lib/tool");
+      expect((await lstat(path.join(destination, "bin"))).mode & 0o777).toBe(0o555);
+    } finally {
+      for (const folder of [source, destination]) await chmod(path.join(folder, "bin"), 0o755);
+    }
   });
 
   it.runIf(process.platform !== "win32")("keeps every link as it is through the backup of an install and its rollback", async () => {

@@ -165,6 +165,29 @@ const locateInPackage = async (source: string, target: string): Promise<string |
 };
 
 /**
+ * Whether a target leads to something the copy leaves out, under another name: through a
+ * second link, or in another spelling where the file system ignores case. The source alone
+ * decides it, because the links of the copy lead elsewhere until all of them are rewritten.
+ */
+const leadsToLeftOut = async (source: string, target: string, includes: (sourcePath: string) => boolean): Promise<boolean> => {
+  const place = await fs.realpath(target).catch(() => target);
+  return isPathWithinDirectory(source, place) && !includes(place);
+};
+
+/** Replace a copied link. Its folder can be read-only like the one it was copied from, and is again afterwards. */
+const relink = async (link: string, target: string): Promise<void> => {
+  const folder = path.dirname(link);
+  const { mode } = await fs.stat(folder);
+  await fs.chmod(folder, mode | 0o200);
+  try {
+    await fs.rm(link);
+    await fs.symlink(target, link);
+  } finally {
+    await fs.chmod(folder, mode);
+  }
+};
+
+/**
  * Copy a package so that its links into itself, such as the ones npm puts into
  * `node_modules/.bin`, lead into the copy. A plain copy lets them lead back into the
  * source, and an install removes the folder it downloaded a package to.
@@ -191,14 +214,10 @@ const copyKeepingInnerLinks = async (
     // An absolute path that goes back over a link says something else once it is shortened, so it stays.
     if (path.isAbsolute(text) && path.normalize(text) !== text) continue;
     const target = path.isAbsolute(text) ? await locateInPackage(source, text) : path.resolve(path.dirname(link), text);
-    if (target === undefined || !isPathWithinDirectory(source, target) || !includes(target)) continue;
-    // A name can lead to something the copy left out in another spelling, where the file system ignores case.
-    const inCopy = path.join(destination, path.relative(source, target));
-    if (await fs.lstat(target).then(() => true, () => false) && !(await fs.lstat(inCopy).then(() => true, () => false))) continue;
+    if (target === undefined || !isPathWithinDirectory(source, target) || !includes(target) || await leadsToLeftOut(source, target, includes)) continue;
     const copied = path.join(destination, path.relative(source, link));
-    await fs.rm(copied);
     // The copy has the shape of the source, so a relative link means the same in it as it stands.
-    await fs.symlink(path.isAbsolute(text) ? path.relative(path.dirname(link), target) || "." : text, copied);
+    await relink(copied, path.isAbsolute(text) ? path.relative(path.dirname(link), target) || "." : text);
   }
 };
 

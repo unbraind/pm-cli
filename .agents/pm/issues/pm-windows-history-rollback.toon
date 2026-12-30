@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[4]: "area:history",macos,nightly,windows
 created_at: "2026-12-30T17:47:48.392Z"
-updated_at: "2026-12-30T17:49:17.634Z"
+updated_at: "2026-12-30T18:17:25.685Z"
 closed_at: "2026-12-30T17:49:16.999Z"
 completed_at: "2026-12-30T17:49:16.999Z"
 author: "harness:claude-code"
@@ -22,6 +22,8 @@ actual_result: Both specs pass on Linux under the conditions of the other platfo
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1944,discovered_from,"2026-12-30T17:47:50.020Z","harness:claude-code","cli:update:dep",detected
   pm-lluzjs,related,"2026-12-30T17:47:50.020Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-30T18:17:25.685Z","harness:claude-code","The first fix covered half of the second defect. The Windows job of the pull request showed the rest: the item file `_workspace.toon` is found as `_WORKSPACE` before a retained stream is looked for, and the history of that item is then the stream of the governed documents. The lookup now refuses another spelling of that name wherever the stream answers to it only because case is ignored. A folder that may be entered but not listed cannot tell the spelling, and there the file that was found counts, as before.\n"
 files[5]{path,scope}:
   .github/workflows/ci.yml,project
   src/core/fs/fs-utils.ts,project

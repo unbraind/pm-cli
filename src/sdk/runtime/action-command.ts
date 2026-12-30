@@ -35,7 +35,15 @@ export interface ActionCommand {
   options: ParameterRecord;
   /** The command with the verb it runs, for messages. */
   name: string;
-  /** Tracker the handler opens instead of the one the call selects. */
+  /** Where the handler looks for its tracker, when that is not the selection of the call. */
+  selection?: TrackerSelection;
+}
+
+/** A tracker named from a folder. */
+export interface TrackerSelection {
+  /** Folder the name is relative to; the one of the process when omitted. */
+  cwd?: string;
+  /** Its name; found from the folder when omitted. */
   path?: string;
 }
 
@@ -44,7 +52,7 @@ interface ActionReading {
   command?: string;
   operands?: Array<string | undefined>;
   options?: ParameterRecord;
-  path?: string;
+  selection?: TrackerSelection;
   verb?: string;
 }
 
@@ -119,8 +127,7 @@ const ACTION_READINGS: Readonly<Record<string, (call: ActionCall) => ActionReadi
     return { operands: [readBesideFirst(call, "scope") ?? defaultConfigScope(key), verb, key], verb };
   },
   docs: readLinks,
-  // A tracker beside the options is the one the call selects already; one in them wins.
-  events: ({ options }) => ({ path: readRuntimeString(options, "path") }),
+  events: merged((input) => ({ selection: { cwd: readRuntimeString(input, "cwd"), path: readRuntimeString(input, "path") } })),
   extension: readPackageCommand,
   files: (call) => {
     const route = resolveFilesActionRoute(call.options);
@@ -156,12 +163,12 @@ const ACTION_READINGS: Readonly<Record<string, (call: ActionCall) => ActionReadi
 
 /** The command line a call of an action stands for. The dispatcher gives the handler a preview the caller asked for in any place. */
 export function describeActionCommand(action: string, call: ActionCall): ActionCommand {
-  const { command = action, operands = [], options, path, verb } = ACTION_READINGS[action]?.(call) ?? {};
+  const { command = action, operands = [], options, selection, verb } = ACTION_READINGS[action]?.(call) ?? {};
   return {
     command,
     operands: operands.filter((operand) => operand !== undefined),
     options: { ...options, ...switches(["dryRun"], call.options) },
     name: verb === undefined ? command : `${command} ${verb}`,
-    path,
+    selection,
   };
 }
