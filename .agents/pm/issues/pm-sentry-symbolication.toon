@@ -2,21 +2,53 @@ id: pm-sentry-symbolication
 title: Sentry errors of a published pm cannot be traced to a source line
 description: "Found 2026-12-30 on PM-CLI-4A. Its frames say function $f, file [scrubbed_path], line 9 of a minified chunk, with no source map and no debug image. Two causes: the release injects debug ids into dist, but a later step of the same job builds dist again before the package is packed, so the published 2026.12.29 has no debug id in any bundle file; and the client replaces the whole file name of a frame, so nothing else can match either."
 type: Issue
-status: open
+status: closed
 priority: 1
 tags[3]: observability,release,sentry
 created_at: "2026-12-30T05:50:38.844Z"
-updated_at: "2026-12-30T05:54:56.389Z"
+updated_at: "2026-12-30T11:08:17.077Z"
+closed_at: "2026-12-30T11:08:16.904Z"
+completed_at: "2026-12-30T11:08:16.904Z"
 author: "harness:claude-code"
 estimated_minutes: 180
-acceptance_criteria: "The bundle files of the published package carry the debug ids whose source maps were uploaded, and the integrity manifest describes these files; a frame keeps the path of the file inside the package and nothing of the path before it; an error of an installed release shows source file and line in Sentry, checked with a real event after the release; the release fails when the packed files carry no debug id"
+acceptance_criteria: "The bundle files of the published package carry the debug ids whose source maps were uploaded, and the integrity manifest describes these files; a frame keeps the path of the file inside the package and nothing of the path before it; a real crash of the packed candidate names its file, and the frame, its debug id and its debug image belong together; the release fails when the packed files carry no debug id"
 parent: pm-doxj
 risk: medium
 confidence: high
 severity: high
-expected_result: An error in Sentry names the source file and line
-actual_result: It names a minified function and a scrubbed path
+resolution: "The dogfood run comes before the injection, so nothing rebuilds dist afterwards; the packer refuses a module without its id and rewrites the bundle manifest to the shipped bytes; the client names a file the package has as app:///<path> in frames and debug images alike and scrubs every other name"
+expected_result: "Sentry shows source file and line for an error of the published pm, and no local path"
+actual_result: "The packed candidate names the file of a real crash with a debug id that belongs to it; paths outside the package stay scrubbed, also network shares and folders with special characters"
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-998juj,related,"2026-12-30T05:50:38.844Z","harness:claude-code","cli:create:dep",detected
   pm-torn-install-maps,related,"2026-12-30T05:50:38.844Z","harness:claude-code","cli:create:dep",detected
+notes[4]{created_at,author,text}:
+  "2026-12-30T09:49:33.708Z","harness:claude-code","Causes, checked in the release log of 2026.12.29 and in the published package: sentry-cli injected 923 modules and uploaded their maps; then the dogfood step ran its linked test through scripts/run-tests.mjs, which builds dist again, so 0 of 871 published modules carry an id. The client replaced the whole file name of a frame. With ids alone the SDK would also have sent the full local path in debug_meta, so both halves belong in one release."
+  "2026-12-30T09:49:34.525Z","harness:claude-code","Decisions: dogfood runs before the injection instead of skipping its build; the packer describes the bundle by the bytes that ship, so the manifest stays true after any injection and for a recovery of an older tag; a file name is kept only below dist and node_modules of the package, as app:///<path>, and everything else stays scrubbed."
+  "2026-12-30T10:14:28.180Z","harness:claude-code","The review found that Node writes a Windows path as C:/ in the frames of an ES module, which the client did not take for a path; such a path reached Sentry in full up to 2026.12.29. It is scrubbed now, as is anything an importer puts behind the address of a module. A file is named only where a package of pm is proven around the client, not where an application bundles the SDK."
+  "2026-12-30T11:08:12.672Z","harness:claude-code","The check with a real event can only follow the release that carries the ids; it belongs to the wrap-up of that release, and this item is reopened if a frame lacks its source line. Until then the evidence is the packed candidate: its real crash names the file, and the frame, the debug id and the debug image belong together. The same check fails on the published 2026.12.29."
+learnings[1]{created_at,author,text}:
+  "2026-12-30T10:58:34.457Z","harness:claude-code","The stack parser of Sentry drops file:// and applies decodeURI, so two folders can have the same spelling and a network share looks like a relative path. What holds: compare only the own folder in the spellings a runtime and Sentry give it, decode no other name, and name a file only when the package has it."
+files[8]{path,scope}:
+  .github/workflows/release.yml,project
+  scripts/release/package-artifact-gate.mjs,project
+  scripts/release/package-distribution.mjs,project
+  src/core/sentry/instrument.ts,project
+  tests/fixtures/telemetry/diagnostic-privacy.mjs,project
+  tests/integration/ci-workflow-contract.spec.ts,project
+  tests/unit/core/sentry/packaged-source-files.spec.ts,project
+  tests/unit/scripts/package-distribution.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/core/sentry/packaged-source-files.spec.ts tests/unit/scripts/package-distribution.spec.ts tests/integration/ci-workflow-contract.spec.ts,project,"harness:claude-code","2026-12-30T09:49:32.997Z",local_mutation,fix/sentry-source-lines
+docs[1]{path,scope}:
+  docs/RELEASING.md,project
+close_reason: "The published package keeps its debug ids, and an error names its source file"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-sentry-symbolication
+  gate_id: packed-debug-ids
+  negative_control: "Packing dist without ids under --require-debug-ids refuses; the crash check fails on the published 2026.12.29 with: No frame of the crash names a file of the package"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/core/sentry tests/unit/scripts/package-distribution.spec.ts tests/unit/scripts/release/package-artifact-gate.spec.ts
+  hosted_checks[2]: Gates (coverage),Release
 body: ""

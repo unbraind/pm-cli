@@ -27,6 +27,27 @@ const entryPoints = {
   "sdk-runtime": path.join(repoRoot, "dist", "sdk", "runtime.js"),
   "sdk-testing": path.join(repoRoot, "dist", "sdk", "testing.js"),
 };
+// The MCP servers, the embeddable ./cli entry and the background programs have chunks of
+// their own, so the package needs none of the single modules behind them
+// (pm-package-size-room). They must not share chunks with the SDK entries: an extension
+// that imports the SDK while such a program activates it would wait for the activation
+// slot of that program, and an embedded CLI run would reset the registries of its caller.
+const programEntryPoints = {
+  "embedded-cli": path.join(repoRoot, "dist", "cli", "main.js"),
+  "mcp-server": path.join(repoRoot, "dist", "mcp", "server-runtime.js"),
+  "mcp-http-server": path.join(repoRoot, "dist", "mcp", "http-server-runtime.js"),
+  "search-refresh-worker": path.join(repoRoot, "dist", "sdk", "search-refresh-worker.js"),
+  "telemetry-flush-worker": path.join(repoRoot, "dist", "sdk", "telemetry-flush.js"),
+};
+const bundledImports = [
+  ["cli.js", "./cli/main.js", "./cli-bundle/main.js"],
+  ["cli/public.js", "./main.js", "../cli-bundle/embedded-cli.js"],
+  ["cli/search-refresh.js", "../sdk/search-refresh-worker.js", "../cli-bundle/search-refresh-worker.js"],
+  ["cli/telemetry-flush.js", "../sdk/telemetry-flush.js", "../cli-bundle/telemetry-flush-worker.js"],
+  ["mcp/server.js", "./server-runtime.js", "../cli-bundle/mcp-server.js"],
+  ["mcp/http-server.js", "./http-server-runtime.js", "../cli-bundle/mcp-http-server.js"],
+  ["mcp/http-server.js", "./server-runtime.js", "../cli-bundle/mcp-server.js"],
+];
 // Focused public entrypoints share a second chunk graph. Keeping them out of the
 // executable graph prevents additional package entrypoints from fragmenting the
 // CLI's eager module graph and raising every cold-process invocation floor.
@@ -46,7 +67,6 @@ const isolatedEntryPoints = {
 };
 const outputDir = path.join(repoRoot, "dist", "cli-bundle");
 const lockDir = path.join(repoRoot, "dist", ".cli-bundle-build.lock");
-const binPath = path.join(repoRoot, "dist", "cli.js");
 const lockRetryMs = 250;
 const lockTimeoutMs = 120_000;
 const staleLockMs = 10 * 60_000;
@@ -236,8 +256,12 @@ export async function main() {
         false,
       ),
     );
+    const programBuildResult = await build(
+      bundleOptions(programEntryPoints, "program-chunks/[name]-[hash]"),
+    );
     const outputs = {
       ...primaryBuildResult.metafile.outputs,
+      ...programBuildResult.metafile.outputs,
       ...focusedBuildResult.metafile.outputs,
       ...isolatedBuildResult.metafile.outputs,
     };
@@ -247,19 +271,18 @@ export async function main() {
     await releaseBundleBuildLock();
   }
 
-  const binSource = await readFile(binPath, "utf8");
-  const sourceImport = '"./cli/main.js"';
-  const bundledImport = '"./cli-bundle/main.js"';
-  if (binSource.includes(bundledImport)) {
-    process.exit(0);
+  for (const [file, module, bundled] of bundledImports) await loadFromBundle(file, module, bundled);
+}
+
+/** Let one compiled file load a module from the bundle; a repeated build finds it done. */
+async function loadFromBundle(file, module, bundled) {
+  const target = path.join(repoRoot, "dist", file);
+  const source = await readFile(target, "utf8");
+  if (source.includes(`"${bundled}"`)) return;
+  if (!source.includes(`"${module}"`)) {
+    throw new Error(`Unable to rewrite dist/${file} to load ${bundled}.`);
   }
-  const bundledBinSource = binSource.replace(sourceImport, bundledImport);
-  if (bundledBinSource === binSource) {
-    throw new Error(
-      "Unable to rewrite dist/cli.js to use the bundled CLI entrypoint.",
-    );
-  }
-  await writeFile(binPath, bundledBinSource, "utf8");
+  await writeFile(target, source.replaceAll(`"${module}"`, `"${bundled}"`), "utf8");
 }
 
 /* c8 ignore start -- CLI auto-run guard; logic covered via exported main() */

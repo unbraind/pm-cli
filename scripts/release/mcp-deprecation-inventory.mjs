@@ -43,8 +43,8 @@ const NEGATIVE_CONTROL_PATHS = new Set([
   "tests/unit/sdk/mcp/transport.spec.ts",
 ]);
 const BOUNDED_SOURCE_CONTROLS = new Set([
-  'src/mcp/server.ts\0removed-ping\0if (request.method === "ping") {',
-  'src/mcp/server.ts\0removed-initialize\0if (request.method === "initialize") {',
+  'src/mcp/server-runtime.ts\0removed-ping\0if (request.method === "ping") {',
+  'src/mcp/server-runtime.ts\0removed-initialize\0if (request.method === "initialize") {',
   'src/sdk/mcp/transport.ts\0sse-replay-header\0failHeader("MCP SSE resumability is not supported", "Last-Event-ID");',
 ]);
 

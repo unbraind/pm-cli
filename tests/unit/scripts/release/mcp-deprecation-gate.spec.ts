@@ -49,7 +49,7 @@ describe("MCP deprecation inventory gate", () => {
         'expect(method).not.toBe("initialize")\n',
       ),
       writeFile(
-        path.join(root, "src/mcp/server.ts"),
+        path.join(root, "src/mcp/server-runtime.ts"),
         'if (method === "ping") {} // mcp-deprecation-negative-control\n',
       ),
       writeFile(
@@ -93,7 +93,7 @@ describe("MCP deprecation inventory gate", () => {
   it("permits only exact single-use reviewed source controls", async () => {
     const root = await fixture();
     await writeFile(
-      path.join(root, "src/mcp/server.ts"),
+      path.join(root, "src/mcp/server-runtime.ts"),
       [
         'if (request.method === "ping") {',
         'if (request.method === "ping") { // mcp-deprecation-negative-control',

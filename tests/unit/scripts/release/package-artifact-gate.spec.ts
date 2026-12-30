@@ -158,6 +158,13 @@ describe("package artifact gate", () => {
     expect(result.readFileSync).toHaveBeenCalled();
   });
 
+  it("asks the packer for debug ids when the release does", async () => {
+    const files = [{ path: "dist/cli.js" }, { path: "package.json" }, { path: "README.md" }];
+    const result = await run([{ name: "@unbrained/pm-cli", version: "2026.8.3", unpackedSize: 90, files }], budget, ["--profile=sentry-injected", "--require-debug-ids"]);
+    expect(result.failure).toBeNull();
+    expect(result.execFileSync).toHaveBeenCalledWith(process.execPath, [path.join(process.cwd(), "scripts/release/package-distribution.mjs"), "--require-debug-ids"], expect.anything());
+  });
+
   it.each([
     [109, true],
     [111, false],

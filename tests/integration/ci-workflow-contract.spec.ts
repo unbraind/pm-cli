@@ -1140,7 +1140,9 @@ describe("GitHub workflow contract", () => {
       "pnpm sentry:inject",
       "pnpm sentry:upload",
       'run: node "${PACKAGE_ARTIFACT_GATE}"',
-      'run: node "${PACKAGE_ARTIFACT_GATE}" --profile=sentry-injected',
+      'run: node "${PACKAGE_ARTIFACT_GATE}" --profile=sentry-injected "${SENTRY_DEBUG_IDS}"',
+      'echo "SENTRY_DEBUG_IDS=--require-debug-ids" >> "${GITHUB_ENV}"',
+      'if ! grep -Fq "app:///" src/core/sentry/instrument.ts; then',
       "run: pnpm smoke:npx",
       "run: pnpm dogfood:package-first",
       "fetch-depth: 0",
@@ -1155,7 +1157,7 @@ describe("GitHub workflow contract", () => {
       'anonymous_npm_view "${NPM_PACKAGE}@${VERSION}" version',
       'elif anonymous_npm_view "${NPM_PACKAGE}" name; then',
       "${NPM_PACKAGE} is publicly available but ${VERSION} is not; publishing.",
-      'node "${PACKAGE_DISTRIBUTION}" --destination="${RUNNER_TEMP}"',
+      'node "${PACKAGE_DISTRIBUTION}" --destination="${RUNNER_TEMP}" ${SENTRY_DEBUG_IDS:+"${SENTRY_DEBUG_IDS}"}',
       'npm publish "${RUNNER_TEMP}/${publication_tarball}" --access public --provenance --tag latest',
       "is publicly available; skipping npm publish.",
       "Main-source exact-tag recovery requires an existing public ${NPM_PACKAGE}@${VERSION}; refusing to publish different source under an immutable tag.",
@@ -1200,6 +1202,11 @@ describe("GitHub workflow contract", () => {
     expect(releaseWorkflow.indexOf("name: Setup Bun")).toBeLessThan(
       releaseWorkflow.indexOf("name: npx tarball smoke check"),
     );
+    // A build after the injection drops the debug ids Sentry needs to find the source maps (pm-sentry-symbolication).
+    const injected = releaseWorkflow.indexOf("pnpm sentry:inject");
+    const published = releaseWorkflow.indexOf("npm publish \"${RUNNER_TEMP}");
+    expect(releaseWorkflow.indexOf("run: pnpm dogfood:package-first")).toBeLessThan(injected);
+    expect(releaseWorkflow.slice(injected, published)).not.toMatch(/pnpm build|run-tests\.mjs|dogfood|test:coverage|quality:/u);
     const preserveReleaseControlsIndex = releaseWorkflow.indexOf(
       "name: Preserve reviewed package artifact controls",
     );

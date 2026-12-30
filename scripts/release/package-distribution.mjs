@@ -1,5 +1,6 @@
 /** Stage the tested runtime closure without copying pnpm's development store. Tracker: pm-gh1417. */
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
@@ -362,6 +363,38 @@ export function exportedDeclarationClosure(manifest, packedPaths, readText) {
 }
 
 const MODULE_FILE = /\.[cm]?js$/u;
+/** A module specifier in compiled code: `from"./x.js"`, `import("./x.js")` or `import"./x.js"`. */
+const MODULE_SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["']/gu;
+/** Programs pm starts by their path; no import leads to them. */
+const BACKGROUND_PROGRAMS = ["dist/cli/search-refresh.js", "dist/cli/telemetry-flush.js"];
+
+/**
+ * Collect the compiled modules a program of the package or an exported entry loads
+ * (pm-package-size-room). They load their implementation from the bundle, so most
+ * single modules serve only the checkout. A reference to one that is left out refuses
+ * the pack, see findExcludedModuleReferences.
+ */
+export function loadedModuleClosure(manifest, packedPaths, readText) {
+  const packed = new Set(packedPaths);
+  // A script the package ships can import a compiled module too, as those of older tags do.
+  const pending = [...BACKGROUND_PROGRAMS, ...packedPaths.filter((file) => MODULE_FILE.test(file) && !/^(?:dist|node_modules)\//u.test(file))];
+  const collect = (value) => {
+    if (typeof value === "string") pending.push(path.posix.normalize(value));
+    else if (value !== null && typeof value === "object") Object.values(value).forEach(collect);
+  };
+  for (const field of ["bin", "exports", "main"]) collect(manifest[field]);
+  const loaded = new Set();
+  while (pending.length > 0) {
+    const file = pending.pop();
+    if (loaded.has(file) || !packed.has(file) || !MODULE_FILE.test(file)) continue;
+    loaded.add(file);
+    for (const [, specifier] of readText(file).matchAll(MODULE_SPECIFIER)) {
+      if (specifier.startsWith(".")) pending.push(path.posix.join(path.posix.dirname(file), specifier));
+    }
+  }
+  return loaded;
+}
+
 /** Extensions CommonJS appends to an extensionless request, in Node's order; .cjs and .mjs load only by exact name. */
 const MODULE_EXTENSIONS = [".js", ".json", ".node"];
 const QUOTED_RELATIVE_PATH = /(["'`])(\.{1,2}\/[^"'`\r\n]*)\1/gu;
@@ -594,14 +627,24 @@ function copyPublicationFile(relative, source, target) {
   writeFileSync(target, compact);
 }
 
-/** Copy the checked source packlist into the publication tree, leaving out declarations no consumer can reach. */
+/** Tell the compiled files nothing can reach: declarations no exported types entry leads to, and modules nothing loads. */
+function unreachableOutput(root, manifest, files) {
+  // Without an exports map a consumer can deep-import any subpath, so everything ships.
+  if (manifest.exports === undefined) return () => false;
+  const paths = files.map((file) => file.path);
+  const readText = (file) => readFileSync(path.join(root, file), "utf8");
+  const declarations = exportedDeclarationClosure(manifest, paths, readText);
+  const modules = loadedModuleClosure(manifest, paths, readText);
+  return (file) => {
+    // The bundle ships whole: its manifest names every file of it.
+    if (!file.startsWith("dist/") || file.startsWith("dist/cli-bundle/")) return false;
+    return (file.endsWith(".d.ts") && !declarations.has(file)) || (file.endsWith(".js") && !modules.has(file));
+  };
+}
+
+/** Copy the checked source packlist into the publication tree, leaving out compiled files nothing can reach. */
 function stageSourceFiles(root, stage, manifest, files) {
-  // Without an exports map a consumer can deep-import any subpath, so every declaration ships.
-  const exportedDeclarations = manifest.exports === undefined ? undefined : exportedDeclarationClosure(
-    manifest,
-    files.map((file) => file.path),
-    (file) => readFileSync(path.join(root, file), "utf8"),
-  );
+  const isUnreachable = unreachableOutput(root, manifest, files);
   for (const file of files) {
     if (
       typeof file.path !== "string" ||
@@ -610,8 +653,7 @@ function stageSourceFiles(root, stage, manifest, files) {
       file.path.startsWith("node_modules/")
     )
       throw new Error("Unsafe source distribution path");
-    // A dist declaration no exported types entry reaches cannot be imported by any consumer.
-    if (file.path.startsWith("dist/") && file.path.endsWith(".d.ts") && exportedDeclarations !== undefined && !exportedDeclarations.has(file.path)) continue;
+    if (isUnreachable(file.path)) continue;
     const target = path.join(stage, file.path);
     mkdirSync(path.dirname(target), { recursive: true });
     const source = realpathSync(path.join(root, file.path));
@@ -620,6 +662,35 @@ function stageSourceFiles(root, stage, manifest, files) {
       throw new Error("Source distribution file escapes the checkout");
     copyPublicationFile(file.path, source, target);
   }
+}
+
+/** The comment sentry-cli adds to a file whose source map was uploaded under the same id. */
+const DEBUG_ID = /^\/\/# debugId=[0-9a-f-]{36}$/mu;
+
+/**
+ * Describe the staged bundle by the bytes that ship. The build wrote the manifest
+ * before the debug ids were added, and an installed pm compares itself with it. A
+ * file that differs from the build in any other way refuses the pack.
+ */
+export function describeStagedBundle(stage) {
+  const bundle = path.join(stage, "dist", "cli-bundle");
+  const target = path.join(bundle, "bundle-manifest.json");
+  if (!existsSync(target)) return;
+  const built = JSON.parse(readFileSync(target, "utf8"));
+  const files = built.files.filter((entry) => !entry.path.endsWith(".map")).map((entry) => {
+    const bytes = readFileSync(path.join(bundle, entry.path));
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    if (sha256 !== entry.sha256 && !DEBUG_ID.test(bytes.toString("utf8"))) throw new Error(`Bundle file changed after the build: ${entry.path}`);
+    return { path: entry.path, sha256 };
+  });
+  const generation = createHash("sha256").update(files.map((entry) => `${entry.path}:${entry.sha256}`).join("\n")).digest("hex");
+  writeFileSync(target, `${JSON.stringify({ ...built, generation, files })}\n`);
+}
+
+/** Refuse a publication whose modules lost their debug ids, for example to a build after the injection (pm-sentry-symbolication). */
+export function assertDebugIds(stage, paths) {
+  const without = paths.filter((file) => file.startsWith("dist/") && file.endsWith(".js") && !DEBUG_ID.test(readFileSync(path.join(stage, file), "utf8")));
+  if (without.length > 0) throw new Error(`Packed modules without a debug id: ${without.length} (${without.slice(0, 3).join(", ")}). Nothing may build dist after pnpm sentry:inject.`);
 }
 
 /** Materialize one leased, complete generation into an isolated physical publication tree. */
@@ -688,6 +759,7 @@ function packLeasedDistribution(root, options) {
       ),
     );
     stageSourceFiles(root, stage, manifest, sourceReport.files);
+    describeStagedBundle(stage);
     stageRuntime(root, stage, manifest, ledger);
     const published = structuredClone(manifest);
     delete published.devDependencies;
@@ -711,9 +783,11 @@ function packLeasedDistribution(root, options) {
       );
     // Judge npm's final packlist, which is exactly what the package ships.
     const listed = pack(undefined);
+    if (options.requireDebugIds) assertDebugIds(stage, listed.files.map(({ path: file }) => file));
+    const shipped = listed.files.map((file) => file.path);
     const excludedReferences = findExcludedModuleReferences(
-      sourceReport.files.map((file) => file.path),
-      createModuleLayouts(root, stage, listed.files.map((file) => file.path)),
+      shipped,
+      createModuleLayouts(root, stage, shipped),
       (file) => readFileSync(path.join(stage, file), "utf8"),
     );
     if (excludedReferences.length > 0)
@@ -747,18 +821,20 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  const args = process.argv.slice(2);
+  const requireDebugIds = process.argv.includes("--require-debug-ids");
+  const args = process.argv.slice(2).filter((argument) => argument !== "--require-debug-ids");
   if (
     args.length > 1 ||
     (args[0] !== undefined && !args[0].startsWith("--destination="))
   )
     throw new Error(
-      "Usage: package-distribution.mjs [--destination=<directory>]",
+      "Usage: package-distribution.mjs [--destination=<directory>] [--require-debug-ids]",
     );
   console.log(
     JSON.stringify(
       await packDistribution(process.cwd(), {
         destination: args[0]?.slice("--destination=".length),
+        requireDebugIds,
       }),
       null,
       2,
