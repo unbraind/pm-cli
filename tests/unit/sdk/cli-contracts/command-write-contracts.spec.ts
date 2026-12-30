@@ -47,6 +47,9 @@ describe("declared writes of a command (pm-1o4d8t)", () => {
     expect(paths.length).toBeGreaterThan(120);
     expect(paths.filter((path) => !declared(path))).toEqual([]);
     expect(declared("no-such-command")).toBe(false);
+    // A package can add a command below one of pm; the rule of that one says nothing about it.
+    for (const added of ["item stamp", "list stamp", "history stamp", "workspace stamp"]) expect(declared(added), added).toBe(false);
+    expect(targetsOf("item stamp x")).toBeUndefined();
   });
 
   it("gives a noun-first name and its short name the same class", () => {
@@ -66,7 +69,7 @@ describe("declared writes of a command (pm-1o4d8t)", () => {
     "focus t-1", "context focus --clear", "plan create x", "plan approve t-1", "graph audit --save-baseline", "graph index --rebuild",
     "health --refresh-vectors", "validate --auto-fix", "normalize --apply", "dedupe-merge --keep a --close b --apply",
     "config set id-prefix q", "workspace config --policy strict set governance-preset", "config project set telemetry-tracking off", "config set",
-    "schema add-type Hello", "schema Hello", "schema --description list add-type Hello", "schema policy-mode advise", "schema apply-preset agile", "schema add-type --infer --apply",
+    "schema add-field size --type string", "schema policy-mode advise", "schema apply-preset agile", "schema add-type --infer --apply",
     "profile apply agile", "templates save x", "workspace snapshot create x", "workspace snapshot restore x --force",
     "assurance put assertion x", "assurance derive --apply", "assurance run gate --trigger ci", "merge reconcile",
     "package install calendar", "install calendar", "upgrade", "package upgrade --packages-only", "extension --install calendar", "package doctor --fix-managed-state",
@@ -75,46 +78,58 @@ describe("declared writes of a command (pm-1o4d8t)", () => {
     `stats --analytics '{"observe":["a=1"]}'`, "stats --analytics '{broken'",
     // Previews that write: the handler accepts the flag, or an override sets it, and ignores it.
     "workspace snapshot create x --dry-run", "workspace snapshot delete x --dry-run", "assurance put assertion x --dry-run", "assurance derive --apply --dry-run",
-    "create Task x --dry-run", "schema add-type Hello --dry-run",
+    "create Task x --dry-run", "todos import", "item mutate --from --dry-run", "health --refresh-vectors --skip-vectors --full", "package Doctor --fix-managed-state",
   ])("takes %s for a write to the tracker", (line) => {
     expect(targetsOf(line)).toEqual([{ kind: "tracker" }]);
   });
 
   it.each([
     "list", "list-open", "get t-1", "context", "ctx", "next", "search add", "deps t-1", "events --follow", "history t-1", "activity", "graph audit", "stats --storage",
-    `stats --analytics '{"measurements":true}'`, "health", "health --full", "ops health --check-only", "validate --fix-hints", "validate --auto-fix --dry-run", "duplicates", "eval",
+    `stats --analytics '{"measurements":true}'`, `stats --analytics '{"observe":[]}'`, "health", "health --refresh-vectors --skip-vectors", "health --full", "ops health --check-only", "validate --fix-hints", "validate --auto-fix --dry-run", "duplicates", "eval",
     "comments t-1", "item comments t-1 --limit 5", "files t-1", "item files t-1 --list", "files lookup a.md", "files discover t-1", "docs t-1 --note x", "test t-1", "test t-1 --metric-below d=1",
     "focus", "plan show t-1", "test-runs logs r", "calendar", "cal", "templates", "templates show x", "completion bash", "guide", "contracts",
     "update-many --dry-run", "update many --dry-run=true", "close-many --dry-run", "delete t-1 --dry-run", "gc --dry-run", "item mutate --dry-run", "history-redact t-1 --dry-run",
     "normalize", "dedupe-merge --keep a --close b", "dedupe-merge --keep a --close b --apply --dry-run",
     "config", "config list", "config get id-prefix", "config project get id-prefix", "config project", "config global set id-prefix q", "config set telemetry-tracking off", "config set telemetry.enabled false",
-    "schema", "schema list", "schema show Task", "schema policies", "schema add-type --infer", "schema add-type Bug --infer=true", "schema rename-type a --to b --dry-run", "schema policy-mode advise --dry-run",
+    "schema", "schema list", "schema show Task", "schema policies", "schema add-type --infer", "schema add-type Bug --infer=true", "schema Zebra --infer", "schema rename-type a --to b --dry-run", "schema policy-mode advise --dry-run",
     "profile lint agile", "profile apply agile --dry-run", "workspace", "workspace position", "workspace snapshot", "workspace snapshot inspect x", "workspace snapshot restore x --dry-run",
     "assurance list", "assurance derive", "assurance run gate --trigger ci --dry-run", "merge report", "merge install --dry-run", "merge reconcile --dry-run --stage",
     "package", "package list", "package explore", "package reload", "extension --reload", "package doctor", "package manage --offline", "package describe x",
     "package install x --dry-run", "package install x --global", "install x --global", "package upgrade --cli-only", "upgrade --dry-run",
-    "telemetry stats", "telemetry clear", "telemetry flush", "changelog", "changelog audit", "changelog export", "changelog corrections view", "changelog generate --check", "changelog generate --stdout",
+    "telemetry stats", "telemetry clear", "telemetry flush", "changelog", "changelog audit", "changelog export", "changelog corrections view", "changelog generate --check", "changelog generate --stdout", "changelog generate --format=JSON", "changelog generate --audit-evidence", "package Doctor",
     "history-attest", "help create", "create --help", "create -h", "create --title --help", "files t-1 --add x --help", "gc --version",
   ])("takes %s for a read of every project", (line) => {
     expect(targetsOf(line)).toEqual([]);
   });
 
   it.each<[string, CommandWriteTarget[]]>([
-    ["init", [{ kind: "init", operand: undefined, workspace: undefined }]],
-    ["workspace init ./sub", [{ kind: "init", operand: "./sub", workspace: undefined }]],
-    ["init t- --workspace sub --defaults", [{ kind: "init", operand: "t-", workspace: "sub" }]],
+    ["init", [{ kind: "init", operand: undefined, workspace: undefined, mergeFence: true }]],
+    ["workspace init ./sub --no-merge-fence", [{ kind: "init", operand: "./sub", workspace: undefined, mergeFence: false }]],
+    ["init t- --workspace sub --defaults", [{ kind: "init", operand: "t-", workspace: "sub", mergeFence: true }]],
+    ["init --agent-guidance status", [{ kind: "init", operand: undefined, workspace: undefined, mergeFence: false }]],
+    ["schema add-type Hello", [{ kind: "tracker" }, { kind: "merge-fence" }]],
+    ["schema remove-type Hello", [{ kind: "tracker" }, { kind: "merge-fence" }]],
+    ["schema Hello --dry-run", [{ kind: "tracker" }, { kind: "merge-fence" }]],
+    ["schema --description list add-type Hello", [{ kind: "tracker" }, { kind: "merge-fence" }]],
     ["merge install", [{ kind: "checkout" }]],
     ["workspace merge install --pre-commit-hook", [{ kind: "checkout" }]],
-    ["merge driver item base ours theirs", [{ kind: "path", path: "." }, { kind: "path", path: "ours" }]],
-    ["merge driver item base ours theirs --output out --item-path tasks/t-1.toon --dry-run", [{ kind: "path", path: "." }, { kind: "path", path: "out" }, { kind: "path", path: "tasks/t-1.toon" }]],
-    ["merge driver", [{ kind: "path", path: "." }, { kind: "path", path: "." }]],
-    ["package init ./demo", [{ kind: "path", path: "./demo" }]],
+    ["merge driver json base ours theirs --item-path x", [{ kind: "path", path: "ours" }]],
+    ["merge driver item base ours theirs --output out --item-path tasks/t-1.toon --dry-run", [{ kind: "path", path: "out" }, { kind: "path", path: "." }, { kind: "path", path: "tasks/t-1.toon" }]],
+    ["merge driver", [{ kind: "path", path: "." }]],
+    ["package init ./demo", [{ kind: "path", path: "demo" }]],
+    ["package init ' ../demo '", [{ kind: "path", path: "../demo" }]],
+    // The flag of the older form wins over a target that has the name of an action.
+    ["package --init Doctor", [{ kind: "path", path: "Doctor" }]],
+    ["todos export", [{ kind: "path", path: ".pm/todos" }]],
+    ["todos export --folder=out", [{ kind: "path", path: "out" }]],
     ["extension --init demo", [{ kind: "path", path: "demo" }]],
     ["packages scaffold", [{ kind: "path", path: "." }]],
     ["package describe x --markdown --output docs/x.md", [{ kind: "path", path: "docs/x.md" }]],
     ["history attest --output bundle.json", [{ kind: "path", path: "bundle.json" }]],
     ["changelog generate", [{ kind: "path", path: "CHANGELOG.md" }]],
-    ["changelog generate --output=docs/NEWS.md --export-change-receipts=r.json", [{ kind: "path", path: "r.json" }, { kind: "path", path: "docs/NEWS.md" }]],
+    ["changelog generate --output=docs/NEWS.md", [{ kind: "path", path: "docs/NEWS.md" }]],
+    // A run that exports receipts writes nothing else.
+    ["changelog generate --output=docs/NEWS.md --export-change-receipts=r.json", [{ kind: "path", path: "r.json" }]],
     ["changelog generate --stdout --export-change-receipts=r.json", [{ kind: "path", path: "r.json" }]],
     ["changelog export notes.md", [{ kind: "path", path: "notes.md" }]],
     ["changelog export --output=notes.md", [{ kind: "path", path: "notes.md" }]],

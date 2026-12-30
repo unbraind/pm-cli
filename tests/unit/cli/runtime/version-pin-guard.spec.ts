@@ -41,7 +41,7 @@ const trackerOf = (project: string) => path.join(project, ".agents", "pm");
 /** A package with a pending migration, a command that writes to the current folder, and one declared and one undeclared report. */
 const PROBE = `import { writeFileSync } from "node:fs";
 export default { activate(api) {
-  api.registerMigration({ id: "pending", description: "Synthetic", run: ({ pm_root }) => writeFileSync(pm_root + "/migrated", "x") });
+  api.registerMigration({ id: "pending", description: "Synthetic", mandatory: true, run: ({ pm_root }) => writeFileSync(pm_root + "/migrated", "x") });
   api.registerCommand({ name: "changelog generate", description: "Write the changelog", run: () => { writeFileSync("CHANGELOG.md", "x"); return { ok: true }; } });
   api.registerCommand({ name: "probe declared", description: "Report", read_only: true, run: () => ({ ok: true }) });
   api.registerCommand({ name: "probe undeclared", description: "Report", run: () => ({ ok: true }) });

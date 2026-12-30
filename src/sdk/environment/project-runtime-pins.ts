@@ -330,8 +330,21 @@ export function discoverTrackerProjectRuntime(selection: { cwd: string; path?: s
 }
 
 /** Find the project that governs a file or folder outside a tracker, by the same rule: the nearest pin up to the root of the repository. */
-export function discoverFolderProjectRuntime(target: string): TrackerProjectRuntime {
-  return nearestPinnedFolder(listPhysicalAndNamed(target, listGoverningFolders));
+export function discoverFolderProjectRuntime(location: string): TrackerProjectRuntime {
+  let folder = location;
+  while (!isFolder(folder) && path.dirname(folder) !== folder) folder = path.dirname(folder);
+  return nearestPinnedFolder(listGoverningFolders(folder));
+}
+
+/** Whether a folder exists at a place. */
+function isFolder(location: string): boolean {
+  return fs.statSync(location, { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
+/** The root of the repository a folder lies in, judged by its own pins alone; none outside a repository. */
+export function discoverRepositoryRuntime(folder: string): TrackerProjectRuntime | undefined {
+  const projectRoot = listGoverningFolders(resolvePhysicalPath(folder)).at(-1)!;
+  return fs.existsSync(path.join(projectRoot, ".git")) ? { projectRoot, pins: discoverProjectRuntimeVersionPins(projectRoot) } : undefined;
 }
 
 /** The first of the folders that pins pm, or the first of them without a pin. */

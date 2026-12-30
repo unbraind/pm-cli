@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readCommandInvocation } from "../../../../src/sdk/cli-contracts/command-invocation.js";
+import { readCommandInvocation, readHandlerOptions } from "../../../../src/sdk/cli-contracts/command-invocation.js";
 
 /** The invocation with its options as plain entries. */
 function read(...argv: string[]): unknown {
@@ -26,6 +26,10 @@ describe("reading a command line by the declarations of its command (pm-1o4d8t)"
     [["comments", "t-1", "--", "--add"], ["comments", ["t-1", "--add"], {}]],
     [["--quiet", "--", "workspace", "config", "set", "--policy"], ["config", ["set", "--policy"], { "--quiet": [] }]],
     [["notes", "t-1", "-"], ["notes", ["t-1", "-"], {}]],
+    // A group has no options of its own, its subcommand has.
+    [["item", "mutate", "--from", "--dry-run"], ["item", ["mutate"], { "--from": ["--dry-run"] }]],
+    [["gc", "--dry-run=true"], ["gc", [], { "--dry-run": [] }]],
+    [["gc", "--dry-run=false"], ["gc", [], { "--dry-run": ["false"] }]],
     // Nothing says that an undeclared option takes a value.
     [["files", "t-1", "--from-a-newer-pm", "x"], ["files", ["t-1", "x"], { "--from-a-newer-pm": [] }]],
     [["my-command", "--flag", "x"], ["my-command", ["x"], { "--flag": [] }]],
@@ -35,6 +39,15 @@ describe("reading a command line by the declarations of its command (pm-1o4d8t)"
     [[], undefined],
   ])("reads %j", (argv, expected) => {
     expect(read(...argv)).toEqual(expected);
+  });
+
+  it("names the options of a handler by the flags that give them", () => {
+    const flags = (operation: string, options: Record<string, unknown>) => Object.fromEntries(readHandlerOptions(operation, options));
+    expect(flags("comments", { text: "a", add: "b", limit: 5, stdin: undefined, file: null })).toEqual({ "--add": ["a", "b"], "--limit": ["5"] });
+    expect(flags("package manage", { fix_managed_state: true, offline: true })).toEqual({ "--fix-managed-state": [], "--offline": [] });
+    expect(flags("files", { add: ["a.md"], remove: [], addGlob: "*.md" })).toEqual({ "--add": ["a.md"], "--add-glob": ["*.md"] });
+    // A handler takes only a literal true for a switch, so any other value stays visible.
+    expect(flags("init", { mergeFence: false, defaults: "yes" })).toEqual({ "--no-merge-fence": [], "--defaults": ["yes"] });
   });
 
   it("passes on what the bootstrap refuses", () => {

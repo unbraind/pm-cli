@@ -3,6 +3,7 @@
  *
  * Declares live workspace customization metadata for SDK and MCP consumers.
  */
+import { publishReadOnlyDeclaration } from "../core/extensions/command-visibility-tier.js";
 import type { RegisteredExtensionCommandDefinition } from "../core/extensions/extension-types.js";
 import type { PmCommandCapabilityFamily } from "./agent-capability-contracts.js";
 import {
@@ -90,6 +91,6 @@ export function buildWorkspaceExtensionCommandContracts(
     description: definition.description,
     tier: definition.tier ?? "standard",
     family: definition.family ?? "extensions",
-    ...(definition.read_only === true ? { readOnly: true as const } : {}),
+    ...(publishReadOnlyDeclaration(definition).read_only ? { readOnly: true as const } : {}),
   }));
 }

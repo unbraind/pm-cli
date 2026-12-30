@@ -1635,7 +1635,7 @@ export interface RegisteredExtensionCommandDefinition {
   source_version?: string;
   /** Validated read-only output declaration, snapshotted during activation. */
   read_output?: ExtensionCommandReadOutput;
-  /** Whether the command declared that it only reads, with `read_only` or with `read_output`. */
+  /** Whether the command declared `read_only`; a command with `read_output` only reads as well. */
   read_only?: true;
   /** Value that configures or reports layer for this contract. */
   layer: ExtensionLayer;

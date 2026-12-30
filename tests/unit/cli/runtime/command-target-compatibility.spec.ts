@@ -1,8 +1,8 @@
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { admitDispatchedCommand, type DispatchedCommand } from "../../../../src/cli/runtime/command-target-compatibility.js";
+import { admitDispatchedCommand, protectIncompatibleTracker, type DispatchedCommand } from "../../../../src/cli/runtime/command-target-compatibility.js";
 import { isTrackerProtected, protectTracker, runWithTrackerProtection } from "../../../../src/core/store/tracker-protection.js";
 
 const refusal = expect.objectContaining({ context: expect.objectContaining({ code: "project_runtime_stale_mutation" }) });
@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 /** Admit a command that runs in a folder and acts on a tracker, as an executing pm that is older than the pin. */
-function admit(cwd: string, pmRoot: string, line: string, options: Record<string, unknown> = {}, more: Partial<DispatchedCommand> = {}): () => boolean {
+function admit(cwd: string, pmRoot: string, line: string, options: Record<string, unknown> = {}, more: Partial<DispatchedCommand> = {}): () => void {
   vi.spyOn(process, "cwd").mockReturnValue(cwd);
   const [command = "", ...args] = line.split(" ");
   return () => admitDispatchedCommand("2026.8.7", { command, args, options, pmRoot, ...more });
@@ -33,9 +33,10 @@ describe("a command judged by what its handler receives", () => {
   it("counts the project of the tracker it acts on, wherever it runs (pm-vo09ia)", () => {
     expect(admit(free, pinned, "create")).toThrow(refusal);
     expect(admit(pinned, pinned, "create")).toThrow(refusal);
-    expect(admit(pinned, free, "create")()).toBe(false);
+    expect(admit(pinned, free, "create")).not.toThrow();
     vi.stubEnv("PM_ALLOW_STALE_CLI", "1");
-    expect(admit(free, pinned, "create")()).toBe(false);
+    expect(admit(free, pinned, "create")).not.toThrow();
+    expect(protectIncompatibleTracker("2026.8.7", pinned)).toBe(false);
   });
 
   it("judges pm init by the folder it is given (pm-rjcxnk)", () => {
@@ -71,6 +72,14 @@ describe("a command judged by what its handler receives", () => {
     ["create Task --dry-run"],
     ["create Task -h"],
     ["files t-1 --help", { add: "path=a.md" }],
+    // An override can use any spelling the handler reads, and a value that is no literal true turns no switch on.
+    ["comments t-1", { text: "x" }],
+    ["notes t-1", { note: "x" }],
+    ["package manage", { offline: true, fix_managed_state: true }],
+    ["package deactivate x", { global: "false" }],
+    ["gc", { dryRun: "true" }],
+    // A command that a package adds below one of pm is not declared by that one.
+    ["item stamp"],
     // Nobody says what an undeclared command does.
     ["my-report"],
   ])("takes %s with the options %j for a write", (line, options) => {
@@ -89,7 +98,7 @@ describe("a command judged by what its handler receives", () => {
     ["my-report", { since: 7 }, { readOnly: true }],
   ])("lets %s with the options %j read there, and protects the tracker", (line, options, more) => {
     runWithTrackerProtection(() => {
-      expect(admit(free, pinned, line, options, more)()).toBe(true);
+      admit(free, pinned, line, options, more)();
       expect(isTrackerProtected(pinned)).toBe(true);
       expect(isTrackerProtected(free)).toBe(false);
     });
@@ -116,12 +125,23 @@ describe("a command judged by what its handler receives", () => {
 });
 
 describe("the protection of a tracker", () => {
-  it("holds for one invocation, by the folder and not by its spelling", () => {
+  it("comes from the pin of the project", () => {
+    runWithTrackerProtection(() => {
+      expect(protectIncompatibleTracker("2026.8.7", free)).toBe(false);
+      expect(protectIncompatibleTracker("2026.8.7", pinned)).toBe(true);
+      expect(isTrackerProtected(pinned)).toBe(true);
+    });
+  });
+
+  it("holds for one invocation, by the folder and not by its name", async () => {
+    const link = path.join(free, "link");
+    await symlink(pinned, link, "junction");
     protectTracker(pinned);
     expect(isTrackerProtected(pinned)).toBe(false);
     runWithTrackerProtection(() => {
-      protectTracker(`${pinned}${path.sep}.`);
+      protectTracker(link);
       expect(isTrackerProtected(pinned)).toBe(true);
+      expect(isTrackerProtected(`${pinned}${path.sep}.`)).toBe(true);
       runWithTrackerProtection(() => expect(isTrackerProtected(pinned)).toBe(false));
     });
     expect(isTrackerProtected(pinned)).toBe(false);

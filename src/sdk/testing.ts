@@ -1338,7 +1338,7 @@ async function runCommandHandlerRecordingReads(
 /** Fail a test whose command wrote to the tracker although it declares `read_only`: an older pm would run it in a pinned project (pm-1o4d8t). */
 function assertNoReadOnlyDeclaration(commands: ExtensionCommandRegistry, command: string): void {
   const definition = readActivatedFlagRegistrations(commands)?.commands.filter((entry) => entry.command === command).at(-1);
-  if (definition?.read_only === true && definition.read_output === undefined) throw new Error(`Extension command "${command}" declares read_only but changed the tracker. Remove read_only from its registration, or keep the handler from writing.`);
+  if (definition?.read_only === true) throw new Error(`Extension command "${command}" declares read_only but changed the tracker. Remove read_only from its registration, or keep the handler from writing.`);
 }
 
 /**

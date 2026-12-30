@@ -38,7 +38,8 @@ describe("the read_only declaration of an extension command", () => {
     expect(failed).toEqual([]);
     const declared = ["probe declared", "probe rows", "report export"];
     const readOnly = (entries: Iterable<{ command: string; read_only?: true; readOnly?: true }>) => [...entries].filter((entry) => entry.read_only === true || entry.readOnly === true).map((entry) => entry.command).sort();
-    expect(readOnly(registrations.commands)).toEqual(declared);
+    // The registration keeps what was declared; every published contract carries the conclusion.
+    expect(readOnly(registrations.commands)).toEqual(["probe declared", "report export"]);
     expect(readOnly(collectExtensionCommandHelpDescriptors([], registrations.commands, []).values())).toEqual(declared);
     expect(readOnly(buildWorkspaceExtensionCommandContracts(registrations.commands))).toEqual(declared);
     expect(readOnly(_testOnlyContractsCommand.collectExtensionCommandContracts({ handlers: new Set(), commandDefinitions: registrations.commands, flagRegistrations: [], registrations, policyState: {} } as never))).toEqual(declared);
@@ -61,10 +62,12 @@ describe("the read_only declaration of an extension command", () => {
     const { commands } = await activate((api) => {
       const write = async () => writeFile(path.join(pmRoot, "tasks", "x.toon"), String(Math.random()));
       api.registerCommand({ name: "probe declared", read_only: true, run: write });
+      api.registerCommand({ name: "probe both", read_only: true, read_output: { row_keys: [] }, run: async () => write().then(run) });
       api.registerCommand({ name: "probe undeclared", run: write });
       api.registerCommand({ name: "probe honest", read_only: true, run });
     });
     await expect(runRegisteredCommandForTest(commands, { command: "probe declared", pmRoot })).rejects.toThrow('"probe declared" declares read_only but changed the tracker');
+    await expect(runRegisteredCommandForTest(commands, { command: "probe both", pmRoot })).rejects.toThrow('"probe both" declares read_only but changed the tracker');
     expect((await runRegisteredCommandForTest(commands, { command: "probe undeclared", pmRoot })).handled).toBe(true);
     expect((await runRegisteredCommandForTest(commands, { command: "probe honest", pmRoot })).handled).toBe(true);
   });

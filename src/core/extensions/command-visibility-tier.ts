@@ -22,15 +22,20 @@ function assertCommandCapabilityFamily(family: unknown): void {
   }
 }
 
+/** Validate the `read_only` declaration of a registration and keep it as it was given. */
+export function resolveReadOnlyDeclaration(label: string, declared: unknown, declaresReadOutput = false): { read_only?: true } {
+  if (declared !== undefined && typeof declared !== "boolean") throw new TypeError(`${label} must be a boolean when provided`);
+  if (declared === false && declaresReadOutput) throw new TypeError(`${label} cannot be false beside read_output, which only a command that reads may declare`);
+  return declared === true ? { read_only: true } : {};
+}
+
 /**
  * Whether a registration declares that its handler only reads: with `read_only`,
  * or with `read_output`, which only a reader may declare. The guard for an older
  * pm runs an extension command in a pinned project only then (pm-1o4d8t).
  */
-export function resolveReadOnlyDeclaration(label: string, declared: unknown, declaresReadOutput = false): { read_only?: true } {
-  if (declared !== undefined && typeof declared !== "boolean") throw new TypeError(`${label} must be a boolean when provided`);
-  if (declared === false && declaresReadOutput) throw new TypeError(`${label} cannot be false beside read_output, which only a command that reads may declare`);
-  return declared === true || declaresReadOutput ? { read_only: true } : {};
+export function publishReadOnlyDeclaration({ read_only: declared, read_output: readOutput }: Pick<CommandDefinition, "read_only" | "read_output">): { read_only?: true } {
+  return declared === true || readOutput !== undefined ? { read_only: true } : {};
 }
 
 /** The same declaration for an exporter. An importer writes items, so it cannot declare it. */

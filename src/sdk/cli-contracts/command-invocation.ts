@@ -5,10 +5,10 @@
  * options. Whether an option takes the next token comes from the declaration of
  * the command, so a value is never taken for an operand or a switch (pm-1o4d8t).
  */
-import { normalizeBootstrapInvocation, parseBootstrapCommandPathName, removeLeadingCommandTerminator } from "../cli-bootstrap.js";
+import { normalizeBootstrapInvocation, parseBootstrapCommandPathName, removeLeadingCommandTerminator, stripGlobalBootstrapTokens } from "../cli-bootstrap.js";
 import { enrichCliFlagInvocationContracts } from "../flag-invocation-contracts.js";
 import { resolvePmCommandOperation } from "./command-aliases.js";
-import { cliFlagContractSpellings, GLOBAL_FLAG_CONTRACTS, resolveSubcommandFlagContractsForCommand } from "./flag-contracts.js";
+import { cliFlagContractSpellings, GLOBAL_FLAG_CONTRACTS, hasSubcommandFlagContractsForCommand, resolveSubcommandFlagContractsForCommand } from "./flag-contracts.js";
 
 /** What one invocation asks a command to do, however it was spelled. */
 export interface CommandInvocation {
@@ -16,7 +16,11 @@ export interface CommandInvocation {
   operation: string;
   /** Operands behind the command, in the order given. */
   operands: readonly string[];
-  /** Values of each option by its canonical flag, in the order given; none for a switch. */
+  /**
+   * Values of each option by its canonical flag, in the order given. A switch that
+   * is on has none; any other value given to a switch is kept, because a handler
+   * takes only a literal `true` for it.
+   */
   options: ReadonlyMap<string, readonly string[]>;
 }
 
@@ -28,9 +32,9 @@ interface OptionSpelling {
   value: "required" | "optional" | "none";
 }
 
-/** Every option spelling a command accepts, a declaration of the command before one of the host. */
-function readOptionSpellings(commandPath: string): Map<string, OptionSpelling> {
-  const contracts = enrichCliFlagInvocationContracts(commandPath, [...GLOBAL_FLAG_CONTRACTS, ...resolveSubcommandFlagContractsForCommand(commandPath)]);
+/** Every option spelling the commands on a path accept, the last declaration before an earlier one and one of the host. */
+function readOptionSpellings(...commandPaths: string[]): Map<string, OptionSpelling> {
+  const contracts = commandPaths.flatMap((path) => enrichCliFlagInvocationContracts(path, [...GLOBAL_FLAG_CONTRACTS, ...resolveSubcommandFlagContractsForCommand(path)]));
   return new Map(contracts.flatMap((contract) => {
     const value = !contract.takes_value ? "none" : contract.value_required ? "required" : "optional";
     return cliFlagContractSpellings([contract]).map((spelling) => [spelling, { flag: contract.flag, value }] as const);
@@ -57,13 +61,20 @@ function readOption(tokens: readonly string[], index: number, spellings: Readonl
   const values = options.get(flag) ?? [];
   options.set(flag, values);
   if (equals >= 0) {
-    values.push(token.slice(equals + 1));
+    if (value !== "none" || token.slice(equals + 1) !== "true") values.push(token.slice(equals + 1));
     return index;
   }
   const next = tokens[index + 1];
   if (value === "none" || next === undefined || (value === "optional" && isOptionToken(next))) return index;
   values.push(next);
   return index + 1;
+}
+
+/** The path of the command that runs. The bootstrap reads `package --init Doctor` as `package doctor`; the parser runs a subcommand only under its exact name. */
+function readCommandPath(command: string[]): string | undefined {
+  const commandPath = parseBootstrapCommandPathName(command);
+  const [root, ...subcommands] = commandPath?.split(" ") ?? [];
+  return subcommands.every((name) => command.includes(name)) ? commandPath : root;
 }
 
 /**
@@ -73,9 +84,12 @@ function readOption(tokens: readonly string[], index: number, spellings: Readonl
 export function readCommandInvocation(argv: readonly string[]): CommandInvocation | undefined {
   const tokens = normalizeBootstrapInvocation([...argv]).argv;
   // The command can stand behind a terminator (`pm -- create x`); what follows it there are operands.
-  const commandPath = parseBootstrapCommandPathName(removeLeadingCommandTerminator(tokens));
+  const command = removeLeadingCommandTerminator(tokens);
+  const commandPath = readCommandPath(command);
   if (commandPath === undefined) return undefined;
-  const spellings = readOptionSpellings(commandPath);
+  // `item mutate` and the like have options of their own, although only their group is a command of the bootstrap.
+  const leaf = `${commandPath} ${stripGlobalBootstrapTokens(command)[commandPath.split(" ").length]}`;
+  const spellings = readOptionSpellings(commandPath, ...(hasSubcommandFlagContractsForCommand(leaf) ? [leaf] : []));
   const words: string[] = [];
   const options = new Map<string, string[]>();
   let index = 0;
@@ -86,4 +100,23 @@ export function readCommandInvocation(argv: readonly string[]): CommandInvocatio
   words.push(...tokens.slice(index + 1));
   if (INFORMATION_FLAGS.some((flag) => options.has(flag))) return { operation: "help", operands: words, options };
   return { operation: resolvePmCommandOperation(commandPath), operands: words.slice(commandPath.split(" ").length), options };
+}
+
+/**
+ * The options a handler received, by the flags that give them. A key counts as its
+ * flag in every spelling the command declares: `text` and `add` of `comments`, and
+ * `fix_managed_state` as well as `fixManagedState`.
+ */
+export function readHandlerOptions(operation: string, options: Readonly<Record<string, unknown>>): Map<string, readonly string[]> {
+  const spellings = readOptionSpellings(operation);
+  const given = new Map<string, readonly string[]>();
+  for (const [key, value] of Object.entries(options)) {
+    if (value === undefined || value === null || (Array.isArray(value) && value.length === 0)) continue;
+    const name = key.replaceAll(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`).replaceAll("_", "-");
+    const spelling = value === false ? `--no-${name}` : `--${name}`;
+    const flag = spellings.get(spelling)?.flag ?? spelling;
+    const values = typeof value === "boolean" ? [] : (Array.isArray(value) ? value : [value]).map(String);
+    given.set(flag, [...(given.get(flag) ?? []), ...values]);
+  }
+  return given;
 }

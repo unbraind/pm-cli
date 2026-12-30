@@ -9,6 +9,7 @@
  * Not a write to a project: the global settings and queues of pm, and the caches
  * that every read may refresh.
  */
+import { normalize } from "node:path";
 import { defaultConfigScope } from "../../core/config/positional-value.js";
 import type { CommandInvocation } from "./command-invocation.js";
 import { resolveSubcommandFlagContractsForCommand } from "./flag-contracts.js";
@@ -26,10 +27,16 @@ export type CommandWriteTarget =
       operand?: string;
       /** Folder given with `--workspace`. */
       workspace?: string;
+      /** Whether a new tracker also gets its merge drivers installed in the checkout around it. */
+      mergeFence: boolean;
     }
   | {
       /** The Git checkout `pm merge install` configures. */
       kind: "checkout";
+    }
+  | {
+      /** The merge drivers of the checkout around the tracker, when they are installed there: they list its type folders. */
+      kind: "merge-fence";
     }
   | {
       /** A file or folder the command names. */
@@ -41,15 +48,20 @@ export type CommandWriteTarget =
 /** What a rule reads: the operands behind the declared words, and the options. */
 type RuleInput = Pick<CommandInvocation, "operands" | "options">;
 
-/** What one command writes for the given operands and options. */
-type WriteRule = (input: RuleInput) => readonly CommandWriteTarget[];
+/** What one command writes for the given operands and options; undefined for a subcommand it does not know. */
+type WriteRule = (input: RuleInput) => readonly CommandWriteTarget[] | undefined;
 
 const NOTHING: readonly CommandWriteTarget[] = [];
 const TRACKER: readonly CommandWriteTarget[] = [{ kind: "tracker" }];
 
-/** Whether one of the flags is given, with or without a value. */
+/** Whether one of the flags is given in any way. It decides where the flag adds a write. */
 function has({ options }: RuleInput, ...flags: readonly string[]): boolean {
   return flags.some((flag) => options.has(flag));
+}
+
+/** Whether one of the switches is on, as a handler reads it. It decides where the switch takes a write away. */
+function isOn({ options }: RuleInput, ...flags: readonly string[]): boolean {
+  return flags.some((flag) => options.get(flag)?.length === 0);
 }
 
 /** The last value given for a flag. */
@@ -62,14 +74,21 @@ function actionOf({ operands }: RuleInput): string {
   return (operands[0] ?? "").trim().toLowerCase();
 }
 
+/** A place named by a path as it is given. */
+function place(path: string): readonly CommandWriteTarget[] {
+  return [{ kind: "path", path }];
+}
+
 /** The file a flag names, when it is given. */
 function writtenFile(input: RuleInput, flag: string): readonly CommandWriteTarget[] {
   const path = valueOf(input, flag);
-  return path === undefined ? NOTHING : [{ kind: "path", path }];
+  return path === undefined ? NOTHING : place(path);
 }
 
 const reads: WriteRule = () => NOTHING;
 const writes: WriteRule = () => TRACKER;
+/** A name that only groups commands: alone it prints help, and a subcommand nobody declares stays unknown. */
+const group: WriteRule = ({ operands }) => (operands.length === 0 ? NOTHING : undefined);
 
 /** Writes to the tracker when the condition holds. */
 function writesWhen(condition: (input: RuleInput) => boolean): WriteRule {
@@ -81,7 +100,7 @@ function writesWith(...flags: readonly string[]): WriteRule {
   return writesWhen((input) => has(input, ...flags));
 }
 
-const writesUnlessDryRun = writesWhen((input) => !has(input, "--dry-run"));
+const writesUnlessDryRun = writesWhen((input) => !isOn(input, "--dry-run"));
 
 /** A command whose first operand names an action: the listed actions only read, every other one writes. */
 function writesExcept(readActions: readonly string[], otherwise: WriteRule = writes): WriteRule {
@@ -102,69 +121,86 @@ const config: WriteRule = ({ operands: [first = "", second] }) => {
 };
 
 /** Schema actions whose handler writes nothing with `--dry-run`; the other writing actions refuse the flag or ignore it. */
-const PREVIEWED_SCHEMA_ACTIONS = ["rename-type", "rename-field", "remap-status", "policy-put", "policy-remove", "policy-mode"];
-const schema = writesExcept(["", "list", "show", "show-status", "list-fields", "show-field", "policies", "policy-check", "policy-presets"], (input) => {
-  if (actionOf(input) === "add-type" && has(input, "--infer")) return has(input, "--apply") ? TRACKER : NOTHING;
-  return PREVIEWED_SCHEMA_ACTIONS.includes(actionOf(input)) ? writesUnlessDryRun(input) : TRACKER;
+const PREVIEWED_SCHEMA_ACTIONS = ["policy-mode", "policy-put", "policy-remove", "remap-status", "rename-field", "rename-type"];
+/** Every other schema action that writes. Any other word is the name of a type to add (`pm schema Bug`). */
+const SCHEMA_WRITES = ["add-field", "add-status", "apply-preset", "policy-approve", "remove-field", "remove-status", "remove-type"];
+/** A type has a folder, which the merge drivers of the checkout list. */
+const TYPE_CHANGE: readonly CommandWriteTarget[] = [...TRACKER, { kind: "merge-fence" }];
+const schema = writesExcept(["", "list", "list-fields", "policies", "policy-check", "policy-presets", "show", "show-field", "show-status"], (input) => {
+  const action = actionOf(input);
+  if (PREVIEWED_SCHEMA_ACTIONS.includes(action)) return writesUnlessDryRun(input);
+  if (SCHEMA_WRITES.includes(action)) return action === "remove-type" ? TYPE_CHANGE : TRACKER;
+  if (isOn(input, "--infer")) return has(input, "--apply") ? TRACKER : NOTHING;
+  return TYPE_CHANGE;
 });
+
+/** What a merge driver writes: the merged file, and for an item a receipt in the checkout and beside the item. It has no preview. */
+function mergeDriverTargets(input: RuleInput): readonly CommandWriteTarget[] {
+  const [, artifact, , ours = "."] = input.operands;
+  const itemPath = artifact?.trim().toLowerCase() === "item" ? valueOf(input, "--item-path") : undefined;
+  return [...place(valueOf(input, "--output") ?? ours), ...(itemPath === undefined ? [] : [...place("."), ...place(itemPath)])];
+}
 
 const merge: WriteRule = (input) => {
   if (actionOf(input) === "report") return NOTHING;
-  if (actionOf(input) === "driver") {
-    // Git runs the driver in the checkout: it writes the merged file, and a receipt beside the item. It has no preview.
-    const itemPath = valueOf(input, "--item-path");
-    return [".", valueOf(input, "--output") ?? input.operands[3] ?? ".", ...(itemPath === undefined ? [] : [itemPath])].map((path) => ({ kind: "path", path }));
-  }
-  if (has(input, "--dry-run")) return NOTHING;
+  if (actionOf(input) === "driver") return mergeDriverTargets(input);
+  if (isOn(input, "--dry-run")) return NOTHING;
   return actionOf(input) === "install" ? [{ kind: "checkout" }] : TRACKER;
 };
 
-/** Package actions that only read, whatever scope they are given. */
-const PACKAGE_READS = ["explore", "list", "inventory", "catalog", "reload"];
-const PACKAGE_ACTIONS = [...PACKAGE_READS, "init", "scaffold", "install", "uninstall", "describe", "doctor", "manage", "adopt", "adopt-all", "activate", "deactivate", "migrate", "upgrade"];
-
-/** The action of a package command, given as an operand or in the older form as a flag, and the operands behind it. */
-function packageAction(input: RuleInput): { action: string; target: string | undefined } {
-  if (PACKAGE_ACTIONS.includes(actionOf(input))) return { action: actionOf(input), target: input.operands[1] };
-  const flag = PACKAGE_ACTIONS.find((action) => has(input, `--${action}`));
-  return { action: flag ?? actionOf(input), target: input.operands[0] };
-}
-
 /** Installed packages belong to the selected tracker, or to the global folder, which is no project. */
-const packageState: WriteRule = (input) => (has(input, "--global") ? NOTHING : TRACKER);
+const packageState = (input: RuleInput): readonly CommandWriteTarget[] => (isOn(input, "--global") ? NOTHING : TRACKER);
+const packageRepair = (input: RuleInput): readonly CommandWriteTarget[] => (has(input, "--fix-managed-state") ? packageState(input) : NOTHING);
+/** The handler takes the folder without blanks around it, and resolves it before it follows a link. */
+const scaffold = (_: RuleInput, target = "."): readonly CommandWriteTarget[] => place(normalize(target.trim()));
 
-/** Package actions with a rule of their own; every other one changes the state of the installed packages. */
-const PACKAGE_RULES: Readonly<Record<string, (input: RuleInput, target: string | undefined) => readonly CommandWriteTarget[]>> = {
-  "": (input) => (has(input, "--fix-managed-state") ? packageState(input) : NOTHING),
-  describe: (input) => writtenFile(input, "--output"),
-  doctor: (input) => (has(input, "--fix-managed-state") ? packageState(input) : NOTHING),
-  init: (_, target = ".") => [{ kind: "path", path: target }],
-  install: (input) => (has(input, "--dry-run") ? NOTHING : packageState(input)),
-  manage: (input) => (has(input, "--fix-managed-state") ? packageState(input) : NOTHING),
+/** What each package action writes, given the operand behind it. A package command without an action lists what there is. */
+const PACKAGE_ACTIONS: Readonly<Record<string, (input: RuleInput, target?: string) => readonly CommandWriteTarget[]>> = {
+  "": packageRepair,
+  activate: packageState,
+  adopt: packageState,
+  "adopt-all": packageState,
+  catalog: () => NOTHING,
+  deactivate: packageState,
+  describe: (input) => (has(input, "--output") ? place(normalize(valueOf(input, "--output")!.trim())) : NOTHING),
+  doctor: packageRepair,
+  explore: () => NOTHING,
+  init: scaffold,
+  install: (input) => (isOn(input, "--dry-run") ? NOTHING : packageState(input)),
+  inventory: () => NOTHING,
+  list: () => NOTHING,
+  manage: packageRepair,
   // The state of migrations belongs to the tracker, also for packages of the global scope.
-  migrate: writesUnlessDryRun,
-  scaffold: (_, target = ".") => [{ kind: "path", path: target }],
-  upgrade: (input) => (has(input, "--cli-only", "--dry-run") ? NOTHING : packageState(input)),
+  migrate: (input) => (isOn(input, "--dry-run") ? NOTHING : TRACKER),
+  reload: () => NOTHING,
+  scaffold,
+  uninstall: packageState,
+  upgrade: (input) => (isOn(input, "--cli-only", "--dry-run") ? NOTHING : packageState(input)),
 };
 
+/** An action stands behind the noun, or is a flag of the older form, which wins over a target of the same name. */
 const packages: WriteRule = (input) => {
-  const { action, target } = packageAction(input);
-  if (PACKAGE_READS.includes(action)) return NOTHING;
-  return Object.hasOwn(PACKAGE_RULES, action) ? PACKAGE_RULES[action]!(input, target) : packageState(input);
+  const [first = "", second] = input.operands;
+  const flags = Object.keys(PACKAGE_ACTIONS).filter((action) => has(input, `--${action}`));
+  const isSubcommand = Object.hasOwn(PACKAGE_ACTIONS, first) && first !== "";
+  const actions = isSubcommand ? [first, ...flags] : flags.length > 0 ? flags : [actionOf(input)];
+  return actions.flatMap((action) => (Object.hasOwn(PACKAGE_ACTIONS, action) ? PACKAGE_ACTIONS[action]!(input, isSubcommand ? second : input.operands[0]) : packageState(input)));
 };
 
 /** Forms of `changelog generate` that print instead of writing the changelog. */
-const CHANGELOG_PRINTS = ["--check", "--check-pending", "--check-preview", "--stdout", "--summary", "--changelog-json", "--suggest-semver"];
+const CHANGELOG_PRINTS = ["audit-evidence", "changelog-json", "check", "check-pending", "check-preview", "stdout", "suggest-semver", "summary"].map((name) => `--${name}`);
 /** The installed pm-changelog package: it writes files of the current folder, or records in the tracker. */
 const changelog: WriteRule = (input) => {
   const receipts = writtenFile(input, "--export-change-receipts");
   const action = actionOf(input);
+  // Receipts are all that a run writes which exports them.
+  if (receipts.length > 0) return receipts;
   if (action === "generate") {
-    const prints = has(input, ...CHANGELOG_PRINTS) || valueOf(input, "--format") === "json";
-    return prints ? receipts : [...receipts, { kind: "path", path: valueOf(input, "--output") ?? "CHANGELOG.md" }];
+    const prints = isOn(input, ...CHANGELOG_PRINTS) || valueOf(input, "--format")?.trim().toLowerCase() === "json";
+    return prints ? NOTHING : place(valueOf(input, "--output") ?? "CHANGELOG.md");
   }
-  if (action === "export") return [...receipts, ...writtenFile(input, "--output"), ...input.operands.slice(1, 2).map((path) => ({ kind: "path" as const, path }))];
-  if (["", "audit", "contracts", "drift", "upgrades"].includes(action) || (action === "corrections" && input.operands[1] !== "append")) return receipts;
+  if (action === "export") return [...writtenFile(input, "--output"), ...input.operands.slice(1, 2).flatMap(place)];
+  if (["", "audit", "contracts", "drift", "upgrades"].includes(action) || (action === "corrections" && input.operands[1] !== "append")) return NOTHING;
   return TRACKER;
 };
 
@@ -174,7 +210,7 @@ function recordsObservation(input: RuleInput): boolean {
   if (document === undefined) return false;
   try {
     const { observe } = JSON.parse(document) as { observe?: unknown };
-    return observe !== undefined;
+    return observe !== undefined && !(Array.isArray(observe) && observe.length === 0);
   } catch {
     return true;
   }
@@ -185,12 +221,14 @@ const COMMAND_WRITE_RULES: ReadonlyMap<string, WriteRule> = new Map<string, Writ
   ...[
     "activity", "aggregate", "calendar", "comments-audit", "completion", "completion-statuses", "completion-tags", "completion-types",
     "context", "contracts", "dedupe-audit", "deps", "duplicates", "eval", "events", "files lookup", "get", "guide", "help", "history",
-    "item", "list", "list-all", "list-blocked", "list-canceled", "list-closed", "list-draft", "list-in-progress", "list-open", "next",
-    "ops", "search", "search-advanced", "telemetry", "workspace", "workspace position",
+    "list", "list-all", "list-blocked", "list-canceled", "list-closed", "list-draft", "list-in-progress", "list-open", "next",
+    "search", "search-advanced", "telemetry", "workspace position",
   ].map((command) => [command, reads] as const),
+  ...["item", "ops", "workspace"].map((command) => [command, group] as const),
   ...[
     "append", "beads import", "claim", "close", "close-task", "copy", "create", "event", "item reopen", "meet", "pause-task", "reindex",
-    "release", "remind", "restore", "start-task", "test-all", "test-runs-worker", "update",
+    "release", "remind", "restore", "start-task", "test-all", "test-runs-worker",
+    "todos import", "update",
   ].map((command) => [command, writes] as const),
   ...[
     "close-many", "delete", "gc", "history-author-acknowledge", "history-compact", "history-redact", "history-repair", "item complete",
@@ -203,15 +241,15 @@ const COMMAND_WRITE_RULES: ReadonlyMap<string, WriteRule> = new Map<string, Writ
   ["changelog", changelog],
   ["comments", annotation],
   ["config", config],
-  ["dedupe-merge", writesWhen((input) => has(input, "--apply") && !has(input, "--dry-run"))],
+  ["dedupe-merge", writesWhen((input) => has(input, "--apply") && !isOn(input, "--dry-run"))],
   ["docs", linkedArtifact],
   ["files", linkedArtifact],
   ["files discover", writesWith("--apply")],
   ["focus", writesWhen((input) => input.operands.length > 0 || has(input, "--clear"))],
   ["graph", writesWith("--clear", "--rebuild", "--save-baseline")],
-  ["health", writesWith("--refresh-vectors")],
+  ["health", writesWhen((input) => has(input, "--refresh-vectors") && !(isOn(input, "--skip-vectors") && !has(input, "--full")))],
   ["history-attest", (input) => writtenFile(input, "--output")],
-  ["init", (input) => [{ kind: "init", operand: input.operands[0], workspace: valueOf(input, "--workspace") }]],
+  ["init", (input) => [{ kind: "init", operand: input.operands[0], workspace: valueOf(input, "--workspace"), mergeFence: !isOn(input, "--no-merge-fence") && valueOf(input, "--agent-guidance") !== "status" }]],
   ["learnings", annotation],
   ["merge", merge],
   ["normalize", writesWith("--apply")],
@@ -225,10 +263,15 @@ const COMMAND_WRITE_RULES: ReadonlyMap<string, WriteRule> = new Map<string, Writ
   ["test", writesWith("--acknowledge-linked-tests", "--add", "--add-json", "--background", "--measure", "--remove", "--remove-index", "--run", "--update", "--update-index")],
   // `list` and `status` settle the record of a run whose worker is gone.
   ["test-runs", writesExcept(["logs"])],
-  ["validate", writesWhen((input) => has(input, "--auto-fix", "--prune-missing") && !has(input, "--dry-run"))],
+  // The Markdown files go to a folder below the current one.
+  ["todos export", (input) => place(valueOf(input, "--folder") ?? ".pm/todos")],
+  ["validate", writesWhen((input) => has(input, "--auto-fix", "--prune-missing") && !isOn(input, "--dry-run"))],
   // Creating and deleting a snapshot accept `--dry-run` and write all the same.
   ["workspace snapshot", writesExcept(["", "inspect", "list"], (input) => (actionOf(input) === "restore" ? writesUnlessDryRun(input) : TRACKER))],
 ]);
+
+/** Commands whose rule also judges their subcommands, which run as commands of their own. */
+const COMMAND_FAMILIES = new Set(["changelog", "package", "templates", "test-runs"]);
 
 /** Other names of the same command, as words in front of its operands. */
 const COMMAND_WORDS: Readonly<Record<string, readonly string[]>> = {
@@ -247,10 +290,13 @@ const COMMAND_WORDS: Readonly<Record<string, readonly string[]>> = {
  */
 export function resolveCommandWriteTargets({ operation, operands, options }: CommandInvocation): readonly CommandWriteTarget[] | undefined {
   const [first = "", ...others] = operation.split(" ");
-  const words = [...(Object.hasOwn(COMMAND_WORDS, first) ? COMMAND_WORDS[first]! : [first]), ...others, ...operands];
+  const command = [...(Object.hasOwn(COMMAND_WORDS, first) ? COMMAND_WORDS[first]! : [first]), ...others];
+  const words = [...command, ...operands];
   for (let length = Math.min(words.length, 2); length > 0; length -= 1) {
-    const rule = COMMAND_WRITE_RULES.get(words.slice(0, length).join(" "));
-    if (rule !== undefined) return rule({ operands: words.slice(length), options });
+    const name = words.slice(0, length).join(" ");
+    const rule = COMMAND_WRITE_RULES.get(name);
+    // The rule of a command says nothing about a longer command below it, which a package can add.
+    if (rule !== undefined && (length >= command.length || COMMAND_FAMILIES.has(name))) return rule({ operands: words.slice(length), options });
   }
   return undefined;
 }

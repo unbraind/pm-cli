@@ -49,9 +49,9 @@ by the same rule, from whatever folder it runs:
 | --- | --- |
 | `config set`, `config project set`, `package install` and the other project-scoped package commands, `package migrate`, `upgrade`, `merge reconcile` | the selected tracker |
 | `init` | the folder it is given |
-| `merge install` | the checkout it configures |
-| `changelog generate`, `changelog export --output`, `package init`, `package describe --output`, `history attest --output`, `merge driver` | the file or folder it writes, relative to the current folder |
-| `config global set`, `config set telemetry-tracking`, package commands with `--global`, `upgrade --cli-only`, `telemetry` | none: global settings belong to no project |
+| `merge install`, and `init` when it installs the merge drivers for a new tracker | also the root of the Git repository, whose `.gitattributes` they change |
+| `changelog generate`, `changelog export --output`, `todos export`, `package init`, `package describe --output`, `history attest --output`, `merge driver` | the file or folder it writes, relative to the current folder; a link counts by the place it leads to |
+| `config global set`, `config set telemetry-tracking`, `package install --global` and other changes of global packages, `upgrade --cli-only`, `telemetry` | none: the global folder belongs to no project |
 
 Packages find the project of a tracker with
 `discoverTrackerProjectRuntime({ cwd, path })`, whose result fits the options of
@@ -108,13 +108,15 @@ api.registerExporter("fleet", exportFleet, { read_only: true });
 ```
 
 `runRegisteredCommandForTest` fails when a command that declares `read_only`
-changed a tracker file. Migration: up to 2026.12.29 an older pm ran every command
-of a package in a pinned project. Add the declaration to the commands that only
-read; without it they need the project's own pm.
+changed a tracker file. Migration: up to 2026.12.29 an older pm ran a package
+command that core knew nothing about. Add the declaration to the commands that
+only read; without it they need the project's own pm.
 
-The CLI judges an invocation twice: by the typed arguments before it loads, and
-again by the operands and options the handler receives, after every extension
-override. The second answer decides.
+The CLI judges an invocation twice. Before it loads, it refuses what the typed
+arguments say is a write, so that an option only a newer pm knows leads to a
+useful answer. When the command is dispatched, it judges the operands and options
+the handler receives, after every extension override. A package handler is judged
+by the tracker its `context.sdk` is bound to.
 
 ### What an older pm leaves out beside a read
 
@@ -122,7 +124,7 @@ A read in such a project changes no item, history, setting or package state. pm
 leaves out what it would do on its own beside the command: it runs no pending
 package migration and names them in the warning
 `extension_migrations_left_pending:<layer>:<package>:<id>`, it creates no missing
-history stream, and it selects no item format. The project's own pm does all of this with its next command. Caches
+history stream, and it selects no item format. The project's own pm does this when a command there needs it. Caches
 that every read refreshes are kept up to date.
 
 ## Host-environment fault boundary

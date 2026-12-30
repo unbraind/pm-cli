@@ -4,6 +4,7 @@
  * Assembles executable core and package contracts into bounded discovery
  * projections shared by CLI, SDK, and MCP consumers.
  */
+import { publishReadOnlyDeclaration } from "../../core/extensions/command-visibility-tier.js";
 import { PM_TOOL_PARAMETER_PROPERTIES } from "./tool-parameter-tables.js";
 import {
   resolveExtensionFlagValueContract,
@@ -1378,7 +1379,7 @@ function collectExtensionFlagContractsByCommand(
 
 /** Publish what a package declares about a reading command, with universal controls only for structured read output. */
 function extensionReadDiscovery(definition: RegisteredExtensionCommandDefinition, flags: CliFlagContract[]): Pick<ExtensionCommandContract, "flags" | "read_only" | "read_output"> {
-  const readOnly = definition.read_only === true ? { read_only: true as const } : {};
+  const readOnly = publishReadOnlyDeclaration(definition);
   if (definition.read_output === undefined) return { ...readOnly, flags };
   return {
     ...readOnly,

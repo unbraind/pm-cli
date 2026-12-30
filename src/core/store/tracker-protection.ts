@@ -6,8 +6,9 @@
  * runs there; what pm itself would add beside the read is left out (pm-cqbh53).
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import path from "node:path";
+import { resolvePhysicalPath } from "./paths.js";
 
+/** Places of the protected trackers, with every link followed, so each name of a tracker counts. */
 const protectedRoots = new AsyncLocalStorage<Set<string>>();
 
 /** Run one invocation with a set of protected trackers of its own. */
@@ -17,10 +18,11 @@ export function runWithTrackerProtection<T>(run: () => T): T {
 
 /** Leave a tracker unchanged for the rest of this invocation. */
 export function protectTracker(pmRoot: string): void {
-  protectedRoots.getStore()?.add(path.resolve(pmRoot));
+  protectedRoots.getStore()?.add(resolvePhysicalPath(pmRoot));
 }
 
 /** Whether this invocation has to leave a tracker unchanged. */
 export function isTrackerProtected(pmRoot: string): boolean {
-  return protectedRoots.getStore()?.has(path.resolve(pmRoot)) === true;
+  const roots = protectedRoots.getStore();
+  return roots !== undefined && roots.size > 0 && roots.has(resolvePhysicalPath(pmRoot));
 }
