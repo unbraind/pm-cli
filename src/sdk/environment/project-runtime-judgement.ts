@@ -19,6 +19,9 @@ import {
   type ProjectRuntimeVersionPin,
 } from "./project-runtime-pins.js";
 
+/** The error a refusal throws, for hosts that catch it without loading more of the SDK. */
+export { PmCliError };
+
 /** Structured result returned by the read-only compatibility probe. */
 export interface ProjectRuntimeCompatibilityResult {
   /** Whether the invocation can write with the active runtime. */

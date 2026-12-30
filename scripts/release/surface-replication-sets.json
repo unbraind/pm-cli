@@ -960,9 +960,17 @@
           "contains_all": ["runRuntimeCompatibleCli"]
         },
         {
-          "path": "src/cli/runtime-compatibility-boundary.ts",
+          "path": "src/cli/runtime/typed-invocation-projects.ts",
           "contains_all": [
             "assertProjectRuntimeJudgement",
+            "resolveCommandWriteTargets"
+          ]
+        },
+        {
+          "path": "src/cli/runtime-compatibility-boundary.ts",
+          "contains_all": [
+            "judgeProjectRuntime",
+            "judgeTypedInvocation",
             "formatPmCliErrorForJson"
           ]
         },

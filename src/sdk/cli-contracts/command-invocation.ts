@@ -128,13 +128,13 @@ export function readCommandInvocation(argv: readonly string[]): CommandInvocatio
  * is no literal `true`.
  */
 export function readHandlerOptions(operation: string, options: Readonly<Record<string, unknown>>): Map<string, readonly string[]> {
-  const spellings = readOptionSpellings(operation);
+  const flags = new Map([...GLOBAL_FLAG_CONTRACTS, ...resolveSubcommandFlagContractsForCommand(operation)].flatMap((contract) => cliFlagContractSpellings([contract]).map((spelling) => [spelling, contract.flag] as const)));
   const given = new Map<string, readonly string[]>();
   for (const [key, value] of Object.entries(options)) {
     if (value === undefined || value === null || (Array.isArray(value) && value.length === 0)) continue;
     const name = key.replaceAll(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`).replaceAll("_", "-");
     const spelling = value === false ? `--no-${name}` : `--${name}`;
-    const flag = spellings.get(spelling)?.flag ?? spelling;
+    const flag = flags.get(spelling) ?? spelling;
     const isSwitch = typeof value === "boolean" && /^[a-zA-Z0-9]+$/u.test(key) && flag === spelling;
     const values = isSwitch ? [] : (Array.isArray(value) ? value : [value]).map(String);
     given.set(flag, [...(given.get(flag) ?? []), ...values]);

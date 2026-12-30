@@ -3,7 +3,8 @@ import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resolveTypedInvocationProjects, runRuntimeCompatibleCli } from "../../../src/cli/runtime-compatibility-boundary.js";
+import { runRuntimeCompatibleCli } from "../../../src/cli/runtime-compatibility-boundary.js";
+import { resolveTypedInvocationProjects } from "../../../src/cli/runtime/typed-invocation-projects.js";
 import { PmCliError } from "../../../src/sdk/runtime-primitives.js";
 
 const newerPin = {
@@ -157,6 +158,21 @@ describe("CLI runtime compatibility boundary", () => {
     expect(resolveTypedInvocationProjects(free, ["init", "--workspace", pinned, "--path", pinned])).toBeUndefined();
     const run = vi.fn(async () => undefined);
     await runRuntimeCompatibleCli({ executingVersion: "2026.8.7", cwd: pinned, argv: ["comments", "a", "--id", "b", "--add", "x"], allowStale: false, run, writeError: vi.fn() });
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it("leaves a selection that cannot be looked up to the command", async () => {
+    const pinned = await folder(newerPin);
+    const options = { executingVersion: "2026.8.7", cwd: pinned, argv: ["create", "Task", "x"], allowStale: false, writeError: vi.fn() };
+    const unreadable = vi.spyOn(path, "dirname").mockImplementation(() => {
+      throw new Error("unreadable");
+    });
+    const run = vi.fn(async () => undefined);
+    try {
+      await runRuntimeCompatibleCli({ ...options, run });
+    } finally {
+      unreadable.mockRestore();
+    }
     expect(run).toHaveBeenCalledOnce();
   });
 
