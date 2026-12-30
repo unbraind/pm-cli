@@ -24,7 +24,7 @@ import { ANNOTATION_OPTION_REFUSAL_CODE, repairAnnotationOptionRecovery } from "
 import { STRICT_CREATE_CLEAR_REFUSAL_REASON, repairStrictCreateClearRecovery } from "./runtime/strict-create-clear-retry.js";
 import { CLOSE_FIELDS_REFUSAL_CODE, repairCloseFieldsRecovery } from "./runtime/close-fields-retry.js";
 import { admitDispatchedCommand, protectIncompatibleTracker } from "./runtime/command-target-compatibility.js";
-import { runWithTrackerProtection } from "../sdk/runtime-primitives.js";
+import { WORKSPACE_HISTORY_ID, runWithTrackerProtection } from "../sdk/runtime-primitives.js";
 import { MISSING_OPTIONS_REFUSAL_CODE, type ParsedCommandOptions, repairMissingOptionsRecovery } from "./runtime/missing-options-retry.js";
 import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { applyInvocationAuthorOverride } from "../sdk/invocation-author.js";
@@ -1610,9 +1610,11 @@ async function recordActiveDeprecatedAliasUsage(rootProgram: Command): Promise<v
  * block no command either. The command itself is judged when it is dispatched, by
  * what its handler receives.
  */
-async function prepareTypedTracker(commandPath: string, options: Record<string, unknown>, pmRoot: string, decision: PreflightRuntimeDecision): Promise<{ trackerProtected: boolean; enforcesMigrations: boolean }> {
+async function prepareTypedTracker(commandPath: string, args: readonly string[], options: Record<string, unknown>, pmRoot: string, decision: PreflightRuntimeDecision): Promise<{ trackerProtected: boolean; enforcesMigrations: boolean }> {
   const trackerProtected = protectIncompatibleTracker(CLI_VERSION, pmRoot);
-  if (!trackerProtected) await enforceItemFormatWriteGateAndPreflightMigration(commandPath, options, pmRoot, decision);
+  // A restore of the governed documents writes no item, and the pin would meet the very change it undoes (GH-1944).
+  const restoresDocuments = commandPath.endsWith("restore") && args[0] === WORKSPACE_HISTORY_ID;
+  if (!trackerProtected && !restoresDocuments) await enforceItemFormatWriteGateAndPreflightMigration(commandPath, options, pmRoot, decision);
   return { trackerProtected, enforcesMigrations: decision.enforce_mandatory_migration_gate && !trackerProtected };
 }
 
@@ -1705,7 +1707,7 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
       });
       await recordActiveDeprecatedAliasUsage(rootProgram);
       await startActiveSentryCommandTracing(commandPath, commandArgs, commandOptions);
-      await prepareTypedTracker(commandPath, commandOptions, fallbackPmRoot, defaultPreflightDecision());
+      await prepareTypedTracker(commandPath, commandArgs, commandOptions, fallbackPmRoot, defaultPreflightDecision());
       await enforceMutationGuardPreflight(commandPath, commandArgs, commandOptions, globalOptions, fallbackPmRoot);
       await bindInvocationExpectedRevisions({ command: actionCommand, commandPath, commandArgs, commandOptions, expectHash: bootstrapGlobalOptions.expectHash, pmRoot: fallbackPmRoot, globalOptions });
       return;
@@ -1766,7 +1768,7 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, rawGlobalOptions);
     const preflightDecision = preflightOverride.decision;
 
-    const { trackerProtected, enforcesMigrations } = await prepareTypedTracker(commandPath, commandOptions, runtimeExtensions.pmRoot, preflightDecision);
+    const { trackerProtected, enforcesMigrations } = await prepareTypedTracker(commandPath, commandArgs, commandOptions, runtimeExtensions.pmRoot, preflightDecision);
     await enforceMutationGuardPreflight(commandPath, commandArgs, commandOptions, globalOptions, runtimeExtensions.pmRoot);
     // Bind the user-supplied guard: an extension parser/preflight override cannot drop it from global options.
     // Overrides that rewrote the tracker or arguments refuse a guard; otherwise every view is the typed one.

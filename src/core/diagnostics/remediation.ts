@@ -343,6 +343,24 @@ export const REMEDIATION_REGISTRY: readonly RemediationEntry[] = Object.freeze([
       "Neither history repair can keep this stream (details.repair_refusals names both refusal reasons). Inspect it: a record that no longer matches its seal, or a malformed chain, needs the item's own stream restored from version control or a backup; a stream entry that is a link (reason stream_not_regular_file) needs the item's own stream restored as a regular file. Then run pm history <id> --verify --strict-exit.",
   },
   {
+    code: "history_drift_workspace_state_mismatch",
+    command: "pm history repair _workspace --dry-run",
+    summary:
+      "A workspace document such as settings.json was changed outside pm. The preview names what differs; without --dry-run the document on disk becomes the latest recorded state. pm restore _workspace <timestamp-or-version> writes the recorded one back instead.",
+  },
+  {
+    code: "history_drift_workspace_state_missing",
+    command: "pm restore _workspace <timestamp-or-version>",
+    summary:
+      "A recorded workspace document no longer exists; write it back from the version of the history that holds it (pm history _workspace lists them).",
+  },
+  {
+    code: "history_drift_workspace_state_unreadable",
+    command: "pm restore _workspace <timestamp-or-version>",
+    summary:
+      "A workspace document is no valid JSON; correct the file, or write the recorded one back from the history (pm history _workspace lists the versions).",
+  },
+  {
     code: "history_drift_version_skew",
     command: "npm install -g @unbrained/pm-cli@latest",
     summary:
@@ -612,6 +630,22 @@ export const REMEDIATION_REGISTRY: readonly RemediationEntry[] = Object.freeze([
     command: "pm history-repair <id>",
     summary:
       "Re-anchor the history chains of the items with a broken history chain.",
+  },
+  {
+    code: "validate_history_drift_workspace_state_mismatches",
+    command: "pm history repair _workspace --dry-run",
+    summary:
+      "A workspace document such as settings.json was changed outside pm; preview the difference, then record it without --dry-run or write the recorded one back with pm restore _workspace <timestamp-or-version>.",
+  },
+  {
+    code: "validate_history_drift_workspace_state_missing",
+    command: "pm restore _workspace <timestamp-or-version>",
+    summary: "Write a recorded workspace document that no longer exists back from the history.",
+  },
+  {
+    code: "validate_history_drift_workspace_state_unreadable",
+    command: "pm restore _workspace <timestamp-or-version>",
+    summary: "Correct a workspace document that is no valid JSON, or write the recorded one back from the history.",
   },
   {
     code: "validate_history_drift_version_skews",

@@ -66,6 +66,9 @@ import type {
   ItemDocument,
   ItemMetadata,
 } from "../../types/index.js";
+import type { WorkspaceDocumentChange } from "../../core/history/workspace-documents.js";
+import { WORKSPACE_HISTORY_ID } from "../../core/history/workspace-history.js";
+import { restoreRecordedWorkspaceDocuments } from "../history/workspace-documents.js";
 import { redactOptionalIdentityCredentials } from "../../core/shared/url-credentials.js";
 
 interface ResolvedRestoreSubject {
@@ -126,6 +129,8 @@ export interface RestoreResult {
   };
   /** Value that configures or reports changed fields for this contract. */
   changed_fields: string[];
+  /** Present for `_workspace`: the governed documents, such as settings.json, that were written back. */
+  workspace_documents?: WorkspaceDocumentChange[];
   /** Value that configures or reports warnings for this contract. */
   warnings: string[];
 }
@@ -338,6 +343,7 @@ export async function runRestore(
     typeRegistry.type_to_folder,
   );
   const resolvedId = subject.id;
+  if (resolvedId === WORKSPACE_HISTORY_ID) return restoreRecordedWorkspaceDocuments(target, { pmRoot, settings, author: options.author, message: options.message });
   const { raw: historyRawBeforeLock, entries: history } = await readHistorySnapshot(subject.historyPath, resolvedId);
   if (history.length === 0) {
     throw new PmCliError(

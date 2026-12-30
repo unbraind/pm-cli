@@ -14,6 +14,7 @@ import { advanceItemMutationPreconditions, assertItemMutationPreconditions, hasA
 import { resolveGovernanceKnobs } from "../store/settings.js";
 import type { ItemDocument, PmSettings } from "../../types/index.js";
 import { invalidateHistoryDriftCacheForPath } from "./drift-cache.js";
+import { WORKSPACE_HISTORY_ID, WORKSPACE_HISTORY_LOCK } from "./workspace-history.js";
 import { redactOptionalIdentityCredentials } from "../shared/url-credentials.js";
 
 type LoadedItem = Awaited<ReturnType<typeof readLocatedItem>> & {
@@ -117,6 +118,16 @@ async function assertDeclaredRevisionOnDrift(params: VerifyHistoryRewriteDriftPa
   if (document !== undefined) assertItemMutationPreconditions(params.pmRoot, document, params.subject.id);
 }
 
+/** The lock every writer of a stream holds; a change of settings.json appends to its stream under a lock of its own. */
+export function historySubjectLock(subjectId: string): string {
+  return subjectId === WORKSPACE_HISTORY_ID ? WORKSPACE_HISTORY_LOCK : subjectId;
+}
+
+/** Find the item of a stream; that of the governed documents belongs to none, whatever item bears its name. */
+export async function locateHistorySubjectItem({ pmRoot, subject, settings, typeRegistry }: Pick<VerifyHistoryRewriteDriftParams, "pmRoot" | "subject" | "settings" | "typeRegistry">) {
+  return subject.id === WORKSPACE_HISTORY_ID ? null : locateItem(pmRoot, subject.id, settings.id_prefix, settings.item_format, typeRegistry.type_to_folder);
+}
+
 /** Re-read the history stream and the located item document under the acquired lock and compare both with the pre-lock raw snapshots. Throws PmCliError(CONFLICT) if either diverged while waiting for the lock so the caller surfaces an actionable retry. */
 export async function verifyHistoryRewriteNoDrift(
   params: VerifyHistoryRewriteDriftParams,
@@ -131,13 +142,7 @@ export async function verifyHistoryRewriteNoDrift(
       EXIT_CODE.CONFLICT,
     );
   }
-  const locatedUnderLock = await locateItem(
-    params.pmRoot,
-    params.subject.id,
-    params.settings.id_prefix,
-    params.settings.item_format,
-    params.typeRegistry.type_to_folder,
-  );
+  const locatedUnderLock = await locateHistorySubjectItem(params);
   const loadedItemUnderLock = locatedUnderLock
     ? params.readItem
       ? await params.readItem(locatedUnderLock)
@@ -232,7 +237,7 @@ export async function executeHistoryRewrite(
   ];
   const releaseLock = await acquireLock(
     params.pmRoot,
-    params.subject.id,
+    historySubjectLock(params.subject.id),
     params.settings.locks.ttl_seconds,
     params.author,
     Boolean(params.force),
@@ -256,7 +261,7 @@ export async function executeHistoryRewrite(
     // Re-read only for a declared revision: a recovered (unparseable) item stays rewritable without one.
     if (hasActiveItemRevisionScope(params.pmRoot)) {
       // Re-locate: a rewrite may move the item (legacy Markdown to TOON, or a type folder change).
-      const relocated = await locateItem(params.pmRoot, params.subject.id, params.settings.id_prefix, params.settings.item_format, params.typeRegistry.type_to_folder);
+      const relocated = await locateHistorySubjectItem(params);
       const rewritten = relocated === null
         ? tombstone
         : (await readLocatedItem(relocated, { schema: params.settings.schema })).document;

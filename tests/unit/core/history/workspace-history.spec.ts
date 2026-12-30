@@ -196,7 +196,7 @@ describe("workspace history", () => {
         context: {
           reason: "out_of_band_workspace_state",
           recovery: {
-            next_best_command: "pm history _workspace --verify",
+            next_best_command: expect.stringMatching(/^pm --pm-path .* history repair _workspace --dry-run$/u),
           },
         },
       });

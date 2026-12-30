@@ -1721,7 +1721,22 @@ Workspace-scoped mutations to settings, schema, profiles, init state, and
 extension/package activation are recorded in
 `.agents/pm/history/_workspace.jsonl` using the same patch/hash format.
 `pm activity --id _workspace` lists those events; `pm history _workspace
---verify` verifies the chain. The stream is optional for trackers created before
+--verify` verifies the chain and compares its latest state with the documents on
+disk. When somebody changed a document outside pm, for example `settings.json`
+in an editor, pm refuses the next audited change of it
+(`workspace_history_state_conflict`) until one of these settles it:
+
+```bash
+pm history repair _workspace --dry-run          # name what differs, without the values
+pm history repair _workspace --message "<why>"  # keep it: the documents on disk become the latest state
+pm restore _workspace <timestamp-or-version>    # undo it: write the recorded documents back
+```
+
+Both append one audited event and never rewrite the stream. A repair leaves out
+a document pm cannot use, such as settings that do not match their schema, and
+names it in `warnings`. `pm history repair --all` repairs streams only and never
+takes a changed document over ([pm-gh1944](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1944.toon)).
+The stream is optional for trackers created before
 workspace auditing and is created on the first audited singleton mutation.
 `pm get --at` is the read-only counterpart: it reconstructs a recorded version through the shared restore replay kernel and labels the result so consumers cannot confuse historical state with current state. Checkpoint baselines produced by `history-compact` remain valid reconstruction roots.
 

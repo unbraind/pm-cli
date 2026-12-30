@@ -85,6 +85,10 @@ import {
   type ProvenanceNormalizationReceipt,
 } from "./governance/provenance-health.js";
 
+import { WORKSPACE_HISTORY_ID } from "../core/history/workspace-history.js";
+import type { WorkspaceDocumentsReceipt } from "../core/history/workspace-documents.js";
+import { assertNoWorkspaceRevisionGuard, repairWorkspaceDocuments } from "./history/workspace-documents.js";
+
 // Receipt types named by HistoryRepairResult, exported so consumers can name them directly.
 export type {
   HistoryRepairBridgeReceipt,
@@ -142,6 +146,8 @@ export interface HistoryRepairCommandOptions {
 export interface HistoryRepairResult {
   /** Present when invalid trailing bytes were selected for explicit salvage. */
   salvage?: HistorySalvageReceipt;
+  /** Present for `_workspace`: the governed documents, such as settings.json, whose state on disk became the latest one of the history. */
+  workspace_documents?: WorkspaceDocumentsReceipt;
   /** Present when an append-only repair planned or appended a bridge over chain breaks. */
   bridge?: HistoryRepairBridgeReceipt;
   /** Present when the repair rebuilt a live item's absent or record-less stream from the on-disk item (pm-3os5p6). */
@@ -832,15 +838,30 @@ function collectHistoryRepairWarnings(
   return warnings;
 }
 
-/** Implements run history repair for the public runtime surface of this module. */
+/**
+ * Repair one history stream. For `_workspace` the governed documents on disk,
+ * such as settings.json, become its latest state too, as the file of an item does.
+ */
 export async function runHistoryRepair(
   id: string,
   options: HistoryRepairCommandOptions,
   global: GlobalOptions,
 ): Promise<HistoryRepairResult> {
-  const { pmRoot, settings, typeRegistry } = await resolveHistoryWorkspace(
-    global.path,
-  );
+  const workspace = await resolveHistoryWorkspace(global.path);
+  const { id: subjectId } = await resolveHistorySubject(workspace.pmRoot, id, workspace.settings, workspace.typeRegistry.type_to_folder);
+  if (subjectId === WORKSPACE_HISTORY_ID) assertNoWorkspaceRevisionGuard(workspace.pmRoot, "history-repair");
+  const result = await repairHistoryStream(id, options, workspace);
+  return result.id === WORKSPACE_HISTORY_ID && options.salvageTail !== true && !isEvidenceBoundRepair(options)
+    ? repairWorkspaceDocuments(result, { pmRoot: workspace.pmRoot, settings: workspace.settings, author: options.author, message: options.message })
+    : result;
+}
+
+/** Repair the records of one stream without judging the governed workspace documents. */
+async function repairHistoryStream(
+  id: string,
+  options: HistoryRepairCommandOptions,
+  { pmRoot, settings, typeRegistry }: Awaited<ReturnType<typeof resolveHistoryWorkspace>>,
+): Promise<HistoryRepairResult> {
   const subject = await resolveHistorySubject(
     pmRoot,
     id,
@@ -1239,9 +1260,8 @@ export async function runHistoryRepairAll(
       EXIT_CODE.USAGE,
     );
   }
-  const { pmRoot, settings, typeRegistry } = await resolveHistoryWorkspace(
-    global.path,
-  );
+  const workspace = await resolveHistoryWorkspace(global.path);
+  const { pmRoot, settings, typeRegistry } = workspace;
   const itemReadWarnings: string[] = [];
   const items = await listAllItemMetadataWithBody(
     pmRoot,
@@ -1263,11 +1283,12 @@ export async function runHistoryRepairAll(
   ].sort((left, right) => left.localeCompare(right));
 
   const streams: HistoryRepairAllStreamResult[] = [];
-  const repairWarnings: string[] = [];
+  // A changed settings.json is taken over only by a repair that names it.
+  const repairWarnings: string[] = drift.workspaceStateMismatches.length > 0 ? ["history_workspace_documents_need_explicit_repair"] : [];
   const totals = { repaired: 0, skipped_clean: 0, failed: 0 };
   for (const driftedId of targetedIds) {
     try {
-      const result = await runHistoryRepair(
+      const result = await repairHistoryStream(
         driftedId,
         {
           ...options,
@@ -1278,7 +1299,7 @@ export async function runHistoryRepairAll(
             options.mergeReceiptProof,
           mergeReceiptProofById: undefined,
         },
-        global,
+        workspace,
       );
       /* c8 ignore next -- mixed repaired/clean outcomes depend on live drift composition. */
       const outcome = result.changed ? "repaired" : "skipped_clean";

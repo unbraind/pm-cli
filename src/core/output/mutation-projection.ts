@@ -212,18 +212,16 @@ function projectCompactMutationEnvelope(result: unknown, includeItem: boolean): 
 
 /** Keep lifecycle context, warnings, recovery, and successful follow-up alongside the compact identity. */
 function appendCompactMutationEvidence(result: Record<string, unknown>, item: Record<string, unknown>, compact: Record<string, unknown>): void {
-  const closeReason =
-    typeof result.close_reason === "string"
-      ? result.close_reason
-      : typeof item.close_reason === "string"
-        ? item.close_reason
-        : undefined;
+  const closeReason = [result.close_reason, item.close_reason].find((reason) => typeof reason === "string");
   if (closeReason !== undefined) compact.close_reason = closeReason;
   const recurrence = projectCompactRecurrence(result.recurrence);
   if (recurrence !== null) compact.recurrence = recurrence;
 
-  if (Array.isArray(result.warnings) && result.warnings.length > 0)
-    compact.warnings = result.warnings;
+  // A restore of the workspace history changes documents, no item: the count alone would not say which (GH-1944).
+  for (const key of ["warnings", "workspace_documents"]) {
+    const rows = result[key];
+    if (Array.isArray(rows) && rows.length > 0) compact[key] = rows;
+  }
   // A released claim is the receipt's account of whose ownership the transition removed (GH-1851).
   for (const key of ["recovery", "follow_up", "handoff", "completion", "start", "takeover", "released_claim"]) {
     if (isPlainObject(result[key])) compact[key] = result[key];

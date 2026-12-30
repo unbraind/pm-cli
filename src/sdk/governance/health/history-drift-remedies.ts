@@ -189,7 +189,8 @@ export function rewriteBulkHistoryDriftRemediation(
   remediationMap: Record<string, string>,
 ): void {
   if (BULK_BLOCKING_CODES.some((code) => Object.hasOwn(remediationMap, code))) return;
-  const codes = Object.keys(remediationMap);
+  // A bulk repair leaves changed workspace documents alone, so their remedy stays.
+  const codes = Object.keys(remediationMap).filter((code) => !code.startsWith("history_drift_workspace_state_"));
   const appendOnlyBulk = codes.every((code) => APPEND_ONLY_BULK_CODES.has(code));
   for (const code of codes) {
     if (appendOnlyBulk) {

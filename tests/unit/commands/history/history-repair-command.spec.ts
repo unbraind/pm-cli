@@ -973,6 +973,7 @@ describe("history-repair --all (bulk drift repair)", () => {
           hashMismatches: [skippedId, failedId],
           chainMismatches: [],
           driftedItems: [skippedId, failedId],
+          workspaceStateMismatches: [],
         });
       const originalReadHistorySnapshot = historyReadModule.readHistorySnapshot;
       const readSpy = vi
