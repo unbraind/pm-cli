@@ -6,8 +6,9 @@ status: open
 priority: 3
 tags[2]: schema,update
 created_at: "2026-12-30T05:50:39.971Z"
-updated_at: "2026-12-30T05:50:39.971Z"
+updated_at: "2026-12-30T05:54:57.145Z"
 author: "harness:claude-code"
+estimated_minutes: 45
 acceptance_criteria: "Such an update is refused with a typed code that names the field, before anything is written; the same holds for a field that stores the title or the status"
 parent: pm-doxj
 risk: low

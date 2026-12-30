@@ -6,8 +6,9 @@ status: open
 priority: 1
 tags[4]: agent-ux,"area:mcp","gh:1940",packages
 created_at: "2026-12-30T05:32:43.578Z"
-updated_at: "2026-12-30T05:32:43.578Z"
+updated_at: "2026-12-30T05:54:54.547Z"
 author: "harness:claude-code"
+estimated_minutes: 120
 acceptance_criteria: "pm_run and the SDK action runner take the operands of a package command by the names of its published contract, in their declared order, and args as the short form; the input schema of pm_run declares args and says how to read the inputs of one action; a missing or unknown operand is refused with its name and the MCP form; one test sends a call built from the published contract for every action of an installed package"
 parent: pm-doxj
 risk: medium

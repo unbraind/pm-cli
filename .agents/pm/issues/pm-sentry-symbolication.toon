@@ -6,8 +6,9 @@ status: open
 priority: 1
 tags[3]: observability,release,sentry
 created_at: "2026-12-30T05:50:38.844Z"
-updated_at: "2026-12-30T05:50:38.844Z"
+updated_at: "2026-12-30T05:54:56.389Z"
 author: "harness:claude-code"
+estimated_minutes: 180
 acceptance_criteria: "The bundle files of the published package carry the debug ids whose source maps were uploaded, and the integrity manifest describes these files; a frame keeps the path of the file inside the package and nothing of the path before it; an error of an installed release shows source file and line in Sentry, checked with a real event after the release; the release fails when the packed files carry no debug id"
 parent: pm-doxj
 risk: medium
