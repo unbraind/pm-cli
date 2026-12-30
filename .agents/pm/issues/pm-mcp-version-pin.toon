@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[3]: "area:mcp","area:sdk",runtime-compatibility
 created_at: "2026-12-30T00:52:49.758Z"
-updated_at: "2026-12-30T17:18:47.057Z"
+updated_at: "2026-12-30T17:21:01.019Z"
 closed_at: "2026-12-30T17:16:04.111Z"
 completed_at: "2026-12-30T17:16:04.111Z"
 author: "harness:claude-code"
@@ -30,7 +30,7 @@ comments[3]{created_at,author,text}:
   "2026-12-30T17:01:21.335Z","harness:claude-code","A review before the pull request found fifteen calls the first version misjudged. Nearly all had one cause: the translation of an action into its command read a parameter from another place than the handler does. A handler takes its options from one record and ignores the same name beside it; `assurance`, `graph`, `merge` and `workspace` read one merged record; `focus` and `schema` turn a switch on from either place. The translation now has exactly these readings.\n\nA second spec compares it with the handlers themselves. 472 calls with contradictory parameters run against a tracker of their own. Each call that changes a file has to be refused in a project that pins a newer pm, and each call that runs and changes nothing must not be. Fixed besides: observations of `stats`, a blank output of the merge driver, a package command that declares `read_output`, the global scope given as `scope`, `output` of `describe`, which only the CLI writes, and the missing warning of `pm_discover`.\n\nTwo findings were left. The rule that trusts a package command by its name is older and has an item of its own, pm-declared-by-provider. `events` with a tracker path inside its options reads another tracker without the warning; it changes nothing there.\n"
 learnings[1]{created_at,author,text}:
   "2026-12-30T17:01:23.793Z","harness:claude-code","A second model of what a handler reads is wrong wherever the handler has a habit of its own. Run the real handler on contradictory input and compare what changed on disk with the verdict: that found in one run what a review had to list case by case."
-files[12]:
+files[13]:
   - path: src/mcp/server.ts
     scope: project
     note: tools/call dispatch
@@ -54,6 +54,8 @@ files[12]:
   - path: tests/unit/sdk/environment/action-command.spec.ts
     scope: project
   - path: tests/unit/sdk/environment/dispatched-writes.spec.ts
+    scope: project
+  - path: tests/unit/sdk/environment/pin-admission.spec.ts
     scope: project
   - path: tests/unit/sdk/environment/pinned-clients.spec.ts
     scope: project
