@@ -65,6 +65,11 @@ const HISTORY_REDACT_SENSITIVE_FLAGS = new Set([
   "--replacement",
 ]);
 
+/** Options that make a suggested write run as the identity, and with the ownership override, the refused command ran with. */
+export function callerIdentityArgs(options: { author?: string; force?: boolean }): string[] {
+  return [...(options.author?.trim() ? [`--author=${options.author}`] : []), ...(options.force === true ? ["--force"] : [])];
+}
+
 /** Recognize the leading redaction command after global options, even before flag validation succeeds. */
 export function isHistoryRedactInvocation(
   argv: readonly string[],

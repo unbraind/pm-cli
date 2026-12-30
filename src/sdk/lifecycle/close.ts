@@ -56,7 +56,7 @@ import { nowIso } from "../../core/shared/time.js";
 import { isPmCliErrorDetails } from "../../core/shared/error-details.js";
 import { unicodeSafePrefix } from "../../core/shared/text-normalization.js";
 import type { PmCliErrorDetails, PmCliErrorDetailValue } from "../../core/shared/errors.js";
-import { renderPmCommand, resolvePmCommandScopeArgs } from "../command-line.js";
+import { callerIdentityArgs, renderPmCommand, resolvePmCommandScopeArgs } from "../command-line.js";
 import { mutateItemWithHistoryContextResolver, storedItemOf, type ItemMutationCallback } from "../../core/store/item-store.js";
 import { activeItemRevisionExpectations, itemRevisionConflictGuidance, ownedTransactionCompensation } from "../../core/store/item-mutation-precondition.js";
 
@@ -727,6 +727,7 @@ function applyDuplicateCloseMetadata(
  */
 function suppliedCloseOptionTokens(options: CloseOperationOptions, missingFlags: ReadonlySet<string>): string[] {
   const valued: Array<[string, string | undefined]> = [
+    ["--duplicate-of", options.duplicateOf],
     ["--resolution", options.resolution],
     ["--expected-result", options.expectedResult],
     ["--actual-result", options.actualResult],
@@ -811,11 +812,6 @@ function closeValidationMissingFieldsError(
   });
 }
 
-/** Options that make a suggested write run as the identity, and with the ownership override, the refused close ran with. */
-function callerIdentityTokens(options: Pick<CloseCommandOptions, "author" | "force">): string[] {
-  return [...(options.author?.trim() ? [`--author=${options.author}`] : []), ...(options.force === true ? ["--force"] : [])];
-}
-
 /**
  * Refuse a strict close while a deferred strict-required field still has no
  * value (GH-1713): the deferral let the item be created, never finished. The
@@ -829,7 +825,7 @@ function closeValidationDeferredFieldsError(
   options: Pick<CloseCommandOptions, "author" | "force">,
 ): PmCliError {
   const flags = deferred.map((entry) => deferrableItemFieldByKey(entry.field)!.flag);
-  const updateTokens = [...commandScope, "update", metadata.id, ...callerIdentityTokens(options), ...flags.flatMap((flag) => [flag, "<value>"])];
+  const updateTokens = [...commandScope, "update", metadata.id, ...callerIdentityArgs(options), ...flags.flatMap((flag) => [flag, "<value>"])];
   return new PmCliError(
     `Cannot close item ${metadata.id}: deferred fields still have no value (${deferred.map((entry) => entry.field).join(", ")}). Supply them or use --validate-close warn.`,
     EXIT_CODE.USAGE,
@@ -858,6 +854,33 @@ function collectDeferredFieldCloseWarnings(
 }
 
 /**
+ * Refuse a strict close over children that are still open
+ * (pm-strict-children-refusal): name them, and what can be done about them. Each
+ * child has its own holder, revision and evidence, which this refusal does not
+ * know, so it prints the command that shows them and none that changes them.
+ */
+function closeValidationActiveChildrenError(metadata: ItemMetadata, activeChildIds: readonly string[], context: CloseRetryContext & Pick<CloseMutationContext, "routed">): PmCliError {
+  const { id } = metadata;
+  const list = renderPmCommand([...context.commandScope, "list", "--parent", id]);
+  // No single command stores the other edits of an update and closes over open children.
+  const retry = context.routed ? undefined : repeatClose(id, ["<why the children may stay open>"], context, new Set(["--validate-close"]));
+  let anyway = "store the other fields with an update of their own, then close with pm close, --validate-close warn and the reason why.";
+  if (typeof retry === "string") anyway = `repeat the same SDK close with validateClose "warn" and the reason why; ${retry}.`;
+  else if (retry !== undefined) anyway = `close with the reason why: ${renderPmCommand([...retry, "--validate-close", "warn"])}`;
+  return new PmCliError(`Cannot close item ${id}: active child items remain open (${activeChildIds.join(", ")}).`, EXIT_CODE.USAGE, {
+    code: "close_validation_active_children",
+    required: `Close, cancel or move the open children of ${id}, then repeat the same ${context.routed ? "update" : "close"}.`,
+    why: "The item would say that its work is done while a part of it is still open.",
+    recovery: { next_best_command: list },
+    nextSteps: [
+      `See the open children and who holds them with ${list}`,
+      "Close each finished one with its own evidence (pm close), cancel one that is no longer needed, or give one that belongs elsewhere another parent (pm update --parent).",
+      `Where they may stay open, ${anyway}`,
+    ],
+  });
+}
+
+/**
  * Refuse (strict) or report the linked tests that failed when they last ran
  * (GH-1915). Runs count only while the workspace records them, because
  * otherwise no passing run could take the place of a stored failure, and not
@@ -875,7 +898,7 @@ function collectFailedTestWarnings(
   const failures = readFailedTestRuns({ tests, test_runs: metadata.test_runs }).join(", ");
   if (failures === "") return [];
   const { id } = metadata;
-  const rerun = renderPmCommand([...context.commandScope, "test", id, "--run", ...callerIdentityTokens(context.options)]);
+  const rerun = renderPmCommand([...context.commandScope, "test", id, "--run", ...callerIdentityArgs(context.options)]);
   if (validateCloseMode === "warn") return [`close_linked_test_failed:${id}:${failures}:${rerun}`];
   // The recorded run is a change of the item, so a guard on the revision before it refuses the repeated write.
   const isGuarded = activeItemRevisionExpectations(context.pmRoot)?.length !== 0;
@@ -914,10 +937,7 @@ function collectCloseValidationWarnings(
     }
     if (activeChildIds.length > 0) {
       if (validateCloseMode === "strict") {
-        throw new PmCliError(
-          `Cannot close item ${metadata.id}: active child items remain open (${activeChildIds.join(", ")}). Close, cancel, or re-parent them first${context.routed ? "" : ", or use --validate-close warn"}.`,
-          EXIT_CODE.USAGE,
-        );
+        throw closeValidationActiveChildrenError(metadata, activeChildIds, context);
       }
       warnings.push(
         `close_validation_active_children:${metadata.id}:${activeChildIds.join(",")}`,
@@ -1206,7 +1226,7 @@ export async function planClose(
     options.duplicateOf,
     located.id,
     commandScope,
-    callerIdentityTokens(options),
+    callerIdentityArgs(options),
   );
   // pm-7x8d / pm-9hry / GH-204: when no explicit positional/--reason text is given, derive
   // the close reason from the next-best closure signal instead of hard-blocking

@@ -11,7 +11,7 @@ import {
   withFieldCloseReason,
 } from "./repeated-terminal-state.js";
 import { dropEarlierDuplicateMark, mayUnsetDuplicateMark, readEarlierDuplicateMark } from "./duplicate-mark.js";
-import { clearTerminalEvidence, clearedTerminalEvidenceWarnings, readReturningResults, terminalEvidenceSnapshot, type ItemResults } from "./terminal-evidence.js";
+import { clearTerminalEvidence, clearedTerminalEvidenceWarnings, readReturningState, returnPlanMode, terminalEvidenceSnapshot, type StateBeforeEnd } from "./terminal-evidence.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { resolveClaimPrincipal } from "../../core/shared/author.js";
 import type { ReleasedClaimReceipt } from "../lifecycle-policy.js";
@@ -1364,7 +1364,7 @@ interface UpdateMutationContext {
   /** Whether the same write closes the item, so its closure settles the claim. */
   closing: boolean;
   /** What a return to active work brings back of the results the item held before it ended. */
-  returningResults?: ItemResults | undefined;
+  returningState?: StateBeforeEnd | undefined;
   /** Receives the claim a canceled transition clears from another principal. */
   onReleasedClaim: (receipt: ReleasedClaimReceipt) => void;
   /** Reads what the bulk operation or transaction step around the update says about it, from inside the locked write. */
@@ -2231,7 +2231,7 @@ function applySimpleItemMutations(
 
 type UpdateStatusMutationContext = Pick<
   UpdateMutationContext,
-  "options" | "statusRegistry" | "clearItemMetadataKeys" | "nowIso" | "returningResults"
+  "options" | "statusRegistry" | "clearItemMetadataKeys" | "nowIso" | "returningState"
 >;
 
 function applyStatusMutation(
@@ -2245,7 +2245,7 @@ function applyStatusMutation(
   document.metadata.status = status;
   changedFields.push("status");
   if (!isTerminalStatus(status, context.statusRegistry) && isTerminalStatus(previousStatusNormalized, context.statusRegistry)) {
-    clearTerminalEvidence(document.metadata, changedFields, context.returningResults);
+    clearTerminalEvidence(document.metadata, changedFields, context.returningState);
   }
   if (status === context.statusRegistry.close_status && (document.metadata.closed_at ?? null) === null) {
     document.metadata.closed_at = context.nowIso;
@@ -2337,6 +2337,12 @@ function applyStatusAndCloseReasonMutations(
     delete document.metadata.duplicate_of;
     changedFields.push("duplicate_of", ...Object.keys(mark));
   }
+}
+
+/** Let a plan be changed again when its item goes on after its end, unless a schema field of the update states its mode. */
+function returnToActivePlan(metadata: ItemMetadata, { returningState, statusRegistry }: UpdateMutationContext, previousStatus: string, changedFields: string[]): void {
+  const goesOn = isTerminalStatus(previousStatus, statusRegistry) && !isTerminalStatus(metadata.status, statusRegistry);
+  if (goesOn && !changedFields.includes("plan_mode")) returnPlanMode(metadata, changedFields, returningState?.planMode);
 }
 
 /** Resolve priority and type changes against runtime registries before enforcing type-specific options and recording changed fields. */
@@ -3112,6 +3118,8 @@ function mutateUpdateDocument(
     context,
     changedFields,
   );
+  // A schema field can store the type.
+  returnToActivePlan(document.metadata, context, previousStatusNormalized, changedFields);
   // After every field write, so a schema field storing the assignee cannot claim a canceled item again (pm-tjj008).
   if (
     normalizeStatusInput(document.metadata.status, context.statusRegistry) ===
@@ -3369,7 +3377,7 @@ async function runUpdateWithContext(
       async mutate(document, { storageId }) {
         releasedClaim = undefined;
         const fromStatus = document.metadata.status;
-        const returningResults = await readReturningResults({ pmRoot, id: storageId, from: fromStatus, to: options.status, statusRegistry });
+        const returningState = await readReturningState({ pmRoot, id: storageId, from: fromStatus, to: options.status, statusRegistry });
         const evidenceBefore = terminalEvidenceSnapshot(document.metadata);
         lifecycleTransition = prepareRecurrenceTransition({
           document,
@@ -3410,7 +3418,7 @@ async function runUpdateWithContext(
           author,
           pmRoot,
           closing: execution.closeWith !== undefined,
-          returningResults,
+          returningState,
           attributed,
           onReleasedClaim: (receipt) => {
             releasedClaim = receipt;
@@ -3424,7 +3432,7 @@ async function runUpdateWithContext(
         execution.admit?.(document.metadata);
         // pm-urzubi: judged on the updated metadata, so a start that also drops its blocker is admitted.
         const startWarnings = await admitStartTransition({ pmRoot, settings, metadata: document.metadata, fromStatus, registry: statusRegistry, force: options.force === true });
-        const evidenceWarnings = clearedTerminalEvidenceWarnings(document.metadata, evidenceBefore, fromStatus, statusRegistry, returningResults, lifecycleTransition !== undefined);
+        const evidenceWarnings = clearedTerminalEvidenceWarnings(document.metadata, evidenceBefore, fromStatus, statusRegistry, returningState?.results, lifecycleTransition !== undefined);
         return { ...mutation, warnings: [...mutation.warnings, ...startWarnings, ...evidenceWarnings] };
       },
     };

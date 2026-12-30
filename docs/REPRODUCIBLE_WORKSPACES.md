@@ -123,6 +123,13 @@ history, schema, settings, and installed project extension state. They exclude:
 - `transactions/`
 - `checkpoints/`
 
+The link to the running pm that `pm package install` puts into the folder of a
+package is no content either. The manifest names the packages that had one in
+`linked_packages`, and a restore links them again. Any other symbolic link is
+refused with `workspace_snapshot_symbolic_link`, because a restore could not bring
+back what lies outside the tracker
+([pm-snapshot-package-links](../.agents/pm/issues/pm-snapshot-package-links.toon)).
+
 Restore stages the complete authoritative payload beside the tracker, swaps it
 into place with directory renames, preserves the snapshot object store, and
 discards stale caches and locks. Restore is guarded: use

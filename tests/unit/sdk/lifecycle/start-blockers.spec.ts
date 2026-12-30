@@ -2,7 +2,9 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { resolveRuntimeStatusRegistry } from "../../../../src/core/schema/runtime-schema.js";
+import { renderPmCommand } from "../../../../src/core/shared/command-line.js";
 import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
+import { trackerScopeArgs } from "../../../../src/core/store/paths.js";
 import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { runConfig } from "../../../../src/sdk/config.js";
 import { runClaim } from "../../../../src/sdk/lifecycle/claim.js";
@@ -28,6 +30,16 @@ async function setEnforcement(context: TempPmContext, mode: "off" | "warn" | "st
   if (mode === undefined) delete settings.governance.start_blocker_enforcement;
   else settings.governance.start_blocker_enforcement = mode;
   await writeSettings(context.pmPath, settings, "test:start-blocker-enforcement");
+}
+
+/** The suggested commands without the selection of the tracker, which every one of them has to carry. */
+function unscoped(context: TempPmContext, steps: readonly string[] | undefined): string[] {
+  const scope = `${renderPmCommand(trackerScopeArgs(context.pmPath))} `;
+  expect(scope).toContain("--pm-path");
+  return (steps ?? []).map((step) => {
+    expect(step.startsWith(scope), step).toBe(true);
+    return `pm ${step.slice(scope.length)}`;
+  });
 }
 
 function blockedPair(context: TempPmContext, title: string): { blocker: string; blocked: string } {
@@ -77,7 +89,7 @@ describe("pm-urzubi admission policy", () => {
         },
       });
       expect(refusal.message).toContain("its blocker");
-      expect(refusal.context.nextSteps).toEqual([`pm get ${blocker}`, `pm update ${blocked} --dep-remove "id=${blocker},kind=blocked_by"`, "pm next"]);
+      expect(unscoped(context, refusal.context.nextSteps)).toEqual([`pm get ${blocker}`, `pm update ${blocked} --dep-remove "id=${blocker},kind=blocked_by"`, "pm next"]);
       expect(await admit(true)).toEqual([`start_blocker_override:${blocked}:${blocker}`]);
       settings.governance.start_blocker_enforcement = "warn";
       expect(await admit()).toEqual([`start_with_open_blockers:${blocked}:${blocker}`]);
@@ -129,9 +141,9 @@ describe("pm-urzubi admission policy", () => {
       });
       // External blockers have no local read. A selector without source_kind would normalize the locator
       // (pm-gh:...) and miss the stored row, so the step is an inspection rather than a no-op removal.
-      expect((several as PmCliError).context.nextSteps).toEqual(["pm get pm-missing", 'pm get pm-x --fields "blocked_by,dependencies"', "pm next"]);
+      expect(unscoped(context, (several as PmCliError).context.nextSteps)).toEqual(["pm get pm-missing", 'pm get pm-x --fields "blocked_by,dependencies"', "pm next"]);
       const scalarOnly = await admit({ ...base, blocked_by: "pm-missing" } as ItemMetadata).catch((error: PmCliError) => error);
-      expect((scalarOnly as PmCliError).context.nextSteps).toEqual(["pm get pm-missing", "pm update pm-x --unset blocked_by", "pm next"]);
+      expect(unscoped(context, (scalarOnly as PmCliError).context.nextSteps)).toEqual(["pm get pm-missing", "pm update pm-x --unset blocked_by", "pm next"]);
     });
   });
 });
@@ -163,6 +175,28 @@ describe("pm-urzubi transports share one check before any write", () => {
       // Starting an item already in progress re-claims without re-judging its blockers.
       expect((await runStartTask(blocked, {}, global)).update.item).toMatchObject({ status: "in_progress" });
       await expect(runStartTask("pm-missing", {}, global)).rejects.toMatchObject({ context: { code: "item_not_found" } });
+    });
+  });
+
+  it("judges a start that changes no status, when the claim takes the item (pm-vb3w27)", async () => {
+    await withTempPmPath(async (context) => {
+      const blocker = createTestItemId(context, { title: "Start in place blocker" });
+      // Already in the status a start writes, and held by nobody.
+      const blocked = createTestItemId(context, { title: "Start in place", status: "in_progress", dep: `id=${blocker},kind=blocked_by` });
+      const global = { path: context.pmPath };
+      const client = new PmClient({ pmRoot: context.pmPath, noExtensions: true });
+      await expect(runStartTask(blocked, {}, global)).rejects.toMatchObject({ context: { code: START_BLOCKED_REFUSAL_CODE } });
+      await expect(runClaim(blocked, false, global, { start: true })).rejects.toMatchObject({ context: { code: START_BLOCKED_REFUSAL_CODE } });
+      expect((await client.get(blocked)).item.assignee ?? null).toBeNull();
+      // A plain edit to the same status starts nothing.
+      expect((await client.update(blocked, { status: "in_progress", title: "Renamed" })).item).toMatchObject({ title: "Renamed" });
+      await setEnforcement(context, "warn");
+      expect((await runStartTask(blocked, {}, global)).claim.warnings).toEqual([`start_with_open_blockers:${blocked}:${blocker}`]);
+      // Who holds the item already goes on with it, also where the claim only adds how it is held.
+      const assigned = createTestItemId(context, { title: "Assigned", status: "in_progress", assignee: "Alice", dep: `id=${blocker},kind=blocked_by` });
+      expect((await runClaim(assigned, false, global, { start: true, author: "Alice" })).item).toMatchObject({ assignee: "Alice", status: "in_progress" });
+      await setEnforcement(context, "strict");
+      expect((await runStartTask(blocked, {}, global)).update.item).toMatchObject({ status: "in_progress" });
     });
   });
 
@@ -240,7 +274,7 @@ describe("pm-urzubi explicit start composition", () => {
       const base = { id: "pm-x", type: "Task", status: "open", title: "x" } as ItemMetadata;
       const refuse = async (metadata: ItemMetadata) => (await admitStartWithOpenBlockers({ pmRoot: context.pmPath, settings, metadata }).catch((error: PmCliError) => error)) as PmCliError;
       const hostile = await refuse({ ...base, dependencies: [{ id: "pm-$(touch owned)", kind: "blocked_by" }] } as ItemMetadata);
-      expect(hostile.context.nextSteps?.slice(0, 2)).toEqual([
+      expect(unscoped(context, hostile.context.nextSteps).slice(0, 2)).toEqual([
         process.platform === "win32" ? 'pm get "pm-$(touch owned)"' : 'pm get "pm-\\$(touch owned)"',
         process.platform === "win32"
           ? 'pm update pm-x --dep-remove "id=pm-$(touch owned),kind=blocked_by"'
@@ -256,7 +290,7 @@ describe("pm-urzubi explicit start composition", () => {
     await withTempPmPath(async (context) => {
       const settings = await readSettings(context.pmPath);
       const base = { id: "pm-x", type: "Task", status: "open", title: "x" } as ItemMetadata;
-      const nextSteps = async (metadata: ItemMetadata) => ((await admitStartWithOpenBlockers({ pmRoot: context.pmPath, settings, metadata }).catch((error: PmCliError) => error)) as PmCliError).context.nextSteps;
+      const nextSteps = async (metadata: ItemMetadata) => unscoped(context, ((await admitStartWithOpenBlockers({ pmRoot: context.pmPath, settings, metadata }).catch((error: PmCliError) => error)) as PmCliError).context.nextSteps);
       // A scalar-only short alias is cleared by the scalar clear alone.
       expect(await nextSteps({ ...base, blocked_by: "missing" } as ItemMetadata))
         .toContain("pm update pm-x --unset blocked_by");

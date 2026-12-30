@@ -1,6 +1,7 @@
 /** Execute the README cold start against an installed package, then its MCP server. */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { on, once } from "node:events";
 import { createServer } from "node:http";
@@ -71,9 +72,21 @@ export function readQuickstartCommands(markdown) {
   return commands;
 }
 
+/** Every file the bundle manifest names is installed as it was built; else pm takes any module error for a torn install. */
+export async function assertCompleteBundle(root) {
+  const bundle = path.join(root, "dist", "cli-bundle");
+  const { files } = JSON.parse(await readFile(path.join(bundle, "bundle-manifest.json"), "utf8"));
+  assert(files.length > 0, "The bundle manifest names no file");
+  for (const { path: file, sha256 } of files) {
+    const digest = createHash("sha256").update(await readFile(path.join(bundle, file))).digest("hex");
+    assert.equal(digest, sha256, `The installed ${file} is not the one the bundle manifest describes`);
+  }
+}
+
 /** Exercise documented commands in a foreign workspace using only installed files. */
 export async function runPackedFirstRun(packageRoot) {
   const root = path.resolve(packageRoot);
+  await assertCompleteBundle(root);
   const commands = readQuickstartCommands(
     await readFile(path.join(root, "README.md"), "utf8"),
   );

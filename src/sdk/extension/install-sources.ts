@@ -1349,7 +1349,8 @@ function removeHostedPmCliDependency(manifest: Record<string, unknown>): void {
   }
 }
 
-async function linkHostedPmCliDependency(packageRoot: string): Promise<void> {
+/** Link an installed package to the running pm, so that it finds the SDK. */
+export async function linkHostedPmCliDependency(packageRoot: string): Promise<void> {
   const hostPackageRoot = resolvePmPackageRootFromModule(import.meta.url, [
     "../../..",
   ]);

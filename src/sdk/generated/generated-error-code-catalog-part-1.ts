@@ -224,6 +224,12 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     sources: ["core/telemetry/observability.ts"],
   },
   {
+    code: "close_validation_active_children",
+    exit_code: 2,
+    sources: ["sdk/lifecycle/close.ts"],
+    emitting_commands: ["close"],
+  },
+  {
     code: "close_validation_deferred_fields",
     exit_code: 2,
     sources: ["sdk/lifecycle/close.ts"],

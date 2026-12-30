@@ -1492,6 +1492,11 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
     sources: ["sdk/workspace-snapshot.ts"],
   },
   {
+    code: "workspace_snapshot_symbolic_link",
+    exit_code: 4,
+    sources: ["sdk/workspace-snapshot.ts"],
+  },
+  {
     code: "wrong_item_type",
     exit_code: 2,
     stable: true,

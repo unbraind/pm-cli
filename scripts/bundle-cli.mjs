@@ -167,7 +167,8 @@ export async function writeBundleManifest(outputs) {
     left.localeCompare(right),
   )) {
     const absolutePath = path.resolve(repoRoot, outputPath);
-    if (!absolutePath.startsWith(`${outputDir}${path.sep}`)) {
+    // The package ships no source map, and one that is not there is no sign of a torn install.
+    if (!absolutePath.startsWith(`${outputDir}${path.sep}`) || absolutePath.endsWith(".map")) {
       continue;
     }
     const relativePath = path

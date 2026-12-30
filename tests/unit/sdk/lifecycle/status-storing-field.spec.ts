@@ -171,7 +171,10 @@ describe("a schema field that stores status", () => {
         expect((await client.get(id)).item).toMatchObject({ status: "open", goal: "Important" });
       }
       const child = (await client.create({ title: "Child", type: "Task", parent: id, createMode: "progressive" } as never)).item.id;
-      await expect(client.update(id, { status: "closed", closeReason: "done", unset: ["goal"], ...evidence } as never)).rejects.toThrow(/active child items remain open/u);
+      await expect(client.update(id, { status: "closed", closeReason: "done", unset: ["goal"], ...evidence } as never)).rejects.toMatchObject({
+        message: expect.stringMatching(/active child items remain open/u),
+        context: { code: "close_validation_active_children", required: expect.stringMatching(/then repeat the same update\.$/u), nextSteps: expect.arrayContaining([expect.stringMatching(/store the other fields with an update of their own/u)]) },
+      });
       expect((await client.get(id)).item).toMatchObject({ status: "open", goal: "Important" });
       await client.update(child, { status: "canceled" });
       // A canceled item is closed under the same evidence rules, without force (GH-1904).

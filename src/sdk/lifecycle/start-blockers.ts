@@ -19,6 +19,7 @@ import { resolveItemTypeRegistry } from "../../core/item/type-registry.js";
 import type { RuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
+import { trackerScopeArgs } from "../../core/store/paths.js";
 import { isPmCliExpectedError } from "../errors.js";
 import type { GovernanceStartBlockerEnforcement, ItemMetadata, PmSettings } from "../../types/index.js";
 import { resolveDeclaredBlockers } from "../query/declared-blockers.js";
@@ -77,20 +78,20 @@ export function scalarClearRemovesDependency(
  * literal blocked_by row naming this blocker is one of them; independent
  * prerequisites keep blocking and get their own step on the next refusal.
  */
-function unblockCommand(metadata: ItemMetadata, blockerId: string, idPrefix: string): string {
+function unblockCommand(metadata: ItemMetadata, blockerId: string, idPrefix: string, scope: readonly string[]): string {
   const edges = (metadata.dependencies ?? []).filter((dependency) => storedRelationKind(dependency) === "blocked_by" && sameBlocker(dependency.id, blockerId, idPrefix));
-  const inspect = renderPmCommand(["get", metadata.id, "--fields", "blocked_by,dependencies"]);
+  const inspect = renderPmCommand([...scope, "get", metadata.id, "--fields", "blocked_by,dependencies"]);
   if (typeof metadata.blocked_by === "string" && sameBlocker(metadata.blocked_by, blockerId, idPrefix)) {
     // An edge of an older spelling (depends_on) survives the clear, so it gets the inspection step.
     return edges.every((dependency) => scalarClearRemovesDependency(dependency, metadata.blocked_by, idPrefix))
-      ? renderPmCommand(["update", metadata.id, "--unset", "blocked_by"])
+      ? renderPmCommand([...scope, "update", metadata.id, "--unset", "blocked_by"])
       : inspect;
   }
   // --dep-remove normalizes its selector id (normalizeItemReference), so a row is removable by command only
   // when its stored id survives that unchanged and cannot be split at a comma or quote; a legacy short id gets
   // the inspection step. One selector is offered for one row, so every row naming this blocker must be that row.
   return edges.length === 1 && !/[",]/u.test(edges[0]!.id) && edges[0]!.id === normalizeItemReference(edges[0]!.id, idPrefix, undefined)
-    ? renderPmCommand(["update", metadata.id, "--dep-remove", `id=${edges[0]!.id},kind=blocked_by`])
+    ? renderPmCommand([...scope, "update", metadata.id, "--dep-remove", `id=${edges[0]!.id},kind=blocked_by`])
     : inspect;
 }
 
@@ -142,6 +143,7 @@ export async function admitStartWithOpenBlockers(params: {
   const ids = open.map((blocker) => blocker.id).join(",");
   if (enforcement === "warn") return [`start_with_open_blockers:${id}:${ids}`];
   if (params.force === true) return [`start_blocker_override:${id}:${ids}`];
+  const scope = trackerScopeArgs(params.pmRoot);
   throw new PmCliError(
     `Cannot start ${id}: ${open.length === 1 ? "its blocker" : `${open.length} of its blockers`} ${ids} ${open.length === 1 ? "is" : "are"} still open.`,
     EXIT_CODE.CONFLICT,
@@ -153,9 +155,9 @@ export async function admitStartWithOpenBlockers(params: {
       why: "Starting work that a declared blocker still gates would leave an in-progress item that validate reports as non_blocked_status_has_blocked_by. governance.start_blocker_enforcement (strict by default) governs this check.",
       nextSteps: [
         // Stored blocker references are unvalidated text: quote them so a pasted step cannot run shell syntax.
-        ...open.filter((blocker) => blocker.external !== true).slice(0, 3).map((blocker) => renderPmCommand(["get", blocker.id])),
-        unblockCommand(params.metadata, open[0]!.id, params.settings.id_prefix),
-        "pm next",
+        ...open.filter((blocker) => blocker.external !== true).slice(0, 3).map((blocker) => renderPmCommand([...scope, "get", blocker.id])),
+        unblockCommand(params.metadata, open[0]!.id, params.settings.id_prefix, scope),
+        renderPmCommand([...scope, "next"]),
       ],
       details: {
         enforcement,
@@ -173,7 +175,7 @@ export async function admitStartWithOpenBlockers(params: {
 /**
  * Judge a status change already applied to `metadata`: a move into progress
  * from `fromStatus` goes through {@link admitStartWithOpenBlockers}; any other
- * change, or a caller that did not request a start, is admitted without a read.
+ * change is admitted without a read.
  */
 export async function admitStartTransition(params: {
   pmRoot: string;
@@ -182,9 +184,10 @@ export async function admitStartTransition(params: {
   fromStatus: string | undefined;
   registry: RuntimeStatusRegistry;
   force?: boolean;
-  requested?: boolean;
+  /** Whether the same write also gives the item to someone who did not hold it, which starts work without a change of the status too. */
+  takesItem?: boolean;
 }): Promise<string[]> {
-  if (params.requested === false || !isStartTransition(params.fromStatus, params.metadata.status, params.registry)) return [];
+  if (params.takesItem !== true && !isStartTransition(params.fromStatus, params.metadata.status, params.registry)) return [];
   // Always re-judged under this write's own lock: a blocker opened after an explicit start's claim still refuses.
   const warnings = await admitStartWithOpenBlockers(params);
   // Drop only the exact warnings the explicit start's claim already recorded; a newly found blocker still warns.
@@ -205,19 +208,25 @@ export function runAsExplicitStart<T>(operation: () => Promise<T>): Promise<T> {
   return explicitStarts.run({ warnings: new Set() }, operation);
 }
 
-/** Judge the start an enclosing explicit start composition will make, inside the claim's locked mutation. */
+/**
+ * Judge the start an enclosing explicit start composition will make, inside the
+ * claim's locked mutation. In a workflow that starts work without a change of the
+ * status, taking the item is what starts it, so that counts as well (pm-vb3w27);
+ * who holds the item already goes on with it.
+ */
 export async function admitExplicitStartClaim(params: {
   pmRoot: string;
   settings: PmSettings;
   metadata: ItemMetadata;
   registry: RuntimeStatusRegistry;
   force?: boolean;
+  /** Whether the claim gives the item to someone who did not hold it. */
+  takesItem: boolean;
 }): Promise<string[]> {
   const pending = explicitStarts.getStore();
   if (pending === undefined) return [];
-  const warnings = isStartTransition(params.metadata.status, resolveStartTaskInProgressStatus(params.registry), params.registry)
-    ? await admitStartWithOpenBlockers(params)
-    : [];
+  const starts = params.takesItem || isStartTransition(params.metadata.status, resolveStartTaskInProgressStatus(params.registry), params.registry);
+  const warnings = starts ? await admitStartWithOpenBlockers(params) : [];
   for (const warning of warnings) pending.warnings.add(warning);
   return warnings;
 }

@@ -1138,7 +1138,10 @@ hand-added prefixed row beside a short scalar, or a legacy row's short id, alias
 kind or external locator that would not match a removal selector; see
 [pm-4yxzvd](../.agents/pm/issues/pm-4yxzvd.toon)), it suggests inspecting the
 item instead. The check uses the effective start status, including the
-registered `in_progress` fallback when the workflow names `open`.
+registered `in_progress` fallback when the workflow names `open`. Where a
+workflow starts work without a change of the status, `pm claim --start` checks
+when it gives the item to someone who did not hold it; a plain edit to the same
+status starts nothing ([pm-vb3w27](../.agents/pm/issues/pm-vb3w27.toon)).
 A terminal blocker never blocks, and an update that removes the blocker in the
 same call is admitted. `--force` starts anyway and records
 `start_blocker_override:<id>:<blockers>`. `governance.start_blocker_enforcement`

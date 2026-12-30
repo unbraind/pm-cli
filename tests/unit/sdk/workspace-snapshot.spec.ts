@@ -1,8 +1,10 @@
 import {
   access,
+  lstat,
   mkdir,
   readFile,
   readdir,
+  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -24,6 +26,7 @@ import {
   publishWorkspaceSnapshotObject,
   swapWorkspaceSnapshotRoot,
 } from "../../../src/sdk/workspace-snapshot.js";
+import { linkHostedPmCliDependency } from "../../../src/sdk/extension/install-sources.js";
 import * as lockModule from "../../../src/core/lock/lock.js";
 import { captureProcessIdentity } from "../../../src/core/shared/process-identity.js";
 import { acquireLock } from "../../../src/core/lock/lock.js";
@@ -42,9 +45,58 @@ describe("workspace snapshots", () => {
         path.join(pmPath, "settings.json"),
         path.join(pmPath, "linked-settings.json"),
       );
-      await expect(createWorkspaceSnapshot(pmPath)).rejects.toThrow(
-        "reject symbolic links",
-      );
+      await expect(createWorkspaceSnapshot(pmPath)).rejects.toMatchObject({
+        message: "Workspace snapshots reject symbolic links: linked-settings.json",
+        context: { code: "workspace_snapshot_symbolic_link", nextSteps: [expect.stringContaining("Replace the link linked-settings.json")] },
+      });
+    });
+  });
+
+  it("saves and restores a tracker whose packages link to the running pm (pm-snapshot-package-links)", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const installed = path.join(pmPath, "extensions", "probe");
+      const link = path.join(installed, "node_modules", "@unbrained", "pm-cli");
+      await mkdir(installed, { recursive: true });
+      await writeFile(path.join(installed, "index.js"), "export {};\n");
+      const plain = await createWorkspaceSnapshot(pmPath, { name: "unlinked" });
+      expect(plain.manifest).not.toHaveProperty("linked_packages");
+      await linkHostedPmCliDependency(installed);
+      const { manifest } = await createWorkspaceSnapshot(pmPath, { name: "linked" });
+      // Where the link leads is no content, that there is one is part of the state.
+      expect(manifest).toMatchObject({ files: plain.manifest.files, bytes: plain.manifest.bytes, linked_packages: ["extensions/probe"] });
+      expect(manifest.fingerprint).not.toBe(plain.manifest.fingerprint);
+      expect((await inspectWorkspaceSnapshot(pmPath, "linked")).linked_packages).toEqual(["extensions/probe"]);
+
+      await writeFile(path.join(installed, "index.js"), "export const changed = true;\n");
+      await restoreWorkspaceSnapshotWithRecovery(pmPath, "linked", { force: true });
+      expect(await readFile(path.join(installed, "index.js"), "utf8")).toBe("export {};\n");
+      expect((await lstat(link)).isSymbolicLink()).toBe(true);
+      expect(JSON.parse(await readFile(path.join(link, "package.json"), "utf8"))).toMatchObject({ name: "@unbrained/pm-cli" });
+
+      // A package without the link gets none, whatever the tracker held before the restore.
+      await restoreWorkspaceSnapshotWithRecovery(pmPath, "unlinked", { force: true });
+      await expect(lstat(link)).rejects.toMatchObject({ code: "ENOENT" });
+
+      // The pm of the install can be gone; its files stay as they are where a package brought its own.
+      await mkdir(path.dirname(link), { recursive: true });
+      await symlink(path.join(pmPath, "gone"), link, "junction");
+      expect((await createWorkspaceSnapshot(pmPath)).manifest.linked_packages).toEqual(["extensions/probe"]);
+      await rm(link);
+      await mkdir(link);
+      await writeFile(path.join(link, "package.json"), "{}\n");
+      await createWorkspaceSnapshot(pmPath, { name: "own" });
+      await linkHostedPmCliDependency(installed);
+      await restoreWorkspaceSnapshotWithRecovery(pmPath, "own", { force: true });
+      expect(await readFile(path.join(link, "package.json"), "utf8")).toBe("{}\n");
+    });
+  });
+
+  it.each([["pm-cli", "schema"], ["pm-cli", "extensions/probe/node_modules/@unbrained/pm-cli"], ["other", "gone"]])("refuses a link at @unbrained/%s to %s that no install made", async (name, target) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const scope = path.join(pmPath, "extensions", "probe", "node_modules", "@unbrained");
+      await mkdir(scope, { recursive: true });
+      await symlink(path.join(pmPath, target), path.join(scope, name), "junction");
+      await expect(createWorkspaceSnapshot(pmPath)).rejects.toMatchObject({ message: expect.stringContaining(`@unbrained/${name}`), context: { code: "workspace_snapshot_symbolic_link" } });
     });
   });
 

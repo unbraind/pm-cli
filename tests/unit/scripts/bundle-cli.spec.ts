@@ -258,6 +258,7 @@ describe("bundle-cli helpers", () => {
     await mod.writeBundleManifest({
       "dist/cli-bundle/main.js": {},
       "dist/cli-bundle/chunks/chunk-A.js": {},
+      "dist/cli-bundle/chunks/chunk-A.js.map": {},
       "dist/not-bundled.js": {},
     });
     const manifest = JSON.parse(writes[0]?.content ?? "{}") as {

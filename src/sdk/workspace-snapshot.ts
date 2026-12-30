@@ -15,8 +15,10 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import { statSync } from "node:fs";
 import path from "node:path";
 import { isFileMissingError, writeFileAtomic } from "../core/fs/fs-utils.js";
+import { packageJsonNamesPmCli } from "../core/packages/root.js";
 import { appendWorkspaceAuditEvent } from "../core/history/workspace-history.js";
 import { waitForStaleCleanupGate } from "../core/lock/lock.js";
 import { getLockPath, WORKSPACE_SNAPSHOT_FOLDER } from "../core/store/paths.js";
@@ -181,6 +183,12 @@ export interface WorkspaceSnapshotManifest {
   schema: typeof SNAPSHOT_SCHEMA;
   /** SHA-256 identity derived from sorted paths and file bytes. */
   fingerprint: string;
+  /**
+   * Folders of installed packages that held the link to pm which an install
+   * creates. Where the link leads is no content of the tracker, that a package has
+   * one is: it counts for the fingerprint, and a restore links the package again.
+   */
+  linked_packages?: string[];
   /** Sorted authoritative tracker-relative file paths. */
   files: readonly string[];
   /** Total authoritative payload size in bytes. */
@@ -269,8 +277,40 @@ export interface RestoreWorkspaceSnapshotResult {
   audit_operation: "workspace_snapshot_restore";
 }
 
+/** The link to the running pm that `pm package install` puts into the folder of a package. */
+const PACKAGE_LINK = /^(extensions\/[^/]+)\/node_modules\/@unbrained\/pm-cli$/u;
+
+/** Whether a link leads to nothing, unlike one that cannot be followed, such as a link to itself. */
+function isMissing(target: string): boolean {
+  try {
+    return statSync(target, { throwIfNoEntry: false }) === undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** The package an install linked to pm with this link; undefined for a link that leads to anything else. */
+function linkedPackageOf(root: string, entry: string): string | undefined {
+  const folder = PACKAGE_LINK.exec(entry)?.[1];
+  const target = path.join(root, entry);
+  // The pm of the install can be gone since, for example after an update into another folder. A restore repairs the link.
+  return isMissing(target) || packageJsonNamesPmCli(path.join(target, "package.json")) ? folder : undefined;
+}
+
+/** Refuse a link that somebody placed in the tracker: its target is no part of the snapshot. */
+function snapshotSymbolicLinkError(entry: string): PmCliError {
+  const required = `Replace the link ${entry} with the file or folder it leads to, or remove it, then create the snapshot again.`;
+  return new PmCliError(`Workspace snapshots reject symbolic links: ${entry}`, EXIT_CODE.CONFLICT, {
+    code: "workspace_snapshot_symbolic_link",
+    required,
+    why: "A snapshot holds the content of the tracker, and a restore could not bring back what lies outside it.",
+    nextSteps: [required],
+  });
+}
+
 async function collectAuthoritativeFiles(
   root: string,
+  linkedPackages: string[],
   relative = "",
 ): Promise<string[]> {
   const entries = await readdir(path.join(root, relative), {
@@ -288,12 +328,13 @@ async function collectAuthoritativeFiles(
       entry.name,
     );
     if (entry.isSymbolicLink()) {
-      throw new Error(
-        `Workspace snapshots reject symbolic links: ${entryRelative}`,
-      );
+      const linkedPackage = linkedPackageOf(root, entryRelative);
+      if (linkedPackage === undefined) throw snapshotSymbolicLinkError(entryRelative);
+      linkedPackages.push(linkedPackage);
+      continue;
     }
     if (entry.isDirectory()) {
-      files.push(...(await collectAuthoritativeFiles(root, entryRelative)));
+      files.push(...(await collectAuthoritativeFiles(root, linkedPackages, entryRelative)));
     } else if (entry.isFile()) {
       files.push(entryRelative);
     } else {
@@ -308,7 +349,8 @@ async function collectAuthoritativeFiles(
 async function buildManifest(
   pmRoot: string,
 ): Promise<{ manifest: WorkspaceSnapshotManifest; contents: Buffer[] }> {
-  const files = await collectAuthoritativeFiles(pmRoot);
+  const linkedPackages: string[] = [];
+  const files = await collectAuthoritativeFiles(pmRoot, linkedPackages);
   const hash = crypto.createHash("sha256");
   const contents: Buffer[] = [];
   let bytes = 0;
@@ -322,11 +364,14 @@ async function buildManifest(
     hash.update("\0");
     hash.update(content);
   }
+  // No path starts with a null byte, so this is never read as one more file.
+  for (const folder of linkedPackages) hash.update(`\0link\0${folder}\0`);
   const fingerprint = hash.digest("hex");
   return {
     manifest: {
       schema: SNAPSHOT_SCHEMA,
       fingerprint,
+      ...(linkedPackages.length === 0 ? {} : { linked_packages: linkedPackages }),
       files,
       bytes,
     },
@@ -774,6 +819,13 @@ export async function planWorkspaceSnapshotRestore(
   };
 }
 
+/** Link the packages that had a link in the snapshot to the running pm, as their install did. */
+async function linkRestoredPackages(staging: string, linkedPackages: readonly string[]): Promise<void> {
+  if (linkedPackages.length === 0) return;
+  const { linkHostedPmCliDependency } = await import("./extension/install-sources.js");
+  for (const folder of linkedPackages) await linkHostedPmCliDependency(path.join(staging, folder));
+}
+
 /**
  * Atomically replace tracker state with an audited, reversible snapshot.
  *
@@ -840,6 +892,7 @@ export async function restoreWorkspaceSnapshotWithRecovery(
         recursive: true,
         force: false,
       });
+      await linkRestoredPackages(staging as string, manifest.linked_packages ?? []);
     });
     const audit = await appendWorkspaceAuditEvent({
       pmRoot: staging,
