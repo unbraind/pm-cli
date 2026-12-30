@@ -431,6 +431,8 @@ function parseUpdateUnsetTargets(
   extensionFieldNames: readonly string[] = [],
   commands: UpdateCommandOptions["runtimeFieldCommands"] = ["update"],
 ): { metadataKeys: Set<string>; optionKeys: Set<string> } {
+  /** The name the caller gave for each stored field. */
+  const typed = new Map<string, string>();
   const targets = parseCommandUnsetTargets({
     raw,
     supportedFields: UPDATE_UNSET_SUPPORTED_CANONICAL_FIELDS,
@@ -451,13 +453,15 @@ function parseUpdateUnsetTargets(
         (extensionFieldName
           ? { optionKey: "field", metadataKey: extensionFieldName }
           : undefined);
+      if (definition !== undefined) typed.set(definition.metadataKey, trimmed);
       return definition;
     },
   });
   const held = (["status", "type"] as const).find((field) => targets.metadataKeys.has(field));
   if (held !== undefined) {
-    const required = `Name the ${held} the item should have instead of unsetting the field that stores it.`;
-    throw new PmCliError(`Cannot unset a schema field that stores ${held}: every item holds one. No changes were made.`, EXIT_CODE.USAGE, {
+    const name = typed.get(held);
+    const required = `Name the ${held} the item should have in ${name} instead of unsetting it.`;
+    throw new PmCliError(`Cannot unset ${name}, a schema field that stores ${held}: every item holds one. No changes were made.`, EXIT_CODE.USAGE, {
       code: "invalid_argument_value",
       reason: `schema_field_${held}_unset`,
       field: held,

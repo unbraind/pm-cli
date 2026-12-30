@@ -34,7 +34,8 @@ name, and `pm_run`, `PmClient.run()` and `runAction()` take it by that name
 - Some names already mean something: `path`, `author`, `args`, `force` or
   `outputLimit` to pm itself, and the name of an option to the command. A command
   with an operand of such a name takes its operands as `args`; its contract lists
-  `args` instead of the names and says `operands_in_order`.
+  `args` instead of the names and says `operands_in_order` (`required`, or `optional`
+  where the command can do without them).
 - An operand that is needed and missing is refused with `missing_required_argument`
   and its name. So is one that is left out before a later one, which would move into
   its place.

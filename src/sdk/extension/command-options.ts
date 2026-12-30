@@ -1203,13 +1203,18 @@ function isDirectHostOptionKey(key: string): boolean {
   return DIRECT_HOST_OPTION_KEYS.has(key) || DIRECT_HOST_OPTION_KEYS.has(toLooseOptionKey(key.replace(/^-{1,2}/u, "")));
 }
 
-/**
- * Whether a direct call can mean an option of a command by a name: one the command
- * declares, in any spelling, one of the host, or, on a native path, any name, since
- * the native contract owns the names an extension does not declare there.
- */
+/** Whether a direct call can mean an option of a command, or one of the host, by a name. */
 export function isDirectOptionName(name: string, declaredDefinitions: ReadonlyArray<LooseCommandFlagDefinition>, policy: DirectExtensionOptionPolicy): boolean {
-  if (policy.undeclaredKeys === "pass" || isDirectHostOptionKey(name)) return true;
+  return isDirectHostOptionKey(name) || isCommandOptionName(name, declaredDefinitions, policy);
+}
+
+/**
+ * Whether a name is an option of a command itself: one it declares, in any spelling,
+ * or, on a native path, any name, since the native contract owns the names an
+ * extension does not declare there.
+ */
+export function isCommandOptionName(name: string, declaredDefinitions: ReadonlyArray<LooseCommandFlagDefinition>, policy: DirectExtensionOptionPolicy): boolean {
+  if (policy.undeclaredKeys === "pass") return true;
   const index = indexDeclaredOptionSpellings([...declaredDefinitions]);
   const { spelling } = resolveNegatedBooleanSpelling(index, name, true, "");
   return spelling !== name || resolveDeclaredOptionSpelling(index, spelling) !== undefined;

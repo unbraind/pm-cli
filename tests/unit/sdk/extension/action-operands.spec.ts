@@ -96,6 +96,9 @@ describe("the operands of a package action", () => {
         const { properties } = publishedInputs(context, command);
         expect(properties.args, command).toMatchObject({ type: "array", items: { type: "string" } });
       }
+      // It is asked for only where no option of the command can take its place.
+      const required = Object.keys(IN_ORDER).filter((command) => publishedInputs(context, command).required?.includes("args"));
+      expect(required).toEqual(["probe place"]);
       expect(publishedInputs(context, "probe place").properties).not.toHaveProperty("query");
       expect(await run("probe-place", { args: ["a", "b"] })).toMatchObject({ args: ["a", "b"] });
       expect(await run("probe-loud", { loud: true })).toEqual({ args: [], options: { loud: true } });
@@ -117,6 +120,9 @@ describe("the operands of a package action", () => {
       expect((await run("probe-many", { id: "a", files: ["b"], options: { files: [] } })).args).toEqual(["a", "b"]);
       expect((await run("probe-many", { id: "a", files: [] })).args).toEqual(["a"]);
       expect((await run("probe-one", { item: undefined, options: { item: "a" } })).args).toEqual(["a"]);
+      // As with options, the value in options counts; where every name is an option, only a text is an operand as well.
+      expect(await run("probe-bare", { item: "a", options: { item: "b" } })).toEqual({ args: ["b"], options: { item: "b" } });
+      expect(await run("probe-bare", { options: { item: false } })).toEqual({ args: [], options: { item: false } });
       // A name the command declares neither as an operand nor as an option is refused, not dropped.
       for (const input of [{ item: "x" }, { constructor: "x" }]) await expect(run("probe-none", input)).rejects.toThrow("Unknown option");
       await expect(run("probe-two", { first: "a", secondPart: "b" })).rejects.toThrow("Unknown option 'secondPart'");
@@ -129,6 +135,7 @@ describe("the operands of a package action", () => {
         message: "Action probe-one needs its operand item.",
         context: { code: "missing_required_argument", required: 'Add "item": "<item>" to the call, or pass all its operands in order as args.', nextSteps: ['Run pm contracts --command "probe one" --full --json for the inputs of this action.'] },
       });
+      for (const item of [undefined, null]) await expect(run("probe-one", { item })).rejects.toThrow("needs its operand item.");
       // Without the first one, the second would take its place.
       await expect(run("probe-two", { "second-part": "b" })).rejects.toThrow("needs its operand first.");
       await expect(run("probe-late", {})).rejects.toMatchObject({ message: "Action probe-late needs its operands folder, file.", context: { required: 'Add "folder": "<folder>", "file": "<file>" to the call, or pass all its operands in order as args.' } });

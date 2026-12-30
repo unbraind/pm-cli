@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[4]: agent-ux,"area:mcp","gh:1940",packages
 created_at: "2026-12-30T05:32:43.578Z"
-updated_at: "2026-12-30T07:58:57.241Z"
+updated_at: "2026-12-30T09:00:51.487Z"
 closed_at: "2026-12-30T07:13:24.237Z"
 completed_at: "2026-12-30T07:13:24.237Z"
 author: "harness:claude-code"
@@ -21,11 +21,12 @@ expected_result: The calls of the report run
 actual_result: "With the published pm-http 2026.12.29, http-missing runs with item at the top, inside options and as args; without it the refusal names item"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-bmov36,related,"2026-12-30T05:32:43.578Z","harness:claude-code","cli:create:dep",detected
-notes[4]{created_at,author,text}:
+notes[5]{created_at,author,text}:
   "2026-12-30T06:52:05.365Z","harness:claude-code","Decision: when a call gives args, nothing is read by name, so every call that works today keeps its meaning. Names that mean something to pm at the top of a call (action, args, author, cwd, expectHash, noExtensions, options, path) are published and read below options; before, the contract listed path at the top, where it selects the tracker. A value given by a name that is neither an operand nor an option of the command was refused already as an unknown option, and still is."
   "2026-12-30T07:11:09.248Z","harness:claude-code","The package was 1,091 bytes over its limit with this change. Three pages that describe only this repository's build, CI and release gate leave the package, as such pages did before: docs/BUILD_AND_RELEASE_ACCEPTANCE.md, docs/PACKED_FIRST_RUN.md, docs/SENTRY_CONTRACT_EPOCHS.md. The packaged pages link them on GitHub."
   "2026-12-30T07:13:22.047Z","harness:claude-code","Correction after review: a call names an operand exactly as the contract does; there is no camel case form, because an option can own that key. A command with an operand named like something pm reads itself (path, author, args, outputLimit and so on) takes all operands as args, and its contract publishes args instead of the names. An operand that the command also declares as an option reaches the handler as both, as before."
   "2026-12-30T07:58:56.512Z","harness:claude-code","Final rule after the third review: a name is an operand only when the option grammar of the command does not know it, asked through the parser that dispatch uses (isDirectOptionName), for dispatch and contract alike. Such a value was refused or dropped before, so no call that worked changes. Every other command keeps its dispatch, publishes args and says operands_in_order. A list of reserved names of my own had missed inline flag placeholders, negated flags, host options and native paths."
+  "2026-12-30T09:00:51.487Z","harness:claude-code","After the review of PR 1945: operands_in_order says required or optional; the value in options counts before the one at the top, as for options; a command without any option gets a value that cannot be an operand as an option, as before."
 files[8]{path,scope}:
   package.json,project
   scripts/release/docs-reachability-exceptions.json,project

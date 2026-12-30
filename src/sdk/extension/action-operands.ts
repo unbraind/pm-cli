@@ -63,15 +63,21 @@ function refuseOperands({ action, command }: PackageActionCall, code: string, pr
   });
 }
 
-/** Text of one operand value, a list only where the command declares one; undefined when the call leaves it out. */
+/** The texts and numbers a value holds, a list only where the command declares one; undefined when it cannot be an operand. */
+function operandTexts(value: unknown, variadic: boolean | undefined): string[] | undefined {
+  const entries: unknown[] = variadic === true && Array.isArray(value) ? value : [value];
+  return entries.every((entry) => typeof entry === "string" || typeof entry === "number") ? entries.map(String) : undefined;
+}
+
+/** Text of one operand value; undefined when the call leaves it out. */
 function readOperand(call: PackageActionCall, { name, variadic }: ExtensionCommandArgumentDefinition, value: unknown): string[] | undefined {
   if (value === undefined || value === null) return undefined;
-  const entries = variadic === true && Array.isArray(value) ? value : [value];
-  if (!entries.every((entry) => typeof entry === "string" || typeof entry === "number")) {
+  const texts = operandTexts(value, variadic);
+  if (texts === undefined) {
     const kind = variadic === true ? "text or a list of texts" : "text";
     refuseOperands(call, "invalid_argument_value", `needs ${kind} for its operand ${name}`, `Give ${name} as ${kind}.`);
   }
-  return entries.length === 0 ? undefined : entries.map(String);
+  return texts.length === 0 ? undefined : texts;
 }
 
 /** An operand as a property of the call, with a placeholder for its value. */
@@ -83,19 +89,21 @@ function placeholder({ name, variadic }: ExtensionCommandArgumentDefinition): st
  * Read the operands of a call: all of them from `args`, or each by its name. An
  * operand that is left out would move the ones behind it, so it is asked for. A
  * handler that gets any name as an option keeps the operand there too, where it may
- * have looked for it so far. A command whose operands a call cannot name gets the
- * call as it is.
+ * have looked for it so far, and a value there that cannot be an operand is an option
+ * only. A command whose operands a call cannot name gets the call as it is.
  */
 export function readPackageActionInput(call: PackageActionCall): PackageActionInput {
   const { declared } = call;
-  const input = { args: { ...call.args }, options: { ...call.options } };
+  const input: Record<"args" | "options", Record<string, unknown>> = { args: { ...call.args }, options: { ...call.options } };
   const inOrder = input.options.args ?? input.args.args;
-  if (inOrder !== undefined || !hasNamedOperands(declared, call.isOption)) {
+  const holdsOptionValue = call.takesAnyOption && declared.some(({ name, variadic }) => [input.args, input.options].some((source) => Object.hasOwn(source, name) && operandTexts(source[name], variadic) === undefined));
+  if (inOrder !== undefined || holdsOptionValue || !hasNamedOperands(declared, call.isOption)) {
     return { ...input, operands: Array.isArray(inOrder) ? inOrder.map(String).filter((entry) => entry.length > 0) : [] };
   }
   const values = declared.map((argument) => {
     let value: string[] | undefined;
-    for (const source of [input.args, input.options] as Array<Record<string, unknown>>) {
+    // As with options, the value in options is the one that counts.
+    for (const source of [input.options, input.args]) {
       if (!Object.hasOwn(source, argument.name)) continue;
       value ??= readOperand(call, argument, source[argument.name]);
       if (!call.takesAnyOption) delete source[argument.name];
