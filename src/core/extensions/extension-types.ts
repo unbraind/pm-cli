@@ -969,6 +969,21 @@ export interface CommandDefinition {
 export interface ExtensionCommandReadOutput {
   /** Dot-delimited array or object-map paths; an empty list declares a singleton result. */
   row_keys: readonly string[];
+  /**
+   * How the command continues after any row of its one collection. pm then gives a page
+   * that `--output-limit` cut the cursor after the last row it kept. A command that
+   * cannot do this declares `read_only: true` beside `read_output`, and pm names the
+   * larger `--output-limit` to repeat the read with.
+   */
+  continuation?: ExtensionReadContinuation;
+}
+
+/** The cursor of a reading command, declared so that pm can continue a page behind any of its rows. */
+export interface ExtensionReadContinuation {
+  /** Name of the option that takes the cursor, as the handler reads it: `after` for `--after`. */
+  option: string;
+  /** Own field of a row whose string or whole number is the cursor after that row, such as `id`. */
+  row_field: string;
 }
 
 /**

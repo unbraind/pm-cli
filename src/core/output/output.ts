@@ -28,6 +28,7 @@ import {
 } from "../../sdk/read-output-contracts.js";
 import { readOutputPositionalRowPaths } from "../../sdk/read-output/positional-rows.js";
 import { resolveFinalizedRowPaths } from "../../sdk/read-output/row-command.js";
+import { resolveDeclaredContinuation } from "../../sdk/read-output/extension.js";
 import { READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION, readOutputProducerCursorSource } from "../../sdk/read-output/provenance.js";
 import { resolvePmHistoryOperation } from "../../sdk/cli-contracts/command-aliases.js";
 import { GET_FACET_ROOTS } from "../../sdk/query/get-facet-roots.js";
@@ -984,7 +985,8 @@ function formatEffectiveOutput(
   const { command, cliInvocation, commandOptions, format } = resolveOutputEncoding(options, defaultFormat);
   const overrideChangedPagedRows = commandOverrideChangedPagedRows(commandOptions);
   // Taken before the service runs: a service may reorder the page in place and return it.
-  const producerRows = hasActiveResultReplacingHooks() ? snapshotPagedRows(effectiveResult) : undefined;
+  const paged = hasActiveResultReplacingHooks() ? resolvePagedRows(command) : undefined;
+  const producerRows = paged && snapshotPagedRows(effectiveResult, paged);
   const resolvedCommandOptions = {
     ...commandOptions,
     resolvedOutputFormat: format,
@@ -1025,7 +1027,7 @@ function formatEffectiveOutput(
     });
   }
   const outputResult = service.result;
-  const pageReplaced = overrideChangedPagedRows || hookChangedPagedRows(producerRows, outputResult, commandOptions);
+  const pageReplaced = overrideChangedPagedRows || hookChangedPagedRows(producerRows, outputResult, commandOptions, paged);
   propagateContextUsageServingReceipt(effectiveResult, outputResult);
   const projectedOutputResult = projectLinkedTestReply(command, outputResult, {
     lean: options.lean === true,
@@ -1197,7 +1199,8 @@ export function formatOutput(result: unknown, options: OutputOptions): string {
   // Taken before the override runs: an override may reorder the page in place
   // and return it. With no hook registered nothing can, and the page renders
   // without its row identities being read (CodeRabbit review of PR #1869).
-  const producerRows = hasActiveResultReplacingHooks() ? snapshotPagedRows(result) : undefined;
+  const paged = hasActiveResultReplacingHooks() ? resolvePagedRows(options.command ?? getActiveCommandContext()?.command) : undefined;
+  const producerRows = paged && snapshotPagedRows(result, paged);
   const commandOverride = runActiveCommandOverride(result);
   const suppressedOutput = isHostOutputSuppressed(commandOverride.result)
     ? commandOverride.result
@@ -1218,8 +1221,22 @@ export function formatOutput(result: unknown, options: OutputOptions): string {
     nativeOutput,
     options,
     resolveDefaultOutputFormat(options),
-    (commandOptions) => hookChangedPagedRows(producerRows, commandOverride.result, commandOptions),
+    (commandOptions) => hookChangedPagedRows(producerRows, commandOverride.result, commandOptions, paged),
   );
+}
+
+/** The rows a cursor positions on a command's page: those its declared continuation pages, or the `items` of a native command. */
+interface PagedRows {
+  /** Property names that lead to the collection. */
+  readonly path: readonly string[];
+  /** The declared row field; undefined where a row is named by its own `id`. */
+  readonly rowField?: string;
+}
+
+/** Which rows a hook must leave as they are for the page to keep its cursor (GH-1913). */
+function resolvePagedRows(command: string | undefined): PagedRows {
+  const declared = resolveDeclaredContinuation(command ?? "");
+  return declared === undefined ? { path: ["items"] } : { path: declared.path.split("."), rowField: declared.rowField };
 }
 
 /** What a producer cursor positions on a page: its `items` row identities in order, and the cursor itself. */
@@ -1236,7 +1253,7 @@ interface PagedRowSnapshot {
  * cursor positions the rows is decided where they are compared (Codex review
  * round 34 of PR #1869).
  */
-function snapshotPagedRows(page: unknown): PagedRowSnapshot {
+function snapshotPagedRows(page: unknown, paged: PagedRows): PagedRowSnapshot {
   // A proxy answers through traps that may disagree with its descriptors, so
   // nothing read from it says what serialization delivers: it is
   // unverifiable, and none of its traps runs (Greptile review of PR #1869).
@@ -1248,12 +1265,13 @@ function snapshotPagedRows(page: unknown): PagedRowSnapshot {
   // unverifiable, and the page counts as changed (Codex review rounds 14 and
   // 33 of PR #1869).
   const cursorSlot = snapshotDataSlot(record, "next_cursor");
-  const itemsSlot = snapshotDataSlot(record, "items");
+  let itemsSlot: ReturnType<typeof snapshotDataSlot> = { value: record };
+  for (const name of paged.path) if (itemsSlot.accessor !== true) itemsSlot = snapshotDataSlot(itemsSlot.value, name);
   if (cursorSlot.accessor === true || itemsSlot.accessor === true) return { rows: [], cursor: undefined, unreadable: true };
   const items = itemsSlot.value;
   const rows: unknown[] = [];
   // Indexed reads into a host-owned array: a payload array may carry its own `map` (CodeRabbit review of PR #1869).
-  if (Array.isArray(items)) for (let index = 0; index < items.length; index += 1) rows.push(snapshotRowId(items, index));
+  if (Array.isArray(items)) for (let index = 0; index < items.length; index += 1) rows.push(snapshotRowId(items, index, paged.rowField));
   return { rows, cursor: cursorSlot.value };
 }
 
@@ -1276,12 +1294,13 @@ function snapshotDataSlot(owner: unknown, key: string): { value?: unknown; acces
  * as a value no other snapshot holds, so a comparison that needs it counts the
  * page as changed; one that does not leaves it unread.
  */
-function snapshotRowId(items: readonly unknown[], index: number): unknown {
+function snapshotRowId(items: readonly unknown[], index: number, rowField: string | undefined): unknown {
   const row = snapshotDataSlot(items, String(index));
   // A hole is unverifiable too: serialization, the cut and the rebase read an
   // array index through its prototype, which this snapshot never reads
   // (Greptile review of PR #1869).
   if (!("value" in row)) return Symbol("unverifiable row");
+  if (rowField !== undefined) return snapshotRowData(row.value);
   const own = snapshotDataSlot(row.value, "id");
   if (own.accessor === true) return Symbol("unverifiable row id");
   if (typeof own.value === "string") return own.value;
@@ -1292,6 +1311,52 @@ function snapshotRowId(items: readonly unknown[], index: number): unknown {
   return typeof nested.value === "string" ? nested.value : undefined;
 }
 
+/** How deep a row is read to tell whether a hook changed it. */
+const ROW_DATA_DEPTH = 16;
+
+/**
+ * A row of a declared continuation, field by field. Its cursor field alone would not
+ * tell a page that a hook reordered and numbered again, so every field the command
+ * returned counts. Undefined for a row that is no plain record of data.
+ */
+function snapshotRowData(row: unknown): ReadonlyMap<string, string | undefined> | undefined {
+  return !types.isProxy(row) && isPlainData(row) ? new Map(Object.keys(row).map((name) => [name, dataSignature(row, name, 0)])) : undefined;
+}
+
+/** The kinds of a value that is data by itself. */
+const PLAIN_VALUES: ReadonlySet<string> = new Set(["string", "number", "boolean", "bigint", "undefined"]);
+
+/**
+ * A text that tells the data of one property from any other. Undefined for what is no
+ * plain data: an accessor, a proxy, a function, an object of a class such as a date, an
+ * array with holes, or a value nested too deep.
+ */
+function dataSignature(owner: object, name: string, depth: number): string | undefined {
+  const { value, accessor } = snapshotDataSlot(owner, name);
+  if (accessor === true || depth === ROW_DATA_DEPTH) return undefined;
+  if (value === null || PLAIN_VALUES.has(typeof value)) return `${typeof value} ${String(value).length} ${String(value)}`;
+  const keys = isPlainData(value) ? Object.keys(value) : undefined;
+  const parts = keys?.map((key) => {
+    const signature = dataSignature(value as object, key, depth + 1);
+    return signature === undefined ? undefined : `${key.length} ${key} ${signature}`;
+  });
+  return parts === undefined || parts.includes(undefined) ? undefined : `${Array.isArray(value) ? "array" : "object"} ${parts.length} ${parts.join(" ")}`;
+}
+
+/** Whether a value is a plain record or an array without holes, which their enumerable properties describe in full. */
+function isPlainData(value: unknown): value is object {
+  if (typeof value !== "object" || value === null) return false;
+  if (Array.isArray(value)) return Object.keys(value).length === value.length;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === null || prototype === Object.prototype;
+}
+
+/** Whether a delivered row still has every field the command returned, with the same data. A hook may add fields. */
+function keepsRowData(before: unknown, after: unknown): boolean {
+  return before instanceof Map && after instanceof Map
+    && [...before as ReadonlyMap<string, string | undefined>].every(([name, signature]) => signature !== undefined && after.get(name) === signature);
+}
+
 /**
  * Whether a hook changed what a producer cursor positions: the delivered
  * `items` no longer carry the producer's row identities in the producer's
@@ -1300,19 +1365,21 @@ function snapshotRowId(items: readonly unknown[], index: number): unknown {
  * page in place is caught, because the producer's side was copied before it
  * ran (Codex review rounds 5-8, Greptile review round 9 of PR #1869).
  */
-function hookChangedPagedRows(producer: PagedRowSnapshot | undefined, delivered: unknown, commandOptions: Record<string, unknown>): boolean {
-  if (producer === undefined) return false;
-  const after = snapshotPagedRows(delivered);
+function hookChangedPagedRows(producer: PagedRowSnapshot | undefined, delivered: unknown, commandOptions: Record<string, unknown>, paged: PagedRows | undefined): boolean {
+  if (producer === undefined || paged === undefined) return false;
+  const after = snapshotPagedRows(delivered, paged);
   if (producer.unreadable === true || after.unreadable === true) return true;
   if (after.cursor !== producer.cursor) return true;
   // Row identities count only where the read layer may rebase a producer
   // cursor onto them, the page's own or the one a terminal page continued
   // from; a hook that adds a cursor still differs from the page (CodeRabbit
-  // review, Codex review round 27 of PR #1869).
-  if (typeof readOutputProducerCursorSource({ next_cursor: producer.cursor }, commandOptions) !== "string") return false;
+  // review, Codex review round 27 of PR #1869). A declared continuation is
+  // rebased without a cursor of the page.
+  if (paged.rowField === undefined && typeof readOutputProducerCursorSource({ next_cursor: producer.cursor }, commandOptions) !== "string") return false;
+  const isSameRow = paged.rowField === undefined ? Object.is : keepsRowData;
   return (
     after.rows.length !== producer.rows.length ||
-    producer.rows.some((id, index) => id !== after.rows[index])
+    producer.rows.some((row, index) => !isSameRow(row, after.rows[index]))
   );
 }
 

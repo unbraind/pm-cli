@@ -6,8 +6,9 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-const OVERFLOW = "overflow-sentinel";
-const BROKEN = "broken-sentinel";
+// Texts the rules are asked about: a text without a credential word and its separator holds no finding and never reaches them (pm-gh1932).
+const OVERFLOW = "token: overflow-sentinel";
+const BROKEN = "token: broken-sentinel";
 // Raised only by the member judge, so the member pass's own handling is what the test observes.
 const MEMBER_OVERFLOW = "judge-only-range";
 const MEMBER_BROKEN = "judge-only-type";

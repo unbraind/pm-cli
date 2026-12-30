@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- GH-1883: local package install copies node_modules and counts it toward the 10,000-entry scan limit ([pm-gh1883](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1883.toon))
+- An extension command bound to a native action inherits a native read surface by its first path word: a files export exporter bound to list admits --output-limit it never applies ([pm-db6kl1](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-db6kl1.toon))
+- GH-1913: --output-limit on an extension read leaves has_more true with no cursor and no recovery ([pm-gh1913](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1913.toon))
+- GH-1932: scanMutationSecrets takes far longer for an object than for the same content as one text ([pm-gh1932](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1932.toon))
 - On Windows a half-written history line stays, and where case is ignored \_WORKSPACE reads the stream of \_workspace ([pm-windows-history-rollback](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-windows-history-rollback.toon))
 - MCP tools and SDK clients of an older pm write to a project that pins a newer one ([pm-mcp-version-pin](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-mcp-version-pin.toon))
 - The secret guard adds about 28 ms to every cold mutation by compiling its patterns, which leaves the create start-up budget no room on a slower runner ([pm-myzvmm](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-myzvmm.toon))

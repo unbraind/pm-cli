@@ -157,7 +157,7 @@ export const PACKAGE_MANAGE_SPELLINGS: ReadonlySet<string> = new Set([
 ]);
 
 /** Lifecycle roots whose read mode is selected by an action flag or a positional action, not by the command path. */
-const LIFECYCLE_ROOTS: ReadonlySet<string> = new Set(["package", "packages", "extension"]);
+export const LIFECYCLE_ROOTS: ReadonlySet<string> = new Set(["package", "packages", "extension"]);
 
 /**
  * The read surface a bare lifecycle root (`pm package --manage`, SDK action
@@ -215,6 +215,9 @@ export function dispatchedLifecycleOptions(normalizedCommand: string, options: R
   const defaults = lifecycleAliasDefaults(command);
   return defaults === undefined ? options : { ...defaults, ...canonicalLifecycleAliasOptions(command, options) };
 }
+
+/** Paths of two words that are commands of pm on a read surface; an extension that replaces one keeps its surface. */
+export const NATIVE_READ_SUBCOMMANDS: ReadonlySet<string> = new Set(["files discover", "files lookup"]);
 
 /**
  * The options read-output admission and finalization judge a call by: a

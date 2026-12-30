@@ -367,7 +367,8 @@ export function shouldRunNpmCommandInShell(
   return platform === "win32";
 }
 
-async function runNpmCommand(
+/** Run npm without install scripts of dependencies and return what it prints. */
+export async function runNpmCommand(
   args: string[],
   cwd?: string,
   execRunner: typeof execFileAsync = execFileAsync,

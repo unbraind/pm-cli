@@ -8,6 +8,7 @@ import { PmCliError } from "../../core/shared/errors.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { isNativeExtensionOutputCommand } from "../../core/extensions/read-output-contract.js";
 import { PM_READ_ROW_JQ_SELECTOR } from "../output-projection.js";
+import { LIFECYCLE_ROOTS, NATIVE_READ_SUBCOMMANDS } from "./surfaces.js";
 import { DISPATCH_NATIVE_HANDLER_RUNS, READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION } from "./provenance.js";
 
 /** Find the winning command declaration by CLI path, SDK action or receipt identity. */
@@ -72,6 +73,42 @@ export function readOutputPageIsNative(command: string, options: Readonly<Record
     nativeHandlerRuns(command, options) &&
     Reflect.get(options, READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION) !== true
   );
+}
+
+/** The rows a command's declared continuation pages, and the field that holds the cursor after a row. */
+export interface DeclaredContinuation {
+  /** Path of the one collection the command declares. */
+  readonly path: string;
+  /** Own field of a row whose value is the cursor after it. */
+  readonly rowField: string;
+}
+
+/** How a command continues after any of its rows, where its winning registration declares it (GH-1913). */
+export function resolveDeclaredContinuation(command: string): DeclaredContinuation | undefined {
+  const definition = resolveExtensionReadOutput(command)?.read_output;
+  return definition?.continuation === undefined ? undefined : { path: definition.row_keys[0]!, rowField: definition.continuation.row_field };
+}
+
+/** The cursor a declared row field holds: a string with content or a whole number. */
+export function declaredCursorValue(value: unknown): string | undefined {
+  if (typeof value === "string") return value.length > 0 ? value : undefined;
+  return Number.isSafeInteger(value) ? String(value) : undefined;
+}
+
+/** Whether an extension command says in its own words that it only reads. `read_output` alone names no reissue. */
+export function declaresReadOnlyCommand(command: string): boolean {
+  return resolveExtensionReadOutput(command)?.read_only === true;
+}
+
+/**
+ * Whether an extension handler runs a path that is no command of pm, such as the
+ * `files export` of an exporter called `files`. Its first word then says nothing about
+ * it: the rows of the native command are not the rows of its result, whatever action it
+ * is bound to (pm-db6kl1).
+ */
+export function runsCustomExtensionPath(command: string, options: Readonly<Record<string, unknown>>): boolean {
+  // The verbs below package, packages and extension have spellings of their own, which the native resolver knows.
+  return command.includes(" ") && !NATIVE_READ_SUBCOMMANDS.has(command) && !LIFECYCLE_ROOTS.has(command.split(" ", 1)[0]!) && !nativeHandlerRuns(command, options);
 }
 
 /** Resolve read permission only from the winning command registration. */

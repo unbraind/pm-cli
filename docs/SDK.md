@@ -4122,6 +4122,12 @@ api.registerCommand({
 });
 ```
 
+Add `continuation: { option: "after", row_field: "id" }` when the command can
+continue after any of its rows: pm then gives a page that `--output-limit` cut the
+cursor after its last row. A command that cannot do this, but changes nothing, adds
+`read_only: true`, and pm names the limit to repeat the read with. See
+[extension commands that continue a cut page](READ_OUTPUT_CONTRACTS.md#extension-commands-that-continue-a-cut-page).
+
 A command that only reads but returns no rows declares `read_only: true`
 instead. A pm that is older than the project's pin counts a command without either
 declaration as a write and refuses it there. Only the package commands pm knows by

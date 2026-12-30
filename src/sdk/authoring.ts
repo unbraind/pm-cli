@@ -94,6 +94,7 @@ export type {
   MutationCompensation,
   CommandDefinition,
   ExtensionCommandReadOutput,
+  ExtensionReadContinuation,
   ExtensionCommandArgumentDefinition,
   CommandHandler,
   CommandHandlerContext,

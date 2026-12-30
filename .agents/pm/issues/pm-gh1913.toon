@@ -2,11 +2,13 @@ id: pm-gh1913
 title: "GH-1913: --output-limit on an extension read leaves has_more true with no cursor and no recovery"
 description: "A read command of an extension returns rows, has_more and next_cursor. With --output-limit pm keeps the first rows, says has_more true, takes the cursor away and names no way to continue, because it cannot vouch that extension code only reads and does not know what the cursor means. An extension has no field in read_output to say either."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[6]: agent-ux,"area:extensions","area:sdk","gh:1913",pagination,read-output
 created_at: "2026-12-27T05:23:41.862Z"
-updated_at: "2026-12-27T05:23:44.267Z"
+updated_at: "2026-12-30T23:03:57.991Z"
+closed_at: "2026-12-30T23:03:57.152Z"
+completed_at: "2026-12-30T23:03:57.152Z"
 author: "harness:claude-code"
 estimated_minutes: 300
 acceptance_criteria: "read_output takes two optional fields: read_only, and continuation with an option and a row field. With continuation, a page cut by --output-limit carries next_cursor from the last kept row, and a loop over it returns every row once. With read_only alone, applied_bound names a recovery. Without either the page stays as it is and the document tells callers to repeat the command without --output-limit. A malformed declaration is refused at registration. The CLI, PmClient.run, MCP and the extension test harness agree, and the public surface and docs are updated."
@@ -15,15 +17,49 @@ risk: medium
 confidence: high
 severity: medium
 repro_steps: "1) Register an extension command with read_output row_keys rows that returns 6 of 12 rows, has_more and next_cursor. 2) Run it with --output-limit 3 --json."
-expected_result: "The page names how to continue: a cursor after the last kept row, or a recovery."
-actual_result: "has_more true and truncated true, no next_cursor, and applied_bound with only the amount."
+resolution: "read_output.continuation names the option and the row field; pm sets next_cursor from the last row it kept. read_only: true beside read_output names the limit to repeat the read with"
+expected_result: A page cut by --output-limit names how to continue
+actual_result: A loop over 60 generated reads returns every row once; the extension of the report continues at row-03
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-292pu3,related,"2026-12-27T05:23:41.862Z","harness:claude-code","cli:create:dep",detected
   pm-xrd38g,related,"2026-12-27T05:23:41.862Z","harness:claude-code","cli:create:dep",detected
 comments[1]{created_at,author,text}:
   "2026-12-27T05:23:42.805Z","harness:claude-code","Reproduced on the current build with the extension from the report, in a throwaway workspace. `pm demo rows --output-limit 3 --json` returns three rows, `has_more: true` and `truncated: true`; the cursor is gone and `applied_bound` holds only the amount. `pm list --output-limit 2` in the same workspace names `applied_bound.recovery` with `--output-limit 3`.\n\nThe behaviour is documented in `docs/READ_OUTPUT_CONTRACTS.md` (the list of cut pages without a reissue): the host cannot vouch that extension code only reads, and it does not know what the cursor of an extension means. So this is a missing declaration, not a regression.\n\nDesign notes for the implementation:\n\n- `ExtensionCommandReadOutput` in `src/core/extensions/extension-types.ts` gains the two optional fields. A malformed declaration is refused at registration, like a malformed `row_keys`.\n- A cursor is rebased only when each kept row carries the declared field, and only on a page whose rows no hook reordered or replaced. That is the rule that native lists follow today.\n- `read_only` is a promise of the author. The document has to say what pm does with it: name a reissue, nothing else.\n- The output cursor path (`--output-budget`) already walks such pages completely and stays as it is.\n"
-files[1]{path,scope}:
-  src/core/extensions/extension-types.ts,project
-docs[1]{path,scope}:
-  docs/READ_OUTPUT_CONTRACTS.md,project
+notes[1]{created_at,author,text,edited_at}:
+  "2026-12-30T22:36:42.085Z","harness:claude-code","How a cut page of a package command continues:\n\n- `read_output.continuation: { option, row_field }`: `next_cursor` is the declared field of the last row the page kept. It holds for every page, also the producer's last one and one that an output cursor served, because the cursor depends on the row alone and not on its position.\n- `read_only: true` beside `read_output`: `applied_bound.recovery` names the limit to repeat the read with. The proposal asked for this field inside `read_output`. The command has had `read_only` with the same promise since #1950, so there is one field and not two.\n- Neither: the page stays as it was, and the document says to repeat the command without `--output-limit` or to use `--output-budget`.\n\nA hook that changes any field of a row, the order or the number of the rows takes the cursor away; one that only adds fields keeps it. The field of the cursor alone would not do: a hook can reverse the rows and number them again. The cursor also stays away when the limit cut another list beside the declared one.\n\nVerified: a loop over 60 generated reads with limits, budgets and both kinds of cursor returns every row once and in order. Four rules were broken on purpose (offset of a replayed slice, changed rows, first word of a path, reissue without `read_only`), and each time a spec failed. The extension of the report, run with the built CLI, continues at `row-03`.","2026-12-30T22:51:27.079Z"
+files[6]:
+  - path: src/core/extensions/extension-types.ts
+    scope: project
+  - path: src/core/extensions/read-output-contract.ts
+    scope: project
+    note: validation at registration
+  - path: src/core/output/output.ts
+    scope: project
+    note: rows a hook must leave alone
+  - path: src/sdk/read-output-contracts.ts
+    scope: project
+    note: cursor after the last kept row
+  - path: src/sdk/read-output/extension.ts
+    scope: project
+    note: declared continuation
+  - path: tests/unit/sdk/read-output/declared-continuation.spec.ts
+    scope: project
+    note: loop over every row
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/read-output/declared-continuation.spec.ts,project,"harness:claude-code","2026-12-30T22:10:33.576Z",local_mutation,feat/package-author-reads-and-installs
+docs[2]:
+  - path: docs/READ_OUTPUT_CONTRACTS.md
+    scope: project
+  - path: docs/SDK.md
+    scope: project
+    note: package authors
+close_reason: A package command can say how a cut page goes on
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1913
+  gate_id: declared-continuation
+  negative_control: "With the offset of a replayed slice ignored, or the rows a hook changed trusted, one spec each fails"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/read-output/declared-continuation.spec.ts
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: ""

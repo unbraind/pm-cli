@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  _testOnly,
   findSecretRuleMatches,
+  mayNameCredential,
+  rulesThatMayReport,
   SECRET_RULES,
   structuredKeyShape,
   type SecretRule,
@@ -41,6 +44,24 @@ const FINDINGS: Readonly<Record<string, readonly string[]>> = {
   high_entropy_assignment: [`token: ${LONG}`, `{"api-key" : "${LONG}"}`],
   credential_key_assignment: [`DB_PASSWORD=${VALUE}`, `aws_secret_access_key = ${LONG}`, `<client_secret>${VALUE}</client_secret>`, `{"pwd": "${VALUE}"}`, JSON.stringify(`x\ntoken="${VALUE}"`)],
   absolute_home_path: [`/${["home", ACCOUNT, "work"].join("/")}`, `C:\\${["Users", ACCOUNT].join("\\")}`, `x %2F${["home", ACCOUNT].join("%2F")}`, `\uff0f${["home", ACCOUNT].join("\uff0f")}`, `/u\u017fers/${ACCOUNT}`, `//host/share/users/${ACCOUNT}`, `file:///root/${ACCOUNT}`, JSON.stringify(`"/${["home", ACCOUNT].join("/")}"`)],
+};
+
+/** Texts that hold one finding of each rule without a precondition of its own. */
+const TOKEN = ["Ab3dEf6hIj", "9lMn2pQr5t"].join("");
+const FORMATS: Readonly<Record<string, readonly string[]>> = {
+  private_key: [["-----BEGIN RSA", "PRIVATE KEY-----"].join(" "), ["-----BEGIN", "PRIVATE KEY-----"].join(" ")],
+  github_token: [["ghp", TOKEN].join("_"), ["github", "pat", TOKEN].join("_")],
+  npm_token: [["npm", TOKEN].join("_")],
+  aws_access_key: [["AKIA", "ABCDEFGHIJKLMNOP"].join(""), ["ASIA", "0123456789ABCDEF"].join("")],
+  google_api_key: [["AIza", TOKEN, "SyD-3_x7Qw9Er2T"].join("")],
+  slack_token: [["xoxb", TOKEN].join("-")],
+  anthropic_api_key: [["sk", "ant", TOKEN].join("-")],
+  openai_api_key: [["sk", "proj", TOKEN].join("-"), ["sk", TOKEN].join("-")],
+  gitlab_token: [["glpat", TOKEN].join("-")],
+  jwt_like_token: [[`eyJ${TOKEN}`, TOKEN, TOKEN].join(".")],
+  sentry_user_token: [["sntryu", TOKEN].join("_")],
+  sentry_org_token: [["sntrys", TOKEN].join("_")],
+  sshpass_inline_password: [` "${VALUE}"`, `\n '${VALUE}'`].map((value) => ["ssh", "pass -p", value].join("").replace("-p\n", "\n-p")),
 };
 
 const scan = (rule: SecretRule, text: string, decodeStrings: boolean) => [...findSecretRuleMatches(rule, text, { decodeStrings })];
@@ -88,6 +109,94 @@ describe("preconditions of the secret rules (pm-myzvmm)", () => {
     expect(shaped).toBeGreaterThan(100);
   });
 
+  it("has a hint for every rule, and each finding holds the hint of its rule", () => {
+    const hints: Readonly<Record<string, string>> = _testOnly.RULE_HINTS;
+    const texts = { ...FINDINGS, ...FORMATS };
+    expect(Object.keys(texts).sort()).toEqual(SECRET_RULES.map((rule) => rule.mutationRule).sort());
+    expect([...Object.keys(hints), "absolute_home_path"].sort()).toEqual(Object.keys(texts).sort());
+    for (const rule of SECRET_RULES) {
+      for (const text of texts[rule.mutationRule]!) {
+        for (const spelled of [text, `see ${text}, please`, `ä ${text}`, JSON.stringify({ note: `a\n${text}` })]) {
+          const matches = scan(withoutPrecondition(rule), spelled, true);
+          if (matches.length === 0) continue;
+          expect(rulesThatMayReport(spelled, SECRET_RULES), `${rule.name}: ${JSON.stringify(spelled)}`).toContain(rule);
+        }
+        expect(scan(rule, text, true), text).not.toEqual([]);
+        const hint = hints[rule.mutationRule];
+        if (hint !== undefined && !text.includes("<") && !text.includes("\\")) expect(text, rule.name).toMatch(new RegExp(hint, "i"));
+      }
+    }
+  });
+
+  it("scans a text by every rule that reports it, in any payload", () => {
+    const next = seeded(1_932);
+    const formats = Object.values(FORMATS).flat();
+    const pieces = [...PIECES, ...formats, ...formats.map((text) => text.slice(0, -4)), "x", "-", "_", "Move the upload", "\u00e9", "%25"];
+    let reported = 0;
+    for (let round = 0; round < 6_000; round += 1) {
+      const text = Array.from({ length: 1 + next(6) }, () => pieces[next(pieces.length)]!).join("");
+      const expected = SECRET_RULES.filter((rule) => scan(withoutPrecondition(rule), text, true).length > 0).map((rule) => rule.mutationRule);
+      expect(scanMutationSecrets({ note: [text] }).map((finding) => finding.rule), JSON.stringify(text)).toEqual(expected);
+      reported += expected.length;
+    }
+    expect(reported).toBeGreaterThan(1_000);
+  });
+
+  it("asks every rule of a list that is not the inventory's own", () => {
+    const added = [...SECRET_RULES, { ...SECRET_RULES[0], mutationRule: "future_token", regex: /fut_[a-z]{4}/g }];
+    expect(rulesThatMayReport("fut_abcd", added)).toBe(added);
+    expect(rulesThatMayReport("fut_abcd", SECRET_RULES)).toEqual([]);
+    expect(rulesThatMayReport("caf\u00e9", SECRET_RULES).map((rule) => rule.mutationRule)).toEqual(["absolute_home_path"]);
+    expect(rulesThatMayReport("see home/x", SECRET_RULES).map((rule) => rule.mutationRule)).toEqual(["absolute_home_path"]);
+    expect(rulesThatMayReport("a \\ b", SECRET_RULES)).toBe(SECRET_RULES);
+  });
+
+  it("asks the key rules about every name one of them can read", () => {
+    const next = seeded(11);
+    const names = ["to\tken", "\token", "\bpwd", "clientAPIkey", "dbPassPhrase", "HTTPToken", "SecretAccessKey", "title", "status",
+      ...Array.from({ length: 3_000 }, () => Array.from({ length: 1 + next(4) }, () => PIECES[next(PIECES.length)]!).join(""))];
+    let shaped = 0;
+    for (const name of names) {
+      if (!SECRET_RULES.some((rule) => structuredKeyShape(withoutPrecondition(rule), name) !== undefined)) continue;
+      shaped += 1;
+      expect(mayNameCredential(name), JSON.stringify(name)).toBe(true);
+    }
+    expect(shaped).toBeGreaterThan(200);
+    expect(["title", "status", "created_at"].map(mayNameCredential)).toEqual([false, false, false]);
+  });
+
+  it("judges a member by the name above it, wherever that name stands in the payload", () => {
+    const shared = { value: VALUE };
+    const payload = { first: shared, list: [{ note: "x" }, { password: [shared] }], last: shared };
+    expect(scanMutationSecrets(payload, { locations: true })).toEqual([
+      { rule: "password_assignment", path: "$.list[1].password[0].value", location: "$[key 1][1][key 0][0][key 0]" },
+    ]);
+    // A flagged name and a name spelled like its placeholder are two places.
+    const flagged = ["ghp", TOKEN].join("_");
+    expect(scanMutationSecrets({ [flagged]: flagged, "x[key 0]": flagged }).map(({ path, property_name: named }) => [path, named === true])).toEqual([
+      ["$[key 0]", true], ["$[key 0]", false], ["$.x[key 0]", false],
+    ]);
+  });
+
+  it("asks the same few questions of a short text as of a long one (pm-gh1932)", () => {
+    let asked = 0;
+    const native = RegExp.prototype.exec;
+    vi.spyOn(RegExp.prototype, "exec").mockImplementation(function (this: RegExp, text: string) {
+      asked += 1;
+      return native.call(this, text);
+    });
+    const count = (payload: unknown): number => {
+      asked = 0;
+      expect(scanMutationSecrets(payload)).toEqual([]);
+      return asked;
+    };
+    const comments = Array.from({ length: 100 }, (_, index) => ({ author: "ada", created_at: "2026-12-28T10:00:00.000Z", text: `Comment ${index} about the queue` }));
+    const single = count("open");
+    expect(single).toBeLessThanOrEqual(4);
+    // One test per text, three texts per comment; a comment's names are asked once, and an index is one more test.
+    expect(count({ comments })).toBeLessThanOrEqual(300 * single + 200);
+  });
+
   it("runs no large pattern for the texts of an ordinary mutation", () => {
     const sources = new Set<string>();
     const native = RegExp.prototype.exec;
@@ -97,11 +206,15 @@ describe("preconditions of the secret rules (pm-myzvmm)", () => {
     });
     const payload = { title: "Rename the report", body: "Move src/report.ts, version 2026.12.30, see the docs: it says \"done\".", tags: ["area:cli"], priority: 2 };
     expect(scanMutationSecrets(payload)).toEqual([]);
-    const large = [...sources].filter((source) => source.length > 200);
-    expect(sources.size).toBeGreaterThan(5);
+    // The hints of all rules in one pattern compile in a quarter of a millisecond; the shortest of the rules' own large patterns has 276 characters.
+    const isLarge = (source: string): boolean => source.length > 250;
+    expect(SECRET_RULES.filter((rule) => isLarge(rule.regex.source)).length).toBeGreaterThan(5);
+    const large = [...sources].filter(isLarge);
+    // Few patterns are left to run, and none of them is one of the rules' own.
+    expect(sources.size).toBeGreaterThan(2);
     expect(large).toEqual([]);
     // The same probe does see them once a text can hold a finding.
     scanMutationSecrets({ title: `token = ${"x"}` });
-    expect([...sources].filter((source) => source.length > 200)).not.toEqual([]);
+    expect([...sources].filter(isLarge)).not.toEqual([]);
   });
 });

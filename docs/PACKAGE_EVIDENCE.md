@@ -11,9 +11,38 @@ Tracked by [pm-erogk1](../.agents/pm/issues/pm-erogk1.toon),
 Preview an install with `pm package install ./local-package --project --dry-run`.
 The `details.install_plan` receipt distinguishes directory, archive, npm, and
 GitHub sources and reports logical file bytes, file/directory/link counts, and
-the copy policy. External local directories are directory snapshots, including
-development artifacts other than `.git` and `node_modules`. A local directory
-install leaves out `node_modules` at every depth, unless `package.json` declares
+the copy policy.
+
+A local directory whose `package.json` has a name and a version installs the
+files `npm pack` would publish: the `files` list, npm's ignore files and its
+bundled packages apply, no package script runs, and the managed copy holds the files
+its archive gives. Two things stay different: an archive install runs npm for the runtime
+dependencies, and it removes `devDependencies` from the copied `package.json`. Where a
+directory install leaves runtime dependencies out, the plan offers the archive in
+`packed_alternative` ([pm-gh1883](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1883.toon);
+tracker record excluded from npm). `copy.npm_pack` is present then and names
+the `bundled` packages and the top-level entries that are `left_out`. Only the
+published files count toward the scan limits. If the extension does not activate, the
+install names those entries in `extension_unpublished_files_left_out`.
+
+Any other local directory is copied as a snapshot, including
+development artifacts other than `.git` and `node_modules`:
+
+- one whose `package.json` has no name or version, or which has none;
+- one where npm gives no list (`whole_directory.reason: "npm_unavailable"`,
+  warning `extension_published_files_unknown`), for example without npm;
+- one whose list leaves out the extension's `manifest.json` or entry
+  (`"required_files"`, warning `extension_files_not_published:<files>`): its
+  archive would not work, so name these files in `files` before publishing;
+- one that bundles only some of its runtime dependencies, because npm would
+  install the others beside an archive.
+
+Migration: up to 2026.12.30 every local directory was a snapshot. A package that
+starts from a file its `files` list or an ignore file leaves out has to
+publish that file; `copyPlan: { skipDependencies: false }` in the SDK still copies the
+directory as it is.
+
+A snapshot leaves out `node_modules` at every depth, unless `package.json` declares
 `bundleDependencies` (or `bundledDependencies`) as `true` or a non-empty list;
 then the whole tree is copied. An extension directory's own `package.json` counts
 as well as the package root's. A bundled alias and a backup retained by a failed
@@ -46,7 +75,7 @@ Planning writes no destination files, managed state, or activation settings;
 archive and remote source resolution can still prepare temporary source files
 and perform network or dependency-resolution work.
 
-For development-heavy local snapshots, `packed_alternative`
+For development-heavy snapshots and packages with unbundled runtime dependencies, `packed_alternative`
 provides argument vectors for `npm pack --ignore-scripts --json` and archive
 installation. Run packing in its reported `cwd`, substitute the returned
 `pack_result[0].filename`, and install the resulting archive. Normal local
