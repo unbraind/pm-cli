@@ -100,6 +100,12 @@ describe("a preview its command does not have", () => {
     });
   });
 
+  it("leaves a target that names no verb to the refusal of the command", async () => {
+    await withTempPmPath(async (context) => {
+      expect((await call(context, { action: "package", target: "no such verb", options: { dryRun: true } })).refusal).toContain("One action flag is required");
+    });
+  });
+
   it("creates no missing history for a preview of delete", async () => {
     await withTempPmPath(async (context) => {
       const id = createTestItemId(context, { title: "without a history" });

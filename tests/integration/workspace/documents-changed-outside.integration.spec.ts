@@ -242,6 +242,27 @@ describe("a workspace document changed outside pm", () => {
     });
   });
 
+  it("is not restored over a folder that stands in its place", async () => {
+    await withTracker(async ({ pmPath, global, stored }) => {
+      const other = path.join(pmPath, "governance.json");
+      await writeWorkspaceJsonWithHistory({ ...common(pmPath), filePath: other, raw: '{"floor":1}' });
+      await rm(other);
+      await mkdir(other);
+      await expect(runRestore("_workspace", "3", {}, global)).rejects.toMatchObject({ code: "EISDIR" });
+      expect(await stored()).toMatchObject({ author_default: "second" });
+    });
+  });
+
+  it("is restored by its time from a stream whose compaction kept no version numbers", async () => {
+    await withTracker(async ({ pmPath, global, events }) => {
+      await runHistoryCompact("_workspace", { before: "2", message: "short" }, global);
+      const [baseline, ...later] = (await events()).map((line) => JSON.parse(line) as Parameters<typeof historyModule.sealHistoryRecord>[0]);
+      const legacy = historyModule.sealHistoryRecord({ ...baseline!, context: {} });
+      await writeFile(getWorkspaceHistoryPath(pmPath), `${[legacy, ...later].map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+      expect((await runRestore("_workspace", new Date().toISOString(), {}, global)).restored_from).toMatchObject({ kind: "timestamp", version: null });
+    });
+  });
+
   it("comes back as settings.json when that file is gone", async () => {
     await withTracker(async ({ file, global, stored }) => {
       await rm(file);

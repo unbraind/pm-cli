@@ -250,7 +250,11 @@ export async function appendLineAtomic(
     const { size } = await handle.stat();
     await handle.writeFile(`${line}\n`, "utf8").catch(async (error: unknown) => {
       // A disk that fills up can take a part of the line. Where no other writer can have added one, that part is taken back.
-      if (isOnlyWriter) await handle.truncate(size).catch(() => undefined);
+      try {
+        if (isOnlyWriter) await handle.truncate(size);
+      } catch {
+        // The error of the write says more than one of the way back.
+      }
       throw error;
     });
   } finally {

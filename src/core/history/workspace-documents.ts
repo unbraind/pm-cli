@@ -198,7 +198,7 @@ async function putFilesBack(written: ReadonlyArray<{ filePath: string; before: B
   for (const { filePath, before } of written) {
     await (before === null ? fs.rm(filePath, { force: true }) : writeFileAtomic(filePath, before)).catch(() => failed.push(path.basename(filePath)));
   }
-  return failed.length === 0 ? cause : new Error(`${cause instanceof Error ? cause.message : String(cause)}. These documents could not be put back: ${failed.join(", ")}.`, { cause });
+  return failed.length === 0 ? cause : new Error(`${(cause as Error).message}. These documents could not be put back: ${failed.join(", ")}.`, { cause });
 }
 
 /** The bytes of a file, or null when there is none. */
