@@ -163,6 +163,7 @@ describe("the selection of a bulk change", () => {
     ["close-many", { options: { filterStatus: "," } }, "bulk_filter_unreadable"],
     ["close-many", { options: { list: { type: "Task", filterReviewerMissing: "true" } } }, "bulk_filter_unreadable"],
     ["close-many", { options: { list: { type: "Task", tag: ["release", " "] } } }, "bulk_filter_unreadable"],
+    ["close-many", { options: { list: { type: "Task", priority: [1] } } }, "bulk_filter_unreadable"],
     ["update-many", { options: { filterStatus: "open", list: { type: "Task", lifecycleBucket: "in_progress" }, update: { priority: 0 } } }, "unknown_mutation_option"],
     ["close-many", { options: { list: "Task" } }, "invalid_mutation_option_value"],
     ["update-many", { options: { list: { type: "Task", status: "open" }, update: { priority: 0 } } }, "unknown_mutation_option"],

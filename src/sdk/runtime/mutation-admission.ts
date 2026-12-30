@@ -158,8 +158,8 @@ const FILTER_READERS: Readonly<Record<FilterKind, (value: unknown) => boolean>> 
   flag: (value) => typeof value === "boolean" || value === "true" || value === "false",
   // A text of separators holds no value, for example a status filter of ",".
   text: isFilterText,
-  // The list options join several texts.
-  texts: (value) => isFilterText(value) || (Array.isArray(value) && value.length > 0 && value.every(isFilterText)),
+  // The list options join several texts, and drop anything else in a list.
+  texts: (value) => isFilterText(value) || (Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === "string" && isFilterText(entry))),
   list: () => true,
 };
 const FILTER_ADVICE: Readonly<Record<FilterKind, string>> = { boolean: "true, or leave it out", flag: "true, or leave it out", text: "one text", texts: "one text or a list of them", list: "a list of ids" };
