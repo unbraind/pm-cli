@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 /** Package name of the pm host itself, which every install links rather than copies. */
 export const PM_CLI_PACKAGE_NAME = "@unbrained/pm-cli";
 
-function packageJsonNamesPmCli(packageJsonPath: string): boolean {
+/** Whether a package.json is the one of pm itself; false when it cannot be read. */
+export function packageJsonNamesPmCli(packageJsonPath: string): boolean {
   try {
     const parsed = JSON.parse(fs.readFileSync(packageJsonPath, "utf8")) as {
       name?: unknown;

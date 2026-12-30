@@ -1,0 +1,39 @@
+id: pm-package-bin-links
+title: Command line tools of an installed package point into the deleted download folder
+description: "npm puts relative links to command line tools into node_modules/.bin. An install copies the package with a plain recursive copy, which turns each relative link into an absolute one that leads into the source, for an npm package the temporary download folder that the install removes. On 2026.12.29 every such link of an installed package is broken, and a snapshot of the tracker is refused over it. The backup of a failed install has the same effect. Found by Greptile on PR 1943."
+type: Issue
+status: closed
+priority: 2
+tags[2]: install,packages
+created_at: "2026-12-30T06:22:19.564Z"
+updated_at: "2026-12-30T06:22:24.033Z"
+closed_at: "2026-12-30T06:22:24.014Z"
+completed_at: "2026-12-30T06:22:24.014Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "A link that stays inside a package leads into the installed copy, for npm and local sources and after a rolled back install; a link that leads outside keeps its target; the tool of a real package runs after the install"
+parent: pm-doxj
+risk: low
+confidence: high
+severity: medium
+resolution: The install rewrites links that stay inside the package to relative ones in the copy; the backup and the rollback keep every link as it is.
+expected_result: The tool of an installed package runs
+actual_result: "semver installed as a dependency through the npm route runs from node_modules/.bin, before and after a restored snapshot"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-snapshot-package-links,related,"2026-12-30T06:22:19.564Z","harness:claude-code","cli:create:dep",detected
+files[3]{path,scope}:
+  src/sdk/extension/install-runtime.ts,project
+  src/sdk/extension/install-snapshot.ts,project
+  tests/unit/extensions/extension-copy-safety.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/extensions/extension-copy-safety.spec.ts,project,"harness:claude-code","2026-12-30T06:22:22.332Z",local_mutation,fix/plan-reopen-strict-close-snapshots
+close_reason: Links into a package lead into the installed copy
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-package-bin-links
+  gate_id: inner-package-links
+  negative_control: On 2026.12.29 the copied link of a package with a command line tool leads into the removed download folder; the spec fails there
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/extensions/extension-copy-safety.spec.ts
+  hosted_checks[1]: Gates (coverage)
+body: ""

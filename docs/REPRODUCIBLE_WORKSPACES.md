@@ -123,6 +123,15 @@ history, schema, settings, and installed project extension state. They exclude:
 - `transactions/`
 - `checkpoints/`
 
+Links below an installed package are kept in `package_links` of the manifest: the
+link to pm that `pm package install` makes, and links that stay inside the folder
+of the package, such as those npm puts into `node_modules/.bin`. A restore creates
+them again and links pm to the one that runs it, as an install does. The dry run
+names the ones that change in `changed_package_links`. Any other symbolic link is
+refused with `workspace_snapshot_symbolic_link`, because a restore could not bring
+back what lies outside the tracker
+([pm-snapshot-package-links](../.agents/pm/issues/pm-snapshot-package-links.toon)).
+
 Restore stages the complete authoritative payload beside the tracker, swaps it
 into place with directory renames, preserves the snapshot object store, and
 discards stale caches and locks. Restore is guarded: use

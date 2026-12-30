@@ -64,6 +64,7 @@ export const captureExtensionInstallSnapshot = async (
     await fs.cp(destinationDirectory, backupDirectory, {
       recursive: true,
       force: true,
+      verbatimSymlinks: true,
     });
   }
   return {
@@ -86,6 +87,7 @@ export const restoreExtensionInstallSnapshot = async (
     await fs.cp(snapshot.backupDirectory, snapshot.destinationDirectory, {
       recursive: true,
       force: true,
+      verbatimSymlinks: true,
     });
   }
   for (const [filePath, contents] of [

@@ -6,6 +6,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer, request, type IncomingMessage, type ServerResponse } from "node:http";
 import { promisify } from "node:util";
@@ -14,7 +15,7 @@ import { parse } from "yaml";
 import { createScriptHarness } from "../../../helpers/scriptModule.js";
 import { withTempDir } from "../../../helpers/temp.js";
 import type * as FirstRunModule from "../../../../scripts/release/packed-first-run.mjs";
-import { collectTelemetryCompletion, readDocumentedCommands, readQuickstartCommands } from "../../../../scripts/release/packed-first-run.mjs";
+import { assertCompleteBundle, collectTelemetryCompletion, readDocumentedCommands, readQuickstartCommands } from "../../../../scripts/release/packed-first-run.mjs";
 
 describe("packed first run", () => {
   it("waits for completion across real delivery batches and rejects missing completion", async () => {
@@ -226,6 +227,23 @@ describe("packed first run", () => {
       expect(installed.version).toBe("1.0.0");
     });
   }, 40_000);
+
+  it("refuses an install that lacks or changes a file its bundle manifest names (pm-torn-install-maps)", async () => {
+    await withTempDir("pm-packed-bundle-", async (root) => {
+      const bundle = path.join(root, "dist", "cli-bundle");
+      await mkdir(bundle, { recursive: true });
+      const describeBundle = (...files: string[]) => writeFile(path.join(bundle, "bundle-manifest.json"), JSON.stringify({ files: files.map((file) => ({ path: file, sha256: createHash("sha256").update("built").digest("hex") })) }));
+      await writeFile(path.join(bundle, "main.js"), "built");
+      await describeBundle("main.js");
+      await expect(assertCompleteBundle(root)).resolves.toBeUndefined();
+      await describeBundle("main.js", "main.js.map");
+      await expect(assertCompleteBundle(root)).rejects.toMatchObject({ code: "ENOENT" });
+      await writeFile(path.join(bundle, "main.js.map"), "changed");
+      await expect(assertCompleteBundle(root)).rejects.toThrow("The installed main.js.map is not the one");
+      await describeBundle();
+      await expect(assertCompleteBundle(root)).rejects.toThrow("names no file");
+    });
+  });
 
   it("runs its CLI entrypoint and refuses an unspecified installation", async () => {
     const harness = createScriptHarness([]);

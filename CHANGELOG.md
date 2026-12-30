@@ -20,6 +20,12 @@
 
 ### Fixed
 
+- Command line tools of an installed package point into the deleted download folder ([pm-package-bin-links](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-package-bin-links.toon))
+- An installed pm blames any 'is not a function' error on a broken install ([pm-torn-install-maps](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-torn-install-maps.toon))
+- pm workspace snapshot create refuses every tracker with an installed package ([pm-snapshot-package-links](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-snapshot-package-links.toon))
+- Starting an item whose start status is its current status skips the open-blocker check ([pm-vb3w27](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-vb3w27.toon))
+- A strict close over open children refuses with the generic code command_failed and no next step ([pm-strict-children-refusal](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-strict-children-refusal.toon))
+- A reopened or copied plan stays completed and cannot be changed any more ([pm-reopened-plan-completed](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-reopened-plan-completed.toon))
 - GH-1938: the version refusal of pm health does not name health --check-only, which works ([pm-gh1938](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1938.toon))
 - A read with an older pm still runs the pending package migrations of a pinned project ([pm-cqbh53](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-cqbh53.toon))
 - Settings, packages, changelog and merge are judged by the version pin of the current folder, not of the project they change ([pm-4164wr](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-4164wr.toon))

@@ -13,8 +13,9 @@ import {
 import { EXIT_CODE } from "../../../../src/core/shared/constants.js";
 import { PmCliError } from "../../../../src/core/shared/errors.js";
 import { closeItem } from "../../../../src/sdk/lifecycle/close.js";
+import { runUpdate } from "../../../../src/sdk/lifecycle/update.js";
 import { isPmCliErrorDetails } from "../../../../src/core/shared/error-details.js";
-import { readSettings } from "../../../../src/core/store/settings.js";
+import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import {
   createTestItemId,
   type TestItemStatus,
@@ -1064,6 +1065,46 @@ describe("runClose", () => {
       expect(result.warnings).toContain(
         `close_validation_active_children:${parentId}:${childId}`,
       );
+    });
+  });
+
+  it("refuses a strict close over open children and says how to settle them (pm-strict-children-refusal)", async () => {
+    await withTempPmPath(async (context) => {
+      const [first, second, child, other] = ["First", "Second", "Child", "Other"].map((title) => createTestItemId(context, { title, assignee: "Alice" }) as string);
+      const settings = await readSettings(context.pmPath);
+      settings.governance = { ...settings.governance, preset: "custom", close_validation_default: "strict", ownership_enforcement: "strict" };
+      await writeSettings(context.pmPath, settings, "test:strict-children");
+      const global = { path: context.pmPath };
+      const scope = `pm --pm-path ${context.pmPath}`;
+      const run = (step: string) => {
+        const typed = step.slice(step.indexOf(scope)).replace(/"<[^>]*>"/gu, "Text").replaceAll('"', "").split(" ").slice(1);
+        const result = context.runCli([...typed, "--json"], { expectJson: true });
+        expect(result.code, `${step} ${result.stderr}`).toBe(0);
+        return result.json as { item: Record<string, unknown>; items: Array<Record<string, unknown>> };
+      };
+      const refused = async (call: Promise<unknown>) => (await call.catch((error: unknown) => error)) as PmCliError;
+
+      await runUpdate(child!, { parent: first, author: "Alice" }, global);
+      const direct = await refused(runClose(first!, undefined, { duplicateOf: other, author: "Alice" }, global));
+      expect(direct).toMatchObject({
+        exitCode: EXIT_CODE.USAGE,
+        message: expect.stringContaining(`(${child})`),
+        context: { code: "close_validation_active_children", required: `Close, cancel or move the open children of ${first}, then repeat the same close.`, recovery: { next_best_command: `${scope} list --parent ${first} --fields "id,title,status,assignee"` } },
+      });
+      const [list, settle, anyway] = direct.context!.nextSteps!;
+      expect(run(list!).items).toEqual([expect.objectContaining({ id: child, assignee: "Alice" })]);
+      // Holder, revision and evidence of a child are its own, so no command is offered that changes it.
+      expect(settle).not.toContain(child);
+      expect(run(anyway!).item).toMatchObject({ duplicate_of: other, close_reason: "Text", resolution: expect.any(String) });
+
+      await runUpdate(child!, { parent: second, author: "Alice" }, global);
+      const routed = await refused(runUpdate(second!, { status: "closed", closeReason: "Done", resolution: "r", expectedResult: "e", actualResult: "a", author: "Alice" }, global));
+      expect(routed.context!.required).toMatch(/then repeat the same update\.$/u);
+      // An update can hold edits that pm close has no option for.
+      expect(routed.context!.nextSteps![2]).toMatch(/^Where they may stay open, store the other fields with an update of their own, then close/u);
+
+      const policy = await refused(runClose(second!, "Done", { resolution: "r", expectedResult: "e", actualResult: "a", author: "Alice", lifecyclePolicy: { requireCloseReason: false } }, global));
+      expect(policy.context!.nextSteps![2]).toMatch(/repeat the same SDK close with validateClose "warn" and the reason why; its lifecyclePolicy override/u);
     });
   });
 

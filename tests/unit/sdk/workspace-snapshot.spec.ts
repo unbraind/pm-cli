@@ -1,8 +1,10 @@
 import {
   access,
+  lstat,
   mkdir,
   readFile,
   readdir,
+  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -24,6 +26,7 @@ import {
   publishWorkspaceSnapshotObject,
   swapWorkspaceSnapshotRoot,
 } from "../../../src/sdk/workspace-snapshot.js";
+import { ensureInstalledExtensionSdkLink } from "../../../src/sdk/extension/install-runtime.js";
 import * as lockModule from "../../../src/core/lock/lock.js";
 import { captureProcessIdentity } from "../../../src/core/shared/process-identity.js";
 import { acquireLock } from "../../../src/core/lock/lock.js";
@@ -42,9 +45,95 @@ describe("workspace snapshots", () => {
         path.join(pmPath, "settings.json"),
         path.join(pmPath, "linked-settings.json"),
       );
-      await expect(createWorkspaceSnapshot(pmPath)).rejects.toThrow(
-        "reject symbolic links",
-      );
+      await expect(createWorkspaceSnapshot(pmPath)).rejects.toMatchObject({
+        message: "Workspace snapshots reject symbolic links: linked-settings.json",
+        context: { code: "workspace_snapshot_symbolic_link", nextSteps: [expect.stringContaining("Replace the link linked-settings.json")] },
+      });
+    });
+  });
+
+  it("saves and restores a tracker whose packages link to the running pm (pm-snapshot-package-links)", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const installed = path.join(pmPath, "extensions", "probe");
+      const pmLink = "extensions/probe/node_modules/@unbrained/pm-cli";
+      const link = path.join(pmPath, pmLink);
+      await mkdir(installed, { recursive: true });
+      await writeFile(path.join(installed, "index.js"), "export {};\n");
+      const plain = await createWorkspaceSnapshot(pmPath, { name: "unlinked" });
+      expect(plain.manifest).not.toHaveProperty("package_links");
+      await ensureInstalledExtensionSdkLink(installed);
+      const { manifest } = await createWorkspaceSnapshot(pmPath, { name: "linked" });
+      // Where the link leads is no content, that there is one is part of the state.
+      expect(manifest).toMatchObject({ files: plain.manifest.files, bytes: plain.manifest.bytes, package_links: [{ path: pmLink }] });
+      expect(manifest.fingerprint).not.toBe(plain.manifest.fingerprint);
+      expect((await inspectWorkspaceSnapshot(pmPath, "linked")).package_links).toEqual([{ path: pmLink }]);
+
+      await writeFile(path.join(installed, "index.js"), "export const changed = true;\n");
+      await restoreWorkspaceSnapshotWithRecovery(pmPath, "linked", { force: true });
+      expect(await readFile(path.join(installed, "index.js"), "utf8")).toBe("export {};\n");
+      expect((await lstat(link)).isSymbolicLink()).toBe(true);
+      expect(JSON.parse(await readFile(path.join(link, "package.json"), "utf8"))).toMatchObject({ name: "@unbrained/pm-cli" });
+
+      // A package without the link gets none, whatever the tracker held before the restore, and the preview says so.
+      expect(await planWorkspaceSnapshotRestore(pmPath, "unlinked")).toMatchObject({ changed_package_links: [pmLink], changes_authoritative_state: true });
+      await restoreWorkspaceSnapshotWithRecovery(pmPath, "unlinked", { force: true });
+      await expect(lstat(link)).rejects.toMatchObject({ code: "ENOENT" });
+      expect((await planWorkspaceSnapshotRestore(pmPath, "linked")).changed_package_links).toEqual([pmLink]);
+
+      // A restore writes below the folders a manifest names, so a damaged one is refused.
+      const stored = path.join(pmPath, "runtime", "workspace-snapshots", "objects", manifest.fingerprint, "manifest.json");
+      const damaged = [null, {}, { path: 1 }, { path: "extensions/probe" }, { path: "extensions/../node_modules/@unbrained/pm-cli" }, { path: "extensions/..\\x/node_modules/@unbrained/pm-cli" }, { path: "schema/x", target: "y" }, { path: "extensions/probe/x" }, ...[1, "", "/etc", "..", "../../schema", "..\\..\\schema"].map((target) => ({ path: "extensions/probe/x", target }))];
+      const below = [{ path: "extensions/probe/a", target: "b" }, { path: "extensions/probe/a/c", target: "../d" }];
+      for (const links of [...damaged.map((entry) => [entry]), below, "extensions/probe", {}]) {
+        await writeFile(stored, JSON.stringify({ ...manifest, package_links: links }));
+        await expect(restoreWorkspaceSnapshotWithRecovery(pmPath, "linked", { force: true }), JSON.stringify(links)).rejects.toMatchObject({ context: { code: "workspace_snapshot_manifest_mismatch" } });
+      }
+
+      // The pm of the install can be gone; its files stay as they are where a package brought its own.
+      await mkdir(path.dirname(link), { recursive: true });
+      await symlink(path.join(pmPath, "gone"), link, "junction");
+      expect((await createWorkspaceSnapshot(pmPath)).manifest.package_links).toEqual([{ path: pmLink }]);
+      await rm(link);
+      await mkdir(link);
+      await writeFile(path.join(link, "package.json"), "{}\n");
+      await createWorkspaceSnapshot(pmPath, { name: "own" });
+      await ensureInstalledExtensionSdkLink(installed);
+      await restoreWorkspaceSnapshotWithRecovery(pmPath, "own", { force: true });
+      expect(await readFile(path.join(link, "package.json"), "utf8")).toBe("{}\n");
+    });
+  });
+
+  it.runIf(process.platform !== "win32")("saves and restores the links npm makes inside a package", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const modules = path.join(pmPath, "extensions", "probe", "node_modules");
+      await mkdir(path.join(modules, ".bin"), { recursive: true });
+      await mkdir(path.join(modules, "tool"));
+      await writeFile(path.join(modules, "tool", "cli.js"), "tool\n");
+      for (const name of ["tool", "alias"]) await symlink("../tool/cli.js", path.join(modules, ".bin", name));
+      const links = ["alias", "tool"].map((name) => ({ path: `extensions/probe/node_modules/.bin/${name}`, target: "../tool/cli.js" }));
+      const { manifest } = await createWorkspaceSnapshot(pmPath, { name: "tool" });
+      expect(manifest.package_links).toEqual(links);
+      await rm(path.join(modules, ".bin"), { recursive: true });
+      expect((await planWorkspaceSnapshotRestore(pmPath, "tool")).changed_package_links).toEqual(links.map((link) => `${link.path} -> ${link.target}`));
+      await restoreWorkspaceSnapshotWithRecovery(pmPath, "tool", { force: true });
+      expect(await readFile(path.join(modules, ".bin", "tool"), "utf8")).toBe("tool\n");
+      // A name can hold what the listing puts between a path and its target.
+      const capture = async (name: string, target: string) => {
+        await symlink(target, path.join(modules, name));
+        const created = await createWorkspaceSnapshot(pmPath);
+        await rm(path.join(modules, name));
+        return created.manifest.fingerprint;
+      };
+      expect(await capture("a", "b -> c")).not.toBe(await capture("a -> b", "c"));
+    });
+  });
+
+  it.each([["pm-cli", "schema"], ["pm-cli", "extensions/probe/node_modules/@unbrained/pm-cli"], ["other", "gone"]])("refuses a link at @unbrained/%s to %s that no install made", async (name, target) => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const scope = path.join(pmPath, "extensions", "probe", "node_modules", "@unbrained");
+      await mkdir(scope, { recursive: true });
+      await symlink(path.join(pmPath, target), path.join(scope, name), "junction");
+      await expect(createWorkspaceSnapshot(pmPath)).rejects.toMatchObject({ message: expect.stringContaining(`@unbrained/${name}`), context: { code: "workspace_snapshot_symbolic_link" } });
     });
   });
 

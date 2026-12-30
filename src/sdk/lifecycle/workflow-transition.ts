@@ -5,6 +5,29 @@ import { PmCliError } from "../../core/shared/errors.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import type { GovernanceWorkflowEnforcement } from "../../types/index.js";
 
+/** The first of these statuses a strict workflow lets an item of this type move to; without a strict rule the first one. */
+export function firstAllowedStatus(params: {
+  /** Enforcement of the workspace. */
+  enforcement: GovernanceWorkflowEnforcement | undefined;
+  /** Workflow rules of the workspace. */
+  typeWorkflows: NormalizedTypeWorkflow[];
+  /** Statuses of the workspace. */
+  statusRegistry: RuntimeStatusRegistry;
+  /** Type of the item. */
+  typeName: string;
+  /** Status the item has. */
+  fromStatus: string;
+  /** Statuses in the order of preference. */
+  candidates: readonly string[];
+}): string | undefined {
+  const { candidates, enforcement, ...move } = params;
+  if (enforcement !== "strict") return candidates[0];
+  return candidates.find((toStatus) => {
+    const { allowed, hasRule } = evaluateTransition({ ...move, toStatus });
+    return allowed || !hasRule;
+  });
+}
+
 /** Enforce per-type allowed-transition rules (governance.workflow_enforcement). `off` (default) or an unrestricted type is a no-op. `strict` throws on a disallowed transition; `warn` returns a warning string surfaced on the update result. The target status is the raw `--status` value (resolved case-insensitively through the registry inside evaluateTransition). */
 export function enforceTypeWorkflowTransition(params: {
   enforcement: GovernanceWorkflowEnforcement;

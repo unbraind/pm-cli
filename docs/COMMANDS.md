@@ -1121,7 +1121,8 @@ blocker opened after ranking, and nothing is written to it), claims the next
 eligible candidate, and lists the skipped ids in `start_refused`. When the walk
 is exhausted, the `no_available_next_item` refusal (or the `--if-available`
 empty result) carries them too. An item already in that status is not
-rechecked, so `claim --start` on it succeeds. The check runs before any write: the
+rechecked for its holder, so `claim --start` on it succeeds; for anyone else who
+takes it, it is. The check runs before any write: the
 explicit `claim <id> --start` judges it under the claim's item lock, and its
 status update judges again under its own lock. When the first check refuses,
 nothing is written. When a blocker opens between the two writes, the start
@@ -1138,7 +1139,10 @@ hand-added prefixed row beside a short scalar, or a legacy row's short id, alias
 kind or external locator that would not match a removal selector; see
 [pm-4yxzvd](../.agents/pm/issues/pm-4yxzvd.toon)), it suggests inspecting the
 item instead. The check uses the effective start status, including the
-registered `in_progress` fallback when the workflow names `open`.
+registered `in_progress` fallback when the workflow names `open`. Where a
+workflow starts work without a change of the status, `pm claim --start` checks
+when it gives the item to someone who did not hold it; a plain edit to the same
+status starts nothing ([pm-vb3w27](../.agents/pm/issues/pm-vb3w27.toon)).
 A terminal blocker never blocks, and an update that removes the blocker in the
 same call is admitted. `--force` starts anyway and records
 `start_blocker_override:<id>:<blockers>`. `governance.start_blocker_enforcement`

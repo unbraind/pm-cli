@@ -132,6 +132,7 @@ export {
   type WorkspaceSnapshotReference,
   type WorkspaceSnapshotRestorePlan,
 } from "./workspace-snapshot.js";
+export type { WorkspaceSnapshotLink } from "./extension/snapshot-links.js";
 export { flushTelemetryQueue } from "./telemetry-flush.js";
 export { PM_HISTORY_COMMAND_ALIASES, PM_CONTEXT_OPS_COMMAND_ALIASES, PM_BULK_LIFECYCLE_COMMAND_ALIASES, PM_RELOCATED_COMMAND_ALIASES, PM_NAMESPACED_COMMAND_ALIASES, findPmNamespacedCommand, resolvePmCommandOperation, resolvePmHistoryOperation } from "./cli-contracts.js";
 export {

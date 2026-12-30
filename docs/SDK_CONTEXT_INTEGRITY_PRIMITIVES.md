@@ -69,7 +69,17 @@ evidence uses the stable code `malformed_plan_step_evidence`.
 `resume` and `approve` persist an explicitly supplied `--scope`. Closing a Plan
 whose steps are all complete changes `plan_mode` to `completed` in the same
 history mutation. Later Plan mutations fail with `terminal_plan_mutation` for a
-closed Plan or a Plan in `completed`/`superseded` mode.
+closed Plan or a Plan in `completed`/`superseded` mode, and the refusal names the
+command that makes the Plan changeable again:
+
+- A closed Plan is reopened with `pm item reopen`. It then has the mode of its
+  last active state, or `draft` when that mode was final as well or the history
+  does not record it. `pm update --status open` and `pm copy` do the same.
+- A Plan whose item is active gets another mode with
+  `pm plan approve <id> --mode draft`, or any other mode that is not final.
+
+Tracked by
+[pm-reopened-plan-completed](../.agents/pm/issues/pm-reopened-plan-completed.toon).
 
 These rules keep the item lifecycle, Plan lifecycle, resumable context, and
 evidence ledger aligned for stateless agents.

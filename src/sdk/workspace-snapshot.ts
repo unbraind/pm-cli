@@ -24,6 +24,7 @@ import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { withHostEnvironmentBoundary } from "./environment/host-environment-errors.js";
 import { acquireCoordinatorLease, WORKSPACE_TRANSACTION_LOCK_ID } from "./transactions/journal-store.js";
+import { arePackageLinks, changedPackageLinks, packageLinkIdentity, readPackageLink, restorePackageLinks, type WorkspaceSnapshotLink } from "./extension/snapshot-links.js";
 
 /** Current content-addressed workspace snapshot manifest schema identifier. */
 export const SNAPSHOT_SCHEMA =
@@ -181,6 +182,11 @@ export interface WorkspaceSnapshotManifest {
   schema: typeof SNAPSHOT_SCHEMA;
   /** SHA-256 identity derived from sorted paths and file bytes. */
   fingerprint: string;
+  /**
+   * Links below installed packages. Where the link to pm leads is no content of the
+   * tracker, that a package has one is, so every link counts for the fingerprint.
+   */
+  package_links?: WorkspaceSnapshotLink[];
   /** Sorted authoritative tracker-relative file paths. */
   files: readonly string[];
   /** Total authoritative payload size in bytes. */
@@ -217,6 +223,8 @@ export interface WorkspaceSnapshotRestorePlan {
   removed_file_count: number;
   /** Target authoritative files absent from current state. */
   added_file_count: number;
+  /** Links below installed packages that only one of the two states has. */
+  changed_package_links: readonly string[];
   /** Current item documents absent from the target snapshot. */
   removed_item_count: number;
   /** History streams absent from, or shorter in, the target snapshot. */
@@ -269,8 +277,21 @@ export interface RestoreWorkspaceSnapshotResult {
   audit_operation: "workspace_snapshot_restore";
 }
 
+/** Refuse a link that somebody placed in the tracker: its target is no part of the snapshot. */
+function snapshotSymbolicLinkError(entry: string): PmCliError {
+  const isInstalled = entry.startsWith("extensions/");
+  const required = `Replace the link ${entry} with the file or folder it leads to, or remove it${isInstalled ? ", or install its package again" : ""}, then create the snapshot again.`;
+  return new PmCliError(`Workspace snapshots reject symbolic links: ${entry}`, EXIT_CODE.CONFLICT, {
+    code: "workspace_snapshot_symbolic_link",
+    required,
+    why: "A snapshot holds the content of the tracker, and a restore could not bring back what lies outside it.",
+    nextSteps: [required],
+  });
+}
+
 async function collectAuthoritativeFiles(
   root: string,
+  links: WorkspaceSnapshotLink[],
   relative = "",
 ): Promise<string[]> {
   const entries = await readdir(path.join(root, relative), {
@@ -288,12 +309,13 @@ async function collectAuthoritativeFiles(
       entry.name,
     );
     if (entry.isSymbolicLink()) {
-      throw new Error(
-        `Workspace snapshots reject symbolic links: ${entryRelative}`,
-      );
+      const link = readPackageLink(root, entryRelative);
+      if (link === undefined) throw snapshotSymbolicLinkError(entryRelative);
+      links.push(link);
+      continue;
     }
     if (entry.isDirectory()) {
-      files.push(...(await collectAuthoritativeFiles(root, entryRelative)));
+      files.push(...(await collectAuthoritativeFiles(root, links, entryRelative)));
     } else if (entry.isFile()) {
       files.push(entryRelative);
     } else {
@@ -308,7 +330,8 @@ async function collectAuthoritativeFiles(
 async function buildManifest(
   pmRoot: string,
 ): Promise<{ manifest: WorkspaceSnapshotManifest; contents: Buffer[] }> {
-  const files = await collectAuthoritativeFiles(pmRoot);
+  const links: WorkspaceSnapshotLink[] = [];
+  const files = await collectAuthoritativeFiles(pmRoot, links);
   const hash = crypto.createHash("sha256");
   const contents: Buffer[] = [];
   let bytes = 0;
@@ -322,11 +345,14 @@ async function buildManifest(
     hash.update("\0");
     hash.update(content);
   }
+  // No path starts with a null byte, so this is never read as one more file.
+  for (const link of links) hash.update(`\0link\0${packageLinkIdentity(link)}\0`);
   const fingerprint = hash.digest("hex");
   return {
     manifest: {
       schema: SNAPSHOT_SCHEMA,
       fingerprint,
+      ...(links.length === 0 ? {} : { package_links: links }),
       files,
       bytes,
     },
@@ -631,7 +657,9 @@ export async function inspectWorkspaceSnapshot(
   );
   if (
     manifest.schema !== SNAPSHOT_SCHEMA ||
-    manifest.fingerprint !== fingerprint
+    manifest.fingerprint !== fingerprint ||
+    // A restore writes at these paths.
+    !arePackageLinks(manifest.package_links)
   ) {
     throw new PmCliError(
       `Snapshot manifest identity mismatch: ${target}`,
@@ -639,7 +667,7 @@ export async function inspectWorkspaceSnapshot(
       {
         code: "workspace_snapshot_manifest_mismatch",
         required:
-          "Use an intact snapshot whose manifest fingerprint matches its object path.",
+          "Use an intact snapshot whose manifest fingerprint matches its object path and whose links stay below installed packages.",
         why: "Content identity must be verified before snapshot data is trusted.",
         examples: ["pm workspace snapshot list --json"],
         nextSteps: ["Inspect or recreate the snapshot before restoring it."],
@@ -755,6 +783,7 @@ export async function planWorkspaceSnapshotRestore(
     target_fingerprint: targetManifest.fingerprint,
     current_fingerprint: currentManifest.fingerprint,
     changed_file_count: changedFiles.size,
+    changed_package_links: changedPackageLinks(currentManifest.package_links, targetManifest.package_links),
     removed_file_count: [...currentFiles].filter(
       (file) => !targetFiles.has(file),
     ).length,
@@ -840,6 +869,7 @@ export async function restoreWorkspaceSnapshotWithRecovery(
         recursive: true,
         force: false,
       });
+      await restorePackageLinks(staging as string, manifest.package_links ?? []);
     });
     const audit = await appendWorkspaceAuditEvent({
       pmRoot: staging,

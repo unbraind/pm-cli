@@ -4401,8 +4401,8 @@ describe("runUpdate", () => {
             .catch((error: PmCliError) => error);
           expect(refusal).toBeInstanceOf(PmCliError);
           expect((refusal as PmCliError).context.details).toMatchObject({ open_blockers: [{ id: prerequisiteB }] });
-          expect((refusal as PmCliError).context.nextSteps).toContain(
-            `pm update ${blockedId} --dep-remove "id=${prerequisiteB},kind=blocked_by"`,
+          expect((refusal as PmCliError).context.nextSteps).toContainEqual(
+            expect.stringMatching(new RegExp(`^pm --pm-path \\S+ update ${blockedId} --dep-remove "id=${prerequisiteB},kind=blocked_by"$`, "u")),
           );
         }
       });

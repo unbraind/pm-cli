@@ -2,11 +2,13 @@ id: pm-reopened-plan-completed
 title: A reopened or copied plan stays completed and cannot be changed any more
 description: "Closing a plan sets plan_mode to completed. A reopen and a copy bring the item back to active work and leave plan_mode as it is, so every plan command refuses the open plan with terminal_plan_mutation, and the refusal names no way out."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: copy,lifecycle,plan,reopen
 created_at: "2026-12-29T20:19:32.959Z"
-updated_at: "2026-12-29T20:19:32.959Z"
+updated_at: "2026-12-30T05:50:43.333Z"
+closed_at: "2026-12-30T05:03:30.576Z"
+completed_at: "2026-12-30T05:03:30.576Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: A plan that is reopened with pm item reopen or pm update --status open has the plan_mode of its last active state and takes new steps; a copy of a closed plan does the same; a plan whose last active state was completed gets a mode that allows changes; the terminal_plan_mutation refusal of an open plan names the command that makes it changeable; specs run the steps of this item
@@ -15,11 +17,36 @@ risk: low
 confidence: high
 severity: medium
 repro_steps: 1) pm plan create --title Demo --step Work. 2) Complete the step and close the plan. 3) pm item reopen <id> Again. 4) pm plan add-step <id> --step-title More.
-expected_result: The reopened plan takes the new step
-actual_result: "terminal_plan_mutation: the plan is terminal with status=open and plan_mode=completed. A copy of the closed plan is refused the same way"
+resolution: "A return to active work gives a plan the mode of its last active state, or draft where that was final or is not recorded. pm plan approve <id> --mode draft leaves a final mode while the item is active, and the refusal names the command that works."
+expected_result: "A reopened, updated or copied plan takes new steps"
+actual_result: "Ten specs run the steps by reopen, update, copy and schema fields"
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-g512pv,related,"2026-12-29T20:19:32.959Z","harness:claude-code","cli:create:dep",detected
   pm-tfqxgq,discovered_from,"2026-12-29T20:19:32.959Z","harness:claude-code","cli:create:dep",detected
-notes[1]{created_at,author,text}:
+notes[3]{created_at,author,text}:
   "2026-12-29T20:19:32.959Z","harness:claude-code","Found by the second review of the change for pm-tfqxgq on 2026-12-29 and reproduced on the current build and on main. Where to start: shouldCompletePlanOnClose in src/sdk/lifecycle/close.ts sets the mode; followRecordedFields (src/core/history/replay.ts) with plan_mode gives the mode of the last active state, as it does for the results in src/sdk/lifecycle/terminal-evidence.ts."
+  "2026-12-30T05:03:10.200Z","harness:claude-code","The mode is settled last in the update, after the item type and every schema field, because either can come from the same call. A mode that changed in a status the workspace no longer has counts as unknown and becomes draft: an approval from before it may have been withdrawn. Left as it is: where a workflow forbids closed to open, the suggested pm item reopen is refused with the allowed transitions and writes nothing."
+  "2026-12-30T05:50:42.628Z","harness:claude-code","After review: the suggested reopen uses the first of open and in progress that a strict workflow of plans allows, and is left out when it allows neither. A mode that a schema field of the update states is kept, also when it equals the stored one."
+files[8]{path,scope}:
+  src/core/item/plan-lifecycle.ts,project
+  src/sdk/command-line.ts,project
+  src/sdk/lifecycle/copy.ts,project
+  src/sdk/lifecycle/plan.ts,project
+  src/sdk/lifecycle/terminal-evidence.ts,project
+  src/sdk/lifecycle/update.ts,project
+  src/sdk/lifecycle/workflow-transition.ts,project
+  tests/unit/sdk/lifecycle/plan-mode-after-return.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/plan-mode-after-return.spec.ts,project,"harness:claude-code","2026-12-30T05:03:09.675Z",local_mutation,fix/plan-reopen-strict-close-snapshots
+docs[1]{path,scope}:
+  docs/SDK_CONTEXT_INTEGRITY_PRIMITIVES.md,project
+close_reason: A plan that goes on can be changed again
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-reopened-plan-completed
+  gate_id: plan-mode-after-return
+  negative_control: On 2026.12.29 pm item reopen of a closed plan keeps plan_mode completed and pm plan add-step is refused; the spec fails there
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/plan-mode-after-return.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: ""

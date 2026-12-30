@@ -210,6 +210,15 @@ describe("a closure over a recorded test failure", () => {
     });
   });
 
+  it("keeps the warning close from being offered over open children", async () => {
+    await withFailedRun(async ({ context, client, id }) => {
+      await client.create({ title: "Child", type: "Task", parent: id, createMode: "progressive" } as never);
+      const { context: refusal } = await refused(runClose(id, "Done", { ...EVIDENCE, validateClose: "strict" }, { path: context.pmPath }));
+      expect(refusal).toMatchObject({ code: "close_validation_active_children" });
+      expect(refusal.nextSteps!.at(-1)).toMatch(/settle the linked tests first: they failed when they last ran/u);
+    });
+  });
+
   it("is judged the same way for an update that closes the item, the client and MCP", async () => {
     await withFailedRun(async ({ context, client, id }) => {
       await strictByDefault(context);

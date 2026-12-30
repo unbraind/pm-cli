@@ -11,7 +11,8 @@
  * describe the defect or the plan, and a closure stores its evidence in the
  * same two fields. The history says what they held before the item ended, so a
  * read of the ended item shows it and a return to active work brings it back
- * (pm-tfqxgq).
+ * (pm-tfqxgq). Closing a plan whose steps are done completes the plan as well;
+ * its mode returns the same way (pm-reopened-plan-completed).
  */
 import { readHistoryEntries } from "../../core/history/read.js";
 import { followRecordedFields } from "../../core/history/replay.js";
@@ -19,8 +20,9 @@ import { TERMINAL_EVIDENCE_METADATA_KEYS } from "../../core/item/item-format.js"
 import { isTerminalStatus, normalizeStatusInput } from "../../core/item/status.js";
 import type { RuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
 import { getHistoryPath } from "../../core/store/paths.js";
+import { isPlanItem, isTerminalPlanMode } from "../../core/item/plan-lifecycle.js";
 import { isMarkedDuplicate } from "./duplicate-mark.js";
-import type { HistoryEntry, ItemMetadata } from "../../types/index.js";
+import { PLAN_MODE_VALUES, type HistoryEntry, type ItemMetadata, type PlanMode } from "../../types/index.js";
 
 const RESULT_KEYS = ["expected_result", "actual_result"] as const;
 
@@ -35,16 +37,29 @@ function resultsOf(metadata: Readonly<Record<string, unknown>>): ItemResults {
   }));
 }
 
+/** What an item held in its last active state and its end replaced. */
+export interface StateBeforeEnd {
+  /** The expected and the actual result. */
+  results: ItemResults;
+  /** How far a plan was while its item was active; absent for any other item. */
+  planMode?: PlanMode;
+}
+
+/** The recorded mode of a plan, when it is one this version knows. */
+function planModeOf(value: unknown): PlanMode | undefined {
+  return PLAN_MODE_VALUES.find((mode) => mode === value);
+}
+
 /**
- * The results an ended item held in its last active state, by its history.
+ * What an ended item held in its last active state, by its history.
  * Undefined where the history records no active state: an item created or
  * imported as closed, or a compacted history. Another writer can have reopened
  * the item since it was read; the last active state is the answer then as well.
  */
-export function resultsBeforeEnd(history: readonly HistoryEntry[], statusRegistry: RuntimeStatusRegistry): ItemResults | undefined {
-  let lastActive: ItemResults | undefined;
+export function stateBeforeEnd(history: readonly HistoryEntry[], statusRegistry: RuntimeStatusRegistry): StateBeforeEnd | undefined {
+  let lastActive: StateBeforeEnd | undefined;
   let isDeleted = false;
-  followRecordedFields(history, ["status", ...RESULT_KEYS], ({ status, ...results }, op) => {
+  followRecordedFields(history, ["status", "plan_mode", ...RESULT_KEYS], ({ status, plan_mode: planMode, ...results }, op) => {
     if (status === undefined) isDeleted = true;
     else {
       // What a create or an import stores after a deletion is another item; a restored one goes on from its history.
@@ -53,9 +68,16 @@ export function resultsBeforeEnd(history: readonly HistoryEntry[], statusRegistr
     }
     // A deleted item has no status, and one the workspace no longer has does not say whether the item was active.
     const known = normalizeStatusInput(status, statusRegistry);
-    if (known !== undefined && !isTerminalStatus(known, statusRegistry)) lastActive = resultsOf(results);
+    if (known !== undefined && !isTerminalStatus(known, statusRegistry)) lastActive = { results: resultsOf(results), planMode: planModeOf(planMode) };
+    // The mode changed in a status that is no longer known, so an approval from before it may be withdrawn.
+    else if (known === undefined && status !== undefined && lastActive !== undefined && planModeOf(planMode) !== lastActive.planMode) lastActive = { results: lastActive.results };
   });
   return lastActive;
+}
+
+/** The results an ended item held in its last active state, by its history. */
+export function resultsBeforeEnd(history: readonly HistoryEntry[], statusRegistry: RuntimeStatusRegistry): ItemResults | undefined {
+  return stateBeforeEnd(history, statusRegistry)?.results;
 }
 
 /** The results of the last active state that differ from the ones the ended item holds now. */
@@ -66,8 +88,8 @@ export function resultsReplacedSinceEnd(metadata: ItemMetadata, history: readonl
   return replaced.length === 0 ? undefined : Object.fromEntries(replaced.map((key) => [key, before[key]]));
 }
 
-/** Read the results a move from one status to the other brings back; undefined unless it returns an ended item to active work. */
-export async function readReturningResults(params: {
+/** Read what a move from one status to the other brings back; undefined unless it returns an ended item to active work. */
+export async function readReturningState(params: {
   /** Tracker root that owns the item. */
   pmRoot: string;
   /** Storage id of the item. */
@@ -78,10 +100,10 @@ export async function readReturningResults(params: {
   to: string | undefined;
   /** Statuses of the workspace. */
   statusRegistry: RuntimeStatusRegistry;
-}): Promise<ItemResults | undefined> {
+}): Promise<StateBeforeEnd | undefined> {
   const { pmRoot, id, from, to, statusRegistry } = params;
   if (to === undefined || !isTerminalStatus(from, statusRegistry) || isTerminalStatus(to, statusRegistry)) return undefined;
-  return resultsBeforeEnd(await readHistoryEntries(getHistoryPath(pmRoot, id), id), statusRegistry);
+  return stateBeforeEnd(await readHistoryEntries(getHistoryPath(pmRoot, id), id), statusRegistry);
 }
 
 /**
@@ -132,11 +154,22 @@ export function terminalEvidenceSnapshot(metadata: ItemMetadata): Record<string,
   return Object.fromEntries(TERMINAL_EVIDENCE_METADATA_KEYS.map((key) => [key, fields[key]]));
 }
 
-/** Remove the closure evidence when work returns to an active lifecycle, and bring back the results from before the end. */
+/**
+ * Give an active plan a mode in which it can be changed: the one it had before it
+ * ended, or a draft when that one was final too or nothing recorded it. The item
+ * has its final type by then, since only a plan has a mode.
+ */
+export function returnPlanMode(metadata: ItemMetadata, changedFields: string[], earlier: PlanMode | undefined): void {
+  if (!isPlanItem(metadata) || !isTerminalPlanMode(metadata.plan_mode)) return;
+  metadata.plan_mode = earlier === undefined || isTerminalPlanMode(earlier) ? "draft" : earlier;
+  changedFields.push("plan_mode");
+}
+
+/** Remove the closure evidence when work returns to an active lifecycle, and bring back what the item held before its end. */
 export function clearTerminalEvidence(
   metadata: ItemMetadata,
   changedFields: string[],
-  returned?: ItemResults,
+  returned?: StateBeforeEnd,
 ): void {
   for (const key of TERMINAL_EVIDENCE_METADATA_KEYS) {
     if (metadata[key] === undefined || (key === "duplicate_of" && !isMarkedDuplicate(metadata))) {
@@ -146,8 +179,8 @@ export function clearTerminalEvidence(
     changedFields.push(key);
   }
   for (const key of RESULT_KEYS) {
-    if (returned?.[key] === undefined) continue;
-    metadata[key] = returned[key];
+    if (returned?.results[key] === undefined) continue;
+    metadata[key] = returned.results[key];
     changedFields.push(key);
   }
 }

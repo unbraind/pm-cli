@@ -3,6 +3,12 @@
  *
  * Implements the pm plan command surface and its agent-facing runtime behavior.
  */
+import { callerIdentityArgs, renderPmCommand, resolvePmCommandScopeArgs } from "../command-line.js";
+import { activeItemRevisionExpectations } from "../../core/store/item-mutation-precondition.js";
+import type { RuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
+import { resolveTypeWorkflows } from "../../core/schema/type-workflows.js";
+import { resolveStartTaskInProgressStatus } from "../start-task-status.js";
+import { firstAllowedStatus } from "./workflow-transition.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import {
   getActiveExtensionRegistrations,
@@ -966,13 +972,15 @@ interface PlanWriteContext {
   settings: Awaited<ReturnType<typeof readSettings>>;
   /** The dispatch's author is an SDK client's default: it attributes the items a materialize creates (pm-u3f7di). */
   clientDefaultAuthor: boolean;
+  /** Arguments that make a printed command select the tracker of this call. */
+  commandScope: string[];
 }
 
 async function loadContext(global: GlobalOptions): Promise<PlanWriteContext> {
   const pmRoot = resolvePmRoot(process.cwd(), global.path);
   await assertInitializedTracker(pmRoot);
   const settings = await readSettings(pmRoot);
-  return { pmRoot, settings, clientDefaultAuthor: hasClientDefaultAuthor(global) };
+  return { pmRoot, settings, clientDefaultAuthor: hasClientDefaultAuthor(global), commandScope: resolvePmCommandScopeArgs(global) };
 }
 
 async function readPlanItem(
@@ -1316,6 +1324,8 @@ async function planShow(
 
 interface MutateStepArgs {
   id: string;
+  /** Whether the change itself gives a final plan a mode in which it can be changed again. */
+  leavesTerminalMode?: boolean;
   options: PlanCommandOptions;
   ctx: PlanWriteContext;
   op: string;
@@ -1341,6 +1351,41 @@ function changedPlanMetadataFields(
   ].filter((key) => beforePlanFields.get(key) !== afterPlanFields.get(key));
 }
 
+/** The command after which a final plan can be changed; undefined where no single command does it as the caller asked. */
+function commandToChangePlan(plan: ItemMetadata, { ctx, options }: Pick<MutateStepArgs, "ctx" | "options">, statusRegistry: RuntimeStatusRegistry, hasEnded: boolean): string | undefined {
+  const guards = activeItemRevisionExpectations(ctx.pmRoot);
+  // The CLI has no spelling for a blank author, nor for two expected revisions of one item.
+  if (options.author?.trim() === "" || guards === undefined) return undefined;
+  let command = ["plan", "approve", plan.id, "--mode", "draft"];
+  if (hasEnded) {
+    const status = firstAllowedStatus({
+      enforcement: ctx.settings.governance.workflow_enforcement,
+      typeWorkflows: resolveTypeWorkflows(ctx.settings.schema),
+      statusRegistry,
+      typeName: plan.type,
+      fromStatus: plan.status,
+      candidates: [statusRegistry.open_status, resolveStartTaskInProgressStatus(statusRegistry)],
+    });
+    if (status === undefined) return undefined;
+    command = ["item", "reopen", plan.id, "<why the work goes on>", ...(status === statusRegistry.open_status ? [] : ["--status", status])];
+  }
+  return renderPmCommand([...ctx.commandScope, ...command, ...callerIdentityArgs(options), ...guards.map((guard) => `--expect-hash=${guard}`)]);
+}
+
+/** Refuse to change a final plan, and name the one command after which it can be changed. */
+function terminalPlanMutationError(plan: ItemMetadata, args: Pick<MutateStepArgs, "ctx" | "options">, statusRegistry: RuntimeStatusRegistry, hasEnded: boolean): PmCliError {
+  const wayOut = commandToChangePlan(plan, args, statusRegistry, hasEnded);
+  const step = `${hasEnded ? "Reopen the item" : "Give the plan a mode in which it can be changed"}${wayOut === undefined ? "" : ` with ${wayOut}`}`;
+  const required = `${step}${hasEnded ? "; the plan then has the mode from before its end." : ". Its item is active already."}`;
+  return new PmCliError(`Plan ${plan.id} is terminal (status=${plan.status}, plan_mode=${plan.plan_mode ?? "unset"}) and cannot be mutated.`, EXIT_CODE.CONFLICT, {
+    code: "terminal_plan_mutation",
+    required,
+    why: "Terminal Plan history is immutable execution evidence.",
+    ...(wayOut === undefined ? {} : { recovery: { next_best_command: wayOut } }),
+    nextSteps: [required],
+  });
+}
+
 async function mutatePlanSteps(
   args: MutateStepArgs,
 ): Promise<{ document: ItemDocument; resultStep?: PlanStep; itemId: string }> {
@@ -1362,20 +1407,9 @@ async function mutatePlanSteps(
       const statusRegistry = resolveRuntimeStatusRegistry(
         args.ctx.settings.schema,
       );
-      if (
-        isTerminalStatus(doc.metadata.status, statusRegistry) ||
-        isTerminalPlanMode(doc.metadata.plan_mode)
-      ) {
-        throw new PmCliError(
-          `Plan ${doc.metadata.id} is terminal (status=${doc.metadata.status}, plan_mode=${doc.metadata.plan_mode ?? "unset"}) and cannot be mutated.`,
-          EXIT_CODE.CONFLICT,
-          {
-            code: "terminal_plan_mutation",
-            required:
-              "Create or reopen a non-terminal Plan before changing its execution context or steps.",
-            why: "Terminal Plan history is immutable execution evidence.",
-          },
-        );
+      const hasEnded = isTerminalStatus(doc.metadata.status, statusRegistry);
+      if (hasEnded || (isTerminalPlanMode(doc.metadata.plan_mode) && args.leavesTerminalMode !== true)) {
+        throw terminalPlanMutationError(doc.metadata, args, statusRegistry, hasEnded);
       }
       const steps = (doc.metadata.plan_steps ?? []).slice();
       const beforePlanFields = new Map(
@@ -1991,6 +2025,7 @@ async function planApprove(
     options,
     ctx,
     op: "plan_approve",
+    leavesTerminalMode: !isTerminalPlanMode(mode),
     message: options.message ?? `plan approve mode=${mode}`,
     mutator(_steps, doc) {
       doc.metadata.plan_mode = mode;

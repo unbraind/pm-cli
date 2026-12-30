@@ -320,7 +320,7 @@ export async function runClaim(
       const fromStatus = document.metadata.status;
       const { changedFields: startedFields, warnings: startWarnings, ...started } =
         applyClaimStart(document.metadata, options.start === true, settings, statusRegistry);
-      startWarnings.push(...await claimStartWarnings({ pmRoot, settings, metadata: document.metadata, fromStatus, registry: statusRegistry, force, start: options.start === true }));
+      startWarnings.push(...await claimStartWarnings({ pmRoot, settings, metadata: document.metadata, fromStatus, registry: statusRegistry, force, start: options.start === true, previousAssignee, heldByOther }));
       startEvidence = started;
       mutationWarnings.push(...startWarnings);
       return {
@@ -605,8 +605,13 @@ export function requireClaimTarget(
   }
 }
 
-/** Judge the start a claim makes itself (`--next --start`) or an enclosing explicit start composition will make. */
-async function claimStartWarnings(params: Parameters<typeof admitExplicitStartClaim>[0] & { fromStatus: string | undefined; start: boolean }): Promise<string[]> {
+/**
+ * Judge the start a claim makes itself (`--next --start`) or an enclosing explicit
+ * start composition will make. A claim that only adds how the holder holds the
+ * item takes it from nobody.
+ */
+async function claimStartWarnings(found: Omit<Parameters<typeof admitExplicitStartClaim>[0], "takesItem"> & { fromStatus: string | undefined; heldByOther: boolean; previousAssignee: string | null; start: boolean }): Promise<string[]> {
+  const params = { ...found, takesItem: found.previousAssignee === null || found.heldByOther };
   return params.start ? admitStartTransition(params) : admitExplicitStartClaim(params);
 }
 

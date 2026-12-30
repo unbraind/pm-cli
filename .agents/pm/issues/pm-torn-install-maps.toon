@@ -1,0 +1,44 @@
+id: pm-torn-install-maps
+title: An installed pm blames any 'is not a function' error on a broken install
+description: "The integrity manifest of the CLI bundle lists the source maps of the build (131 of 262 entries in 2026.12.29), and the npm package ships none. After any TypeError or module error, pm finds the first map missing and answers bundle_integrity_torn_install with the advice to reinstall. The release gate counts that code as handled noise, so a real crash of an installed pm does not block a release."
+type: Issue
+status: closed
+priority: 1
+tags[4]: bundle,diagnostics,release-gate,sentry
+created_at: "2026-12-30T04:58:45.997Z"
+updated_at: "2026-12-30T05:03:43.386Z"
+closed_at: "2026-12-30T05:03:43.361Z"
+completed_at: "2026-12-30T05:03:43.361Z"
+author: "harness:claude-code"
+acceptance_criteria: "The manifest lists only files the package ships; In a clean install of the packed file, an unrelated TypeError gets no bundle diagnosis, and a removed or changed bundle file still does"
+parent: pm-u9d0
+risk: low
+confidence: high
+severity: high
+resolution: "The build leaves source maps out of the integrity manifest, and the packed acceptance checks each named file and its hash in the installed package."
+expected_result: Only a damaged bundle leads to the advice to reinstall
+actual_result: "In a clean install an unrelated TypeError gets no diagnosis, and a changed chunk still does"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-strict-children-refusal,discovered_from,"2026-12-30T04:58:45.997Z","harness:claude-code","cli:create:dep",detected
+  pm-wfvq,related,"2026-12-30T04:58:45.997Z","harness:claude-code","cli:create:dep",detected
+notes[1]{created_at,author,text}:
+  "2026-12-30T05:03:42.303Z","harness:claude-code","Found while looking for bytes in the package: the manifest listed 131 source maps the package never ships, so the integrity check always ended at a missing file. The hashes of the published JavaScript files all match. The packed acceptance now compares every file the manifest names with the installed one, on three systems."
+files[4]{path,scope}:
+  scripts/bundle-cli.mjs,project
+  scripts/release/packed-first-run.mjs,project
+  tests/unit/scripts/bundle-cli.spec.ts,project
+  tests/unit/scripts/release/packed-first-run.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/scripts/release/packed-first-run.spec.ts tests/unit/scripts/bundle-cli.spec.ts,project,"harness:claude-code","2026-12-30T05:03:41.833Z",local_mutation,fix/plan-reopen-strict-close-snapshots
+docs[1]{path,scope}:
+  docs/RELEASING.md,project
+close_reason: The bundle manifest names only files the package ships
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-torn-install-maps
+  gate_id: packed-bundle-manifest
+  negative_control: In a clean install of 2026.12.29 an unrelated TypeError is reported as bundle_integrity_torn_install; the packed acceptance fails on its manifest
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/scripts/release/packed-first-run.spec.ts tests/unit/scripts/bundle-cli.spec.ts
+  hosted_checks[3]: Packed runtime (ubuntu-latest),Packed runtime (macos-latest),Packed runtime (windows-latest)
+body: ""

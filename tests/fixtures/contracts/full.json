@@ -22871,6 +22871,23 @@
     },
     {
       "aliases": [],
+      "canonical_code": "close_validation_active_children",
+      "class": "usage",
+      "code": "close_validation_active_children",
+      "emitting_commands": [
+        "close"
+      ],
+      "exit_code": 2,
+      "meaning": "Close validation active children condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/lifecycle/close.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "close_validation_deferred_fields",
       "class": "usage",
       "code": "close_validation_deferred_fields",
@@ -31148,6 +31165,23 @@
       ],
       "exit_code": 1,
       "meaning": "Workspace snapshot storage exhausted condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/workspace-snapshot.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
+      "canonical_code": "workspace_snapshot_symbolic_link",
+      "class": "conflict",
+      "code": "workspace_snapshot_symbolic_link",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 4,
+      "meaning": "Workspace snapshot symbolic link condition.",
       "owned_states": [],
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [

@@ -4002,6 +4002,27 @@
       ],
       "package_version": "2026.12.29",
       "reason": "pm-1o4d8t: only additions. A command and an exporter of an extension can declare read_only, and the registered and the workspace contract carry the declaration as an optional field."
+    },
+    {
+      "changes": [
+        "signature ./sdk:WorkspaceSnapshotManifest"
+      ],
+      "package_version": "2026.12.29",
+      "reason": "WorkspaceSnapshotManifest gains the optional linked_packages; readers of a manifest need no change"
+    },
+    {
+      "changes": [
+        "signature ./sdk:WorkspaceSnapshotRestorePlan"
+      ],
+      "package_version": "2026.12.29",
+      "reason": "WorkspaceSnapshotManifest gains the optional linked_packages and WorkspaceSnapshotRestorePlan names changed_package_links; readers of either need no change"
+    },
+    {
+      "changes": [
+        "signature ./sdk:WorkspaceSnapshotManifest"
+      ],
+      "package_version": "2026.12.29",
+      "reason": "WorkspaceSnapshotManifest gains the optional package_links and WorkspaceSnapshotRestorePlan names changed_package_links; readers of either need no change"
     }
   ],
   "entrypoints": {
@@ -25533,8 +25554,14 @@
         {
           "classification": "advanced_export",
           "kind": "interface",
+          "name": "WorkspaceSnapshotLink",
+          "signature": "export interface WorkspaceSnapshotLink { path: string; target?: string; }"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "interface",
           "name": "WorkspaceSnapshotManifest",
-          "signature": "export interface WorkspaceSnapshotManifest { schema: typeof SNAPSHOT_SCHEMA; fingerprint: string; files: readonly string[]; bytes: number; }"
+          "signature": "export interface WorkspaceSnapshotManifest { schema: typeof SNAPSHOT_SCHEMA; fingerprint: string; package_links?: WorkspaceSnapshotLink[]; files: readonly string[]; bytes: number; }"
         },
         {
           "classification": "advanced_export",
@@ -25546,7 +25573,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "WorkspaceSnapshotRestorePlan",
-          "signature": "export interface WorkspaceSnapshotRestorePlan { target_fingerprint: string; current_fingerprint: string; changed_file_count: number; removed_file_count: number; added_file_count: number; removed_item_count: number; affected_history_stream_count: number; removed_history_entry_count: number; affected_history_streams: readonly WorkspaceSnapshotHistoryImpact[]; changes_authoritative_state: boolean; }"
+          "signature": "export interface WorkspaceSnapshotRestorePlan { target_fingerprint: string; current_fingerprint: string; changed_file_count: number; removed_file_count: number; added_file_count: number; changed_package_links: readonly string[]; removed_item_count: number; affected_history_stream_count: number; removed_history_entry_count: number; affected_history_streams: readonly WorkspaceSnapshotHistoryImpact[]; changes_authoritative_state: boolean; }"
         },
         {
           "classification": "advanced_export",
@@ -42618,6 +42645,7 @@
     "close_linked_test_failed",
     "close_reason_required",
     "close_through_update",
+    "close_validation_active_children",
     "close_validation_deferred_fields",
     "close_validation_missing_fields",
     "collected_zero_items",
@@ -43093,6 +43121,7 @@
     "workspace_snapshot_permission_denied",
     "workspace_snapshot_resource_exhausted",
     "workspace_snapshot_storage_exhausted",
+    "workspace_snapshot_symbolic_link",
     "wrong_item_type"
   ],
   "package": "@unbrained/pm-cli",
