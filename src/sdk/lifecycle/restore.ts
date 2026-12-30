@@ -155,10 +155,9 @@ function replayCurrentDocument(history: HistoryEntry[]): ItemDocument {
   return canonicalDocument(replayToItemDocument(currentReplay));
 }
 
-/** Refuse a folder that is no tracker; the recorded workspace documents can bring back the very file that makes it one. */
-async function assertRestorableTracker(pmRoot: string, id: string): Promise<void> {
-  const restoresDocuments = id === WORKSPACE_HISTORY_ID && (await pathExists(getWorkspaceHistoryPath(pmRoot)));
-  if (!restoresDocuments) await assertInitializedTracker(pmRoot);
+/** Whether a restore writes recorded workspace documents, which can bring back the very file that makes a folder a tracker. */
+function restoresWorkspaceDocuments(pmRoot: string, id: string): Promise<boolean> {
+  return id === WORKSPACE_HISTORY_ID ? pathExists(getWorkspaceHistoryPath(pmRoot)) : Promise.resolve(false);
 }
 
 /** Resolve live or deleted history and enforce the current item's stream policy before restoring a historical version. */
@@ -336,7 +335,7 @@ export async function runRestore(
   global: GlobalOptions,
 ): Promise<RestoreResult> {
   const pmRoot = resolvePmRoot(process.cwd(), global.path);
-  await assertRestorableTracker(pmRoot, id);
+  if (!(await restoresWorkspaceDocuments(pmRoot, id))) await assertInitializedTracker(pmRoot);
 
   const settings = await readSettings(pmRoot);
   const typeRegistry = resolveItemTypeRegistry(
