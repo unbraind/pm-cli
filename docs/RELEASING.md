@@ -941,10 +941,18 @@ never move a published tag or mint a second automatic version for the same UTC d
 - extension grammar acceptance ([pm-gh1466](../.agents/pm/issues/pm-gh1466.toon), [pm-gh1467](../.agents/pm/issues/pm-gh1467.toon)): the existing flag parity gate includes a synthetic extension population, and packed smoke runs the same independent echo oracle on Node and Bun. Immediately before publication, `extension-flag-acceptance.mjs` extracts the exact tarball passed to `npm publish`, resolves its public SDK exports and manifest executable, and checks help, machine contracts, handler options, remaining arguments and refusals. Any failed or missing case stops publication. The retained receipt records executed case identities, runtime, resolved entrypoints, fixture digest and tarball SHA-256. This proves candidate behavior; published-installed acceptance remains a separate claim. Exact-tag recovery preserves both the reviewed runner and its fixture outside the tagged checkout.
 - diagnostic privacy acceptance ([pm-geywoc](../.agents/pm/issues/pm-geywoc.toon)): the same candidate runner requires the independent synthetic diagnostic fixture through the installed public SDK. A disposable loopback collector verifies real serialized error events, streamed spans, and finalized logs, including scope attributes. Quoted keys, Unicode escapes in keys/delimiters/separators, nested serialized JSON, containers and incomplete values must lose their sensitive markers; safe text, numeric/boolean attributes and caller scope must remain intact. Opaque encoded boundaries redact the remaining text, and a long backslash control bounds scanning cost. Missing, failed or duplicate case receipts block acceptance. Recovery preserves the diagnostic fixture with the runner. This local export proof is separate from hosted Sentry ingestion and does not change user consent.
 - sandboxed `pm` coverage
-- a base npm pack dry run, optional Sentry debug-ID injection, a second
-  `sentry-injected` packlist budget over the exact publishable bytes, and only
-  then optional Sentry release metadata/upload/finalization and the npx tarball
-  smoke test. Sentry release metadata and sourcemaps are uploaded only from
+- package-first dogfood, a base npm pack dry run, optional Sentry debug-ID
+  injection, a second `sentry-injected` packlist budget over the exact
+  publishable bytes, and only then optional Sentry release
+  metadata/upload/finalization and the npx tarball smoke test. Nothing builds
+  `dist` after the injection: a build writes the modules without their ids, and
+  Sentry then finds no source map for an error of the published package. Up to
+  2026.12.29 the linked test of the dogfood step did that. With an injection,
+  both later packs run with `--require-debug-ids` and refuse a module without
+  one, the bundle manifest describes the files as they ship, and the candidate
+  runner checks with a real crash that the reported file, its debug id and its
+  debug image belong together
+  ([pm-sentry-symbolication](../.agents/pm/issues/pm-sentry-symbolication.toon)). Sentry release metadata and sourcemaps are uploaded only from
   tag sources. Recovery of an already-published version from reviewed `main`
   preserves that version's existing Sentry commits and sourcemaps; local debug-ID
   injection still validates the candidate artifact budget without changing the

@@ -32,7 +32,7 @@ pm-cli/ (repo root)
     └── smoke-claude-plugin.mjs  # Full plugin smoke test (run in CI)
 ```
 
-The MCP server itself lives at `src/mcp/server.ts` (compiled to `dist/mcp/server.js`) and is bundled with the npm package as the `pm-mcp` binary.
+The MCP server itself lives at `src/mcp/server-runtime.ts`; `src/mcp/server.ts` starts it (compiled to `dist/mcp/server.js`) and is bundled with the npm package as the `pm-mcp` binary.
 
 `.claude-plugin/marketplace.json` is the current Claude marketplace entrypoint.
 The root `marketplace.json` remains for older marketplace consumers. Both files

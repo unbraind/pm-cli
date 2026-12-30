@@ -360,7 +360,7 @@ const budget = JSON.parse(
 );
 const output = execFileSync(
   process.execPath,
-  [path.join(scriptRoot, "package-distribution.mjs")],
+  [path.join(scriptRoot, "package-distribution.mjs"), ...process.argv.slice(2).filter((argument) => argument === "--require-debug-ids")],
   { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
 );
 const report = JSON.parse(output);

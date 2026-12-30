@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Sentry errors of a published pm cannot be traced to a source line ([pm-sentry-symbolication](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-sentry-symbolication.toon))
+
+### Other
+
+- Make lasting room below the size limit of the npm package ([pm-package-size-room](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-package-size-room.toon))
+
 ## 2026.12.30 - 2026-12-30
 
 ### Changed

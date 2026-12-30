@@ -3,8 +3,10 @@ import {
   fork,
   type ExecFileSyncOptionsWithStringEncoding,
 } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   mkdtemp,
+  rename,
   mkdir,
   readFile,
   rm,
@@ -18,7 +20,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { x as extractTar } from "tar";
 import { afterEach, expect, it, vi } from "vitest";
-import { compactMarkdownTables, createModuleLayouts, exportedDeclarationClosure, findExcludedModuleReferences, packDistribution, pinRuntimePeers } from "../../../scripts/release/package-distribution.mjs";
+import { assertDebugIds, compactMarkdownTables, createModuleLayouts, describeStagedBundle, exportedDeclarationClosure, findExcludedModuleReferences, loadedModuleClosure, packDistribution, pinRuntimePeers } from "../../../scripts/release/package-distribution.mjs";
 import { withBuildLease } from "../../../scripts/build-lease.mjs";
 import { verifyRuntimeInstallation } from "../../../scripts/release/verify-runtime-installation.mjs";
 import { createScriptHarness } from "../../helpers/scriptModule.js";
@@ -321,11 +323,80 @@ it("publishes only the dist declarations an exported types entry reaches, leavin
   expect(files).toEqual(expect.arrayContaining(["dist/index.js", "dist/index.d.ts", "dist/value.d.ts", "types/ambient.d.ts"]));
   expect(files).not.toContain("dist/internal.d.ts");
   expect(await readFile(path.join(root, "dist/internal.d.ts"), "utf8")).toContain("hidden");
+  // A release that injected debug ids refuses a module without one, through the same packer.
+  await expect(packDistribution(root, { requireDebugIds: true })).rejects.toThrow("Packed modules without a debug id: 1 (dist/index.js)");
+  await writeFile(path.join(root, "dist/index.js"), "export const value = 1;\n//# debugId=0a8ca208-d202-5b3c-9407-577ec0fe2658\n");
+  expect((await packDistribution(root, { requireDebugIds: true })).files.map((file: { path: string }) => file.path)).toContain("dist/index.js");
   // Without an exports map every subpath stays importable, so every declaration ships.
   await writeFile(path.join(root, "package.json"), JSON.stringify({ ...manifest, files: [...manifest.files, "dist/**", "types/**"] }));
   const unmapped = (await packDistribution(root)).files.map((file: { path: string }) => file.path) as string[];
   expect(unmapped).toEqual(expect.arrayContaining(["dist/index.d.ts", "dist/value.d.ts", "dist/internal.d.ts", "types/ambient.d.ts"]));
 }, 60_000);
+
+it("describes the bundle by the bytes that ship, and refuses a module without its debug id where ids are required (pm-sentry-symbolication)", async () => {
+  const stage = await mkdtemp(path.join(tmpdir(), "pm-staged-bundle-"));
+  try {
+    const bundle = path.join(stage, "dist", "cli-bundle");
+    await mkdir(bundle, { recursive: true });
+    describeStagedBundle(stage);
+    const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+    const built = "export const a = 1;\n//# sourceMappingURL=a.js.map\n";
+    const describe = (...files: string[]) => writeFile(path.join(bundle, "bundle-manifest.json"), JSON.stringify({ schema_version: 1, generation: "built", files: files.map((file) => ({ path: file, sha256: digest(built) })) }));
+    await writeFile(path.join(bundle, "a.js"), built);
+    // The release tool itself, so a version of it that injects anything else is noticed here.
+    await writeFile(path.join(bundle, "b.js"), built);
+    await mkdir(path.join(stage, "injected"));
+    await rename(path.join(bundle, "b.js"), path.join(stage, "injected", "b.js"));
+    await writeFile(path.join(stage, "injected", "a.js.map"), JSON.stringify({ version: 3, sources: ["a.ts"], names: [], mappings: "AAAA" }));
+    execFileSync(process.execPath, [createRequire(import.meta.url).resolve("@sentry/cli/bin/sentry-cli"), "sourcemaps", "inject", path.join(stage, "injected")], { env: { ...process.env, SENTRY_AUTH_TOKEN: "" }, stdio: "pipe" });
+    await rename(path.join(stage, "injected", "b.js"), path.join(bundle, "b.js"));
+    const injected = await readFile(path.join(bundle, "b.js"), "utf8");
+    expect(injected).not.toBe(built);
+    await describe("a.js", "b.js", "b.js.map");
+    describeStagedBundle(stage);
+    const shipped = JSON.parse(await readFile(path.join(bundle, "bundle-manifest.json"), "utf8"));
+    expect(shipped).toMatchObject({ schema_version: 1, files: [{ path: "a.js", sha256: digest(built) }, { path: "b.js", sha256: digest(injected) }] });
+    expect(shipped.generation).toBe(digest(`a.js:${digest(built)}\nb.js:${digest(injected)}`));
+    // Any other difference from the build, and a file that is gone, refuses the pack.
+    await writeFile(path.join(bundle, "a.js"), "changed\n");
+    expect(() => describeStagedBundle(stage)).toThrow("Bundle file changed after the build: a.js");
+    // An id does not vouch for the code beside it, nor for a second line like the injected one.
+    for (const tampered of [injected.replace("a = 1", "a = 999"), "export const a = 999;\n//# debugId=0a8ca208-d202-5b3c-9407-577ec0fe2658\n", injected.replace(/\n!function.*\n/u, "$&$&"), injected.replace("e._sentryDebugIds=", "globalThis.x=1,e._sentryDebugIds=")]) {
+      await describe("a.js");
+      await writeFile(path.join(bundle, "a.js"), tampered);
+      expect(() => describeStagedBundle(stage)).toThrow("Bundle file changed after the build: a.js");
+    }
+    await writeFile(path.join(bundle, "a.js"), "changed\n");
+    await describe("gone.js");
+    expect(() => describeStagedBundle(stage)).toThrow("ENOENT");
+    const packed = ["dist/cli-bundle/a.js", "dist/cli-bundle/b.js", "dist/cli-bundle/bundle-manifest.json", "docs/x.js"];
+    expect(() => assertDebugIds(stage, packed)).toThrow(/without a debug id: 1 \(dist\/cli-bundle\/a\.js\)/u);
+    expect(() => assertDebugIds(stage, packed.slice(1))).not.toThrow();
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
+});
+
+it("ships only the modules a program or an exported entry loads (pm-package-size-room)", () => {
+  const files: Record<string, string> = {
+    "dist/cli.js": 'import{a}from"./cli/start.js";await import("./cli-bundle/main.js")',
+    "dist/cli/start.js": 'import x from"node:path";import{b}from"../core/shared.js"',
+    "dist/core/shared.js": "export const b=1",
+    "dist/core/unused.js": 'import"./shared.js"',
+    "dist/core/for-script.mjs": 'import"./helper.js"',
+    "dist/core/helper.js": "export{}",
+    "scripts/report.mjs": 'import{r}from"../dist/core/for-script.mjs"',
+    "dist/cli/search-refresh.js": 'import"../cli-bundle/worker.js"',
+    "dist/cli/public.js": 'export*from"../cli-bundle/main.js"',
+    "dist/cli-bundle/main.js": "export{}",
+    "dist/cli-bundle/worker.js": "export{}",
+    "dist/data.json": "{}",
+  };
+  const manifest = { bin: { pm: "dist/cli.js" }, exports: { "./cli": { types: "./dist/cli/public.d.ts", import: "./dist/cli/public.js" }, "./data.json": "./dist/data.json", "./gone": "./dist/gone.js" } };
+  const loaded = loadedModuleClosure(manifest, Object.keys(files), (file: string) => files[file]!);
+  expect(Object.keys(files).filter((file) => !loaded.has(file))).toEqual(["dist/core/unused.js", "dist/data.json"]);
+  expect([...loadedModuleClosure({}, ["dist/cli.js"], () => "")]).toEqual([]);
+});
 
 /** Checkout and package layouts over in-memory file lists; `mains` maps a manifest path to its main. */
 function layoutsOf(checkout: string[], packed: string[], mains: Record<string, string> = {}) {

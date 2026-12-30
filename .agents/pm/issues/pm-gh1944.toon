@@ -1,0 +1,21 @@
+id: pm-gh1944
+title: "After an edit of settings.json by hand every settings change is refused, and no command settles it"
+description: "Reported in GH-1944 against 2026.12.29. After an edit of settings.json outside pm every audited change ends with workspace_history_state_conflict. The recommended pm history _workspace --verify and pm validate --check-history-drift --fix-hints end with 0, pm history repair finds nothing to do, and only pm health --check-only calls the state unhealthy. The SDK has both ways out, reconcileWorkspaceJsonHistory and restoreWorkspaceJsonFromHistory, but no command offers them and the refusal does not name them."
+type: Issue
+status: open
+priority: 2
+tags[5]: agent-ux,"area:cli","gh:1944",settings,workspace-history
+created_at: "2026-12-30T09:49:57.941Z"
+updated_at: "2026-12-30T10:32:24.477Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "A command shows the keys that differ and, asked explicitly, records the present file as an edit made outside pm, with author, reason and schema check; a command brings back the last recorded document; both work for every governed document, over the CLI, the SDK and MCP; the refusal, the fix hints of validate and health name both; nothing is adopted without that command; the edit in the report is settled by either one, and the next settings change goes through"
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: medium
+expected_result: The refusal names a command that settles the state
+actual_result: Only undoing the edit from memory works
+notes[1]{created_at,author,text}:
+  "2026-12-30T10:32:24.477Z","harness:claude-code","Way chosen: no new command. pm history repair _workspace takes the documents on disk into the history as one audited event, as it already does for an item whose file differs from its history; --dry-run lists the changed keys first and the message holds the reason. pm restore _workspace <version> writes a recorded document back. The refusal, validate --fix-hints and history _workspace --verify name both. The core has the two steps already (reconcileWorkspaceJsonHistory, restoreWorkspaceJsonFromHistory); no command reaches them."
+body: ""

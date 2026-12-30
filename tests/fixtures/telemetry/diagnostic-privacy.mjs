@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -58,7 +59,7 @@ function resolveSdk(root) {
 
 /** Exercise real Sentry hooks and serialization using only synthetic, isolated input. */
 async function emitDiagnostics(root) {
-  const { ensureSentryCommandTracing, ensureSentryInit } = await import(pathToFileURL(resolveSdk(root)).href);
+  const { ensureSentryCommandTracing, ensureSentryInit, renderPmCommand } = await import(pathToFileURL(resolveSdk(root)).href);
   assert.equal(await ensureSentryCommandTracing(true), true);
   const sentry = await ensureSentryInit();
   const scope = sentry.getCurrentScope();
@@ -73,6 +74,11 @@ async function emitDiagnostics(root) {
       assert.equal(local.getScopeData().attributes.scope_detail, entry.input, "Scrubbing changed caller scope");
     });
     assert.equal(await sentry.flush(5000), true, `Diagnostic case did not flush: ${entry.id}`);
+  }
+  try {
+    renderPmCommand(null);
+  } catch (error) {
+    sentry.captureException(error);
   }
   assert.deepEqual(scope.getScopeData().attributes, { counter: 7, enabled: false });
   assert.equal(await sentry.flush(5000), true, "Sentry did not flush the isolated collector");
@@ -94,6 +100,31 @@ function collectPayloads(envelopes) {
   return result;
 }
 
+/**
+ * Check a crash inside the candidate itself: its frames name the file in the package and
+ * nothing above it, and a file with a debug id comes with the image that leads Sentry
+ * to its source map (pm-sentry-symbolication).
+ */
+async function assertSourceFiles(root, events) {
+  const crash = events.find((row) => row.exception?.values?.some((value) => value.type === "TypeError"));
+  assert(crash, "Missing the crash inside the candidate");
+  assert(!JSON.stringify(crash).includes(root), "A crash report names the folder of the installation");
+  // A tag from before this contract is recovered with this fixture; its client scrubs every file name.
+  const chunks = await readdir(path.join(root, "dist", "cli-bundle"), { recursive: true });
+  const texts = await Promise.all(chunks.filter((file) => file.endsWith(".js")).map((file) => readFile(path.join(root, "dist", "cli-bundle", file), "utf8")));
+  if (!texts.some((text) => text.includes("app:///"))) return { files: 0, debug_ids: 0, unsupported: true };
+  const named = [...new Set(crash.exception.values.flatMap((value) => value.stacktrace.frames.map((frame) => frame.filename)))].filter((file) => file?.startsWith("app:///dist/"));
+  assert(named.length > 0, "No frame of the crash names a file of the package");
+  let debugIds = 0;
+  for (const file of named) {
+    const id = /^\/\/# debugId=([0-9a-f-]{36})$/mu.exec(await readFile(path.join(root, file.slice("app:///".length)), "utf8"))?.[1];
+    if (id === undefined) continue;
+    debugIds += 1;
+    assert(crash.debug_meta?.images?.some((image) => image.code_file === file && image.debug_id === id), `Missing debug image: ${file}`);
+  }
+  return { files: named.length, debug_ids: debugIds };
+}
+
 /** Fail on missing cases or leaked markers at the real serialized transport boundary. */
 export async function runDiagnosticPrivacyConsumer(root) {
   const envelopes = [];
@@ -108,7 +139,7 @@ export async function runDiagnosticPrivacyConsumer(root) {
   try {
     const env = { ...process.env, SENTRY_DSN: `http://public@127.0.0.1:${server.address().port}/1`, SENTRY_TRACES_SAMPLE_RATE: "1", PM_SENTRY_TRACE_COMMANDS: "1" };
     for (const key of ["VITEST", "VITEST_WORKER_ID", "NODE_ENV", "PM_SENTRY_DISABLED", "PM_TELEMETRY_DISABLED", "PM_NO_TELEMETRY", "DO_NOT_TRACK"]) delete env[key];
-    await promisify(execFile)(process.execPath, [fileURLToPath(import.meta.url), "--emit", root], { env, timeout: 20_000 });
+    await promisify(execFile)(process.execPath, ["--no-enable-source-maps", fileURLToPath(import.meta.url), "--emit", root], { env, timeout: 20_000 });
     const { events, logs, spans } = collectPayloads(envelopes);
     for (const entry of DIAGNOSTIC_PRIVACY_CASES) {
       const event = events.filter((row) => row.tags?.privacy_case === entry.id);
@@ -133,7 +164,8 @@ export async function runDiagnosticPrivacyConsumer(root) {
       assert.deepEqual(log[0].attributes.counter, { type: "integer", value: 7 });
       assert.deepEqual(log[0].attributes.enabled, { type: "boolean", value: false });
     }
-    return { ok: true, case_count: DIAGNOSTIC_PRIVACY_CASES.length, executed_cases: DIAGNOSTIC_PRIVACY_REQUIRED_CASE_IDS, sdk_export: path.relative(root, resolveSdk(root)), fixture_sha256: createHash("sha256").update(readFileSync(fileURLToPath(import.meta.url))).digest("hex") };
+    const source_files = await assertSourceFiles(root, events);
+    return { ok: true, source_files, case_count: DIAGNOSTIC_PRIVACY_CASES.length, executed_cases: DIAGNOSTIC_PRIVACY_REQUIRED_CASE_IDS, sdk_export: path.relative(root, resolveSdk(root)), fixture_sha256: createHash("sha256").update(readFileSync(fileURLToPath(import.meta.url))).digest("hex") };
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }

@@ -4,8 +4,11 @@
  * Integrates Sentry instrumentation and release diagnostics for Instrument.
  */
 import { createRequire } from "node:module";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type * as SentryModuleTypes from "@sentry/node";
-import { resolvePmCliVersion } from "../packages/root.js";
+import { findPmPackageRootFromPath, resolvePmCliVersion } from "../packages/root.js";
 import { resolveTelemetryEnvironmentPolicy, resolveTelemetrySourceAttribution } from "../telemetry/policy.js";
 import { redactUrlCredentialsInText } from "../shared/url-credentials.js";
 import { isPmCliExpectedError } from "../../sdk/errors.js";
@@ -32,7 +35,8 @@ function isSentryDisabled(): boolean {
 
 const ABSOLUTE_PATH_TOKEN_RE = /(^|[\s"'`(=])\/(?:[^\s"'`),;]+)/g;
 const FILE_URL_PATH_RE = /file:\/\/\/?[^\s"'`),;]+/giu;
-const WINDOWS_PATH_TOKEN_RE = /\b[A-Za-z]:\\[^\s"'`),;]+/g;
+/** A path with a drive, in either spelling: Node writes C:/ in the frames of an ES module. A scheme such as https:// is none. */
+const WINDOWS_PATH_TOKEN_RE = /\b[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`),;]+/g;
 const PRIVATE_IP_RE =
   /\b(?:10\.(?:25[0-5]|2[0-4]\d|[01]?\d?\d)\.(?:25[0-5]|2[0-4]\d|[01]?\d?\d)\.(?:25[0-5]|2[0-4]\d|[01]?\d?\d)|172\.(?:1[6-9]|2\d|3[01])\.(?:25[0-5]|2[0-4]\d|[01]?\d?\d)\.(?:25[0-5]|2[0-4]\d|[01]?\d?\d)|192\.168\.(?:25[0-5]|2[0-4]\d|[01]?\d?\d)\.(?:25[0-5]|2[0-4]\d|[01]?\d?\d))\b/g;
 const PATH_FIELD_KEY_PATTERN =
@@ -72,7 +76,7 @@ function looksLikeFilesystemPath(value: string): boolean {
   if (normalized.startsWith("/") || normalized.startsWith("file://")) {
     return true;
   }
-  if (/^[A-Za-z]:\\/.test(normalized) || normalized.startsWith("\\\\")) {
+  if (/^[A-Za-z]:(?:\\|\/(?!\/))/u.test(normalized) || normalized.startsWith("\\\\")) {
     return true;
   }
   return normalized.includes("/home/");
@@ -129,13 +133,77 @@ function scrubEventData(obj: Record<string, unknown>): Record<string, unknown> {
   return result;
 }
 
-function scrubStackFrame(frame: Record<string, unknown>): void {
-  for (const key of ["filename", "absPath", "abs_path", "module"]) {
-    const rawValue = frame[key];
-    if (typeof rawValue === "string") {
-      frame[key] = scrubString(rawValue, key);
-    }
+/** Files of the installed package whose names say nothing about the user; no name leads out of these folders. */
+const PACKAGED_FILE = /^(?:dist|node_modules)\/(?!(?:.*\/)?\.{1,2}(?:\/|$))[\w@+./-]+$/u;
+
+/** A module is loaded with whatever the importer puts behind its address, so that is dropped. */
+function withoutUrlSuffix(value: string): string {
+  return value.replace(/[?#].*$/su, "");
+}
+
+/** Spell a path or address as the stack parser of Sentry does: without the scheme, and decoded as far as decodeURI goes. */
+function sentrySpelling(value: string): string {
+  const bare = value.replace(/^file:\/\/(?:\/(?=[A-Za-z]:))?/u, "");
+  try {
+    return decodeURI(bare);
+  } catch {
+    return bare;
   }
+}
+
+/**
+ * The place of a file inside a package, or undefined when the package has no such
+ * file. The folder is compared in the spellings a runtime and Sentry give it, and
+ * no other name is decoded. Two folders can share a spelling, so the file has to exist.
+ */
+function packagedFile(root: string, value: string): string | undefined {
+  const [folder, name] = [root, value].map((entry) => entry.split(path.sep).join("/")) as [string, string];
+  const address = pathToFileURL(root).href;
+  for (const spelling of new Set([folder, address, sentrySpelling(folder), sentrySpelling(address)])) {
+    if (!name.startsWith(`${spelling}/`)) continue;
+    const inside = withoutUrlSuffix(name.slice(spelling.length + 1));
+    if (PACKAGED_FILE.test(inside) && existsSync(path.join(root, inside))) return inside;
+  }
+  return undefined;
+}
+
+/** The package of pm this module belongs to; none where an application bundles the SDK, whatever address it gives the module. */
+function ownPackageRoot(): string | undefined {
+  try {
+    return findPmPackageRootFromPath(fileURLToPath(import.meta.url));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Name a file of pm itself by its place in the package, without the folders the
+ * package was installed below. The name is the same in a stack frame and in the
+ * debug images, which is how Sentry finds the source map (pm-sentry-symbolication).
+ * Any other name with a separator is scrubbed, whatever it looks like: Sentry has
+ * taken the scheme off by then, so a network share reads like a relative path.
+ */
+function scrubSourceFile(value: string, key: string): string {
+  const root = ownPackageRoot();
+  const inside = root === undefined ? undefined : packagedFile(root, value);
+  if (inside !== undefined) return `app:///${inside}`;
+  const address = withoutUrlSuffix(value);
+  return /[\\/]/u.test(address) && !/^(?:node:|app:\/\/\/)/u.test(address) ? "[scrubbed_path]" : scrubString(address, key);
+}
+
+/** Scrub the images that tell Sentry which source map belongs to which file. */
+function scrubDebugImages(event: { debug_meta?: { images?: unknown[] } }): void {
+  for (const image of (event.debug_meta?.images ?? []) as Array<Record<string, unknown>>) {
+    if (typeof image.code_file === "string") image.code_file = scrubSourceFile(image.code_file, "file");
+  }
+}
+
+function scrubStackFrame(frame: Record<string, unknown>): void {
+  for (const key of ["filename", "absPath", "abs_path"]) {
+    const rawValue = frame[key];
+    if (typeof rawValue === "string") frame[key] = scrubSourceFile(rawValue, "filename");
+  }
+  if (typeof frame.module === "string") frame.module = scrubString(withoutUrlSuffix(frame.module), "module");
   const contextLine = frame.context_line;
   if (typeof contextLine === "string") {
     frame.context_line = scrubString(contextLine, "context_line");
@@ -468,6 +536,7 @@ const beforeSend: NonNullable<NodeOptions["beforeSend"]> = (event, hint) => {
   if (event.message) event.message = scrubString(event.message, "message");
   if (event.transaction) event.transaction = scrubString(event.transaction, "transaction");
   scrubSentryExceptionValues(event);
+  scrubDebugImages(event);
   scrubSentryBreadcrumbs(event);
   scrubSentryRecordField(event, "extra");
   scrubSentryContexts(event);

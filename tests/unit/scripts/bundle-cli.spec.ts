@@ -170,18 +170,26 @@ describe("bundle-cli main()", () => {
       build: async () => ({
         metafile: { outputs: { "dist/cli-bundle/main.js": {} } },
       }),
-      readFile: async () =>
-        '#!/usr/bin/env node\nawait import("./cli/main.js")\n',
+      readFile: async (target) =>
+        target.endsWith(path.join("dist", "cli.js"))
+          ? '#!/usr/bin/env node\nawait import("./cli/main.js")\n'
+          : ["./main.js", "../sdk/search-refresh-worker.js", "../sdk/telemetry-flush.js", "./server-runtime.js", "./http-server-runtime.js"].map((module) => `import"${module}"`).join(";"),
     });
 
     expect(scenario.failure).toBeNull();
-    expect(scenario.build).toHaveBeenCalledTimes(3);
+    expect(scenario.build).toHaveBeenCalledTimes(4);
     expect(scenario.build.mock.calls[0]?.[0]).toMatchObject({
       chunkNames: "chunks/[name]-[hash]",
     });
     expect(scenario.build.mock.calls[1]?.[0]).toMatchObject({
       chunkNames: "focused-chunks/[name]-[hash]",
     });
+    // The programs keep a state of their own, apart from the SDK entries of the first graph.
+    expect(scenario.build.mock.calls[3]?.[0]).toMatchObject({
+      chunkNames: "program-chunks/[name]-[hash]",
+      entryPoints: { "embedded-cli": expect.any(String), "mcp-server": expect.any(String), "mcp-http-server": expect.any(String), "search-refresh-worker": expect.any(String), "telemetry-flush-worker": expect.any(String) },
+    });
+    expect(Object.keys((scenario.build.mock.calls[0]?.[0] as { entryPoints: object }).entryPoints)).toEqual(["main", "sdk", "sdk-runtime", "sdk-testing"]);
     expect(scenario.build.mock.calls[2]?.[0]).toMatchObject({
       chunkNames: "isolated-chunks/[name]-[hash]",
       entryPoints: {
@@ -207,27 +215,39 @@ describe("bundle-cli main()", () => {
     ).toBe(true);
   });
 
-  it("exits early when the cli is already bundled and never rewrites", async () => {
-    const alreadyBundled = await runMainScenario({
-      readFile: async () =>
-        '#!/usr/bin/env node\nawait import("./cli-bundle/main.js")\n',
+  it("lets every program and the ./cli entry load from the bundle, once (pm-package-size-room)", async () => {
+    const sources: Record<string, string> = {
+      "cli.js": 'import("./cli/main.js")',
+      "cli/public.js": 'import{runPmCli as r}from"./main.js"',
+      "cli/search-refresh.js": 'import{runSearchRefreshWorkerEntrypoint as r}from"../sdk/search-refresh-worker.js"',
+      "cli/telemetry-flush.js": 'import{flushTelemetryQueue as r}from"../sdk/telemetry-flush.js"',
+      "mcp/server.js": 'import{a}from"./server-runtime.js";export*from"./server-runtime.js"',
+      "mcp/http-server.js": 'import{a}from"./http-server-runtime.js";import{b}from"./server-runtime.js";export*from"./http-server-runtime.js"',
+    };
+    const inDist = (target: string) => path.relative(path.resolve("dist"), String(target)).split(path.sep).join("/");
+    const files = {
+      readFile: async (target: string) => sources[inDist(target)] ?? "",
+      writeFile: async (target: string, text: string) => { if (inDist(target) in sources) sources[inDist(target)] = text; },
+    };
+    expect((await runMainScenario(files)).failure).toBeNull();
+    expect(sources).toEqual({
+      "cli.js": 'import("./cli-bundle/main.js")',
+      "cli/public.js": 'import{runPmCli as r}from"../cli-bundle/embedded-cli.js"',
+      "cli/search-refresh.js": 'import{runSearchRefreshWorkerEntrypoint as r}from"../cli-bundle/search-refresh-worker.js"',
+      "cli/telemetry-flush.js": 'import{flushTelemetryQueue as r}from"../cli-bundle/telemetry-flush-worker.js"',
+      "mcp/server.js": 'import{a}from"../cli-bundle/mcp-server.js";export*from"../cli-bundle/mcp-server.js"',
+      "mcp/http-server.js": 'import{a}from"../cli-bundle/mcp-http-server.js";import{b}from"../cli-bundle/mcp-server.js";export*from"../cli-bundle/mcp-http-server.js"',
     });
-    expect(String(alreadyBundled.failure ?? "")).toContain("EXIT:0");
-    expect(
-      alreadyBundled.writeFile.mock.calls.some(([target]) =>
-        String(target).endsWith(path.join("dist", "cli.js")),
-      ),
-    ).toBe(false);
+    const bundled = { ...sources };
+    expect((await runMainScenario(files)).failure).toBeNull();
+    expect(sources).toEqual(bundled);
   });
 
-  it("throws when the rewrite marker is missing from the cli source", async () => {
-    const missingMarker = await runMainScenario({
-      readFile: async () =>
-        '#!/usr/bin/env node\nconsole.log("missing marker")\n',
+  it("throws when the import to replace is missing", async () => {
+    const missing = await runMainScenario({
+      readFile: async () => '#!/usr/bin/env node\nconsole.log("missing marker")\n',
     });
-    expect(String(missingMarker.failure ?? "")).toContain(
-      "Unable to rewrite dist/cli.js",
-    );
+    expect(String(missing.failure ?? "")).toContain("Unable to rewrite dist/cli.js to load ./cli-bundle/main.js");
   });
 });
 
