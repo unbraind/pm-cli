@@ -25,6 +25,7 @@ const IN_ORDER: Record<string, Command> = {
   "probe place": { arguments: [{ name: "path", required: true }, { name: "query" }], flags: LOUD },
   "probe limit": { arguments: [{ name: "output_limit" }], flags: LOUD },
   "probe profile": { arguments: [{ name: "profile" }], flags: LOUD },
+  "probe ids": { arguments: [{ name: "id", required: true, variadic: true }], flags: LOUD },
   "probe twice": { arguments: [{ name: "file" }, { name: "file" }], flags: LOUD },
   "probe loud": { arguments: [{ name: "loud", required: true }], flags: LOUD },
   "probe short": { arguments: [{ name: "l" }], flags: LOUD },
@@ -98,7 +99,10 @@ describe("the operands of a package action", () => {
       }
       // It is asked for only where no option of the command can take its place.
       const required = Object.keys(IN_ORDER).filter((command) => publishedInputs(context, command).required?.includes("args"));
-      expect(required).toEqual(["probe place"]);
+      expect(required).toEqual(["probe place", "probe ids"]);
+      // An empty list is no operand, so the contract asks for one entry where the list is needed.
+      expect(publishedInputs(context, "probe all").properties.files).toMatchObject({ type: "array", minItems: 1 });
+      expect(publishedInputs(context, "probe many").properties.files).not.toHaveProperty("minItems");
       expect(publishedInputs(context, "probe place").properties).not.toHaveProperty("query");
       expect(await run("probe-place", { args: ["a", "b"] })).toMatchObject({ args: ["a", "b"] });
       expect(await run("probe-loud", { loud: true })).toEqual({ args: [], options: { loud: true } });

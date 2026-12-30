@@ -36,9 +36,10 @@ name, and `pm_run`, `PmClient.run()` and `runAction()` take it by that name
   with an operand of such a name takes its operands as `args`; its contract lists
   `args` instead of the names and says `operands_in_order` (`required`, or `optional`
   where the command can do without them).
-- An operand that is needed and missing is refused with `missing_required_argument`
-  and its name. So is one that is left out before a later one, which would move into
-  its place.
+- An operand that a call names is refused with `missing_required_argument` and its
+  name when it is needed and missing, or left out before a later one, which would
+  move into its place. With `args`, and for a command that takes only `args`, the
+  command itself says what is missing.
 
 Package authors get this for every operand they declare; a handler that is called
 over MCP needs no way of its own to read them.

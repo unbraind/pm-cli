@@ -1628,9 +1628,13 @@ function buildExtensionFlagSchema(
 /** Describe the operands of a command by their names, or as `args` where a call cannot name them. */
 function buildExtensionOperandSchema({ action, arguments: declared, operands_in_order: isInOrder }: ExtensionCommandContract): { properties: Record<string, unknown>; required: string[] } {
   if (isInOrder === undefined) {
+    const needed = declared.slice(0, neededOperandCount(declared));
     return {
-      properties: Object.fromEntries(declared.map((argument) => [argument.name, buildExtensionArgumentSchema(argument, action)])),
-      required: declared.slice(0, neededOperandCount(declared)).map((argument) => argument.name),
+      properties: Object.fromEntries(declared.map((argument) => [argument.name, {
+        ...buildExtensionArgumentSchema(argument, action),
+        ...(argument.variadic && needed.includes(argument) ? { minItems: 1 } : {}),
+      }])),
+      required: needed.map((argument) => argument.name),
     };
   }
   return { properties: { args: { type: "array", items: { type: "string" }, minItems: neededOperandCount(declared), description: `Operands of action '${action}' in order: ${declared.map((argument) => argument.name).join(", ")}.` } }, required: isInOrder === "required" ? ["args"] : [] };

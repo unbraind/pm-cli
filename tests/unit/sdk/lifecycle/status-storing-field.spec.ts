@@ -381,6 +381,11 @@ describe("a schema field that stores the item type (pm-unset-type-crash)", () =>
         await expect(runUpdateMany({ list: { ids: id }, update, dryRun: true } as never, { path: context.pmPath })).rejects.toMatchObject(refusal);
       }
       expect((await client.get(id)).item).toMatchObject({ title: "Work", type: "Task", status: "open" });
+      const ended = (await client.create({ title: "Ended", type: "Task", createMode: "progressive" } as never)).item.id;
+      await client.close(ended, "Done");
+      const before = await client.get(ended);
+      await expect(client.update(ended, { unset: ["kind"], status: "open" } as never)).rejects.toMatchObject(refusal);
+      expect(await client.get(ended)).toEqual(before);
       await client.update(id, { kind: "Issue" } as never);
       expect((await client.get(id)).item).toMatchObject({ type: "Issue" });
     });

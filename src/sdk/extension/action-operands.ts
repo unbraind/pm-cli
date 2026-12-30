@@ -13,16 +13,19 @@ import type { ExtensionCommandArgumentDefinition } from "../../core/extensions/e
 /** Names of an action call that pm takes out of it before a command gets its options, without case and separators. */
 const HOST_PARAMETERS: ReadonlySet<string> = new Set(["action", "args", "author", "cwd", "expecthash", "force", "fullchangedfields", "idonly", "inputresponses", "noextensions", "options", "path", "requeststate", "tokenaccounting"]);
 
+/** Names pm_run declares as one text, which a list of operands cannot use. */
+const TEXT_PARAMETERS: ReadonlySet<string> = new Set(["id", "query", "reason", "subcommand"]);
+
 /**
  * Whether a call can name the operands of a command. It cannot when a name already
  * has a meaning, because pm reads it itself or it is an option of the command, or
  * when two operands share it. Such a command takes its operands as `args`.
  */
-export function hasNamedOperands(declared: ReadonlyArray<Pick<ExtensionCommandArgumentDefinition, "name">>, isOption: (name: string) => boolean): boolean {
+export function hasNamedOperands(declared: ReadonlyArray<Pick<ExtensionCommandArgumentDefinition, "name" | "variadic">>, isOption: (name: string) => boolean): boolean {
   const names = declared.map(({ name }) => name.replace(/[-_]/gu, "").toLowerCase());
   return new Set(names).size === names.length
     && !names.some((name) => HOST_PARAMETERS.has(name) || name.startsWith("output"))
-    && !declared.some(({ name }) => isOption(name));
+    && !declared.some(({ name, variadic }) => isOption(name) || (variadic === true && TEXT_PARAMETERS.has(name)));
 }
 
 /** How many operands a call has to give at least: those up to the last one that is needed, since each has its place. */
