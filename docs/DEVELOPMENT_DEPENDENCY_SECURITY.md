@@ -362,7 +362,9 @@ daily release run, and the gate refused both versions the lockfile held.
 - [GHSA-p9q2-3w37-w9wr](https://github.com/advisories/GHSA-p9q2-3w37-w9wr)
   (medium, `minimatch` 11 before 11.0.25 needs more than linear time to compile
   some patterns). It reaches pm-cli only through ESLint and Stryker. The override
-  floor rises to 11.0.25, and the lockfile holds 11.0.30.
+  floor rises to 11.0.25, and the lockfile holds 11.0.30. That version asks for
+  `brace-expansion` 5.1.6 or later, which our own override held at 5.0.12, so its
+  floor rises to 5.1.6 as well.
 
 Both versions are older than the minimum release age of one day, so no exclusion
 was needed.
