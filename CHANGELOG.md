@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Sentry errors of a published pm cannot be traced to a source line ([pm-sentry-symbolication](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-sentry-symbolication.toon))
+
+### Other
+
+- Make lasting room below the size limit of the npm package ([pm-package-size-room](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-package-size-room.toon))
+
 ## 2026.12.30 - 2026-12-30
 
 ### Changed
@@ -24,7 +34,6 @@
 
 ### Fixed
 
-- Sentry errors of a published pm cannot be traced to a source line ([pm-sentry-symbolication](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-sentry-symbolication.toon))
 - pm_run ignores the operands that pm contracts publishes for package actions ([pm-gh1940](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1940.toon))
 - Command line tools of an installed package point into the deleted download folder ([pm-package-bin-links](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-package-bin-links.toon))
 - An installed pm blames any 'is not a function' error on a broken install ([pm-torn-install-maps](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-torn-install-maps.toon))
@@ -43,7 +52,6 @@
 
 ### Other
 
-- Make lasting room below the size limit of the npm package ([pm-package-size-room](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-package-size-room.toon))
 - Keep the npm package below its size limit by leaving out build scripts that cannot run there ([pm-package-build-scripts](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-package-build-scripts.toon))
 
 ## 2026.12.29 - 2026-12-29
