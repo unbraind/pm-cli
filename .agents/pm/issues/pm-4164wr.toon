@@ -2,11 +2,13 @@ id: pm-4164wr
 title: "Settings, packages, changelog and merge are judged by the version pin of the current folder, not of the project they change"
 description: Eight commands that can write outside the selected tracker keep the old rule of the guard against an older pm.
 type: Issue
-status: open
+status: in_progress
 priority: 3
 tags[2]: "area:cli",runtime-compatibility
 created_at: "2026-12-28T14:43:21.003Z"
-updated_at: "2026-12-28T14:43:21.003Z"
+updated_at: "2026-12-30T01:37:21.996Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#874fc288c96633fa555f72a1"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "Each of the eight commands is refused when a project it writes to pins a newer pm, from any folder; a write to global settings is refused by no project; a pinned project that the command does not touch never refuses it; the packaged CLI is tested in both directions for every row of the table"
@@ -19,6 +21,29 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-1o4d8t,related,"2026-12-28T14:43:21.003Z","harness:claude-code","cli:create:dep",detected
   pm-gh1917,discovered_from,"2026-12-28T14:43:21.003Z","harness:claude-code","cli:create:dep",detected
   pm-rjcxnk,related,"2026-12-28T14:43:21.003Z","harness:claude-code","cli:create:dep",detected
-files[1]{path,scope,note}:
-  src/cli/runtime-compatibility-boundary.ts,project,CURRENT_FOLDER_COMMANDS
+notes[2]{created_at,author,text}:
+  "2026-12-30T00:53:36.428Z","harness:claude-code","Design (2026-12-30). A rule names places, not a project: the selected tracker, the folder `pm init` is given, the checkout of `merge install`, or a path. `discoverWrittenProjects` finds the project of each place as the command itself finds the place, and each one is judged by its own pin. A write to global settings has no place, so no project refuses it. `pm init` for another folder no longer asks the pin of the current one; it runs no migration there since pm-rjcxnk."
+  "2026-12-30T01:37:21.307Z","harness:claude-code","A named file or folder counts by each place a handler can mean: the name as given and without blanks, resolved as text and followed link by link, also a link that leads to nothing yet. Handlers differ there (an atomic write replaces the link, an ordinary one follows it), so a write across a link between two projects needs a pm that fits both. The root of the repository counts beside the tracker when merge drivers are installed or updated, and when a tracker outside `.agents/pm` gets its workspace files there. Not covered: a Git hook folder that core.hooksPath puts into another project, and links inside a folder that a command fills."
+files[8]:
+  - path: src/cli/runtime-compatibility-boundary.ts
+    scope: project
+    note: CURRENT_FOLDER_COMMANDS
+  - path: src/sdk/environment/init-target.ts
+    scope: project
+  - path: src/sdk/environment/project-runtime-pins.ts
+    scope: project
+  - path: src/sdk/environment/written-projects.ts
+    scope: project
+  - path: src/sdk/merge/install-context.ts
+    scope: project
+  - path: tests/unit/cli/runtime/command-target-compatibility.spec.ts
+    scope: project
+  - path: tests/unit/cli/runtime/version-pin-guard.spec.ts
+    scope: project
+  - path: tests/unit/sdk/environment/written-projects.spec.ts
+    scope: project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/cli/runtime tests/unit/cli/runtime-compatibility-boundary.spec.ts,project,600,"harness:claude-code","2026-12-30T00:54:02.340Z",local_mutation,fix/version-pin-guard-2026-12-30
+docs[1]{path,scope}:
+  docs/SDK_RUNTIME_BOUNDARIES.md,project
 body: "Found while pm-gh1917 was reviewed. That change made the project of the selected tracker count for the guard against an older pm. Eight commands keep the old rule, because they can also write elsewhere.\n\n## Observed\n\n`init`, `merge`, `changelog`, `config`, `package` (also `extension`), `install`, `upgrade` and `telemetry` are judged by the pin of the current folder. From an unpinned folder, `pm --pm-path <pinned> config set …`, `package install` and `merge install` change a project whose pin forbids it; from a pinned one they are refused although they work on another project. For `init` the target counts as well since pm-rjcxnk.\n\n## Why one rule for all of them is wrong\n\nEach attempt to judge them by the selected tracker opened a gap that the old rule does not have:\n\n| Form | Writes to |\n| --- | --- |\n| `merge install` | Git configuration and `.gitattributes` of the checkout; in a linked test the source checkout, not the selected sandbox |\n| `changelog generate`, `package describe --output` | a file relative to the current folder |\n| `package init`, `--scaffold` | the current folder |\n| `config global set`, `config set telemetry-tracking`, installs with global scope | the global folder, no project at all |\n| `config project set`, installs with project scope | the selected tracker |\n\n## Direction\n\nLet each command report the folders it will write to after its arguments are parsed, as `assertInitTargetCompatibility` does for `init`, and judge each of them. A list of argument forms at the start of the CLI does not work: a value such as `--title --output` looks like an option there."

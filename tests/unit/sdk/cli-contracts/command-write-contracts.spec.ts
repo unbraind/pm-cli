@@ -48,8 +48,8 @@ describe("declared writes of a command (pm-1o4d8t)", () => {
     expect(paths.filter((path) => !declared(path))).toEqual([]);
     expect(declared("no-such-command")).toBe(false);
     // A package can add a command below one of pm; the rule of that one says nothing about it.
-    for (const added of ["item stamp", "list stamp", "history stamp", "workspace stamp"]) expect(declared(added), added).toBe(false);
-    expect(targetsOf("item stamp x")).toBeUndefined();
+    for (const added of ["item stamp", "list stamp", "history stamp", "workspace stamp", "changelog generate stamp", "package list stamp"]) expect(declared(added), added).toBe(false);
+    for (const line of ["item stamp x", "package unknown-action"]) expect(targetsOf(line), line).toBeUndefined();
   });
 
   it("gives a noun-first name and its short name the same class", () => {
@@ -73,8 +73,8 @@ describe("declared writes of a command (pm-1o4d8t)", () => {
     "profile apply agile", "templates save x", "workspace snapshot create x", "workspace snapshot restore x --force",
     "assurance put assertion x", "assurance derive --apply", "assurance run gate --trigger ci", "merge reconcile",
     "package install calendar", "install calendar", "upgrade", "package upgrade --packages-only", "extension --install calendar", "package doctor --fix-managed-state",
-    "package manage --fix-managed-state", "package activate x", "package migrate", "package migrate --global", "package unknown-action",
-    "changelog corrections append x", "changelog milestone create x",
+    "package manage --fix-managed-state", "package activate x", "package migrate", "package migrate --global",
+    "changelog corrections append x", "changelog milestone create x --export-change-receipts=r.json",
     `stats --analytics '{"observe":["a=1"]}'`, "stats --analytics '{broken'",
     // Previews that write: the handler accepts the flag, or an override sets it, and ignores it.
     "workspace snapshot create x --dry-run", "workspace snapshot delete x --dry-run", "assurance put assertion x --dry-run", "assurance derive --apply --dry-run",
@@ -106,7 +106,7 @@ describe("declared writes of a command (pm-1o4d8t)", () => {
     ["init", [{ kind: "init", operand: undefined, workspace: undefined, mergeFence: true }]],
     ["workspace init ./sub --no-merge-fence", [{ kind: "init", operand: "./sub", workspace: undefined, mergeFence: false }]],
     ["init t- --workspace sub --defaults", [{ kind: "init", operand: "t-", workspace: "sub", mergeFence: true }]],
-    ["init --agent-guidance status", [{ kind: "init", operand: undefined, workspace: undefined, mergeFence: false }]],
+    ["init --agent-guidance STATUS", [{ kind: "init", operand: undefined, workspace: undefined, mergeFence: false }]],
     ["schema add-type Hello", [{ kind: "tracker" }, { kind: "merge-fence" }]],
     ["schema remove-type Hello", [{ kind: "tracker" }, { kind: "merge-fence" }]],
     ["schema Hello --dry-run", [{ kind: "tracker" }, { kind: "merge-fence" }]],
@@ -116,8 +116,7 @@ describe("declared writes of a command (pm-1o4d8t)", () => {
     ["merge driver json base ours theirs --item-path x", [{ kind: "path", path: "ours" }]],
     ["merge driver item base ours theirs --output out --item-path tasks/t-1.toon --dry-run", [{ kind: "path", path: "out" }, { kind: "path", path: "." }, { kind: "path", path: "tasks/t-1.toon" }]],
     ["merge driver", [{ kind: "path", path: "." }]],
-    ["package init ./demo", [{ kind: "path", path: "demo" }]],
-    ["package init ' ../demo '", [{ kind: "path", path: "../demo" }]],
+    ["package init ./demo", [{ kind: "path", path: "./demo" }]],
     // The flag of the older form wins over a target that has the name of an action.
     ["package --init Doctor", [{ kind: "path", path: "Doctor" }]],
     ["todos export", [{ kind: "path", path: ".pm/todos" }]],

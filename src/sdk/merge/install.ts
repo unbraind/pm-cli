@@ -36,18 +36,14 @@ import {
   writeMergeDriverGitConfig,
 } from "./worktree-config.js";
 import { discoverProjectRuntimeVersionPins } from "../environment/project-runtime-pins.js";
-import { resolveMergeInstallContext } from "./install-context.js";
+import { includesMergeFence, PM_GITATTRIBUTES_START, PM_GITATTRIBUTES_V2_START, resolveMergeInstallContext } from "./install-context.js";
 
-export * from "./install-context.js";
+export { PM_GITATTRIBUTES_START, PM_GITATTRIBUTES_V2_START, resolveMergeInstallContext, type MergeInstallContextResolution } from "./install-context.js";
 
 const execFileAsync = promisify(execFile);
 
-/** Opening marker for the pm-owned merge-driver `.gitattributes` block. */
-export const PM_GITATTRIBUTES_START = "# pm-cli:merge-drivers:start";
 /** Closing marker for the pm-owned merge-driver `.gitattributes` block. */
 export const PM_GITATTRIBUTES_END = "# pm-cli:merge-drivers:end";
-/** Opening marker for the versioned fence that older releases leave untouched. */
-export const PM_GITATTRIBUTES_V2_START = "# pm-cli:merge-drivers:v2:start";
 /** Closing marker for the versioned fence that older releases leave untouched. */
 export const PM_GITATTRIBUTES_V2_END = "# pm-cli:merge-drivers:v2:end";
 
@@ -709,7 +705,7 @@ async function findManagedFenceFile(walk: {
   let directory = walk.trackerRoot;
   for (let depth = 0; walk.topLevel !== null || depth < 8; depth += 1) {
     const content = await read(path.join(directory, ".gitattributes"));
-    if (content !== null && (content.includes(PM_GITATTRIBUTES_V2_START) || content.includes(PM_GITATTRIBUTES_START))) {
+    if (content !== null && includesMergeFence(content)) {
       return { directory, content };
     }
     const parent = path.dirname(directory);
@@ -877,8 +873,7 @@ export async function refreshMergeAttributeFenceIfInstalled(
       throw error;
     }
     if (
-      !current.includes(PM_GITATTRIBUTES_V2_START) &&
-      !current.includes(PM_GITATTRIBUTES_START)
+      !includesMergeFence(current)
     ) {
       return { status: "not_installed", path: gitattributesPath };
     }

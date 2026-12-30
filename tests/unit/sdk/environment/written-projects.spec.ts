@@ -50,13 +50,15 @@ describe("a file or folder a command names", () => {
     expect(write(locked, "report.md")).toEqual(["locked@2099.1.1"]);
   });
 
-  it("is judged by the place a link leads to, as the operating system follows it", async () => {
+  it("is judged by the folder of a link and by the place it leads to, as the operating system follows it", async () => {
     const [pinned, free] = [await folder("pinned", "2099.1.1"), await folder("free", "2026.1.1")];
     await folder("free/sub");
     await symlink(path.join(pinned, "not-there-yet.md"), path.join(free, "report.md"));
     await symlink("../free/sub", path.join(pinned, "link"), "junction");
-    expect(write(free, "report.md")).toEqual(["pinned@2099.1.1"]);
-    expect(write(pinned, "link/new.md")).toEqual(["free@2026.1.1"]);
+    expect(write(free, "report.md")).toEqual(["free@2026.1.1", "pinned@2099.1.1"]);
+    expect(write(pinned, "link/new.md")).toEqual(["pinned@2099.1.1", "free@2026.1.1"]);
+    expect(write(pinned, "link/../new.md")).toEqual(["pinned@2099.1.1", "free@2026.1.1"]);
+    expect(write(free, " ../pinned/new.md ")).toEqual(["free@2026.1.1", "pinned@2099.1.1"]);
     // The dots go up from the folder the link leads to, not from the link.
     expect(followWrittenPath(pinned, "link/../proof.json")).toBe(path.join(free, "proof.json"));
     expect(followWrittenPath(pinned, "./a//../b")).toBe(path.join(pinned, "b"));
@@ -92,6 +94,8 @@ describe("a checkout around a tracker", () => {
     const init = (mergeFence: boolean) => pinsOf({ kind: "init", operand: "t", workspace: "sub", mergeFence }, { cwd: repository });
     expect(init(true)).toEqual(both);
     expect(init(false)).toEqual(both.slice(0, 1));
+    // Without a workspace folder of its own, a tracker gets the files of the workspace at the root of the checkout.
+    expect(pinsOf({ kind: "init", operand: "./sub/custom", mergeFence: false }, { cwd: repository })).toEqual(both);
     await writeFile(path.join(pmRoot, "settings.json"), "{}");
     expect(init(true)).toEqual(both.slice(0, 1));
   });
@@ -100,7 +104,11 @@ describe("a checkout around a tracker", () => {
     const { repository, pmRoot } = await nested();
     const fence = () => pinsOf({ kind: "merge-fence" }, { cwd: repository, pmRoot });
     expect(fence()).toEqual([]);
-    await writeFile(path.join(repository, ".gitattributes"), "* text=auto\n");
+    // Attributes that cannot be read stop no command.
+    await mkdir(path.join(repository, ".gitattributes"));
+    expect(fence()).toEqual([]);
+    await rm(path.join(repository, ".gitattributes"), { recursive: true });
+    await writeFile(path.join(repository, ".gitattributes"), "# pm-cli:merge-drivers:disabled\n");
     expect(fence()).toEqual([]);
     await writeFile(path.join(repository, ".gitattributes"), "# pm-cli:merge-drivers:v2:start\n");
     expect(fence()).toEqual(both.slice(1));

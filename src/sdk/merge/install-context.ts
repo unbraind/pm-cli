@@ -1,12 +1,23 @@
 /**
  * @module sdk/merge/install-context
  *
- * Finds the tracker and the checkout `pm merge install` works on. The module stays
- * free of the installer, because the version check of an invocation uses it too.
+ * Finds the tracker and the checkout `pm merge install` works on, and the drivers it
+ * left there. The module stays free of the installer, because the version check of an
+ * invocation uses it too.
  */
 import path from "node:path";
 import { resolveNamedFolder, resolvePmRoot } from "../../core/store/paths.js";
 import { resolveSourceContextWritePolicy } from "../environment/source-context.js";
+
+/** Opening marker for the pm-owned merge-driver `.gitattributes` block. */
+export const PM_GITATTRIBUTES_START = "# pm-cli:merge-drivers:start";
+/** Opening marker for the versioned fence that older releases leave untouched. */
+export const PM_GITATTRIBUTES_V2_START = "# pm-cli:merge-drivers:v2:start";
+
+/** Whether Git attributes hold the merge drivers of pm, in either version. */
+export function includesMergeFence(attributes: string): boolean {
+  return attributes.includes(PM_GITATTRIBUTES_V2_START) || attributes.includes(PM_GITATTRIBUTES_START);
+}
 
 /** Resolved tracker and workspace selection for one merge-install invocation. */
 export interface MergeInstallContextResolution {

@@ -1,0 +1,24 @@
+id: pm-snapshot-package-links
+title: pm workspace snapshot create refuses every tracker with an installed package
+description: "Installing a package puts a link node_modules/@unbrained/pm-cli into its folder below extensions/, and the snapshot refuses any symbolic link, so no snapshot can be made after the first package install."
+type: Issue
+status: open
+priority: 2
+tags[4]: agent-ux,"area:packages","area:storage",workspace-snapshot
+created_at: "2026-12-30T00:52:52.288Z"
+updated_at: "2026-12-30T00:52:52.288Z"
+author: "harness:claude-code"
+estimated_minutes: 150
+acceptance_criteria: "A tracker with an installed package can be saved and restored, and the package works after the restore; the derived link is not part of the snapshot content; any other link is refused with a typed code that names the path and a next step; a test covers both"
+parent: pm-doxj
+risk: medium
+confidence: 95
+severity: medium
+expected_result: A snapshot of a tracker with packages is created
+actual_result: It is refused because of a link that pm itself created
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-1o4d8t,discovered_from,"2026-12-30T00:52:52.288Z","harness:claude-code","cli:create:dep",detected
+  pm-jhkzk0,related,"2026-12-30T00:52:52.288Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-30T00:52:52.288Z","harness:claude-code","Duplicate check on 2026-12-30: searched for snapshot, symbolic link and package in all statuses. pm-jhkzk0 (closed) covers transaction previews, pm-vgk0nj the race of a restore; none covers creating a snapshot."
+body: "## Observed\n\n1. `pm init t --defaults`, `pm package install calendar --project`\n2. `pm workspace snapshot create s1`\n\nExit 1: `Workspace snapshots reject symbolic links: extensions/builtin-calendar/node_modules/@unbrained/pm-cli`. The published 2026.12.29 answers the same. The message is not a typed refusal and names no way on.\n\nThe link is derived: `pm package install` creates it so that the package finds the running pm. pm-jhkzk0 already leaves out these links for transaction previews.\n\n## Direction\n\nLeave out the derived dependency links of managed packages as pm-jhkzk0 does, and record that they were left out; a restore links them again as an install does. A link that a user placed in the tracker stays refused, with a code and a next step."

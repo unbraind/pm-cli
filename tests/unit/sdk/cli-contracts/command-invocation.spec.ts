@@ -44,7 +44,9 @@ describe("reading a command line by the declarations of its command (pm-1o4d8t)"
   it("names the options of a handler by the flags that give them", () => {
     const flags = (operation: string, options: Record<string, unknown>) => Object.fromEntries(readHandlerOptions(operation, options));
     expect(flags("comments", { text: "a", add: "b", limit: 5, stdin: undefined, file: null })).toEqual({ "--add": ["a", "b"], "--limit": ["5"] });
-    expect(flags("package manage", { fix_managed_state: true, offline: true })).toEqual({ "--fix-managed-state": [], "--offline": [] });
+    // Only the key that every handler reads turns a switch on.
+    expect(flags("package manage", { fix_managed_state: true, offline: true })).toEqual({ "--fix-managed-state": ["true"], "--offline": [] });
+    expect(flags("gc", { dry_run: true })).toEqual({ "--dry-run": ["true"] });
     expect(flags("files", { add: ["a.md"], remove: [], addGlob: "*.md" })).toEqual({ "--add": ["a.md"], "--add-glob": ["*.md"] });
     // A handler takes only a literal true for a switch, so any other value stays visible.
     expect(flags("init", { mergeFence: false, defaults: "yes" })).toEqual({ "--no-merge-fence": [], "--defaults": ["yes"] });

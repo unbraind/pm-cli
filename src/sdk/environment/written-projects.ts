@@ -8,8 +8,8 @@ import { existsSync, readFileSync, readlinkSync } from "node:fs";
 import path from "node:path";
 import { resolvePmRoot } from "../../core/store/paths.js";
 import type { CommandWriteTarget } from "../cli-contracts/command-write-contracts.js";
-import { resolveMergeInstallContext } from "../merge/install-context.js";
-import { resolveInitInvocation } from "./init-target.js";
+import { includesMergeFence, resolveMergeInstallContext } from "../merge/install-context.js";
+import { resolveInitInvocation, resolveInitWorkspaceRoot } from "./init-target.js";
 import { discoverFolderProjectRuntime, discoverRepositoryRuntime, discoverTrackerProjectRuntime, type TrackerProjectRuntime } from "./project-runtime-pins.js";
 
 /** Where an invocation runs, and the tracker it selects. */
@@ -60,26 +60,42 @@ export function followWrittenPath(cwd: string, target: string): string {
   return place;
 }
 
-/** Marker of the merge drivers pm installs in the attributes of a checkout. */
-const MERGE_FENCE = "# pm-cli:merge-drivers:";
-
-/** Whether the merge drivers of pm are installed in a checkout, which a change of the item types then updates. */
+/**
+ * Whether the merge drivers of pm are installed in a checkout, which a change of the
+ * item types then updates. Attributes that cannot be read are not updated either.
+ */
 function hasMergeFence(checkout: string): boolean {
-  const attributes = path.join(checkout, ".gitattributes");
-  return existsSync(attributes) && readFileSync(attributes, "utf8").includes(MERGE_FENCE);
+  try {
+    return includesMergeFence(readFileSync(path.join(checkout, ".gitattributes"), "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The projects of a file or folder a command names. Some handlers replace the name
+ * itself and others write to the place it leads to, and some take blanks around it
+ * away, so each of these places counts.
+ */
+function discoverNamedProjects(cwd: string, name: string): TrackerProjectRuntime[] {
+  return [name, name.trim()].flatMap((target) => [path.resolve(cwd, target), followWrittenPath(cwd, target)]).map(discoverFolderProjectRuntime);
+}
+
+/** The projects of a new or existing tracker, and the checkout when `pm init` writes there as well. */
+function discoverInitProjects({ mergeFence, operand, workspace }: Extract<CommandWriteTarget, { kind: "init" }>, cwd: string, selected: string | undefined): Array<TrackerProjectRuntime | undefined> {
+  const { pmRoot, target } = resolveInitInvocation(cwd, { path: selected }, operand, workspace);
+  const installsDrivers = mergeFence && !existsSync(path.join(pmRoot, "settings.json"));
+  const writesCheckout = installsDrivers || resolveInitWorkspaceRoot(target) === undefined;
+  return [discoverTrackerProjectRuntime({ pmRoot }), writesCheckout ? discoverRepositoryRuntime(pmRoot) : undefined];
 }
 
 /** The projects of one place, found as the command itself finds the place. */
 function discoverTargetProjects(target: CommandWriteTarget, { cwd, path: selected, pmRoot }: InvocationSelection): Array<TrackerProjectRuntime | undefined> {
-  if (target.kind === "path") return [discoverFolderProjectRuntime(followWrittenPath(cwd, target.path))];
+  if (target.kind === "path") return discoverNamedProjects(cwd, target.path);
+  if (target.kind === "init") return discoverInitProjects(target, cwd, selected);
   if (target.kind === "checkout") {
     const start = resolveMergeInstallContext({ cwd, explicitPath: selected, dryRun: false, environment: process.env }).workspace_start;
     return [discoverTrackerProjectRuntime({ pmRoot: start }), discoverRepositoryRuntime(start)];
-  }
-  if (target.kind === "init") {
-    const { pmRoot: created } = resolveInitInvocation(cwd, { path: selected }, target.operand, target.workspace);
-    const installsDrivers = target.mergeFence && !existsSync(path.join(created, "settings.json"));
-    return [discoverTrackerProjectRuntime({ pmRoot: created }), installsDrivers ? discoverRepositoryRuntime(created) : undefined];
   }
   const tracker = pmRoot ?? resolvePmRoot(cwd, selected);
   if (target.kind === "tracker") return [discoverTrackerProjectRuntime({ pmRoot: tracker })];

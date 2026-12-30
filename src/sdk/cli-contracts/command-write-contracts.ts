@@ -9,7 +9,6 @@
  * Not a write to a project: the global settings and queues of pm, and the caches
  * that every read may refresh.
  */
-import { normalize } from "node:path";
 import { defaultConfigScope } from "../../core/config/positional-value.js";
 import type { CommandInvocation } from "./command-invocation.js";
 import { resolveSubcommandFlagContractsForCommand } from "./flag-contracts.js";
@@ -41,7 +40,7 @@ export type CommandWriteTarget =
   | {
       /** A file or folder the command names. */
       kind: "path";
-      /** Its path, relative to the current folder. */
+      /** Its path as it was given, relative to the current folder. */
       path: string;
     };
 
@@ -151,8 +150,7 @@ const merge: WriteRule = (input) => {
 /** Installed packages belong to the selected tracker, or to the global folder, which is no project. */
 const packageState = (input: RuleInput): readonly CommandWriteTarget[] => (isOn(input, "--global") ? NOTHING : TRACKER);
 const packageRepair = (input: RuleInput): readonly CommandWriteTarget[] => (has(input, "--fix-managed-state") ? packageState(input) : NOTHING);
-/** The handler takes the folder without blanks around it, and resolves it before it follows a link. */
-const scaffold = (_: RuleInput, target = "."): readonly CommandWriteTarget[] => place(normalize(target.trim()));
+const scaffold = (_: RuleInput, target = "."): readonly CommandWriteTarget[] => place(target);
 
 /** What each package action writes, given the operand behind it. A package command without an action lists what there is. */
 const PACKAGE_ACTIONS: Readonly<Record<string, (input: RuleInput, target?: string) => readonly CommandWriteTarget[]>> = {
@@ -162,7 +160,7 @@ const PACKAGE_ACTIONS: Readonly<Record<string, (input: RuleInput, target?: strin
   "adopt-all": packageState,
   catalog: () => NOTHING,
   deactivate: packageState,
-  describe: (input) => (has(input, "--output") ? place(normalize(valueOf(input, "--output")!.trim())) : NOTHING),
+  describe: (input) => writtenFile(input, "--output"),
   doctor: packageRepair,
   explore: () => NOTHING,
   init: scaffold,
@@ -191,8 +189,8 @@ const packages: WriteRule = (input) => {
 const CHANGELOG_PRINTS = ["audit-evidence", "changelog-json", "check", "check-pending", "check-preview", "stdout", "suggest-semver", "summary"].map((name) => `--${name}`);
 /** The installed pm-changelog package: it writes files of the current folder, or records in the tracker. */
 const changelog: WriteRule = (input) => {
-  const receipts = writtenFile(input, "--export-change-receipts");
   const action = actionOf(input);
+  const receipts = ["audit", "export", "generate"].includes(action) ? writtenFile(input, "--export-change-receipts") : NOTHING;
   // Receipts are all that a run writes which exports them.
   if (receipts.length > 0) return receipts;
   if (action === "generate") {
@@ -249,7 +247,7 @@ const COMMAND_WRITE_RULES: ReadonlyMap<string, WriteRule> = new Map<string, Writ
   ["graph", writesWith("--clear", "--rebuild", "--save-baseline")],
   ["health", writesWhen((input) => has(input, "--refresh-vectors") && !(isOn(input, "--skip-vectors") && !has(input, "--full")))],
   ["history-attest", (input) => writtenFile(input, "--output")],
-  ["init", (input) => [{ kind: "init", operand: input.operands[0], workspace: valueOf(input, "--workspace"), mergeFence: !isOn(input, "--no-merge-fence") && valueOf(input, "--agent-guidance") !== "status" }]],
+  ["init", (input) => [{ kind: "init", operand: input.operands[0], workspace: valueOf(input, "--workspace"), mergeFence: !isOn(input, "--no-merge-fence") && valueOf(input, "--agent-guidance")?.trim().toLowerCase() !== "status" }]],
   ["learnings", annotation],
   ["merge", merge],
   ["normalize", writesWith("--apply")],
@@ -264,14 +262,24 @@ const COMMAND_WRITE_RULES: ReadonlyMap<string, WriteRule> = new Map<string, Writ
   // `list` and `status` settle the record of a run whose worker is gone.
   ["test-runs", writesExcept(["logs"])],
   // The Markdown files go to a folder below the current one.
-  ["todos export", (input) => place(valueOf(input, "--folder") ?? ".pm/todos")],
+  ["todos export", (input) => place(valueOf(input, "--folder")?.trim() || ".pm/todos")],
   ["validate", writesWhen((input) => has(input, "--auto-fix", "--prune-missing") && !isOn(input, "--dry-run"))],
   // Creating and deleting a snapshot accept `--dry-run` and write all the same.
   ["workspace snapshot", writesExcept(["", "inspect", "list"], (input) => (actionOf(input) === "restore" ? writesUnlessDryRun(input) : TRACKER))],
 ]);
 
-/** Commands whose rule also judges their subcommands, which run as commands of their own. */
-const COMMAND_FAMILIES = new Set(["changelog", "package", "templates", "test-runs"]);
+/** Commands whose rule also judges their subcommands, which run as commands of their own, by the names it knows. */
+const COMMAND_FAMILIES: Readonly<Record<string, readonly string[]>> = {
+  changelog: ["audit", "contracts", "corrections", "drift", "export", "generate", "milestone create", "upgrades"],
+  package: Object.keys(PACKAGE_ACTIONS),
+  templates: ["list", "save", "show"],
+  "test-runs": ["list", "logs", "resume", "status", "stop"],
+};
+
+/** Whether the rule of a command judges a longer command below it. A package can add one that it says nothing about. */
+function judgesSubcommand(name: string, subcommand: string): boolean {
+  return Object.hasOwn(COMMAND_FAMILIES, name) && COMMAND_FAMILIES[name]!.includes(subcommand);
+}
 
 /** Other names of the same command, as words in front of its operands. */
 const COMMAND_WORDS: Readonly<Record<string, readonly string[]>> = {
@@ -295,8 +303,7 @@ export function resolveCommandWriteTargets({ operation, operands, options }: Com
   for (let length = Math.min(words.length, 2); length > 0; length -= 1) {
     const name = words.slice(0, length).join(" ");
     const rule = COMMAND_WRITE_RULES.get(name);
-    // The rule of a command says nothing about a longer command below it, which a package can add.
-    if (rule !== undefined && (length >= command.length || COMMAND_FAMILIES.has(name))) return rule({ operands: words.slice(length), options });
+    if (rule !== undefined && (length >= command.length || judgesSubcommand(name, command.slice(length).join(" ")))) return rule({ operands: words.slice(length), options });
   }
   return undefined;
 }

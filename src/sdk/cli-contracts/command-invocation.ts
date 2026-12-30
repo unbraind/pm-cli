@@ -105,7 +105,9 @@ export function readCommandInvocation(argv: readonly string[]): CommandInvocatio
 /**
  * The options a handler received, by the flags that give them. A key counts as its
  * flag in every spelling the command declares: `text` and `add` of `comments`, and
- * `fix_managed_state` as well as `fixManagedState`.
+ * `fix_managed_state` as well as `fixManagedState`. A switch is on only under the key
+ * every handler reads; under another spelling its value is kept, as for a value that
+ * is no literal `true`.
  */
 export function readHandlerOptions(operation: string, options: Readonly<Record<string, unknown>>): Map<string, readonly string[]> {
   const spellings = readOptionSpellings(operation);
@@ -115,7 +117,8 @@ export function readHandlerOptions(operation: string, options: Readonly<Record<s
     const name = key.replaceAll(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`).replaceAll("_", "-");
     const spelling = value === false ? `--no-${name}` : `--${name}`;
     const flag = spellings.get(spelling)?.flag ?? spelling;
-    const values = typeof value === "boolean" ? [] : (Array.isArray(value) ? value : [value]).map(String);
+    const isSwitch = typeof value === "boolean" && /^[a-zA-Z0-9]+$/u.test(key) && flag === spelling;
+    const values = isSwitch ? [] : (Array.isArray(value) ? value : [value]).map(String);
     given.set(flag, [...(given.get(flag) ?? []), ...values]);
   }
   return given;

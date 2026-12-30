@@ -1142,6 +1142,8 @@ async function runRequiredExtensionCommand(
     commandOptions,
     extensionFlagDefinitions,
   );
+  // The parser override ran once more for this attempt, so what the handler receives now is judged as well.
+  admitDispatchedCommand(CLI_VERSION, { command: resolvePmCommandOperation(commandPath), args: commandArgs, options: commandOptions, pmRoot, path: resolvedGlobalOptions.path, readOnly: declaresReadOnly(commandPath) });
   setActiveCommandResult(undefined);
   setActiveCommandContext({
     command: commandPath,

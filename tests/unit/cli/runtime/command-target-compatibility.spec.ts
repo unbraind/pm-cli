@@ -78,6 +78,7 @@ describe("a command judged by what its handler receives", () => {
     ["package manage", { offline: true, fix_managed_state: true }],
     ["package deactivate x", { global: "false" }],
     ["gc", { dryRun: "true" }],
+    ["profile apply agile", { dry_run: true }],
     // A command that a package adds below one of pm is not declared by that one.
     ["item stamp"],
     // Nobody says what an undeclared command does.

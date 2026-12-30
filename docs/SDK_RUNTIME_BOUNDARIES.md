@@ -50,7 +50,7 @@ by the same rule, from whatever folder it runs:
 | `config set`, `config project set`, `package install` and the other project-scoped package commands, `package migrate`, `upgrade`, `merge reconcile` | the selected tracker |
 | `init` | the folder it is given |
 | `merge install`, and `init` when it installs the merge drivers for a new tracker | also the root of the Git repository, whose `.gitattributes` they change |
-| `changelog generate`, `changelog export --output`, `todos export`, `package init`, `package describe --output`, `history attest --output`, `merge driver` | the file or folder it writes, relative to the current folder; a link counts by the place it leads to |
+| `changelog generate`, `changelog export --output`, `todos export`, `package init`, `package describe --output`, `history attest --output`, `merge driver` | the file or folder it writes, relative to the current folder; a link counts by the folder it is in and by the place it leads to |
 | `config global set`, `config set telemetry-tracking`, `package install --global` and other changes of global packages, `upgrade --cli-only`, `telemetry` | none: the global folder belongs to no project |
 
 Packages find the project of a tracker with
@@ -93,6 +93,10 @@ import { readCommandInvocation, resolveCommandWriteTargets } from "@unbrained/pm
 const invocation = readCommandInvocation(["workspace", "config", "--policy", "strict", "set", "governance-preset"]);
 resolveCommandWriteTargets(invocation!); // [{ kind: "tracker" }]
 ```
+
+Core declares the options of its own commands. For a command of a package, such as
+`todos export --folder out`, the reader cannot know that `--folder` takes a value;
+the CLI judges those commands when they are dispatched.
 
 `isProjectMutatingInvocation(argv)` is the short form for a yes or no. The
 declaration follows the handler, not the name of a flag. `gc --dry-run` is a read,
