@@ -24,7 +24,7 @@ import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { withHostEnvironmentBoundary } from "./environment/host-environment-errors.js";
 import { acquireCoordinatorLease, WORKSPACE_TRANSACTION_LOCK_ID } from "./transactions/journal-store.js";
-import { arePackageLinks, describePackageLink, readPackageLink, restorePackageLinks, type WorkspaceSnapshotLink } from "./extension/snapshot-links.js";
+import { arePackageLinks, changedPackageLinks, packageLinkIdentity, readPackageLink, restorePackageLinks, type WorkspaceSnapshotLink } from "./extension/snapshot-links.js";
 
 /** Current content-addressed workspace snapshot manifest schema identifier. */
 export const SNAPSHOT_SCHEMA =
@@ -345,7 +345,7 @@ async function buildManifest(
     hash.update(content);
   }
   // No path starts with a null byte, so this is never read as one more file.
-  for (const link of links) hash.update(`\0link\0${describePackageLink(link)}\0`);
+  for (const link of links) hash.update(`\0link\0${packageLinkIdentity(link)}\0`);
   const fingerprint = hash.digest("hex");
   return {
     manifest: {
@@ -778,12 +778,11 @@ export async function planWorkspaceSnapshotRestore(
     })
     .filter((entry) => entry.removed_entries > 0)
     .sort((left, right) => left.path.localeCompare(right.path));
-  const [currentLinks, targetLinks] = [currentManifest, targetManifest].map((manifest) => (manifest.package_links ?? []).map(describePackageLink)) as [string[], string[]];
   return {
     target_fingerprint: targetManifest.fingerprint,
     current_fingerprint: currentManifest.fingerprint,
     changed_file_count: changedFiles.size,
-    changed_package_links: [...currentLinks.filter((link) => !targetLinks.includes(link)), ...targetLinks.filter((link) => !currentLinks.includes(link))].sort((left, right) => left.localeCompare(right)),
+    changed_package_links: changedPackageLinks(currentManifest.package_links, targetManifest.package_links),
     removed_file_count: [...currentFiles].filter(
       (file) => !targetFiles.has(file),
     ).length,

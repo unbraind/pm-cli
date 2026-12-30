@@ -1,0 +1,21 @@
+id: pm-snapshot-executable-bit
+title: A workspace snapshot does not keep that a file is executable
+description: "A snapshot stores the bytes of a file and not its mode, so a restore writes every file as an ordinary one. A command line tool inside an installed package cannot be started any more after a restore, and a package that starts one fails. On 2026.12.29 as well. Found in the review of PR 1943."
+type: Issue
+status: open
+priority: 3
+tags[2]: packages,snapshot
+created_at: "2026-12-30T06:13:43.590Z"
+updated_at: "2026-12-30T06:13:43.590Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: A file that was executable when the snapshot was made is executable after the restore; a snapshot of a tracker without such files keeps its fingerprint; a spec starts a restored tool
+parent: pm-doxj
+risk: low
+confidence: high
+severity: low
+expected_result: The tool runs after the restore
+actual_result: It is refused for lack of permission
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-snapshot-package-links,discovered_from,"2026-12-30T06:13:43.590Z","harness:claude-code","cli:create:dep",detected
+body: ""

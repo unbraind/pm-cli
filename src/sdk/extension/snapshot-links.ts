@@ -62,9 +62,20 @@ export function readPackageLink(root: string, entry: string): WorkspaceSnapshotL
   return isPackageLink(link) ? link : undefined;
 }
 
-/** Say in one text where a link is and where it leads. */
-export function describePackageLink({ path: entry, target }: WorkspaceSnapshotLink): string {
-  return target === undefined ? entry : `${entry} -> ${target}`;
+/** Tell one link from every other, whatever characters its path and target hold. */
+export function packageLinkIdentity({ path: entry, target }: WorkspaceSnapshotLink): string {
+  return JSON.stringify([entry, target ?? null]);
+}
+
+/** Name the links that only one of two states has, with where they lead. */
+export function changedPackageLinks(left: readonly WorkspaceSnapshotLink[] = [], right: readonly WorkspaceSnapshotLink[] = []): string[] {
+  const missingIn = (links: readonly WorkspaceSnapshotLink[]) => {
+    const known = new Set(links.map(packageLinkIdentity));
+    return (link: WorkspaceSnapshotLink) => !known.has(packageLinkIdentity(link));
+  };
+  return [...left.filter(missingIn(right)), ...right.filter(missingIn(left))]
+    .map(({ path: entry, target }) => (target === undefined ? entry : `${entry} -> ${target}`))
+    .sort((first, second) => first.localeCompare(second));
 }
 
 /** Create the links of a snapshot below the restored files. */

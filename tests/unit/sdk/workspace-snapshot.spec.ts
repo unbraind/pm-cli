@@ -115,6 +115,14 @@ describe("workspace snapshots", () => {
       expect((await planWorkspaceSnapshotRestore(pmPath, "tool")).changed_package_links).toEqual(["extensions/probe/node_modules/.bin/tool -> ../tool/cli.js"]);
       await restoreWorkspaceSnapshotWithRecovery(pmPath, "tool", { force: true });
       expect(await readFile(path.join(modules, ".bin", "tool"), "utf8")).toBe("tool\n");
+      // A name can hold what the listing puts between a path and its target.
+      const capture = async (name: string, target: string) => {
+        await symlink(target, path.join(modules, name));
+        const created = await createWorkspaceSnapshot(pmPath);
+        await rm(path.join(modules, name));
+        return created.manifest.fingerprint;
+      };
+      expect(await capture("a", "b -> c")).not.toBe(await capture("a -> b", "c"));
     });
   });
 
