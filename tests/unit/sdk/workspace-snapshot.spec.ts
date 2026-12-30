@@ -109,11 +109,12 @@ describe("workspace snapshots", () => {
       await mkdir(path.join(modules, ".bin"), { recursive: true });
       await mkdir(path.join(modules, "tool"));
       await writeFile(path.join(modules, "tool", "cli.js"), "tool\n");
-      await symlink("../tool/cli.js", path.join(modules, ".bin", "tool"));
+      for (const name of ["tool", "alias"]) await symlink("../tool/cli.js", path.join(modules, ".bin", name));
+      const links = ["alias", "tool"].map((name) => ({ path: `extensions/probe/node_modules/.bin/${name}`, target: "../tool/cli.js" }));
       const { manifest } = await createWorkspaceSnapshot(pmPath, { name: "tool" });
-      expect(manifest.package_links).toEqual([{ path: "extensions/probe/node_modules/.bin/tool", target: "../tool/cli.js" }]);
+      expect(manifest.package_links).toEqual(links);
       await rm(path.join(modules, ".bin"), { recursive: true });
-      expect((await planWorkspaceSnapshotRestore(pmPath, "tool")).changed_package_links).toEqual(["extensions/probe/node_modules/.bin/tool -> ../tool/cli.js"]);
+      expect((await planWorkspaceSnapshotRestore(pmPath, "tool")).changed_package_links).toEqual(links.map((link) => `${link.path} -> ${link.target}`));
       await restoreWorkspaceSnapshotWithRecovery(pmPath, "tool", { force: true });
       expect(await readFile(path.join(modules, ".bin", "tool"), "utf8")).toBe("tool\n");
       // A name can hold what the listing puts between a path and its target.
