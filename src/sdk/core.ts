@@ -190,6 +190,7 @@ export type { GlobalOptions } from "../core/shared/command-types.js";
 export type { HistoryEntry } from "../types.js";
 export type { GraphSubcommand } from "./cli-contracts/enum-contracts.js";
 export type { PmCreateActionOptions, PmUpdateActionOptions } from "./cli-contracts/typed-action-inputs.js";
+export type { ProjectRuntimeCompatibilityWarning } from "./environment/project-runtime-judgement.js";
 export type { CreatePmCliExpectedErrorOptions, PmCliExpectedError } from "./errors.js";
 export type { GraphCommandOptions, GraphResult } from "./graph/run.js";
 export type { ClaimNextResult } from "./lifecycle/claim.js";

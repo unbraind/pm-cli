@@ -55,6 +55,10 @@ import {
   parsePmToolDiscoveryOptions,
 } from "../sdk/mcp/discovery.js";
 import { commitItemMutations } from "../sdk/item-transaction.js";
+import { describeRuntimeWarning } from "../sdk/environment/project-runtime-judgement.js";
+import { runWithRuntimeWarnings } from "../sdk/environment/runtime-warnings.js";
+import { admitTracker } from "../sdk/runtime/pin-admission.js";
+import { runWithTrackerProtection } from "../sdk/runtime-primitives.js";
 import {
   isRuntimeRecord,
   lifecycleAliasHonouredOptionKeys,
@@ -383,6 +387,7 @@ const HANDLERS: Record<string, ToolHandler> = {
       cwd,
       typeof args.path === "string" ? args.path : undefined,
     );
+    admitTracker(pmRoot, { writes: args.dryRun !== true, previewOption: "dryRun: true" });
     const extensionScope = { cwd: typeof args.cwd === "string" ? args.cwd : undefined, path: pmRoot, noExtensions: args.noExtensions === true };
     const plan = await runWithActiveExtensions(extensionScope, () =>
       planItemMutationDocument({
@@ -786,7 +791,14 @@ async function handleToolCall(
               }
               // cwd is applied inside the serialized activation cycle (see withActiveExtensions),
               // so the chdir/restore is exclusive per request and cannot race a concurrent caller.
-              const result = await handler(args);
+              const result = await runWithRuntimeWarnings(
+                (warning) => {
+                  const text = describeRuntimeWarning(warning);
+                  console.error(`[pm-mcp] ${text}`);
+                  warnings.push(text);
+                },
+                () => runWithTrackerProtection(() => handler(args)),
+              );
               void emitMcpChangeNotifications(action);
               return resultContent(
                 result,

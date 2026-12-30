@@ -2,11 +2,13 @@ id: pm-mcp-version-pin
 title: MCP tools and SDK clients of an older pm write to a project that pins a newer one
 description: The guard against an older pm runs only in the CLI. pm_create of an MCP server and PmClient.create change the tracker of a pinned project without a refusal or a warning.
 type: Issue
-status: open
+status: in_progress
 priority: 2
 tags[3]: "area:mcp","area:sdk",runtime-compatibility
 created_at: "2026-12-30T00:52:49.758Z"
-updated_at: "2026-12-30T02:14:06.923Z"
+updated_at: "2026-12-30T16:39:31.432Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#4e6d6f3e1a0763b47fc40173"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "With an SDK older than the pin of the project, each writing MCP tool and each writing PmClient method is refused with project_runtime_stale_mutation and changes no file; reads work and carry the stale warning; the class of an action comes from the declarations the CLI uses; the override works; a test goes over the actions of the contracts"
@@ -21,9 +23,36 @@ dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-1o4d8t,discovered_from,"2026-12-30T00:52:49.758Z","harness:claude-code","cli:create:dep",detected
   pm-gh1917,related,"2026-12-30T02:14:06.649Z","harness:claude-code","cli:update:dep",detected
   pm-rjcxnk,related,"2026-12-30T02:14:06.649Z","harness:claude-code","cli:update:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-30T00:52:49.758Z","harness:claude-code","Duplicate check on 2026-12-30: searched for MCP, version pin and stale runtime in all statuses. pm-gh1917, pm-rjcxnk and pm-1o4d8t are about the CLI only."
-files[2]{path,scope,note}:
-  src/mcp/server.ts,project,tools/call dispatch
-  src/sdk/runtime/actions.ts,project,runAction
+  "2026-12-30T16:39:28.891Z","harness:claude-code","Implemented. The judgement of the CLI moved into the SDK (`src/sdk/environment/dispatched-writes.ts`), and `runAction` calls it before the handler of an action runs, so MCP tools, `PmClient.run` and the typed methods share it with the CLI. `src/sdk/runtime/action-command.ts` says which command an action call stands for, by the same order in which its handler reads nested options and the parameters beside them; the check for previews uses it too, instead of a second translation.\n\nWork that runs no action is judged on its own: `commitItemMutations`, `itemTransactions.abandon` and `supersede`, and the tool `pm_mutate`. A package command counts as a write unless its package declares `read_only`, and what it writes through the client it is given is judged again.\n\nA read returns its result unchanged. The warning stands in `structuredContent.warnings` of an MCP result, and a client gets it with the new optional `onRuntimeWarning`.\n\nThe spec has a call for every action of the contracts, and a new action without one fails it. 54 writing calls are refused and change no file, 39 reading calls run, warn once each and change no file. Two deliberate mistakes in the translation (the order of nested options, a second spelling of dryRun) fail it.\n"
+files[11]:
+  - path: src/mcp/server.ts
+    scope: project
+    note: tools/call dispatch
+  - path: src/sdk/environment/dispatched-writes.ts
+    scope: project
+  - path: src/sdk/environment/runtime-warnings.ts
+    scope: project
+  - path: src/sdk/runtime-public-contracts.ts
+    scope: project
+  - path: src/sdk/runtime.ts
+    scope: project
+  - path: src/sdk/runtime/action-command.ts
+    scope: project
+  - path: src/sdk/runtime/actions.ts
+    scope: project
+    note: runAction
+  - path: src/sdk/runtime/pin-admission.ts
+    scope: project
+  - path: src/sdk/runtime/preview-admission.ts
+    scope: project
+  - path: tests/unit/sdk/environment/dispatched-writes.spec.ts
+    scope: project
+  - path: tests/unit/sdk/environment/pinned-clients.spec.ts
+    scope: project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/sdk/environment/pinned-clients.spec.ts tests/unit/sdk/environment/dispatched-writes.spec.ts,project,"harness:claude-code","2026-12-30T16:39:31.377Z",local_mutation,fix/pinned-writes-startup-links
+docs[1]{path,scope}:
+  docs/SDK_RUNTIME_BOUNDARIES.md,project
 body: "## Observed\n\nIn a project whose manifest pins `@unbrained/pm-cli` 2099.1.1, with a tracker in `.agents/pm`:\n\n- `new PmClient({ pmRoot }).create({ type: \"Task\", title: \"x\" })` creates the item.\n- `tools/call` `pm_create` of `dist/mcp/server.js` with `cwd` of the project creates the item.\n- `pm create Task x` is refused with `project_runtime_stale_mutation`, exit 4.\n\nAn MCP server is often older than the project's pm, because the client that starts it (a plugin, a global install) is updated on its own.\n\n## Direction\n\nThe declarations of pm-1o4d8t answer what an invocation writes, by the operation, its operands and its flags. An action of the SDK has the same operation name, but gives its operands as named parameters (`scope`, `subcommand`, `text`), so it needs one mapping from an action call to the invocation the table reads, next to the parameter tables in `src/sdk/cli-contracts/tool-parameter-tables.ts`. The check belongs before the dispatch of `runAction`, so that MCP, `PmClient.run` and the typed methods share it. `PM_ALLOW_STALE_CLI` and the protection of the tracker beside a read apply as in the CLI. A program that embeds the SDK of the project itself never meets the refusal."

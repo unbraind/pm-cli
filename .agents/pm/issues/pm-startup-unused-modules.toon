@@ -6,7 +6,7 @@ status: in_progress
 priority: 1
 tags[4]: "area:cli","area:packages",performance,startup
 created_at: "2026-12-30T16:10:26.745Z"
-updated_at: "2026-12-30T16:20:31.394Z"
+updated_at: "2026-12-30T16:37:40.203Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#4e6d6f3e1a0763b47fc40173"
 author: "harness:claude-code"
@@ -16,6 +16,8 @@ parent: pm-bu8lkr
 risk: medium
 confidence: 90
 severity: medium
+expected_result: "A command loads the code it runs, and no parser for packages"
+actual_result: "A cold pm get loads 209 modules, 116 of them for nothing"
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-bj7rq0,related,"2026-12-30T16:10:28.648Z","harness:claude-code","cli:update:dep",detected
   pm-myzvmm,related,"2026-12-30T16:10:28.648Z","harness:claude-code","cli:update:dep",detected
