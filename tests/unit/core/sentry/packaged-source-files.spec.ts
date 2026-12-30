@@ -99,7 +99,7 @@ describe("the files an error report names", () => {
     expect(exception.values[0]!.stacktrace.frames).toEqual([{ filename: "[scrubbed_path]" }, { filename: "[scrubbed_path]" }]);
   });
 
-  it.each(["Team Space", "case#1", "what?", "100%", "Team%20Space", "Stra\u00dfe & Co; +1"])("are found below a folder named %s, as an address and as a path", async (folder) => {
+  it.each(["Team Space", "case#1", ...(process.platform === "win32" ? [] : ["what?"]), "100%", "Team%20Space", "Stra\u00dfe & Co; +1"])("are found below a folder named %s, as an address and as a path", async (folder) => {
     const root = installed(folder);
     const other = path.join(temporary, folder.includes("%20") ? "Team Space" : "Team%20Space", "node_modules", "@unbrained", "pm-cli", "dist", "CustomerX", "private.js");
     const file = path.join(root, "dist", "a.js");
