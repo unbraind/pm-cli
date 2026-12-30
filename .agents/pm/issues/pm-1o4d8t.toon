@@ -2,21 +2,23 @@ id: pm-1o4d8t
 title: The guard against an older pm takes noun-first commands and operand text for reads
 description: "isProjectMutatingInvocation knows only the short command names and the annotation options, so writes such as pm workspace config set or pm comments <id> text pass the guard."
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[3]: "area:cli","area:sdk",runtime-compatibility
 created_at: "2026-12-28T10:20:44.301Z"
-updated_at: "2026-12-30T01:37:20.633Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#874fc288c96633fa555f72a1"
+updated_at: "2026-12-30T02:35:44.490Z"
+closed_at: "2026-12-30T02:35:14.150Z"
+completed_at: "2026-12-30T02:35:14.150Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: "Whether an invocation writes to the project is declared next to the options of its command, and a command without a declaration counts as a write; noun-first and short names have the same class; operands are read with the option declarations of the command, so an option value is never taken for one; every form listed in the comment has the class given there; a test takes the command list from the contracts"
 parent: pm-doxj
 risk: medium
 confidence: 95
-expected_result: Every write to a pinned project is refused by an older pm
-actual_result: Noun-first commands and operand text pass as reads
+severity: medium
+resolution: "One table declares for each command which places of a project an invocation writes to, by its operands and options. The CLI refuses what is typed as a write and judges again what the handler receives. A command nobody declares counts as a write; an extension declares a reading command with read_only or read_output."
+expected_result: "Every write to a pinned project is refused by an older pm, under every spelling, and every read runs"
+actual_result: The forms of the report and the eight points of the comment have the class given there. About 190 forms of the built CLI changed only files that their declaration allows. Six forms were compared with the published 2026.12.29.
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1917,discovered_from,"2026-12-28T10:20:44.301Z","harness:claude-code","cli:create:dep",detected
 comments[1]{created_at,author,text,edited_at}:
@@ -69,4 +71,18 @@ docs[3]{path,scope}:
   docs/EXTENSIONS.md,project
   docs/SDK_RUNTIME_BOUNDARIES.md,project
   docs/SDK.md,project
+close_reason: "What an invocation writes is declared per command, and the guard follows that declaration"
+contract_change:
+  api: "registerCommand, registerExporter, isProjectMutatingInvocation, project_runtime_stale_mutation"
+  before: An older pm ran every extension command that core did not know in a project that pins a newer pm
+  after: It runs only extension commands that declare read_only or read_output; every other one is refused as a write
+  migrate: "Add read_only: true to the registration of commands that only read. Users run the command through the project own pm, or set PM_ALLOW_STALE_CLI=1 once for a recovery"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-1o4d8t
+  gate_id: command-write-declarations
+  negative_control: "On 2026.12.29 pm workspace config set, pm comments <id> text and pm workspace snapshot create --dry-run exit 0 in a pinned project; the specs fail there. A command without a rule fails the census, and an option whose declared arity differs from the parser fails the second census."
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/cli-contracts tests/unit/cli/runtime
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: "## Observed\n\n`isProjectMutatingInvocation` (`src/sdk/environment/project-runtime-compatibility.ts`) decides which invocations the guard against an older pm refuses. It judges several writes as reads, so an older pm can change a project that pins a newer one:\n\n- noun-first names: `pm workspace config set …`, `pm workspace init`, `pm workspace merge …`, `pm ops gc`, `pm ops reindex`, `pm ops normalize`, `pm ops test-all`, `pm calendar event …`, `pm calendar remind …`, `pm calendar meet …`, `pm context focus …`. The short names of the same commands are recognised.\n- the other way round, `pm item comments <id>`, `pm item files <id>` and similar reads count as writes, because `item` does.\n- text given as an operand: `pm comments <id> \"text\"`, `pm notes <id> \"text\"` and `pm learnings <id> \"text\"` add an entry, but only the options `--add`, `--delete`, `--edit`, `--file` and `--stdin` count.\n- a global option in another accepted spelling before the command, for example `pm --pmPath <tracker> create …`: the value is taken for the command.\n\nFound on 2026-12-28 by comparing the class of 48,230 invocations before and after `normalizeBootstrapInvocation`: 34 kinds differ.\n\n## Possible fix\n\nLet the CLI pass the normalized arguments, and let the classifier resolve a noun-first path with `findPmNamespacedCommand` before it looks up the command. Count an operand after the item id as a write for comments, notes and learnings. A test that takes the command list from the contracts keeps the classifier complete."

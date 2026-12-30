@@ -6904,7 +6904,7 @@
           "classification": "advanced_export",
           "kind": "type",
           "name": "CommandWriteTarget",
-          "signature": "export type CommandWriteTarget = { kind: \"tracker\"; } | { kind: \"init\"; operand?: string; workspace?: string; mergeFence: boolean; workspaceFiles: boolean; } | { kind: \"checkout\"; } | { kind: \"merge-fence\"; } | { kind: \"repository\"; around: \"tracker\" | \"folder\"; } | { kind: \"path\"; path: string; };"
+          "signature": "export type CommandWriteTarget = { kind: \"tracker\"; } | { kind: \"init\"; operand?: string; workspace?: string; mergeFence: boolean; workspaceFiles: boolean; } | { kind: \"checkout\"; } | { kind: \"merge-fence\"; } | { kind: \"repository\"; } | { kind: \"merge-receipt\"; itemPath: string; } | { kind: \"path\"; path: string; };"
         },
         {
           "classification": "supported",

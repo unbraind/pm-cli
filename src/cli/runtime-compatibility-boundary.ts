@@ -11,7 +11,7 @@ import {
   formatPmCliErrorForJson,
 } from "./error-guidance.js";
 import { PmCliError } from "../core/shared/errors.js";
-import { parseBootstrapGlobalOptions } from "../sdk/cli-bootstrap.js";
+import { normalizeBootstrapInvocation, parseBootstrapGlobalOptions } from "../sdk/cli-bootstrap.js";
 import { readCommandInvocation, readCommandInvocationWith, type CommandInvocation } from "../sdk/cli-contracts/command-invocation.js";
 import { resolveCommandWriteTargets } from "../sdk/cli-contracts/command-write-contracts.js";
 import { hasSubcommandFlagContractsForCommand } from "../sdk/cli-contracts/flag-contracts.js";
@@ -75,11 +75,20 @@ function judgeTypedInvocation(executingVersion: string, { allowStale, argv, cwd 
   return read && judgeProjectRuntime({ executingVersion, ...read, mutating: false, invocation, allowStale }).warning;
 }
 
+/** Whether the command answers in JSON, in every spelling of the option it accepts. */
+function answersInJson(argv: readonly string[]): boolean {
+  try {
+    return parseBootstrapGlobalOptions(normalizeBootstrapInvocation([...argv]).argv).json;
+  } catch {
+    return parseBootstrapGlobalOptions([...argv]).json;
+  }
+}
+
 /** Apply SDK compatibility/output policy, emitting structured read warnings only after successful dispatch. */
 export async function runRuntimeCompatibleCli(
   options: RuntimeCompatibleCliOptions,
 ): Promise<void> {
-  const jsonOutput = parseBootstrapGlobalOptions([...options.argv]).json;
+  const jsonOutput = answersInJson(options.argv);
   try {
     const warning = options.executingVersion === undefined ? undefined : judgeTypedInvocation(options.executingVersion, options);
     if (warning !== undefined && !jsonOutput) {

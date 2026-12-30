@@ -2,21 +2,22 @@ id: pm-cqbh53
 title: A read with an older pm still runs the pending package migrations of a pinned project
 description: "The guard against an older pm only warns for reads, but every command first runs pending extension migrations, which write to the tracker."
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[3]: "area:cli","area:extensions",runtime-compatibility
 created_at: "2026-12-28T12:33:52.754Z"
-updated_at: "2026-12-30T00:54:07.852Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#874fc288c96633fa555f72a1"
+updated_at: "2026-12-30T02:35:19.762Z"
+closed_at: "2026-12-30T02:35:19.084Z"
+completed_at: "2026-12-30T02:35:19.084Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "With an executing pm that the pin of the project refuses, a read runs no migration and leaves every tracker file unchanged; the warning of the read names the migrations it left out; pm init for another folder runs none for the current one; a test compares the files"
 parent: pm-doxj
 risk: medium
 confidence: 90
+resolution: The tracker is protected for the invocation when its project does not allow the running pm to write. Pending package migrations are named in a warning and left; no empty history stream is created and no item format is written.
 expected_result: An older pm writes nothing to a pinned project when it only reads
-actual_result: Pending migrations of installed packages run and are recorded
+actual_result: "Ten reads, among them delete --dry-run and package migrate --dry-run, change no file of the tracker, and each names the pending migration in text and JSON. With PM_ALLOW_STALE_CLI=1 the migration runs."
 dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-1o4d8t,related,"2026-12-28T12:33:52.754Z","harness:claude-code","cli:create:dep",detected
   pm-ig5cfe,related,"2026-12-28T12:33:52.754Z","harness:claude-code","cli:create:dep",detected
@@ -39,4 +40,13 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   node scripts/run-tests.mjs test -- tests/unit/cli/runtime/version-pin-guard.spec.ts tests/unit/core/history/history-stream-policy.spec.ts,project,600,"harness:claude-code","2026-12-30T00:54:07.790Z",local_mutation,fix/version-pin-guard-2026-12-30
 docs[1]{path,scope}:
   docs/SDK_RUNTIME_BOUNDARIES.md,project
+close_reason: A read with an older pm leaves the tracker of a pinned project unchanged
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-cqbh53
+  gate_id: protected-tracker-stays-unchanged
+  negative_control: Without the protection pm list runs the migration of the test package and pm history creates the missing stream; the spec compares the files before and after
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/cli/runtime/version-pin-guard.spec.ts tests/unit/core/history/history-stream-policy.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: "## Observed\n\nThe guard against an older pm refuses commands that change a pinned project and only warns for a read. Before every command, also a read, pm runs the pending migrations of the installed packages (`executeRegisteredRuntimeMigrations` in `src/cli/main.ts`). They write `extension-migrations.json`, a history entry of the workspace, and whatever the package itself changes.\n\nSo `pm list` with an older pm in a project that pins a newer one can write to its tracker. The same happens to the tracker of the current folder when `pm init <other folder>` runs there.\n\nSeen on 2026-12-28 with a small package that registers one migration: a plain `pm list` ran it.\n\n## Possible fix\n\nLeave pending migrations to the next command that fits the pin: skip them when the executing pm is older than the pin of the project that owns the tracker, and say so in the warning that a read gives already. `pm init` for another folder should skip those of the current one."

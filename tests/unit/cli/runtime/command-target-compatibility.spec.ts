@@ -112,6 +112,8 @@ describe("a command judged by what its handler receives", () => {
     expect(admit(free, pinned, "list")).not.toThrow();
     expect(admit(free, pinned, "list", {}, { packageHandler: { readOnly: false } })).toThrow(refusal);
     expect(admit(free, pinned, "templates save x", {}, { packageHandler: { readOnly: false } })).toThrow(refusal);
+    // What the command itself names stays a place it writes to.
+    expect(admit(free, free, "package describe x", { output: path.join(pinned, "x.json") }, { packageHandler: { readOnly: false } })).toThrow(refusal);
   });
 
   it("offers the preview of the refused command, and names reads that run (GH-1938)", () => {

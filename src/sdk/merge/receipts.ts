@@ -35,6 +35,7 @@ import {
   type MergePreferredSide,
 } from "./three-way.js";
 import type { MergeReceiptOperation } from "./receipt-operation.js";
+import { normalizeReceiptItemPath, unquoteReceiptItemPath } from "./receipt-path.js";
 import { MERGE_RECEIPT_FILE_MAX_BYTES as RECEIPT_FILE_MAX_BYTES, readBoundedRegularFile } from "./receipt-file-boundary.js";
 
 import { DURABLE_VALUE_POLICY, durableValueEvidence, isSafeReceiptId, isMergeDecisionReceipt, isPrehashedValue, normalizeLegacyReceipt, receiptCollectionValidationPath, receiptValidationError } from "./receipt-schema.js";
@@ -456,14 +457,12 @@ export async function writeMergeReceipt(params: {
   if (directory === null) {
     return null;
   }
-  const trimmedItemPath = params.itemPath.trim();
-  const itemPath =
-    /^(['"])(.*)\1$/su.exec(trimmedItemPath)?.[2] ?? trimmedItemPath;
+  const itemPath = unquoteReceiptItemPath(params.itemPath);
   const itemId = path.basename(itemPath, path.extname(itemPath));
   const receipt: MergeDecisionReceipt = {
     version: 1,
     id: randomUUID(),
-    item_path: itemPath.replaceAll("\\", "/"),
+    item_path: normalizeReceiptItemPath(params.itemPath),
     item_id: itemId,
     requested_preference: params.preferred,
     requested_preference_applied:

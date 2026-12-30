@@ -45,6 +45,7 @@ describe("CLI runtime compatibility boundary", () => {
     [["--json", "context"], true],
     [["--output-format", "json", "health", "--check-only"], true],
     [["--output-format=json", "context"], true],
+    [["context", "--output_format", "json"], true],
     [["--json", "--output-format", "toon", "context"], false],
     [["--output-format=toon", "context", "--json"], false],
     [["--output-format=json", "context", "--output-format=toon"], false],

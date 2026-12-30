@@ -9,6 +9,7 @@ import path from "node:path";
 import { resolvePmRoot } from "../../core/store/paths.js";
 import type { CommandWriteTarget } from "../cli-contracts/command-write-contracts.js";
 import { includesMergeFence, resolveMergeInstallContext } from "../merge/install-context.js";
+import { normalizeReceiptItemPath } from "../merge/receipt-path.js";
 import { resolveInitInvocation, resolveInitWorkspaceRoot } from "./init-target.js";
 import { discoverFolderProjectRuntime, discoverRepositoryRuntime, discoverTrackerProjectRuntime, type TrackerProjectRuntime } from "./project-runtime-pins.js";
 
@@ -97,7 +98,10 @@ function discoverTargetProjects(target: CommandWriteTarget, { cwd, path: selecte
     const start = resolveMergeInstallContext({ cwd, explicitPath: selected, dryRun: false, environment: process.env }).workspace_start;
     return [discoverTrackerProjectRuntime({ pmRoot: start }), discoverRepositoryRuntime(start)];
   }
-  if (target.kind === "repository" && target.around === "folder") return [discoverRepositoryRuntime(cwd)];
+  if (target.kind === "merge-receipt") {
+    const clone = discoverRepositoryRuntime(cwd);
+    return clone === undefined ? [] : [clone, ...discoverNamedProjects(cwd, normalizeReceiptItemPath(target.itemPath))];
+  }
   const tracker = pmRoot ?? resolvePmRoot(cwd, selected);
   if (target.kind === "tracker") return [discoverTrackerProjectRuntime({ pmRoot: tracker })];
   const checkout = discoverRepositoryRuntime(tracker);

@@ -8,7 +8,7 @@
  *
  * Not a write to a project: the global settings and queues of pm, and the caches
  * that every read may refresh. The search index is none of these: only a command
- * for it rebuilds it, and the pm of the project then searches with it.
+ * for it rebuilds it after `gc`, and the pm of the project searches with it.
  */
 import { defaultConfigScope } from "../../core/config/positional-value.js";
 import type { CommandInvocation } from "./command-invocation.js";
@@ -41,10 +41,14 @@ export type CommandWriteTarget =
       kind: "merge-fence";
     }
   | {
-      /** The Git repository around the tracker or the current folder: its index, and the merge receipts of the clone. */
+      /** The Git repository around the tracker: its index, and the merge receipts of the clone. */
       kind: "repository";
-      /** The place the repository is looked up from. */
-      around: "tracker" | "folder";
+    }
+  | {
+      /** The receipt of a merged item, in the clone the driver runs in and beside the item. Outside a repository there is none. */
+      kind: "merge-receipt";
+      /** Path of the item, as Git hands it to the driver. */
+      itemPath: string;
     }
   | {
       /** A file or folder the command names. */
@@ -142,20 +146,18 @@ const schema = writesExcept(["", "list", "list-fields", "policies", "policy-chec
   return TYPE_CHANGE;
 });
 
-/** What a merge driver writes: the merged file, and for an item a receipt in the checkout and beside the item. It has no preview. */
+/** What a merge driver writes: the merged file, and for an item a receipt. It has no preview. */
 function mergeDriverTargets(input: RuleInput): readonly CommandWriteTarget[] {
   const [, artifact, , ours = "."] = input.operands;
   const itemPath = artifact?.trim().toLowerCase() === "item" ? valueOf(input, "--item-path") : undefined;
-  // The receipt takes either slash for a separator.
-  const receipts = itemPath === undefined ? NOTHING : [...place(itemPath.replaceAll("\\", "/")), { kind: "repository", around: "folder" } as const];
-  return [...place(valueOf(input, "--output") ?? ours), ...receipts];
+  return [...place(valueOf(input, "--output") ?? ours), ...(itemPath === undefined ? [] : [{ kind: "merge-receipt", itemPath } as const])];
 }
 
 const merge: WriteRule = (input) => {
   if (actionOf(input) === "report") return NOTHING;
   if (actionOf(input) === "driver") return mergeDriverTargets(input);
   if (isOn(input, "--dry-run")) return NOTHING;
-  return actionOf(input) === "install" ? [{ kind: "checkout" }] : [...TRACKER, { kind: "repository", around: "tracker" }];
+  return actionOf(input) === "install" ? [{ kind: "checkout" }] : [...TRACKER, { kind: "repository" }];
 };
 
 /** Installed packages belong to the selected tracker, or to the global folder, which is no project. */
@@ -225,14 +227,6 @@ function recordsObservation(input: RuleInput): boolean {
   }
 }
 
-/** Scopes of `gc` that only remove caches. */
-const CACHE_SCOPES = ["embeddings", "index"];
-/** Without a scope, or with any other one, `gc` also removes checkpoints, transactions and records of runs. */
-const collectsMoreThanCaches = (input: RuleInput): boolean => {
-  const scopes = (input.options.get("--scope") ?? []).flatMap((value) => value.split(",")).map((scope) => scope.trim().toLowerCase());
-  return scopes.length === 0 || scopes.some((scope) => !CACHE_SCOPES.includes(scope));
-};
-
 /** What `pm init` creates. With the guidance only reported, it leaves the files of the workspace alone. */
 const init: WriteRule = (input) => {
   const workspaceFiles = valueOf(input, "--agent-guidance")?.trim().toLowerCase() !== "status";
@@ -254,7 +248,7 @@ const COMMAND_WRITE_RULES: ReadonlyMap<string, WriteRule> = new Map<string, Writ
     "todos import", "update",
   ].map((command) => [command, writes] as const),
   ...[
-    "close-many", "delete", "history-author-acknowledge", "history-compact", "history-redact", "history-repair", "item complete",
+    "close-many", "delete", "gc", "history-author-acknowledge", "history-compact", "history-redact", "history-repair", "item complete",
     "item mutate", "update-many",
   ].map((command) => [command, writesUnlessDryRun] as const),
   ["assurance", writesExcept(["", "lineages", "list", "presets", "risk", "show", "verdicts"], (input) => {
@@ -269,7 +263,6 @@ const COMMAND_WRITE_RULES: ReadonlyMap<string, WriteRule> = new Map<string, Writ
   ["files", linkedArtifact],
   ["files discover", writesWith("--apply")],
   ["focus", writesWhen((input) => input.operands.length > 0 || has(input, "--clear"))],
-  ["gc", writesWhen((input) => !isOn(input, "--dry-run") && collectsMoreThanCaches(input))],
   ["graph", writesWith("--save-baseline")],
   ["health", writesWhen((input) => has(input, "--refresh-vectors") && !(isOn(input, "--skip-vectors") && !has(input, "--full")))],
   ["history-attest", (input) => writtenFile(input, "--output")],

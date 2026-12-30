@@ -105,9 +105,11 @@ describe("a checkout around a tracker", () => {
   it("counts where the index or the merge receipts of the clone change", async () => {
     const { repository, pmRoot } = await nested();
     const sub = path.join(repository, "sub");
-    expect(pinsOf({ kind: "repository", around: "tracker" }, { cwd: root, pmRoot })).toEqual(both.slice(1));
-    expect(pinsOf({ kind: "repository", around: "folder" }, { cwd: sub, pmRoot: root })).toEqual(both.slice(1));
-    expect(pinsOf({ kind: "repository", around: "folder" }, { cwd: root, pmRoot })).toEqual([]);
+    expect(pinsOf({ kind: "repository" }, { cwd: root, pmRoot })).toEqual(both.slice(1));
+    // The item path arrives as Git writes it, with quotes and either separator. Without a clone there is no receipt.
+    const receipt = (cwd: string, itemPath: string) => pinsOf({ kind: "merge-receipt", itemPath }, { cwd });
+    for (const itemPath of ["tasks/t-1.toon", ' "tasks/t-1.toon" ', "tasks\\t-1.toon"]) expect(receipt(sub, itemPath), itemPath).toEqual([...both].reverse());
+    expect(receipt(root, "repo/sub/tasks/t-1.toon")).toEqual([]);
   });
 
   it("counts for a change of the item types only where they are installed", async () => {

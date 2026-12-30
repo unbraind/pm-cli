@@ -50,7 +50,7 @@ by the same rule, from whatever folder it runs:
 | --- | --- |
 | `config set`, `config project set`, `package install` and the other project-scoped package commands, `package migrate`, `upgrade`, `merge reconcile` | the selected tracker |
 | `init` | the folder it is given |
-| `merge install`, `merge reconcile`, `merge driver item`, and `init` when it installs the merge drivers for a new tracker | also the root of the Git repository, where they change `.gitattributes`, the index or the merge receipts of the clone |
+| `merge install`, `merge reconcile`, `merge driver item --item-path`, and `init` when it installs the merge drivers for a new tracker | also the root of the Git repository, where they change `.gitattributes`, the index or the merge receipts of the clone |
 | `changelog generate`, `changelog export --output`, `todos export`, `package init`, `package describe --output`, `history attest --output`, `merge driver` | the file or folder it writes, relative to the current folder; a link counts by the folder it is in and by the place it leads to |
 | `config global set`, `config set telemetry-tracking`, `package install --global` and other changes of global packages, `upgrade --cli-only`, `telemetry` | none: the global folder belongs to no project |
 
@@ -120,7 +120,7 @@ only read; without it they need the project's own pm.
 
 The CLI judges an invocation twice. Before it loads, it refuses what the typed
 arguments say is a write, so that an option only a newer pm knows leads to a
-useful answer. When the command is dispatched, it judges the operands and options
+useful answer. This also holds for a command that a package replaces with a reader. When the command is dispatched, it judges the operands and options
 the handler receives, after every extension override. A package handler is judged
 by the tracker its `context.sdk` is bound to.
 

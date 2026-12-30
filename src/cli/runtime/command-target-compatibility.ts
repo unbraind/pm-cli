@@ -36,13 +36,13 @@ const UNDECLARED: readonly CommandWriteTarget[] = [{ kind: "tracker" }];
 
 /**
  * The places a dispatched command writes to. The rule of a command describes the
- * handler of pm, or of a package pm knows; what another package runs under the same
- * name says so itself.
+ * handler of pm, or of a package pm knows. Another package that runs under the same
+ * name says itself that it reads; else it can write to the tracker as well.
  */
 function resolveDispatchedTargets({ command, packageHandler }: DispatchedCommand, invocation: CommandInvocation): readonly CommandWriteTarget[] {
   if (packageHandler?.readOnly === true) return [];
-  if (packageHandler !== undefined && !isDeclaredPackageCommand(command)) return UNDECLARED;
-  return resolveCommandWriteTargets(invocation) ?? UNDECLARED;
+  const declared = resolveCommandWriteTargets(invocation) ?? UNDECLARED;
+  return packageHandler !== undefined && !isDeclaredPackageCommand(command) ? [...UNDECLARED, ...declared] : declared;
 }
 
 /** Whether the project of a tracker allows the running pm to change it. */
