@@ -127,10 +127,10 @@ function inspectCurrentBundleIntegrity(
  * intact, the entry point asks for a file of another version than the bundle beside it.
  */
 function missesBundleFile(error: Error, snapshot: CliBundleManifestSnapshot): boolean {
-  // Node names the missing file by its URL, Bun by the words of the import and the file that has it.
+  // Node names the missing file by its URL, Bun by the words of the import and the file that has it. A bare name is a dependency.
   const { referrer, specifier, url } = error as { referrer?: unknown; specifier?: unknown; url?: unknown };
-  const missing = typeof url === "string" ? url : pathToFileURL(path.resolve(path.dirname(String(referrer)), String(specifier))).href;
-  return missing.startsWith(`${pathToFileURL(path.dirname(snapshot.manifest_path)).href}/`);
+  const named = String(specifier).startsWith(".") ? pathToFileURL(path.resolve(path.dirname(String(referrer)), String(specifier))).href : "";
+  return String(url ?? named).startsWith(`${pathToFileURL(path.dirname(snapshot.manifest_path)).href}/`);
 }
 
 /**

@@ -139,6 +139,14 @@ describe("an action call is judged as what its handler does", () => {
     await expect(driver({ output: "" })).rejects.toMatchObject(refusal);
     await expect(driver({ options: { outputPath: path.join(pinned, "result") } })).rejects.toMatchObject(refusal);
     expect(await readFile(path.join(pinned, "ours"), "utf8")).toBe("{}");
+    // The driver shortens a name before it follows the link at its end.
+    if (process.platform !== "win32") {
+      const aside = path.join(root, "aside", "tmp");
+      await mkdir(aside, { recursive: true });
+      await symlink(aside, path.join(free, "tmp"));
+      await symlink(path.join(pinned, "result.json"), path.join(free, "linked"));
+      await expect(driver({ outputPath: `${free}/tmp/../linked` })).rejects.toMatchObject(refusal);
+    }
     // The folder a relative place starts from is the one the request names, also where that name leads through a link.
     if (process.platform !== "win32") {
       const [named, physical] = [path.join(root, "named"), path.join(root, "physical")];

@@ -256,12 +256,13 @@ describe("an SDK client of an older pm in a pinned project", () => {
   it("keeps the outcome of a read when the listener fails", async () => {
     const emitted = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
     const failures = [new Error("listener"), "listener"];
-    for (const failure of failures) {
-      const client = new PmClient({ pmRoot: trackerOf(pinned), onRuntimeWarning: () => { throw failure; } });
+    const listeners = [() => { throw failures[0]; }, () => Promise.reject(failures[1])];
+    for (const onRuntimeWarning of listeners) {
+      const client = new PmClient({ pmRoot: trackerOf(pinned), onRuntimeWarning });
       await expect(client.get("t-one")).resolves.toMatchObject({ item: { id: "t-one" } });
       await expect(client.get("t-none")).rejects.toMatchObject({ context: { code: expect.not.stringContaining("listener") } });
     }
-    expect(emitted.mock.calls.map(([warning]) => warning)).toEqual([failures[0], failures[0], "listener", "listener"]);
+    await vi.waitFor(() => { expect(emitted.mock.calls.map(([warning]) => warning)).toEqual([failures[0], failures[0], "listener", "listener"]); });
   });
 
   it("offers the preview of an action in the words of the SDK, and only where there is one", async () => {

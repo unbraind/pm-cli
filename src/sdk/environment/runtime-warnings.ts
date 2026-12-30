@@ -14,13 +14,9 @@ const RECEIVERS_KEY = Symbol.for("@unbrained/pm-cli/runtime-warning-receivers");
 const registry = globalThis as typeof globalThis & { [RECEIVERS_KEY]?: WarningReceivers };
 const receivers: WarningReceivers = (registry[RECEIVERS_KEY] ??= new AsyncLocalStorage());
 
-/** Tell a listener. What it throws is a warning of the process, and neither the result of the call nor its error. */
+/** Tell a listener. Its failure, at once or later, is a warning of the process, and neither the result of the call nor its error. */
 function tell(receive: (warning: ProjectRuntimeCompatibilityWarning) => void, warning: ProjectRuntimeCompatibilityWarning): void {
-  try {
-    receive(warning);
-  } catch (error) {
-    process.emitWarning(error instanceof Error ? error : String(error));
-  }
+  new Promise((resolve) => { resolve(receive(warning)); }).catch((error: unknown) => { process.emitWarning(error instanceof Error ? error : String(error)); });
 }
 
 /**

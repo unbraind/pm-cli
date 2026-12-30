@@ -9,6 +9,7 @@
  * from writing, and takes it from the place and in the meaning of the handler. Every
  * other option is left out: it changes nothing about the verdict, whatever it holds.
  */
+import path from "node:path";
 import { defaultConfigScope } from "../../core/config/positional-value.js";
 import { resolveDispatchedLifecycleAction, selectedLifecycleActions } from "../extension/lifecycle-action.js";
 import { readRuntimeString, readRuntimeTarget } from "../runtime-input.js";
@@ -99,11 +100,13 @@ const readPackageCommand = (call: ActionCall): ActionReading => {
 /** A package command that is an action of its own. */
 const readTarget = (call: ActionCall): ActionReading => ({ operands: [readRuntimeTarget(call.args, call.options)], options: packageOptions(call) });
 
-/** The merge driver writes to `outputPath`, whose flag is `--output`, and without one to its own side. */
+/**
+ * The merge driver writes to `outputPath`, whose flag is `--output`, and without one to
+ * its own side. It shortens that name before it follows a link in it.
+ */
 const readMerge = (input: ParameterRecord): ActionReading => {
-  const verb = readRuntimeString(input, "subcommand");
-  const output = readRuntimeString(input, "outputPath") ?? readRuntimeString(input, "output");
-  return { operands: [verb, ...["artifact", "basePath", "oursPath"].map((key) => readRuntimeString(input, key))], options: { itemPath: readRuntimeString(input, "itemPath"), output }, verb };
+  const [verb, artifact, base, ours, theirOutput, output = theirOutput] = ["subcommand", "artifact", "basePath", "oursPath", "output", "outputPath"].map((key) => readRuntimeString(input, key));
+  return { operands: [verb, artifact, base, ours && path.resolve(ours)], options: { itemPath: readRuntimeString(input, "itemPath"), output: output && path.resolve(output) }, verb };
 };
 
 const readWorkspace = (input: ParameterRecord): ActionReading => {
