@@ -66,6 +66,10 @@ import type {
   ItemDocument,
   ItemMetadata,
 } from "../../types/index.js";
+import type { WorkspaceDocumentChange } from "../../core/history/workspace-documents.js";
+import { pathExists } from "../../core/fs/fs-utils.js";
+import { getWorkspaceHistoryPath, WORKSPACE_HISTORY_ID } from "../../core/history/workspace-history.js";
+import { restoreRecordedWorkspaceDocuments } from "../history/workspace-documents.js";
 import { redactOptionalIdentityCredentials } from "../../core/shared/url-credentials.js";
 
 interface ResolvedRestoreSubject {
@@ -126,6 +130,8 @@ export interface RestoreResult {
   };
   /** Value that configures or reports changed fields for this contract. */
   changed_fields: string[];
+  /** Present for `_workspace`: the governed documents, such as settings.json, that were written back. */
+  workspace_documents?: WorkspaceDocumentChange[];
   /** Value that configures or reports warnings for this contract. */
   warnings: string[];
 }
@@ -147,6 +153,11 @@ function replayCurrentDocument(history: HistoryEntry[]): ItemDocument {
     };
   }
   return canonicalDocument(replayToItemDocument(currentReplay));
+}
+
+/** Whether a restore writes recorded workspace documents, which can bring back the very file that makes a folder a tracker. */
+function restoresWorkspaceDocuments(pmRoot: string, id: string): Promise<boolean> {
+  return id === WORKSPACE_HISTORY_ID ? pathExists(getWorkspaceHistoryPath(pmRoot)) : Promise.resolve(false);
 }
 
 /** Resolve live or deleted history and enforce the current item's stream policy before restoring a historical version. */
@@ -324,7 +335,7 @@ export async function runRestore(
   global: GlobalOptions,
 ): Promise<RestoreResult> {
   const pmRoot = resolvePmRoot(process.cwd(), global.path);
-  await assertInitializedTracker(pmRoot);
+  if (!(await restoresWorkspaceDocuments(pmRoot, id))) await assertInitializedTracker(pmRoot);
 
   const settings = await readSettings(pmRoot);
   const typeRegistry = resolveItemTypeRegistry(
@@ -338,6 +349,7 @@ export async function runRestore(
     typeRegistry.type_to_folder,
   );
   const resolvedId = subject.id;
+  if (resolvedId === WORKSPACE_HISTORY_ID) return restoreRecordedWorkspaceDocuments(target, { pmRoot, settings, author: options.author, message: options.message, force: options.force });
   const { raw: historyRawBeforeLock, entries: history } = await readHistorySnapshot(subject.historyPath, resolvedId);
   if (history.length === 0) {
     throw new PmCliError(

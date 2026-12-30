@@ -1175,6 +1175,21 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
     canonical_code: "history_drift_version_skew",
   },
   {
+    code: "validate_history_drift_workspace_state_mismatches",
+    exit_code: 1,
+    sources: ["core/diagnostics/remediation.ts"],
+  },
+  {
+    code: "validate_history_drift_workspace_state_missing",
+    exit_code: 1,
+    sources: ["core/diagnostics/remediation.ts"],
+  },
+  {
+    code: "validate_history_drift_workspace_state_unreadable",
+    exit_code: 1,
+    sources: ["core/diagnostics/remediation.ts"],
+  },
+  {
     code: "validate_history_unknown_author_events",
     exit_code: 2,
     stable: true,

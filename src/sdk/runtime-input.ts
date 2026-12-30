@@ -30,6 +30,7 @@ export { normalizeActionName };
 import { EXTENSION_ACTION_FLAG_SELECTORS, resolveDispatchedLifecycleAction } from "./extension/lifecycle-action.js";
 import { dispatchedLifecycleOptions } from "./read-output/surfaces.js";
 import type { PmToolAction } from "./cli-contracts/enum-contracts.js";
+import { BULK_FLAG_FILTERS, bulkContentFilters } from "./query/bulk-filters.js";
 import { canonicalLifecycleAliasOptions, LIFECYCLE_CLI_ONLY_KEYS, LIFECYCLE_UNALIASED_VERB_KEYS, lifecycleAliasPublishedKeys, lifecycleNestedOptionSupplied, lifecycleOptionSynonyms, snakeCaseOptionKey } from "./cli-contracts/lifecycle-alias-contracts.js";
 import type { GraphCommandOptions } from "./graph/run.js";
 import type { ListOptions } from "./query/list.js";
@@ -609,6 +610,22 @@ export function normalizeMcpOptionsArrays(
   return result;
 }
 
+/**
+ * Whether the caller asks for a preview, in whatever place and spelling. The
+ * handlers read only `options.dryRun`; a `dryRun` beside `options` or a nested
+ * `dry_run` was dropped, and the call wrote (pm-flat-preview-writes). Of two
+ * contradicting answers the one that writes nothing counts.
+ */
+function asksForPreview(args: Readonly<Record<string, unknown>>, nested: Readonly<Record<string, unknown>>): boolean {
+  return [args, nested].some((source) => ["dryRun", "dry_run"].some((key) => source[key] !== undefined && source[key] !== null && source[key] !== false && source[key] !== "false"));
+}
+
+/** Give the handler the preview the caller asked for, where the contract of the action publishes one. */
+function withRequestedPreview(isNative: boolean, action: string | undefined, args: Record<string, unknown>, options: Record<string, unknown>): Record<string, unknown> {
+  const isPublished = isNative && action !== undefined && Object.hasOwn(PM_TOOL_ACTION_PARAMETER_CONTRACTS, action) && PM_TOOL_ACTION_PARAMETER_CONTRACTS[action as PmToolAction].optional?.includes("dryRun") === true;
+  return isPublished && asksForPreview(args, asRecordClone(args.options)) ? { ...options, dryRun: true } : options;
+}
+
 /** Resolve the explicit or lifecycle-assignee author accepted by MCP actions. */
 function resolveMcpActionAuthor(
   args: Record<string, unknown>,
@@ -775,10 +792,10 @@ export function optionsWithAuthor(
   const options = foldAnnotationTextOperand(
     action,
     args,
-    camelCaseDeclaredOptions(
+    withRequestedPreview(nativeAction, action, args, camelCaseDeclaredOptions(
       action,
       normalizedActionOptions(args, action, hoistedTopLevel, baseOptions, nativeAction),
-    ),
+    )),
   );
   if (action === "history-attest" && isMcpMutationTransportInput(args)) {
     if (options.output !== undefined || typeof options.verify === "string") {
@@ -944,6 +961,7 @@ export function mutationListOptions(
     parent: readRuntimeScalarString(options, "filterParent"),
     sprint: readRuntimeScalarString(options, "filterSprint"),
     release: readRuntimeScalarString(options, "filterRelease"),
+    ...bulkContentFilters(options),
     limit: readRuntimeScalarString(options, "limit"),
     offset: readRuntimeScalarString(options, "offset"),
   };
@@ -1003,7 +1021,7 @@ export function closeManyOptionsFromFlat(
   options: Record<string, unknown>,
 ): CloseManyCommandOptions {
   return {
-    status: readRuntimeString(options, "filterStatus"),
+    status: readRuntimeScalarString(options, "filterStatus"),
     list: isRuntimeRecord(options.list)
       ? normalizeBulkMutationListOptions(options.list)
       : mutationListOptions(options),
@@ -1038,6 +1056,7 @@ export function closeManyOptionsFromFlat(
 
 /** Flat update-many parameters that steer batching instead of item fields. */
 export const UPDATE_MANY_FLAT_CONTROL_KEYS = new Set([
+  ...BULK_FLAG_FILTERS,
   "filterStatus",
   "filterType",
   "filterTag",

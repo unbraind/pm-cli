@@ -241,12 +241,22 @@ export async function writeFileAtomic(
 export async function appendLineAtomic(
   targetPath: string,
   line: string,
+  { isOnlyWriter = false }: { isOnlyWriter?: boolean } = {},
 ): Promise<void> {
   const dirPath = path.dirname(targetPath);
   await ensureDir(dirPath);
   const handle = await fs.open(targetPath, "a");
   try {
-    await handle.writeFile(`${line}\n`, "utf8");
+    const { size } = await handle.stat();
+    await handle.writeFile(`${line}\n`, "utf8").catch(async (error: unknown) => {
+      // A disk that fills up can take a part of the line. Where no other writer can have added one, that part is taken back.
+      try {
+        if (isOnlyWriter) await handle.truncate(size);
+      } catch {
+        // The error of the write says more than one of the way back.
+      }
+      throw error;
+    });
   } finally {
     await handle.close();
   }

@@ -809,6 +809,21 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     aliases: ["validate_history_drift_version_skews"],
   },
   {
+    code: "history_drift_workspace_state_mismatch",
+    exit_code: 1,
+    sources: ["core/diagnostics/remediation.ts"],
+  },
+  {
+    code: "history_drift_workspace_state_missing",
+    exit_code: 1,
+    sources: ["core/diagnostics/remediation.ts"],
+  },
+  {
+    code: "history_drift_workspace_state_unreadable",
+    exit_code: 1,
+    sources: ["core/diagnostics/remediation.ts"],
+  },
+  {
     code: "history_json_invalid",
     exit_code: 1,
     sources: ["core/history/read.ts"],
@@ -1062,6 +1077,7 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
       "sdk/runtime.ts",
       "sdk/runtime/mutation-admission.ts",
       "sdk/runtime/mutation-value-validation.ts",
+      "sdk/runtime/preview-admission.ts",
       "sdk/runtime/schema-preview.ts",
       "sdk/test/run-phases.ts",
       "sdk/workspace.ts",

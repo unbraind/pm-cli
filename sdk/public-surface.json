@@ -4023,6 +4023,19 @@
       ],
       "package_version": "2026.12.29",
       "reason": "WorkspaceSnapshotManifest gains the optional package_links and WorkspaceSnapshotRestorePlan names changed_package_links; readers of either need no change"
+    },
+    {
+      "changes": [
+        "signature ./sdk:HistoryRepairResult",
+        "signature ./sdk:HistoryStreamPolicyManyParams",
+        "signature ./sdk:HistoryStreamPolicyParams",
+        "signature ./sdk:RestoreResult",
+        "signature ./sdk/core:RestoreResult",
+        "signature ./sdk/runtime:HistoryRepairResult",
+        "signature ./sdk/runtime:RestoreResult"
+      ],
+      "package_version": "2026.12.30",
+      "reason": "HistoryRepairResult and RestoreResult gain the optional workspace_documents, present only for the id _workspace (pm-gh1944); HistoryStreamPolicyParams and HistoryStreamPolicyManyParams gain the optional isPreview (pm-flat-preview-writes); every existing field keeps its type"
     }
   ],
   "entrypoints": {
@@ -6104,6 +6117,12 @@
           "kind": "type",
           "name": "BuiltinItemType",
           "signature": "export type BuiltinItemType = (typeof BUILTIN_ITEM_TYPE_VALUES)[number];"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "bulkContentFilters",
+          "signature": "(options: Record<string, unknown>) => Partial<ListOptions> | calls: (options: Record<string, unknown>) => Partial<ListOptions>"
         },
         {
           "classification": "advanced_export",
@@ -11863,7 +11882,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "HistoryRepairResult",
-          "signature": "export interface HistoryRepairResult { salvage?: HistorySalvageReceipt; bridge?: HistoryRepairBridgeReceipt; reseed?: HistoryRepairReseedReceipt; id: string; dry_run: boolean; changed: boolean; history: { path: string; entries_scanned: number; chain_drift_before: boolean; entries_rehashed: number; entries_patch_repaired: number; converted_replace_to_add: number; skipped_ops: number; reconciled_with_item: boolean; audit_entry_added: boolean; verify_ok: boolean; verify_errors: string[]; item_hash_version_before: number | null; item_hash_version_after: number; version_disposition: \"preserved\" | \"selected_for_ambiguous_stream\"; }; item: { exists: boolean; path: string | null; matched_chain_before: boolean | null; }; provenance_normalization: ProvenanceNormalizationReceipt & { requested: boolean; }; reconciliation?: HistoryRepairReconciliationReport; merge_receipt_proof?: MergeReceiptProofResult; warnings: string[]; generated_at: string; }"
+          "signature": "export interface HistoryRepairResult { salvage?: HistorySalvageReceipt; workspace_documents?: WorkspaceDocumentsReceipt; bridge?: HistoryRepairBridgeReceipt; reseed?: HistoryRepairReseedReceipt; id: string; dry_run: boolean; changed: boolean; history: { path: string; entries_scanned: number; chain_drift_before: boolean; entries_rehashed: number; entries_patch_repaired: number; converted_replace_to_add: number; skipped_ops: number; reconciled_with_item: boolean; audit_entry_added: boolean; verify_ok: boolean; verify_errors: string[]; item_hash_version_before: number | null; item_hash_version_after: number; version_disposition: \"preserved\" | \"selected_for_ambiguous_stream\"; }; item: { exists: boolean; path: string | null; matched_chain_before: boolean | null; }; provenance_normalization: ProvenanceNormalizationReceipt & { requested: boolean; }; reconciliation?: HistoryRepairReconciliationReport; merge_receipt_proof?: MergeReceiptProofResult; warnings: string[]; generated_at: string; }"
         },
         {
           "classification": "supported",
@@ -11887,13 +11906,13 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "HistoryStreamPolicyManyParams",
-          "signature": "export interface HistoryStreamPolicyManyParams { pmRoot: string; settings: PmSettings; itemIds: string[]; commandLabel: string; }"
+          "signature": "export interface HistoryStreamPolicyManyParams { isPreview?: boolean; pmRoot: string; settings: PmSettings; itemIds: string[]; commandLabel: string; }"
         },
         {
           "classification": "advanced_export",
           "kind": "interface",
           "name": "HistoryStreamPolicyParams",
-          "signature": "export interface HistoryStreamPolicyParams { pmRoot: string; settings: PmSettings; itemId: string; commandLabel: string; }"
+          "signature": "export interface HistoryStreamPolicyParams { isPreview?: boolean; pmRoot: string; settings: PmSettings; itemId: string; commandLabel: string; }"
         },
         {
           "classification": "advanced_export",
@@ -21247,7 +21266,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "RestoreResult",
-          "signature": "export interface RestoreResult { item: ItemMetadata; restored_from: { kind: \"version\" | \"timestamp\"; target: string; history_index: number; version: number | null; entry_ts: string; entry_op: string; }; changed_fields: string[]; warnings: string[]; }"
+          "signature": "export interface RestoreResult { item: ItemMetadata; restored_from: { kind: \"version\" | \"timestamp\"; target: string; history_index: number; version: number | null; entry_ts: string; entry_op: string; }; changed_fields: string[]; workspace_documents?: WorkspaceDocumentChange[]; warnings: string[]; }"
         },
         {
           "classification": "advanced_export",
@@ -31339,7 +31358,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "RestoreResult",
-          "signature": "export interface RestoreResult { item: ItemMetadata; restored_from: { kind: \"version\" | \"timestamp\"; target: string; history_index: number; version: number | null; entry_ts: string; entry_op: string; }; changed_fields: string[]; warnings: string[]; }"
+          "signature": "export interface RestoreResult { item: ItemMetadata; restored_from: { kind: \"version\" | \"timestamp\"; target: string; history_index: number; version: number | null; entry_ts: string; entry_op: string; }; changed_fields: string[]; workspace_documents?: WorkspaceDocumentChange[]; warnings: string[]; }"
         },
         {
           "classification": "supported",
@@ -39223,7 +39242,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "HistoryRepairResult",
-          "signature": "export interface HistoryRepairResult { salvage?: HistorySalvageReceipt; bridge?: HistoryRepairBridgeReceipt; reseed?: HistoryRepairReseedReceipt; id: string; dry_run: boolean; changed: boolean; history: { path: string; entries_scanned: number; chain_drift_before: boolean; entries_rehashed: number; entries_patch_repaired: number; converted_replace_to_add: number; skipped_ops: number; reconciled_with_item: boolean; audit_entry_added: boolean; verify_ok: boolean; verify_errors: string[]; item_hash_version_before: number | null; item_hash_version_after: number; version_disposition: \"preserved\" | \"selected_for_ambiguous_stream\"; }; item: { exists: boolean; path: string | null; matched_chain_before: boolean | null; }; provenance_normalization: ProvenanceNormalizationReceipt & { requested: boolean; }; reconciliation?: HistoryRepairReconciliationReport; merge_receipt_proof?: MergeReceiptProofResult; warnings: string[]; generated_at: string; }"
+          "signature": "export interface HistoryRepairResult { salvage?: HistorySalvageReceipt; workspace_documents?: WorkspaceDocumentsReceipt; bridge?: HistoryRepairBridgeReceipt; reseed?: HistoryRepairReseedReceipt; id: string; dry_run: boolean; changed: boolean; history: { path: string; entries_scanned: number; chain_drift_before: boolean; entries_rehashed: number; entries_patch_repaired: number; converted_replace_to_add: number; skipped_ops: number; reconciled_with_item: boolean; audit_entry_added: boolean; verify_ok: boolean; verify_errors: string[]; item_hash_version_before: number | null; item_hash_version_after: number; version_disposition: \"preserved\" | \"selected_for_ambiguous_stream\"; }; item: { exists: boolean; path: string | null; matched_chain_before: boolean | null; }; provenance_normalization: ProvenanceNormalizationReceipt & { requested: boolean; }; reconciliation?: HistoryRepairReconciliationReport; merge_receipt_proof?: MergeReceiptProofResult; warnings: string[]; generated_at: string; }"
         },
         {
           "classification": "supported",
@@ -40561,7 +40580,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "RestoreResult",
-          "signature": "export interface RestoreResult { item: ItemMetadata; restored_from: { kind: \"version\" | \"timestamp\"; target: string; history_index: number; version: number | null; entry_ts: string; entry_op: string; }; changed_fields: string[]; warnings: string[]; }"
+          "signature": "export interface RestoreResult { item: ItemMetadata; restored_from: { kind: \"version\" | \"timestamp\"; target: string; history_index: number; version: number | null; entry_ts: string; entry_op: string; }; changed_fields: string[]; workspace_documents?: WorkspaceDocumentChange[]; warnings: string[]; }"
         },
         {
           "classification": "supported",
@@ -42750,6 +42769,9 @@
     "history_drift_unreadable_stream",
     "history_drift_unrepairable_stream",
     "history_drift_version_skew",
+    "history_drift_workspace_state_mismatch",
+    "history_drift_workspace_state_missing",
+    "history_drift_workspace_state_unreadable",
     "history_json_invalid",
     "history_merge_conflict_markers_detected",
     "history_record_integrity_invalid",
@@ -43065,6 +43087,9 @@
     "validate_history_drift_missing_streams",
     "validate_history_drift_unreadable_streams",
     "validate_history_drift_version_skews",
+    "validate_history_drift_workspace_state_mismatches",
+    "validate_history_drift_workspace_state_missing",
+    "validate_history_drift_workspace_state_unreadable",
     "validate_history_unknown_author_events",
     "validate_lifecycle_active_closure_like_metadata",
     "validate_lifecycle_active_terminal_parent",
@@ -43134,7 +43159,7 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1400,
+      "checked_functions": 1401,
       "checked_values": 416,
       "exempt_test_seams": 15,
       "referenced_types": 1092

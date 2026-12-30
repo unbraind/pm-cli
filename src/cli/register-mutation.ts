@@ -39,6 +39,7 @@ import {
 } from "./commands/workspace/merge.js";
 import { runAppend } from "./commands/lifecycle/append.js";
 import { runClose } from "./commands/lifecycle/close.js";
+import { bulkContentFilters } from "../sdk/query/bulk-filters.js";
 import { runCloseTask } from "../sdk/lifecycle/task-composition.js";
 import { runCloseMany } from "./commands/lifecycle/close-many.js";
 import { runCopy } from "./commands/lifecycle/copy.js";
@@ -287,107 +288,6 @@ function registerBulkContentAndGovernanceFilters(
     );
 }
 
-// Map the bulk content/governance `--filter-*` commander options into the
-// ListOptions content/governance fields runList consumes. Shared by update-many
-// and close-many.
-// [hasCommanderKey, noCommanderKey, --filter-has flag, --filter-no flag]
-const BULK_CONTENT_FILTER_CONFLICTS: ReadonlyArray<
-  readonly [string, string, string, string]
-> = [
-  [
-    "filterHasNotes",
-    "filterNoNotes",
-    "--filter-has-notes",
-    "--filter-no-notes",
-  ],
-  [
-    "filterHasLearnings",
-    "filterNoLearnings",
-    "--filter-has-learnings",
-    "--filter-no-learnings",
-  ],
-  [
-    "filterHasFiles",
-    "filterNoFiles",
-    "--filter-has-files",
-    "--filter-no-files",
-  ],
-  ["filterHasDocs", "filterNoDocs", "--filter-has-docs", "--filter-no-docs"],
-  [
-    "filterHasTests",
-    "filterNoTests",
-    "--filter-has-tests",
-    "--filter-no-tests",
-  ],
-  [
-    "filterHasComments",
-    "filterNoComments",
-    "--filter-has-comments",
-    "--filter-no-comments",
-  ],
-  ["filterHasDeps", "filterNoDeps", "--filter-has-deps", "--filter-no-deps"],
-  [
-    "filterHasBody",
-    "filterEmptyBody",
-    "--filter-has-body",
-    "--filter-empty-body",
-  ],
-  [
-    "filterHasLinkedCommand",
-    "filterNoLinkedCommand",
-    "--filter-has-linked-command",
-    "--filter-no-linked-command",
-  ],
-];
-
-function mapBulkContentAndGovernanceFilters(
-  options: Record<string, unknown>,
-): Record<string, unknown> {
-  const presence = (key: string): true | undefined =>
-    options[key] === true ? true : undefined;
-  // Catch a both-present-and-absent bulk request here so the error names the
-  // bulk --filter-* flags the user actually typed, rather than the downstream
-  // list-level --has-/--no- flags resolveContentFieldFilters would report.
-  for (const [
-    hasKey,
-    noKey,
-    hasFlag,
-    noFlag,
-  ] of BULK_CONTENT_FILTER_CONFLICTS) {
-    if (options[hasKey] === true && options[noKey] === true) {
-      throw new PmCliError(
-        `Cannot combine ${hasFlag} with ${noFlag} for the same field.`,
-        EXIT_CODE.USAGE,
-      );
-    }
-  }
-  return {
-    filterReviewerMissing: presence("filterReviewerMissing"),
-    filterRiskMissing: presence("filterRiskMissing"),
-    filterConfidenceMissing: presence("filterConfidenceMissing"),
-    filterSprintMissing: presence("filterSprintMissing"),
-    filterReleaseMissing: presence("filterReleaseMissing"),
-    hasNotes: presence("filterHasNotes"),
-    hasLearnings: presence("filterHasLearnings"),
-    hasFiles: presence("filterHasFiles"),
-    hasDocs: presence("filterHasDocs"),
-    hasTests: presence("filterHasTests"),
-    hasComments: presence("filterHasComments"),
-    hasDeps: presence("filterHasDeps"),
-    hasBody: presence("filterHasBody"),
-    hasLinkedCommand: presence("filterHasLinkedCommand"),
-    noNotes: presence("filterNoNotes"),
-    noLearnings: presence("filterNoLearnings"),
-    noFiles: presence("filterNoFiles"),
-    noDocs: presence("filterNoDocs"),
-    noTests: presence("filterNoTests"),
-    noComments: presence("filterNoComments"),
-    noDeps: presence("filterNoDeps"),
-    emptyBody: presence("filterEmptyBody"),
-    noLinkedCommand: presence("filterNoLinkedCommand"),
-  };
-}
-
 /** Collect a repeated tag edit flag, whose text separates tags with commas or semicolons (GH-1882). */
 function collectTagEdits(value: string, previous?: string[]): string[] {
   return collect(normalizeTagFlagText(value), previous);
@@ -465,17 +365,7 @@ function buildUpdateManyListOptions(
     parent: readString("filterParent"),
     sprint: readString("filterSprint"),
     release: readString("filterRelease"),
-    filterAcMissing: options.filterAcMissing === true ? true : undefined,
-    filterEstimatesMissing:
-      options.filterEstimatesMissing === true ||
-      options.filterEstimateMissing === true
-        ? true
-        : undefined,
-    filterResolutionMissing:
-      options.filterResolutionMissing === true ? true : undefined,
-    filterMetadataMissing:
-      options.filterMetadataMissing === true ? true : undefined,
-    ...mapBulkContentAndGovernanceFilters(options),
+    ...bulkContentFilters(options),
     limit: readString("limit"),
     offset: readString("offset"),
     includeBody: true,
@@ -773,7 +663,7 @@ function buildCloseManyListOptions(
     parent: readOptionString(options, "filterParent"),
     sprint: readOptionString(options, "filterSprint"),
     release: readOptionString(options, "filterRelease"),
-    ...mapBulkContentAndGovernanceFilters(options),
+    ...bulkContentFilters(options),
     limit: readOptionString(options, "limit"),
     offset: readOptionString(options, "offset"),
   };

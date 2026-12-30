@@ -272,6 +272,14 @@ export function replayHistoryToTarget(
       });
     }
   }
+  return replayVerifiedPrefix(history, targetIndex);
+}
+
+/**
+ * Replay a stream that needs no baseline of an item: that of the workspace
+ * documents may start with an audit event before the first document.
+ */
+export function replayVerifiedPrefix(history: readonly HistoryEntry[], targetIndex: number): ReplayDocument {
   if (history[targetIndex]?.replay_inexact === true) {
     throw unreconstructableHistoryVersion(targetIndex, false);
   }

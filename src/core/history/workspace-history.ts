@@ -9,9 +9,11 @@ import path from "node:path";
 import { readFileIfExists, writeFileAtomic } from "../fs/fs-utils.js";
 import { acquireLock } from "../lock/lock.js";
 import { EMPTY_CANONICAL_DOCUMENT, EXIT_CODE } from "../shared/constants.js";
+import { renderPmCommand } from "../shared/command-line.js";
 import { PmCliError } from "../shared/errors.js";
 import { stableStringify } from "../shared/serialization.js";
 import { nowIso } from "../shared/time.js";
+import { trackerScopeArgs } from "../store/paths.js";
 import type { HistoryEntry, ItemDocument, ItemMetadata } from "../../types.js";
 import { appendHistoryEntry, createHistoryEntry } from "./history.js";
 import { readHistoryEntries } from "./read.js";
@@ -25,6 +27,9 @@ import {
 
 /** Synthetic item id used to expose the singleton workspace audit stream. */
 export const WORKSPACE_HISTORY_ID = "_workspace";
+
+/** Lock every writer of the governed documents and of their stream holds. */
+export const WORKSPACE_HISTORY_LOCK = "workspace-history";
 
 /** Return the canonical workspace history stream path. */
 export function getWorkspaceHistoryPath(pmRoot: string): string {
@@ -166,7 +171,8 @@ interface WorkspaceAuditMetadata extends ItemMetadata {
   documents: Record<string, unknown>;
 }
 
-function workspaceDocument(
+/** Build the synthetic item that carries the governed documents of one state. */
+export function workspaceDocument(
   documents: Record<string, unknown>,
   timestamp: string,
 ): ItemDocument {
@@ -185,6 +191,7 @@ function workspaceDocument(
   return { metadata, body: "" };
 }
 
+/** Replay the first `count` events of the workspace stream. */
 function replayWorkspaceEntries(
   entries: readonly HistoryEntry[],
   count = entries.length,
@@ -201,7 +208,7 @@ function replayWorkspaceEntries(
 }
 
 /** Read the governed document map from one replayed workspace document. */
-function workspaceDocuments(document: ItemDocument): Record<string, unknown> {
+export function workspaceDocuments(document: ItemDocument): Record<string, unknown> {
   return "documents" in document.metadata &&
     typeof document.metadata.documents === "object" &&
     document.metadata.documents !== null &&
@@ -240,8 +247,55 @@ function throwWorkspaceHistoryVerificationFailure(
   );
 }
 
+/** The verified workspace stream with the state after its last event. */
+export interface VerifiedWorkspaceState {
+  /** Every event of the stream. */
+  entries: HistoryEntry[];
+  /** Synthetic item after the last event. */
+  document: ItemDocument;
+  /** Governed documents by their path below the tracker root. */
+  documents: Record<string, unknown>;
+}
+
+/** Read the workspace stream, refuse one whose chain does not verify, and replay it. */
+export async function readVerifiedWorkspaceState(pmRoot: string): Promise<VerifiedWorkspaceState> {
+  const entries = await readHistoryEntries(getWorkspaceHistoryPath(pmRoot), WORKSPACE_HISTORY_ID);
+  const verification = verifyHistoryChain(entries);
+  if (!verification.ok) throwWorkspaceHistoryVerificationFailure(verification.errors);
+  const document = entries.length === 0
+    ? (EMPTY_CANONICAL_DOCUMENT as unknown as ItemDocument)
+    : replayWorkspaceEntries(entries);
+  return { entries, document, documents: workspaceDocuments(document) };
+}
+
+/** Refuse a write on top of a change made outside pm, and name the two ways that settle it. */
+function throwWorkspaceStateConflict(pmRoot: string, documentPath: string, entries: readonly HistoryEntry[]): never {
+  // Without the tracker, a command run from another project would settle the documents of that one.
+  const command = (...words: string[]) => renderPmCommand([...trackerScopeArgs(pmRoot), ...words]);
+  const preview = command("history", "repair", WORKSPACE_HISTORY_ID, "--dry-run");
+  const adopt = command("history", "repair", WORKSPACE_HISTORY_ID);
+  const restore = command("restore", WORKSPACE_HISTORY_ID, entries.at(-1)!.ts);
+  throw new PmCliError(
+    `Workspace history state for "${documentPath}" changed outside the audited mutation path.`,
+    EXIT_CODE.CONFLICT,
+    {
+      code: "workspace_history_state_conflict",
+      reason: "out_of_band_workspace_state",
+      required:
+        "Take the document on disk into the history or restore the recorded one, then retry the mutation.",
+      why: "Accepting the write would make the append-only audit stream describe a state that was not actually observed.",
+      examples: [preview, adopt, restore],
+      nextSteps: [
+        `To keep the change made outside pm, run ${preview} to see what it touches, then ${adopt}.`,
+        `To undo it, run ${restore}, which writes the last recorded documents back.`,
+      ],
+      recovery: { recovery_mode: "compact", next_best_command: preview },
+    },
+  );
+}
+
 /** Resolve a governed singleton path and reject paths outside the tracker root. */
-function resolveGovernedDocumentPath(
+export function resolveGovernedDocumentPath(
   pmRoot: string,
   filePath: string,
 ): { documentPath: string; absolutePath: string } {
@@ -267,19 +321,7 @@ function resolveGovernedDocumentPath(
 export async function inspectWorkspaceHistoryState(
   pmRoot: string,
 ): Promise<WorkspaceHistoryStateAgreement> {
-  const entries = await readHistoryEntries(
-    getWorkspaceHistoryPath(pmRoot),
-    WORKSPACE_HISTORY_ID,
-  );
-  const verification = verifyHistoryChain(entries);
-  if (!verification.ok) {
-    throwWorkspaceHistoryVerificationFailure(verification.errors);
-  }
-  const documents = workspaceDocuments(
-    entries.length === 0
-      ? (EMPTY_CANONICAL_DOCUMENT as unknown as ItemDocument)
-      : replayWorkspaceEntries(entries),
-  );
+  const { documents } = await readVerifiedWorkspaceState(pmRoot);
   const matching: string[] = [];
   const mismatched: string[] = [];
   const missing: string[] = [];
@@ -351,29 +393,7 @@ async function appendWorkspaceHistoryChangeLocked(
     recordedBefore !== undefined &&
     stableStringify(recordedBefore) !== stableStringify(change.before)
   ) {
-    throw new PmCliError(
-      `Workspace history state for "${change.documentPath}" changed outside the audited mutation path.`,
-      EXIT_CODE.CONFLICT,
-      {
-        code: "workspace_history_state_conflict",
-        reason: "out_of_band_workspace_state",
-        required:
-          "Reconcile the singleton document with its matching _workspace history state before retrying the mutation.",
-        why: "Accepting the write would make the append-only audit stream describe a state that was not actually observed.",
-        examples: [
-          "pm history _workspace --verify",
-          "pm validate --check-history-drift --fix-hints",
-        ],
-        nextSteps: [
-          "Review the version-control change that altered the singleton and preserve the intended document plus its matching workspace history.",
-          "Rerun the original mutation only after the on-disk singleton agrees with the latest audited workspace state.",
-        ],
-        recovery: {
-          recovery_mode: "compact",
-          next_best_command: "pm history _workspace --verify",
-        },
-      },
-    );
+    throwWorkspaceStateConflict(change.pmRoot, change.documentPath, entries);
   }
   const afterDocument = workspaceDocument(
     { ...priorDocuments, [change.documentPath]: change.after },
@@ -404,7 +424,7 @@ export async function appendWorkspaceHistoryChange(
 ): Promise<{ entry: HistoryEntry; historyPath: string }> {
   const release = await acquireLock(
     change.pmRoot,
-    "workspace-history",
+    WORKSPACE_HISTORY_LOCK,
     change.lockTtlSeconds,
     change.author,
     false,
@@ -424,7 +444,7 @@ export async function appendWorkspaceAuditEvent(
 ): Promise<{ entry: HistoryEntry; historyPath: string }> {
   const release = await acquireLock(
     options.pmRoot,
-    "workspace-history",
+    WORKSPACE_HISTORY_LOCK,
     options.lockTtlSeconds,
     options.author,
     false,
@@ -433,15 +453,7 @@ export async function appendWorkspaceAuditEvent(
   );
   try {
     const historyPath = getWorkspaceHistoryPath(options.pmRoot);
-    const entries = await readHistoryEntries(historyPath, WORKSPACE_HISTORY_ID);
-    const verification = verifyHistoryChain(entries);
-    if (!verification.ok) {
-      throwWorkspaceHistoryVerificationFailure(verification.errors);
-    }
-    const beforeDocument: ItemDocument =
-      entries.length === 0
-        ? (EMPTY_CANONICAL_DOCUMENT as unknown as ItemDocument)
-        : replayWorkspaceEntries(entries);
+    const { document: beforeDocument } = await readVerifiedWorkspaceState(options.pmRoot);
     const entry = createHistoryEntry({
       nowIso: nowIso(),
       author: options.author,
@@ -522,7 +534,7 @@ export async function mutateWorkspaceJsonWithHistory<Result>(
   const { documentPath } = resolveGovernedDocumentPath(params.pmRoot, params.filePath);
   const release = await acquireLock(
     params.pmRoot,
-    "workspace-history",
+    WORKSPACE_HISTORY_LOCK,
     params.lockTtlSeconds,
     params.author,
     false,
@@ -544,11 +556,7 @@ export async function mutateWorkspaceJsonWithHistory<Result>(
           : replayWorkspaceEntries(entries),
       )[documentPath];
       if (recorded !== undefined && stableStringify(recorded) !== stableStringify(beforeRaw === null ? null : JSON.parse(beforeRaw))) {
-        throw new PmCliError(
-          `Workspace history state for "${documentPath}" changed outside the audited mutation path.`,
-          EXIT_CODE.CONFLICT,
-          { code: "workspace_history_state_conflict" },
-        );
+        throwWorkspaceStateConflict(params.pmRoot, documentPath, entries);
       }
       if (params.idempotencyKey !== undefined && entries.some(
         (entry) => entry.op === `${params.op}:${params.idempotencyKey}`,
@@ -582,7 +590,7 @@ export async function writeWorkspaceJsonWithHistory(
 ): Promise<boolean> {
   const release = await acquireLock(
     params.pmRoot,
-    "workspace-history",
+    WORKSPACE_HISTORY_LOCK,
     params.lockTtlSeconds,
     params.author,
     false,
@@ -615,7 +623,7 @@ export async function reconcileWorkspaceJsonHistory(
   }
   const release = await acquireLock(
     options.pmRoot,
-    "workspace-history",
+    WORKSPACE_HISTORY_LOCK,
     options.lockTtlSeconds,
     options.author,
     false,
@@ -682,7 +690,7 @@ export async function restoreWorkspaceJsonFromHistory(
 ): Promise<WorkspaceJsonRestoreResult> {
   const release = await acquireLock(
     options.pmRoot,
-    "workspace-history",
+    WORKSPACE_HISTORY_LOCK,
     options.lockTtlSeconds,
     options.author,
     false,

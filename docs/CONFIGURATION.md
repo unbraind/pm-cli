@@ -67,7 +67,10 @@ The `context` key has no single value and still uses `--default-depth`,
 Successful singleton configuration writes append a hash-verified entry to
 `.agents/pm/history/_workspace.jsonl`. Inspect the cross-domain audit trail with
 `pm activity --id _workspace` or verify it with
-`pm history _workspace --verify`.
+`pm history _workspace --verify`. After an edit of `settings.json` by hand, keep
+it with `pm history repair _workspace` or undo it with
+`pm restore _workspace <timestamp-or-version>`; until then pm refuses to change
+the settings.
 
 Scopes:
 

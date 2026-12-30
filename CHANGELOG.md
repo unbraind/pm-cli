@@ -5,6 +5,8 @@
 ### Fixed
 
 - Sentry errors of a published pm cannot be traced to a source line ([pm-sentry-symbolication](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-sentry-symbolication.toon))
+- A preview asked for beside the options writes, and a dropped filter widens a bulk change ([pm-flat-preview-writes](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-flat-preview-writes.toon))
+- After an edit of settings.json by hand every settings change is refused, and no command settles it ([pm-gh1944](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1944.toon))
 
 ### Other
 

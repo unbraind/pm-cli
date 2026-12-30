@@ -331,6 +331,7 @@ export {
   START_BLOCKED_REFUSAL_CODE,
   START_BLOCKER_ENFORCEMENT_DEFAULT,
 } from "./lifecycle/start-blockers.js";
+export { bulkContentFilters } from "./query/bulk-filters.js";
 export { resolveDeclaredBlockers } from "./query/declared-blockers.js";
 export {
   evaluateMutationGuard,

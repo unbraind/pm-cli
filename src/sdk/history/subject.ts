@@ -11,6 +11,7 @@ import { PmCliError } from "../../core/shared/errors.js";
 import { isExactItemLookup, locateItem } from "../../core/store/item-store.js";
 import { getHistoryPath } from "../../core/store/paths.js";
 import type { PmSettings } from "../../types/index.js";
+import { getWorkspaceHistoryPath, WORKSPACE_HISTORY_ID } from "../../core/history/workspace-history.js";
 import { getActiveExtensionRegistrations } from "../../core/extensions/index.js";
 import { resolveItemTypeRegistry } from "../../core/item/type-registry.js";
 import { resolvePmRoot } from "../../core/store/paths.js";
@@ -50,6 +51,10 @@ export async function resolveHistorySubject(
   // validated verbatim, since normalizing it (stripping a leading #) would judge another id.
   const exact = isExactItemLookup(pmRoot, id);
   getHistoryPath(pmRoot, exact ? id : normalizeRawItemId(id));
+  // The stream of the governed documents belongs to no item, not even to one that bears its name.
+  if (id === WORKSPACE_HISTORY_ID && (await pathExists(getWorkspaceHistoryPath(pmRoot)))) {
+    return { id: WORKSPACE_HISTORY_ID, historyPath: getWorkspaceHistoryPath(pmRoot), located: null };
+  }
   const located = await locateItem(
     pmRoot,
     id,

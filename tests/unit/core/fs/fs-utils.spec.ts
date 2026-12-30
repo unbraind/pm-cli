@@ -132,6 +132,25 @@ describe("core/fs/fs-utils", () => {
     });
   });
 
+  it("takes a partly written line back only where nobody else can have added one", async () => {
+    await withTempDir("pm-append-line-", async (tempDir) => {
+      const filePath = path.join(tempDir, "queue.jsonl");
+      await fs.writeFile(filePath, "first\n");
+      const probe = await fs.open(filePath, "r");
+      const handles = Object.getPrototypeOf(probe) as typeof probe;
+      await probe.close();
+      const full = vi.spyOn(handles, "writeFile").mockImplementation(async function (this: typeof probe, data) {
+        await this.write(String(data).slice(0, 3));
+        throw new Error("ENOSPC");
+      });
+      await expect(appendLineAtomic(filePath, "second", { isOnlyWriter: true })).rejects.toThrow("ENOSPC");
+      expect(await fs.readFile(filePath, "utf8")).toBe("first\n");
+      await expect(appendLineAtomic(filePath, "second")).rejects.toThrow("ENOSPC");
+      expect(await fs.readFile(filePath, "utf8")).toBe("first\nsec");
+      full.mockRestore();
+    });
+  });
+
   it("removes a partially written temporary file when the write itself fails", async () => {
     await withTempDir("pm-cli-fs-utils-", async (tempDir) => {
       const filePath = path.join(tempDir, "summary.json");

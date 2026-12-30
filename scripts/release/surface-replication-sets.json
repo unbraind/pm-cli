@@ -799,7 +799,7 @@
     },
     {
       "path": "src/cli/register-mutation.ts",
-      "expected_count": 14,
+      "expected_count": 13,
       "rule_ownership": "all_occurrences",
       "owner": "pm-185870",
       "disposition": "transport_validation",

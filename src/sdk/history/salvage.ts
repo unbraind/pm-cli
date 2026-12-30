@@ -19,6 +19,8 @@ import {
 import {
   checkHistoryRewriteOwnership,
   writeHistoryRawWithRollback,
+  historySubjectLock,
+  locateHistorySubjectItem,
 } from "../../core/history/history-rewrite.js";
 import { replayHistoryToTarget } from "../../core/history/projection.js";
 import {
@@ -47,7 +49,6 @@ import {
   runActiveOnWriteHooks,
 } from "../../core/extensions/index.js";
 import {
-  locateItem,
   readLocatedItemSnapshot,
 } from "../../core/store/item-store.js";
 import type { ItemTypeRegistry } from "../../core/item/type-registry.js";
@@ -386,7 +387,7 @@ export async function salvageHistoryTail(params: {
   if (changed && !dryRun) {
     const release = await acquireLock(
       params.pmRoot,
-      subject.id,
+      historySubjectLock(subject.id),
       settings.locks.ttl_seconds,
       author,
       Boolean(options.force),
@@ -395,13 +396,7 @@ export async function salvageHistoryTail(params: {
     );
     try {
       const currentRaw = await readSalvageStream(subject.historyPath);
-      const located = await locateItem(
-        params.pmRoot,
-        subject.id,
-        settings.id_prefix,
-        settings.item_format,
-        params.typeRegistry.type_to_folder,
-      );
+      const located = await locateHistorySubjectItem(params);
       const currentItem = located
         ? await readFileIfExists(located.itemPath)
         : null;

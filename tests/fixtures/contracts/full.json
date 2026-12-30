@@ -24651,6 +24651,57 @@
     },
     {
       "aliases": [],
+      "canonical_code": "history_drift_workspace_state_mismatch",
+      "class": "generic_failure",
+      "code": "history_drift_workspace_state_mismatch",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "History drift workspace state mismatch condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "core/diagnostics/remediation.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
+      "canonical_code": "history_drift_workspace_state_missing",
+      "class": "generic_failure",
+      "code": "history_drift_workspace_state_missing",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "History drift workspace state missing condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "core/diagnostics/remediation.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
+      "canonical_code": "history_drift_workspace_state_unreadable",
+      "class": "generic_failure",
+      "code": "history_drift_workspace_state_unreadable",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "History drift workspace state unreadable condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "core/diagnostics/remediation.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "history_json_invalid",
       "class": "generic_failure",
       "code": "history_json_invalid",
@@ -25387,6 +25438,7 @@
         "sdk/runtime.ts",
         "sdk/runtime/mutation-admission.ts",
         "sdk/runtime/mutation-value-validation.ts",
+        "sdk/runtime/preview-admission.ts",
         "sdk/runtime/schema-preview.ts",
         "sdk/test/run-phases.ts",
         "sdk/workspace.ts"
@@ -30219,6 +30271,57 @@
         "core/diagnostics/remediation.ts"
       ],
       "stability": "stable"
+    },
+    {
+      "aliases": [],
+      "canonical_code": "validate_history_drift_workspace_state_mismatches",
+      "class": "generic_failure",
+      "code": "validate_history_drift_workspace_state_mismatches",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "Validate history drift workspace state mismatches condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "core/diagnostics/remediation.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
+      "canonical_code": "validate_history_drift_workspace_state_missing",
+      "class": "generic_failure",
+      "code": "validate_history_drift_workspace_state_missing",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "Validate history drift workspace state missing condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "core/diagnostics/remediation.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
+      "canonical_code": "validate_history_drift_workspace_state_unreadable",
+      "class": "generic_failure",
+      "code": "validate_history_drift_workspace_state_unreadable",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "Validate history drift workspace state unreadable condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "core/diagnostics/remediation.ts"
+      ],
+      "stability": "provisional"
     },
     {
       "aliases": [],

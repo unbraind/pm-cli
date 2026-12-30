@@ -9,7 +9,8 @@ interface HasListFilterOptions {
   includePagination?: boolean;
 }
 
-const LIST_VALUE_FILTER_KEYS = [
+/** List options that select by a value. */
+export const LIST_VALUE_FILTER_KEYS = [
   "status",
   "type",
   "tag",
@@ -28,7 +29,8 @@ const LIST_VALUE_FILTER_KEYS = [
   "release",
 ] as const satisfies readonly (keyof ListOptions)[];
 
-const LIST_BOOLEAN_FILTER_KEYS = [
+/** List options that select when they are on. */
+export const LIST_BOOLEAN_FILTER_KEYS = [
   "filterAcMissing",
   "filterEstimatesMissing",
   "filterResolutionMissing",

@@ -264,7 +264,8 @@ function parseStoredTemplateOptions(
   return sortTemplateOptions(normalized);
 }
 
-function parseStoredTemplateDocument(
+/** Read a stored template and refuse one the create command could not use. */
+export function parseStoredTemplateDocument(
   raw: string,
   normalizedName: string,
 ): StoredCreateTemplateDocument {

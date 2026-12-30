@@ -1,0 +1,50 @@
+id: pm-flat-preview-writes
+title: "A preview asked for beside the options writes, and a dropped filter widens a bulk change"
+description: "Over the SDK and pm_run, handlers read only options.dryRun. A dryRun beside action, or a nested dry_run, was dropped and the call wrote. Seen with 2026.12.29: runAction({ action: \"delete\", id, dryRun: true }) and pm_run delete with options.dry_run delete the item. close-many and update-many also dropped 27 published filters, such as filterHasNotes, and every filter beside options, so they closed or changed every other match."
+type: Issue
+status: closed
+priority: 0
+tags[4]: contracts,data-loss,mcp,sdk
+created_at: "2026-12-30T11:31:18.353Z"
+updated_at: "2026-12-30T13:37:09.366Z"
+closed_at: "2026-12-30T12:32:47.918Z"
+completed_at: "2026-12-30T12:32:47.918Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "For every action that publishes dryRun, a preview asked for beside action, in options or as dry_run writes nothing, checked over all of them; close-many and update-many apply every published filter, so a change reaches only items all given filters describe, as the CLI does; a filter that would narrow nothing is refused before a write; a status beside a list, a flag that is off and a flag given as text keep working"
+parent: pm-yjjo4l
+risk: medium
+confidence: high
+severity: high
+resolution: "A preview counts wherever the call asks for it, for every action that publishes one; the CLI and the SDK share one translation of the bulk filters, and a filter that would narrow nothing is refused"
+expected_result: delete with a flat dryRun deletes nothing; close-many with a filter closes only matches
+actual_result: "Checked for all actions with a preview in six spellings and for all 27 flag filters, over MCP and the SDK"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1944,discovered_from,"2026-12-30T11:31:18.353Z","harness:claude-code","cli:create:dep",detected
+notes[3]{created_at,author,text}:
+  "2026-12-30T12:16:34.422Z","harness:claude-code","First try: hoist every published flat parameter from the contract. Two reviews found calls that got through because only a part of the call was understood: a flat filterType admitted a close-many that had been refused, while a flat dry_run, a synonym or an unreadable value beside it was dropped. The rule that holds: this change may only turn a write into a preview, narrow a selection or refuse a call. Hoisting the other parameters stays with pm-yjjo4l."
+  "2026-12-30T12:30:55.914Z","harness:claude-code","The last review asked to keep the old page of 20, the old refusal of a close-many with nothing but a content filter, and the old dependency check over items the filter excludes. Not followed: these come from the filter having been dropped, and a call now does what its filters say, as the CLI always did."
+  "2026-12-30T13:37:09.366Z","harness:claude-code","The review of the pull request found previews that still wrote: assurance remove, workspace snapshot create, package activate and merge driver publish or accept dryRun and ignore it. The declarations of what a command writes (command-write-contracts) decide it now: a preview of a verb that writes all the same is refused. A delete preview created a missing history stream; it reports it instead. update-many had a thorough check of its selection already, which MCP skipped; both actions and both transports use it."
+files[8]{path,scope}:
+  src/cli/register-mutation.ts,project
+  src/mcp/server-runtime.ts,project
+  src/sdk/query/bulk-filters.ts,project
+  src/sdk/runtime-input.ts,project
+  src/sdk/runtime/actions.ts,project
+  src/sdk/runtime/mutation-admission.ts,project
+  src/sdk/runtime/preview-admission.ts,project
+  tests/integration/mcp/preview-and-bulk-selection.integration.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/integration/mcp/preview-and-bulk-selection.integration.spec.ts,project,"harness:claude-code","2026-12-30T12:16:33.792Z",local_mutation,fix/workspace-history-repair
+docs[1]{path,scope}:
+  docs/SDK_ACTION_CONFORMANCE.md,project
+close_reason: "A preview never writes, and a bulk change reaches only what its filters describe"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-flat-preview-writes
+  gate_id: preview-and-bulk-selection
+  negative_control: "On 2026.12.29 pm_run delete with a flat dryRun or options.dry_run deletes, and close-many with filterHasNotes matches items without notes"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/integration/mcp/preview-and-bulk-selection.integration.spec.ts
+  hosted_checks[1]: Gates (coverage)
+body: ""

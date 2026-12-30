@@ -892,7 +892,7 @@ async function appendHistoryLineWithIdentityReservation(historyPath: string, lin
     record = null;
   }
   if (!isRecord(record) || record.op !== "create") {
-    await appendLineAtomic(historyPath, `${await historyAppendSeparator(historyPath, recordedId, usualPath)}${line}`);
+    await appendLineAtomic(historyPath, `${await historyAppendSeparator(historyPath, recordedId, usualPath)}${line}`, { isOnlyWriter: historyPath === usualPath });
     return;
   }
   await fs.mkdir(path.dirname(historyPath), { recursive: true });

@@ -148,7 +148,7 @@
     "src/sdk/guide.ts": 28,
     "src/sdk/history-compact.ts": 35,
     "src/sdk/history-redact.ts": 15,
-    "src/sdk/history-repair.ts": 24,
+    "src/sdk/history-repair.ts": 23,
     "src/sdk/init-agent-guidance.ts": 24,
     "src/sdk/init.ts": 41,
     "src/sdk/learnings.ts": 9,
