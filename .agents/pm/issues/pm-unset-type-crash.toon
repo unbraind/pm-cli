@@ -2,20 +2,44 @@ id: pm-unset-type-crash
 title: Unsetting a schema field that stores the item type crashes the update
 description: "With a schema field whose metadata_key is type and which can be unset, pm update <id> --unset <field> ends with 'Cannot read properties of undefined (reading trim)' and no typed code. On 2026.12.29 as well. Reported by Greptile on PR 1943 for the case that also reopens the item."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[2]: schema,update
 created_at: "2026-12-30T05:50:39.971Z"
-updated_at: "2026-12-30T05:54:57.145Z"
+updated_at: "2026-12-30T08:27:59.487Z"
+closed_at: "2026-12-30T08:27:44.566Z"
+completed_at: "2026-12-30T08:27:44.566Z"
 author: "harness:claude-code"
 estimated_minutes: 45
-acceptance_criteria: "Such an update is refused with a typed code that names the field, before anything is written; the same holds for a field that stores the title or the status"
+acceptance_criteria: "Such an update is refused with a typed code that names the field, before anything is written, alone, beside a value, with a reopen and in bulk"
 parent: pm-doxj
 risk: low
 confidence: high
 severity: low
-expected_result: A typed refusal
-actual_result: An unclassified runtime error
+resolution: "The refusal for a field that stores the status holds for the item type as well: invalid_argument_value with the reason schema_field_type_unset."
+expected_result: A typed refusal before any write
+actual_result: "Refused alone, beside a value, with a reopen and in bulk; the item keeps its type"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-reopened-plan-completed,discovered_from,"2026-12-30T05:50:39.971Z","harness:claude-code","cli:create:dep",detected
+notes[1]{created_at,author,text}:
+  "2026-12-30T08:27:42.873Z","harness:claude-code","The events PM-CLI-4C and PM-CLI-4D came from reproducing this crash on the published 2026.12.29 and stopped the release of 2026-12-30 a second time. The title needed no change: an update that would leave an item without one is refused already. A create that unsets the field stores the default type, as with the status."
+files[2]{path,scope}:
+  src/sdk/lifecycle/update.ts,project
+  tests/unit/sdk/lifecycle/status-storing-field.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/status-storing-field.spec.ts,project,"harness:claude-code","2026-12-30T08:27:42.054Z",local_mutation,fix/mcp-package-operands
+docs[1]{path,scope}:
+  docs/CONFIGURATION.md,project
+close_reason: Unsetting a field that stores the item type is refused by name
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-unset-type-crash
+  gate_id: type-storing-field-unset
+  negative_control: On 2026.12.29 the update ends with a TypeError; the spec fails there
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/status-storing-field.spec.ts
+  hosted_checks[1]: Gates (coverage)
+observability_issues[2]{system,id,disposition{status,resolution,recorded_at}}:
+  sentry,PM-CLI-4C,resolved,in_next_release,"2026-12-30T08:27:51.508Z"
+  sentry,PM-CLI-4D,resolved,in_next_release,"2026-12-30T08:27:58.872Z"
 body: ""

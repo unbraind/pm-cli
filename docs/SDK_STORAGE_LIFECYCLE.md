@@ -54,5 +54,6 @@ async work. SIGKILL/power loss/Windows forced termination cannot run handlers.
 Unix tests cover signals; Windows covers callbacks/normal exit.
 
 Real storage, HTTP/OTLP, Git and subprocess regressions complement
-[build/registry acceptance](BUILD_AND_RELEASE_ACCEPTANCE.md) and
-[packed first run](PACKED_FIRST_RUN.md).
+[build/registry acceptance](https://github.com/unbraind/pm-cli/blob/main/docs/BUILD_AND_RELEASE_ACCEPTANCE.md) and
+[packed first run](https://github.com/unbraind/pm-cli/blob/main/docs/PACKED_FIRST_RUN.md)
+(both repository-only, excluded from npm).

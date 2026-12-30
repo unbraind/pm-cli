@@ -164,7 +164,8 @@ import {
   resolveExtensionCommandInheritedFlagContracts,
   resolveSubcommandFlagContractsForCommand,
 } from "./flag-contracts.js";
-import { resolveExtensionFlagOptionKey } from "../extension/command-options.js";
+import { collectExtensionFlagDefinitionsForCommand, isCommandOptionName, isDirectOptionName, resolveExtensionFlagOptionKey } from "../extension/command-options.js";
+import { hasNamedOperands, neededOperandCount } from "../extension/action-operands.js";
 import { expectHashAdmissionCondition, isExpectHashAdmissibleAction } from "../lifecycle/expect-hash-admission.js";
 import {
   GOVERNANCE_CLOSE_VALIDATION_DEFAULT_VALUES,
@@ -535,6 +536,12 @@ interface ExtensionCommandContract {
     variadic: boolean;
     description: string | null;
   }>;
+  /**
+   * Present when a call as an action gives the operands in order as args, because one
+   * of the names already means something else there (pm-gh1940): `required`, or
+   * `optional` where none is needed or an option of the command has the name.
+   */
+  operands_in_order?: "required" | "optional";
   flags: CliFlagContract[];
   examples: string[];
   failure_hints: string[];
@@ -1388,6 +1395,16 @@ function extensionReadDiscovery(definition: RegisteredExtensionCommandDefinition
   };
 }
 
+/** Say of a package command whether a call gives its operands in order, by the option grammar that dispatch uses. */
+function operandOrder(flagRegistrations: RegisteredExtensionFlagDefinitions[], command: string, operands: ExtensionCommandContract["arguments"]): Pick<ExtensionCommandContract, "operands_in_order"> {
+  const flags = collectExtensionFlagDefinitionsForCommand({ flags: flagRegistrations }, command);
+  const policy = { undeclaredKeys: isCoreCommandPath(command) ? "pass" : "refuse" } as const;
+  if (hasNamedOperands(operands, (name) => isDirectOptionName(name, flags, policy))) return {};
+  // An option of the command can take the place of the operand; one of pm itself, such as path, cannot.
+  const isNeeded = neededOperandCount(operands) > 0 && !operands.some(({ name }) => isCommandOptionName(name, flags, policy));
+  return { operands_in_order: isNeeded ? "required" : "optional" };
+}
+
 /** Preserve registered package metadata and combine handler, argument, and flag contributions by command path. */
 function collectExtensionCommandContracts(
   runtimeProbe: RuntimeExtensionActionProbe,
@@ -1450,7 +1467,7 @@ function collectExtensionCommandContracts(
       description: toOptionalTrimmedString(definition.description),
       intent: toOptionalTrimmedString(definition.intent),
       arguments: args,
-
+      ...operandOrder(runtimeProbe.flagRegistrations, command, args),
       examples: normalizeStringList(definition.examples),
       failure_hints: normalizeStringList(definition.failure_hints),
     });
@@ -1608,6 +1625,21 @@ function buildExtensionFlagSchema(
   };
 }
 
+/** Describe the operands of a command by their names, or as `args` where a call cannot name them. */
+function buildExtensionOperandSchema({ action, arguments: declared, operands_in_order: isInOrder }: ExtensionCommandContract): { properties: Record<string, unknown>; required: string[] } {
+  if (isInOrder === undefined) {
+    const needed = declared.slice(0, neededOperandCount(declared));
+    return {
+      properties: Object.fromEntries(declared.map((argument) => [argument.name, {
+        ...buildExtensionArgumentSchema(argument, action),
+        ...(argument.variadic && needed.includes(argument) ? { minItems: 1 } : {}),
+      }])),
+      required: needed.map((argument) => argument.name),
+    };
+  }
+  return { properties: { args: { type: "array", items: { type: "string" }, minItems: neededOperandCount(declared), description: `Operands of action '${action}' in order: ${declared.map((argument) => argument.name).join(", ")}.` } }, required: isInOrder === "required" ? ["args"] : [] };
+}
+
 function buildExtensionActionSchemaBranch(
   contract: ExtensionCommandContract,
 ): Record<string, unknown> {
@@ -1625,16 +1657,9 @@ function buildExtensionActionSchemaBranch(
         `Invoke extension command '${contract.command}'.`,
     },
   };
-  const required: string[] = ["action"];
-  for (const argument of contract.arguments) {
-    properties[argument.name] = buildExtensionArgumentSchema(
-      argument,
-      contract.action,
-    );
-    if (argument.required) {
-      required.push(argument.name);
-    }
-  }
+  const operands = buildExtensionOperandSchema(contract);
+  Object.assign(properties, operands.properties);
+  const required: string[] = ["action", ...operands.required];
   for (const flag of contract.flags) {
     const propertyName = extensionSchemaPropertyNameFromFlag(flag);
     if (!propertyName || properties[propertyName] !== undefined) {
@@ -1672,6 +1697,13 @@ function mergeExtensionFlagContract(
   }
 }
 
+/** Combine the operands of two commands with one action. A call runs the first of them, so names that differ do not tell which operand they mean. */
+function mergeExtensionOperands(existing: ExtensionCommandContract, incoming: ExtensionCommandContract): void {
+  const [known, added] = [existing, incoming].map((contract) => contract.arguments.map(({ name }) => name).join(" "));
+  if (known !== added) existing.operands_in_order = "optional";
+  if (incoming.arguments.length > existing.arguments.length) existing.arguments = incoming.arguments;
+}
+
 function mergeExtensionContractsByAction(
   contracts: ExtensionCommandContract[],
 ): ExtensionCommandContract[] {
@@ -1690,10 +1722,7 @@ function mergeExtensionContractsByAction(
     existing.command = [...new Set([existing.command, contract.command])]
       .sort((left, right) => left.localeCompare(right))
       .join("|");
-    existing.arguments =
-      existing.arguments.length >= contract.arguments.length
-        ? existing.arguments
-        : contract.arguments;
+    mergeExtensionOperands(existing, contract);
     const flagKeys = new Set(
       existing.flags.map((flag) => `${flag.flag}|${flag.short ?? ""}`),
     );

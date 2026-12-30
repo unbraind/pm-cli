@@ -751,5 +751,5 @@ Only aged `committed` or `compensated` journals are removed. `applying`, `compen
 
 Before releasing merge-contract changes, validate the packed package in a temporary Git repository: initialize pm, install the merge contract, create one base item, branch twice, append disjoint metadata/history on both branches, merge, and run the strict validation commands above. Include a same-key conflict case and prove Git leaves it unresolved while the output remains parseable.
 
-The [packed first-run matrix](PACKED_FIRST_RUN.md) exercises the installed
+The [packed first-run matrix](https://github.com/unbraind/pm-cli/blob/main/docs/PACKED_FIRST_RUN.md) (repository-only, excluded from npm) exercises the installed
 README workflow, a real comment/history merge, and MCP on supported platforms.

@@ -78,9 +78,11 @@ import {
 import { createExtensionCommandSdk } from "./extension-command-context.js";
 import {
   collectExtensionFlagDefinitionsForCommand,
+  isDirectOptionName,
   normalizeDirectExtensionCommandOptions,
 } from "./extension/command-options.js";
 import { resolveDirectExtensionOptionPolicy } from "./extension/native-command-options.js";
+import { readPackageActionInput } from "./extension/action-operands.js";
 import {
   type ExtensionCommandOptions,
   type ExtensionCommandResult
@@ -3266,15 +3268,27 @@ async function dispatchActiveExtensionAction(
   const commandPath = normalizeCommandPath(command);
   // pm-gh1665: a direct caller's CLI spelling (`status-filter`) folds into the handler key and
   // receives the same defaults and coercion as CLI dispatch, through the shared normalizer.
+  const flags = collectExtensionFlagDefinitionsForCommand(active.registrations, commandPath);
+  const policy = resolveDirectExtensionOptionPolicy(commandPath);
+  const input = readPackageActionInput({
+    action,
+    command: commandPath,
+    // The last registration of a command is the one that runs and is published.
+    declared: active.registrations.commands.filter((entry) => normalizeCommandPath(entry.command) === commandPath).at(-1)?.arguments ?? [],
+    isOption: (name) => isDirectOptionName(name, flags, policy),
+    takesAnyOption: flags.length === 0,
+    args,
+    options,
+  });
   const handlerOptions = normalizeDirectExtensionCommandOptions(
-    extensionOptionsFromArgs(args, options),
-    collectExtensionFlagDefinitionsForCommand(active.registrations, commandPath),
+    extensionOptionsFromArgs(input.args, input.options),
+    flags,
     commandPath,
-    resolveDirectExtensionOptionPolicy(commandPath),
+    policy,
   );
   const handlerResult = await runActiveCommandHandler({
     command: commandPath,
-    args: readStringArray(options.args ?? args.args),
+    args: input.operands,
     options: handlerOptions,
     global: { ...global, author: extensionAuthor },
     pm_root: active.pmRoot,

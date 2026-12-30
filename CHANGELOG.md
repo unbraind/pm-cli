@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Unsetting a schema field that stores the item type crashes the update ([pm-unset-type-crash](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-unset-type-crash.toon))
+
 ### Changed (SDK contract)
 
 - The guard against an older pm takes noun-first commands and operand text for reads: An older pm ran every extension command that core did not know in a project that pins a newer pm → It runs only extension commands that declare read_only or read_output; every other one is refused as a write. Migrate: Add read_only: true to the registration of commands that only read. Users run the command through the project own pm, or set PM_ALLOW_STALE_CLI=1 once for a recovery ([pm-1o4d8t](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-1o4d8t.toon))
@@ -20,6 +24,7 @@
 
 ### Fixed
 
+- pm_run ignores the operands that pm contracts publishes for package actions ([pm-gh1940](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1940.toon))
 - Command line tools of an installed package point into the deleted download folder ([pm-package-bin-links](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-package-bin-links.toon))
 - An installed pm blames any 'is not a function' error on a broken install ([pm-torn-install-maps](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-torn-install-maps.toon))
 - pm workspace snapshot create refuses every tracker with an installed package ([pm-snapshot-package-links](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-snapshot-package-links.toon))

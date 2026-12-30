@@ -15,6 +15,35 @@ Set `PM_MCP_PROFILE` for the `pm-mcp` process:
 
 An activated extension command makes `pm_run` discoverable outside a custom profile. Its action is added to the live `pm_run` action enumeration. Custom profiles remain exact allowlists.
 
+## Operands of package commands
+
+`pm contracts --command "<command>" --full` publishes the inputs of a package
+action. Each operand the command declares in `arguments` has a property of its
+name, and `pm_run`, `PmClient.run()` and `runAction()` take it by that name
+([pm-gh1940](../.agents/pm/issues/pm-gh1940.toon)):
+
+```json
+{ "action": "http-missing", "item": "demo-task" }
+```
+
+- The handler gets the operands in the order they are declared, as on the command
+  line, and not as options as well. Only a command without any option, whose
+  handler gets every name as an option, keeps them there too.
+- `args` holds all operands in order instead: `{ "action": "http-missing", "args": ["demo-task"] }`.
+  When it is given, no operand is read by name.
+- Some names already mean something: `path`, `author`, `args`, `force` or
+  `outputLimit` to pm itself, and the name of an option to the command. A command
+  with an operand of such a name takes its operands as `args`; its contract lists
+  `args` instead of the names and says `operands_in_order` (`required`, or `optional`
+  where the command can do without them).
+- An operand that a call names is refused with `missing_required_argument` and its
+  name when it is needed and missing, or left out before a later one, which would
+  move into its place. With `args`, and for a command that takes only `args`, the
+  command itself says what is missing.
+
+Package authors get this for every operand they declare; a handler that is called
+over MCP needs no way of its own to read them.
+
 ## Progressive discovery
 
 Modern clients may negotiate `dev.unbrained.pm/progressive-tool-discovery`. Their initial `tools/list` response is the stable five-tool entry catalog, and `pm_discover` expands authorized tools by intent, family, and tier under explicit row and token ceilings. Unnegotiated and initialize-era clients retain the full selected profile.
