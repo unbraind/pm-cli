@@ -66,8 +66,6 @@ export interface ExtensionCopyPlan {
   largest_directories: { path: string; entries: number }[];
   /** Present when the copy holds exactly the files that `npm pack` lists, and not a snapshot of the directory. */
   npm_pack?: {
-    /** Packages that npm bundles from `node_modules`. */
-    bundled: string[];
     /** Top-level entries of the directory without a published file, at most twenty. */
     left_out: string[];
   };
@@ -157,16 +155,20 @@ interface LocalDirectoryCopy {
   receipt: Pick<ExtensionInstallPlan, "skipped_dependencies" | "whole_directory">;
 }
 
-/** Plan the copy of a local directory: the files npm publishes from it, or the directory as it is. */
+/**
+ * Plan the copy of a local directory: the files npm publishes from it, or the directory as
+ * it is. A package that bundles dependencies is always copied as it is, because their links
+ * and executables below `node_modules` are not in npm's list.
+ */
 async function planLocalDirectoryCopy(packageRoot: string, directory: string, destination: string, options: ExtensionCopyPlanOptions | undefined, listFiles: typeof listPublishedFiles): Promise<LocalDirectoryCopy> {
   const dependencies = await resolveDirectoryDependencyScope(packageRoot, directory, options);
-  const answer = dependencies.whole || await isInstallInPlace(directory, destination) ? undefined : await listFiles(packageRoot, directory, options?.signal);
-  const published = answer !== undefined && "published" in answer && archivesWhatItNeeds(answer.published, dependencies) ? answer.published : undefined;
+  const answer = dependencies.bundled || await isInstallInPlace(directory, destination) ? undefined : await listFiles(packageRoot, directory, options?.signal);
+  const published = answer !== undefined && "published" in answer ? answer.published : undefined;
   const copyOptions = withDependencyPolicy(options, !dependencies.bundled);
   const copy = published === undefined
     ? await planExtensionDirectoryCopy(directory, destination, copyOptions)
     : await planPublishedCopy(directory, destination, published, copyOptions);
-  const lacksDependencies = published !== undefined && dependencies.runtime.some((name) => !published.bundled.includes(name));
+  const lacksDependencies = published !== undefined && dependencies.archived;
   return { copy, published, lacksDependencies, receipt: { ...skippedRuntimeDependencies(copy, dependencies), ...wholeDirectoryReason(answer) } };
 }
 
@@ -183,15 +185,6 @@ function packedAlternative(packageRoot: string, scope: "project" | "global"): No
 /** Whether a directory is its own destination, so that nothing is copied. */
 async function isInstallInPlace(directory: string, destination: string): Promise<boolean> {
   return areDirectoriesEquivalent(await fs.realpath(directory), await resolveCanonicalExtensionInstallDestination(destination));
-}
-
-/**
- * Whether the published files hold every runtime dependency the package bundles any of.
- * npm installs the others beside an archive, which a directory install does not do, so
- * such a directory is copied with its whole `node_modules`.
- */
-function archivesWhatItNeeds(published: PublishedFiles, dependencies: DependencyScope): boolean {
-  return !dependencies.bundled || dependencies.runtime.every((name) => published.bundled.includes(name));
 }
 
 /** Say why a package that has a name and a version is copied as a directory. */
@@ -216,7 +209,7 @@ function prefersPackedArchive({ copy }: ExtensionInstallPlan, lacksDependencies:
 async function resolveDirectoryDependencyScope(packageRoot: string, directory: string, options: ExtensionCopyPlanOptions | undefined): Promise<DependencyScope> {
   options?.signal?.throwIfAborted();
   const declared = await readPackageDependencyScope(packageRoot, directory);
-  return options?.skipDependencies === false || isInstallBackup(await fs.realpath(directory)) ? { ...declared, bundled: true, whole: true } : declared;
+  return options?.skipDependencies === false || isInstallBackup(await fs.realpath(directory)) ? { ...declared, bundled: true } : declared;
 }
 
 /** Refuse an incomplete snapshot, naming the directories that hold most of what was counted and the packed route. */
@@ -248,8 +241,8 @@ function manifestKeys(value: unknown): string[] {
 interface DependencyScope {
   /** The package or the caller keeps `node_modules`. */
   bundled: boolean;
-  /** The caller or a retained backup asks for the directory as it is, whatever npm would publish. */
-  whole?: true;
+  /** An archive install brings some of them: npm installs every one but the peers. */
+  archived: boolean;
   /** Declared runtime dependencies, without the pm host that every install links. */
   runtime: string[];
 }
@@ -262,11 +255,11 @@ function isInstallBackup(directory: string): boolean {
 /** Join the dependency declarations of the package root and of an extension directory with its own manifest. */
 async function readPackageDependencyScope(packageRoot: string, directory: string): Promise<DependencyScope> {
   const scopes = await Promise.all([...new Set([packageRoot, directory].map((entry) => path.resolve(entry)))].map(readManifestDependencies));
-  return { bundled: scopes.some((scope) => scope.bundled), runtime: [...new Set(scopes.flatMap((scope) => scope.runtime))] };
+  return { bundled: scopes.some((scope) => scope.bundled), archived: scopes.some((scope) => scope.archived), runtime: [...new Set(scopes.flatMap((scope) => scope.runtime))] };
 }
 
 /** Read whether one manifest bundles its dependencies, and which runtime ones it declares. */
-async function readManifestDependencies(packageRoot: string): Promise<Omit<DependencyScope, "whole">> {
+async function readManifestDependencies(packageRoot: string): Promise<DependencyScope> {
   let manifest: Record<string, unknown> = {};
   try {
     const raw = await readOptionalRegularFile(path.join(packageRoot, "package.json"));
@@ -276,9 +269,11 @@ async function readManifestDependencies(packageRoot: string): Promise<Omit<Depen
     // An unreadable or malformed manifest declares nothing; the installer reports it where it needs the manifest.
   }
   const bundle = manifest.bundleDependencies ?? manifest.bundledDependencies;
+  const names = (...members: unknown[]): string[] => members.flatMap(manifestKeys).filter((name) => name !== PM_CLI_PACKAGE_NAME);
   return {
     bundled: bundle === true || (Array.isArray(bundle) && bundle.length > 0),
-    runtime: [manifest.dependencies, manifest.optionalDependencies, manifest.peerDependencies].flatMap(manifestKeys).filter((name) => name !== PM_CLI_PACKAGE_NAME),
+    archived: names(manifest.dependencies, manifest.optionalDependencies).length > 0,
+    runtime: names(manifest.dependencies, manifest.optionalDependencies, manifest.peerDependencies),
   };
 }
 
@@ -309,8 +304,8 @@ export function describeLeftOutFiles(plan: ExtensionInstallPlan | undefined): st
 export function describeSkippedDependencies(plan: ExtensionInstallPlan | undefined): string[] {
   if (plan?.skipped_dependencies === undefined) return [];
   const reason = plan.copy.copy_scope === "nested_filtered_snapshot" ? "an install into the package's own directory never copies node_modules"
-    : plan.copy.npm_pack === undefined ? "a directory install leaves out node_modules; declare bundleDependencies to copy it"
-    : "a directory install leaves out node_modules; npm pack the package and install the archive, which installs them, or declare bundleDependencies";
+    : plan.copy.npm_pack === undefined || plan.packed_alternative === undefined ? "a directory install leaves out node_modules; declare bundleDependencies to copy it"
+    : "a directory install leaves out node_modules; npm pack the package and install the archive, which installs all but peer dependencies, or declare bundleDependencies";
   return [`extension_dependencies_not_copied:${plan.skipped_dependencies.join(",")}: ${reason}.`];
 }
 
@@ -367,11 +362,10 @@ async function planPublishedCopy(sourceDirectory: string, destinationDirectory: 
   plan.directories = copied.length;
   plan.development_entries += copied.filter(isDevelopmentEntry).length;
   plan.largest_directories = largestDirectories(topLevel);
-  // An install into the package's own directory copies no dependencies, also none that npm bundles.
   plan.skips_dependencies = !copied.some((folder) => folder.includes("node_modules"));
   plan.excluded_dependency_trees = names.includes("node_modules") && !copied.some((folder) => folder[0] === "node_modules") ? 1 : 0;
   const leftOut = names.filter((name) => name !== ".git" && !published.files.has(name) && !published.folders.has(name)).sort();
-  plan.npm_pack = { bundled: [...published.bundled], left_out: leftOut.slice(0, 20) };
+  plan.npm_pack = { left_out: leftOut.slice(0, 20) };
   return plan;
 }
 

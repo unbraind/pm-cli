@@ -116,63 +116,63 @@ describe("the continuation a package command declares (GH-1913)", () => {
     expect(slice).toMatchObject({ has_more: true, next_cursor: ids(slice).at(-1) });
   });
 
-  it("keeps the cursor through a hook that leaves the rows as they are, and drops it when one changes them", async () => {
-    let change = (page: Page): Page => page;
+  it("keeps the cursor through a hook while the page holds the rows of the command in their order, and only then", async () => {
+    // pm hands a hook a copy of the page. Only a package whose hook kept what its own command returned reaches those rows.
+    let own: Page = {};
+    let hook = (_copy: Page): unknown => undefined;
     await activate((api) => {
-      api.registerCommand({ name: "demo rows", read_output: { row_keys: ["payload.rows"], continuation }, run });
-      api.registerService("output_format", ({ payload }) => change((payload as { result: Page }).result));
+      api.registerCommand({ name: "demo rows", read_output: { row_keys: ["payload.rows"], continuation: { option: "after", row_field: "seq" } }, run });
+      api.registerCommand({ name: "demo top", read_output: { row_keys: ["rows"], continuation }, run });
+      api.registerService("output_format", ({ payload }) => hook((payload as { result: Page }).result));
     });
-    const print = (): Page => JSON.parse(formatOutput({ payload: { rows: [{ id: "a" }, { id: "b" }, { id: "c" }] } }, { command: "demo rows", commandOptions: { outputLimit: 2 }, json: true })) as Page;
     const rowsOf = (page: Page): Row[] => (page.payload as { rows: Row[] }).rows;
-    change = (page) => ({ ...page, payload: { rows: rowsOf(page).map((row) => ({ ...row, seen: true })) } });
-    expect(print()).toMatchObject({ next_cursor: "b", payload: { rows: [{ id: "a", seen: true }, { id: "b", seen: true }] } });
-    for (const changed of [
-      (page: Page): Page => ({ ...page, payload: { rows: rowsOf(page).reverse() } }),
-      (page: Page): Page => { rowsOf(page).reverse(); return page; },
-      (page: Page): Page => ({ ...page, payload: { rows: rowsOf(page).slice(1).concat({ id: "d" }, { id: "e" }) } }),
-      (page: Page): Page => ({ ...page, payload: { rows: rowsOf(page).map((row) => Object.defineProperty({ ...row }, "id", { get: () => row.id, enumerable: true })) } }),
-      (page: Page): Page => Object.defineProperty({ ...page }, "payload", { get: () => page.payload, enumerable: true }),
+    const print = (page: Row = {}, command = "demo rows"): Page => {
+      own = { payload: { rows: [{ seq: 1, id: "a" }, { seq: 2, id: "b" }, { seq: 3, id: "c" }] }, ...page };
+      return JSON.parse(formatOutput(own, { command, commandOptions: { outputLimit: 2 }, json: true })) as Page;
+    };
+    // Whatever such a hook writes into a row or beside the rows, the cursor names the same row of the command.
+    for (const kept of [
+      (): unknown => undefined,
+      (): unknown => ({ handled: false }),
+      (): unknown => ({ ...own, note: "x" }),
+      (): unknown => ({ ...own, payload: { rows: [...rowsOf(own)] } }),
+      (): unknown => { rowsOf(own).forEach((row) => Object.assign(row, { seen: true, id: "same", late: new Date(0) })); return own; },
     ]) {
-      change = changed;
+      hook = kept;
+      expect(print().next_cursor, kept.toString()).toBe("2");
+    }
+    for (const changed of [
+      (copy: Page): unknown => ({ ...copy, note: "x" }),
+      (copy: Page): unknown => ({ ...copy, payload: { rows: rowsOf(copy).reverse().map((row, index) => ({ ...row, seq: index + 1 })) } }),
+      (): unknown => { rowsOf(own).reverse(); return own; },
+      (): unknown => { rowsOf(own).reverse().forEach((row, index) => { row.seq = index + 1; }); return own; },
+      (): unknown => ({ ...own, payload: { rows: rowsOf(own).slice(1) } }),
+      (): unknown => { rowsOf(own)[1]!.seq = 9; return own; },
+      (): unknown => { Object.defineProperty(rowsOf(own)[1], "seq", { get: () => 2, enumerable: true }); return own; },
+      (): unknown => { const { payload } = own; return Object.defineProperty({ ...own }, "payload", { get: () => payload, enumerable: true }); },
+    ]) {
+      hook = changed;
       expect(print(), changed.toString()).not.toHaveProperty("next_cursor");
+    }
+    // A cursor field that only the hook wrote says nothing to the command.
+    hook = () => { rowsOf(own).forEach((row, index) => { row.seq = index + 1; }); return own; };
+    expect(print({ payload: { rows: [{ id: "a" }, { id: "b" }, { id: "c" }] } })).not.toHaveProperty("next_cursor");
+    // A hook that drops the receipt of an earlier budget does not make the page whole again.
+    hook = () => { const { output_budget_truncation: _receipt, ...rest } = own; return rest; };
+    expect(print().next_cursor).toBe("2");
+    expect(print({ output_budget_truncation: { compacted_row_paths: ["side"] } })).not.toHaveProperty("next_cursor");
+    // Another spelling of the command reads the same declaration on both sides of the hook.
+    for (const command of ["demo top", "demo  Top"]) {
+      const top = { rows: [{ id: "a" }, { id: "b" }, { id: "c" }] };
+      hook = () => undefined;
+      expect(print(top, command).next_cursor, command).toBe("b");
+      hook = () => { (own.rows as Row[]).reverse(); return own; };
+      expect(print(top, command), command).not.toHaveProperty("next_cursor");
     }
   });
 });
 
 describe("a declared continuation beside other parts of a page", () => {
-  it("notices a hook that puts the rows in another order and numbers them again", async () => {
-    let change = (rows: Row[]): Row[] => rows;
-    await activate((api) => {
-      api.registerCommand({ name: "demo rows", read_output: { row_keys: ["rows"], continuation: { option: "after", row_field: "seq" } }, run });
-      api.registerService("output_format", ({ payload }) => {
-        const { result } = payload as { result: { rows: Row[] } };
-        return { ...result, rows: change(result.rows) };
-      });
-    });
-    const print = (rows: unknown[]): Page => JSON.parse(formatOutput({ rows }, { command: "demo rows", commandOptions: { outputLimit: 2 }, json: true })) as Page;
-    const renumber = (rows: Row[]): Row[] => [...rows].reverse().map((row, index) => ({ ...row, seq: index + 1 }));
-    const nested = (at: number): Row => ({ seq: at, item: { id: `item-${at}`, tags: ["x", at], at: null } });
-    for (const rows of [[{ id: "a", seq: 1 }, { id: "b", seq: 2 }, { id: "c", seq: 3 }], [nested(1), nested(2), nested(3)]]) {
-      change = (page) => page.map((row) => ({ ...structuredClone(row), added: true }));
-      expect(print(rows).next_cursor).toBe("2");
-      change = renumber;
-      expect(print(rows)).not.toHaveProperty("next_cursor");
-    }
-    // Rows whose data cannot be told without running code, or lies too deep to compare, count as changed.
-    change = (page) => page;
-    const deep = (levels: number): Row => (levels === 0 ? {} : { inner: deep(levels - 1) });
-    const hidden = Object.defineProperty({ seq: 1 }, "late", { get: () => 1, enumerable: true });
-    const classless = Object.assign(Object.create(null) as Row, { seq: 1, data: [undefined, 1n, true] });
-    expect(print([classless, nested(2), nested(3)].map((row) => ({ ...row, data: 1 }))).next_cursor).toBe("2");
-    for (const data of [new Date(0), Object.assign([1], { length: 2 }), () => 0, Object.assign(() => 0, { toString: null }), Symbol("s"), new Map()]) {
-      expect(print([nested(1), nested(2), { seq: 3, data }]), typeof data).not.toHaveProperty("next_cursor");
-    }
-    for (const rows of [["text", nested(2), nested(3)], [hidden, nested(2), nested(3)], [{ seq: 1, data: deep(20) }, nested(2), nested(3)], [new Proxy(nested(1), {}), nested(2), nested(3)], [{ seq: 1, data: new Proxy({}, {}) }, nested(2), nested(3)]]) {
-      expect(print(rows)).not.toHaveProperty("next_cursor");
-    }
-    expect(print([{ seq: 1, data: deep(5) }, nested(2), nested(3)]).next_cursor).toBe("2");
-  });
-
   it("goes on through a collection that is called like metadata, with cursors of the SDK", async () => {
     await activate((api) => {
       api.registerCommand({ name: "demo filters", read_output: { row_keys: ["filters"], continuation: { option: "after", row_field: "cursor" } }, run });
@@ -222,6 +222,11 @@ describe("a declared continuation beside other parts of a page", () => {
       expect(page).toMatchObject({ rows: [{ title: "first" }], applied_bound: { recovery: { sdk: { outputLimit: 2 } } } });
       expect(page).not.toHaveProperty("next_cursor");
     }
+    // A field that throws takes the cursor away and not the page, which can still render.
+    const lazy = Object.defineProperties({}, { id: { get: () => { throw new Error("not loaded"); }, enumerable: true }, toJSON: { value: () => ({ title: "first" }) } });
+    expect(JSON.parse(formatOutput({ rows: [lazy, { id: "b" }] }, { command: "demo rows", commandOptions: { outputLimit: 1 }, json: true }))).toMatchObject({ rows: [{ title: "first" }], has_more: true });
+    // A value that an earlier read shortened names no row.
+    expect(deliver("demo rows", { outputLimit: 1 }, { rows: [{ id: `${"x".repeat(240)}\u2026[+1961 chars]` }, { id: "b" }] })).not.toHaveProperty("next_cursor");
   });
 
   it("leaves a page alone that an earlier budget cut, and a resumed one of a command without the declaration", async () => {

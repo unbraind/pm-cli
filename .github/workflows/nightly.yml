@@ -19,7 +19,8 @@ jobs:
       contents: read
       issues: write # Scheduled failure alert
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # The limit ends a job that hangs. The same macOS shard takes 8 to 18 minutes depending on its runner (pm-macos-nightly-limit).
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 35 || 20 }}
     strategy:
       fail-fast: false
       matrix:

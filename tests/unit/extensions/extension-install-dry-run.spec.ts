@@ -101,7 +101,7 @@ describe("package install dry run", () => {
       await fs.writeFile(path.join(source, "package.json"), JSON.stringify({ name: "plan-demo", version: "1.0.0", type: "module" }));
       const client = new PmClient({ pmRoot: context.pmPath });
       const result = await client.packageInstall(source, { project: true, dryRun: true });
-      expect(result.details).toMatchObject({ installed: false, activated: false, dry_run: true, install_plan: { source_mode: "directory", copy: { complete: true, files: 4, npm_pack: { bundled: [], left_out: [] } } } });
+      expect(result.details).toMatchObject({ installed: false, activated: false, dry_run: true, install_plan: { source_mode: "directory", copy: { complete: true, files: 4, npm_pack: { left_out: [] } } } });
       // The directory install takes the files of the archive, so packing first gains nothing.
       expect(result.details.install_plan).not.toHaveProperty("packed_alternative");
       const destination = result.details.install_plan!.copy.destination_directory;

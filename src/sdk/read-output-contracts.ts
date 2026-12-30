@@ -3499,9 +3499,16 @@ function rebaseDeclaredCursor(projected: Record<string, unknown>, state: ReadOut
   return true;
 }
 
-/** The cursor in a row's own field. One that is not enumerable is no part of the delivered data, so it is not even read. */
+/**
+ * The cursor in a row's own field. One that is not enumerable is no part of the delivered
+ * data and is not read; one that throws holds no cursor, as the page can still render.
+ */
 function ownRowCursor(row: unknown, field: string): string | undefined {
-  return isRecord(row) && Object.prototype.propertyIsEnumerable.call(row, field) ? declaredCursorValue(row[field]) : undefined;
+  try {
+    return isRecord(row) && Object.prototype.propertyIsEnumerable.call(row, field) ? declaredCursorValue(row[field]) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The rows of the collection a declaration names; an object map has no order a cursor could follow. */

@@ -3,7 +3,7 @@
  *
  * Asks npm which files of a package folder it would publish, so that an install from the
  * folder and one from its archive give the same managed copy (GH-1883). npm decides it
- * alone: its rules for `files`, ignore files and bundled packages are not repeated here.
+ * alone: its rules for `files` and ignore files are not repeated here.
  */
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
@@ -20,8 +20,6 @@ export interface PublishedFiles {
   readonly files: ReadonlySet<string>;
   /** Every folder that holds one of them, at any depth. */
   readonly folders: ReadonlySet<string>;
-  /** Packages that npm bundles from the `node_modules` of this folder; those of a package root above it are not in the selection. */
-  readonly bundled: readonly string[];
 }
 
 /** What npm said about a folder: its files, or a reason why the whole folder is copied. */
@@ -59,31 +57,34 @@ async function readJsonObject(file: string): Promise<Record<string, unknown>> {
   }
 }
 
-/** The files and bundled packages of npm's receipt, an array of one or, since npm 12, an object with one name. */
-function readReceipt(stdout: string): { files: string[]; bundled: string[] } | undefined {
+/** The files of npm's receipt, an array of one or, since npm 12, an object with one name. */
+function readReceipt(stdout: string): string[] | undefined {
   let receipts: unknown[];
   try {
     receipts = Object.values(JSON.parse(stdout) as object);
   } catch {
     return undefined;
   }
-  const receipt = receipts.length === 1 ? receipts[0] as { files?: unknown; bundled?: unknown } | null : undefined;
+  const receipt = receipts.length === 1 ? receipts[0] as { files?: unknown } | null : undefined;
   if (!Array.isArray(receipt?.files)) return undefined;
   const files = receipt.files.map((file: { path?: unknown } | null) => file?.path);
-  if (files.length === 0 || !files.every((file): file is string => typeof file === "string" && file.length > 0)) return undefined;
-  const bundled = Array.isArray(receipt.bundled) ? receipt.bundled.filter((name): name is string => typeof name === "string") : [];
-  return { files, bundled };
+  return files.length > 0 && files.every(isFilePath) ? files : undefined;
+}
+
+/** Whether a listed path names a file below the package: relative, and without empty, `.` or `..` parts. */
+function isFilePath(file: unknown): file is string {
+  return typeof file === "string" && file.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 
 /** Keep the files below one folder of the package, named from there, with every folder that holds one. */
-function selectBelow(files: readonly string[], folder: string, bundled: readonly string[]): PublishedFiles {
+function selectBelow(files: readonly string[], folder: string): PublishedFiles {
   const prefix = folder === "" ? "" : `${folder}/`;
   const selected = new Set(files.filter((file) => file.startsWith(prefix)).map((file) => file.slice(prefix.length)));
   const folders = new Set<string>();
   for (const file of selected) {
     for (let end = file.lastIndexOf("/"); end > 0; end = file.lastIndexOf("/", end - 1)) folders.add(file.slice(0, end));
   }
-  return { files: selected, folders, bundled: folder === "" ? bundled : [] };
+  return { files: selected, folders };
 }
 
 /** The files an extension starts from: its manifest and the entry it names. */
@@ -109,7 +110,7 @@ export async function listPublishedFiles(packageRoot: string, extensionFolder: s
   const answer = await npm(["pack", ".", "--dry-run", "--json", "--ignore-scripts", "--workspaces=false", "--no-update-notifier", "--logs-max=0"], root!, signal).then(readReceipt, () => undefined);
   signal?.throwIfAborted();
   if (answer === undefined) return { whole_folder: "npm_unavailable", files: [] };
-  const published = selectBelow(answer.files, folder, answer.bundled);
+  const published = selectBelow(answer, folder);
   const missing = (await requiredFiles(extension!)).filter((file) => !published.files.has(file));
   return missing.length > 0 ? { whole_folder: "required_files", files: missing } : { published };
 }

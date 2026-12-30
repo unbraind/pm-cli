@@ -7,6 +7,7 @@ import type { ExtensionCommandReadOutput, RegisteredExtensionCommandDefinition }
 import { PmCliError } from "../../core/shared/errors.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { isNativeExtensionOutputCommand } from "../../core/extensions/read-output-contract.js";
+import { readCompactionMarker } from "../../core/shared/text-normalization.js";
 import { PM_READ_ROW_JQ_SELECTOR } from "../output-projection.js";
 import { LIFECYCLE_ROOTS, NATIVE_READ_SUBCOMMANDS } from "./surfaces.js";
 import { DISPATCH_NATIVE_HANDLER_RUNS, READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION } from "./provenance.js";
@@ -89,9 +90,9 @@ export function resolveDeclaredContinuation(command: string): DeclaredContinuati
   return definition?.continuation === undefined ? undefined : { path: definition.row_keys[0]!, rowField: definition.continuation.row_field };
 }
 
-/** The cursor a declared row field holds: a string with content or a whole number. */
+/** The cursor a declared row field holds: a string with content, which no earlier read shortened, or a whole number. */
 export function declaredCursorValue(value: unknown): string | undefined {
-  if (typeof value === "string") return value.length > 0 ? value : undefined;
+  if (typeof value === "string") return value.length > 0 && readCompactionMarker(value) === undefined ? value : undefined;
   return Number.isSafeInteger(value) ? String(value) : undefined;
 }
 

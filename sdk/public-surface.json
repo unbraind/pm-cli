@@ -9948,7 +9948,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ExtensionCopyPlan",
-          "signature": "export interface ExtensionCopyPlan { copy_scope: \"directory_snapshot\" | \"nested_filtered_snapshot\" | \"in_place\"; source_directory: string; destination_directory: string; files: number; bytes: number; directories: number; symlinks: number; other_entries: number; scanned_entries: number; excluded_entries: number; development_entries: number; complete: boolean; stop_reason: \"complete\" | \"entry_limit\" | \"depth_limit\"; max_entries: number; max_depth: number; skips_dependencies: boolean; excluded_dependency_trees: number; largest_directories: { path: string; entries: number; }[]; npm_pack?: { bundled: string[]; left_out: string[]; }; }"
+          "signature": "export interface ExtensionCopyPlan { copy_scope: \"directory_snapshot\" | \"nested_filtered_snapshot\" | \"in_place\"; source_directory: string; destination_directory: string; files: number; bytes: number; directories: number; symlinks: number; other_entries: number; scanned_entries: number; excluded_entries: number; development_entries: number; complete: boolean; stop_reason: \"complete\" | \"entry_limit\" | \"depth_limit\"; max_entries: number; max_depth: number; skips_dependencies: boolean; excluded_dependency_trees: number; largest_directories: { path: string; entries: number; }[]; npm_pack?: { left_out: string[]; }; }"
         },
         {
           "classification": "advanced_export",

@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: agent-ux,"area:extensions","area:packages","gh:1883"
 created_at: "2026-12-22T17:07:04.722Z"
-updated_at: "2026-12-30T23:04:01.154Z"
+updated_at: "2026-12-30T23:39:01.018Z"
 closed_at: "2026-12-30T23:04:00.408Z"
 completed_at: "2026-12-30T23:04:00.408Z"
 author: "harness:claude-code"
@@ -24,8 +24,10 @@ dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-f36y5u,related,"2026-12-22T19:50:58.865Z","harness:claude-code","cli:update:dep",detected
 comments[1]{created_at,author,text}:
   "2026-12-22T19:41:33.784Z","harness:claude-code","First tranche pm-f36y5u covers node_modules, the missing-dependency warning and the named directories. Still open: copying exactly the files npm pack would publish (the files list and npm ignore rules)."
-notes[1]{created_at,author,text}:
-  "2026-12-30T22:36:43.860Z","harness:claude-code","A directory install now takes the files that `npm pack --dry-run --json --ignore-scripts` lists. npm decides alone: neither its rules for `files` and ignore files nor the closure of bundled packages are repeated in pm. `npm-packlist` as a library was rejected: it needs Node 22.22.2 where pm supports 22.18, and brings `glob` and `minimatch` along. Asking npm costs about 0.35 s per local install.\n\nVerified with the built CLI, each package once from its directory and once from its archive, with a planted `node_modules` folder and an ignored log file:\n\n- all 13 packages of this repository: the same managed copy;\n- pm-starter, pm-csv, pm-github, pm-graph, pm-evidence and pm-http from the registry: the same files. Only `package.json` differs, because an archive install removes `devDependencies` from it.\n\nThe packages with runtime dependencies (pm-csv, pm-github, pm-evidence, pm-http) do not start from a directory. That is not new, the published 2026.12.30 behaves the same. The warning now names the archive, which installs the dependencies, and the plan offers the commands for it.\n\nWhere npm gives no list, or leaves out the manifest or the entry, the directory is copied as before and a warning says why."
+notes[1]{created_at,author,text,edited_at}:
+  "2026-12-30T22:36:43.860Z","harness:claude-code","A directory install now takes the files that `npm pack --dry-run --json --ignore-scripts` lists. npm decides alone, its rules for `files` and ignore files are not repeated in pm. A package that bundles dependencies is copied as before: npm's list holds neither the links nor the programs below `node_modules/.bin`, and rebuilding them would repeat what npm does. `npm-packlist` as a library was rejected: it needs Node 22.22.2 where pm supports 22.18, and brings `glob` and `minimatch` along. Asking npm costs about 0.35 s per local install.\n\nVerified with the built CLI, each package once from its directory and once from its archive, with a planted `node_modules` folder and an ignored log file:\n\n- all 13 packages of this repository: the same managed copy;\n- pm-starter, pm-csv, pm-github, pm-graph, pm-evidence and pm-http from the registry: the same files. Only `package.json` differs, because an archive install removes `devDependencies` from it.\n\nThe packages with runtime dependencies (pm-csv, pm-github, pm-evidence, pm-http) do not start from a directory. That is not new, the published 2026.12.30 behaves the same. The warning now names the archive, which installs the dependencies, and the plan offers the commands for it.\n\nWhere npm gives no list, or leaves out the manifest or the entry, the directory is copied as before and a warning says why.","2026-12-30T23:38:59.002Z"
+learnings[1]{created_at,author,text}:
+  "2026-12-30T23:39:01.018Z","harness:claude-code","When every review round finds something new about one case, here bundled packages, the case does not belong to the change. Leaving it as it was removed the findings and code."
 files[7]{path,scope,note}:
   src/sdk/extension.ts,project,install and warnings
   src/sdk/extension/install-plan.ts,project,plan of the published files

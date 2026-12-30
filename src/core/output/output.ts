@@ -1235,7 +1235,8 @@ interface PagedRows {
 
 /** Which rows a hook must leave as they are for the page to keep its cursor (GH-1913). */
 function resolvePagedRows(command: string | undefined): PagedRows {
-  const declared = resolveDeclaredContinuation(command ?? "");
+  // Resolved as the read layer resolves it, so both read one declaration whatever the spelling of the command is.
+  const declared = resolveDeclaredContinuation(resolveReadOutputSurface(command ?? "") ?? "");
   return declared === undefined ? { path: ["items"] } : { path: declared.path.split("."), rowField: declared.rowField };
 }
 
@@ -1264,6 +1265,8 @@ function snapshotPagedRows(page: unknown, paged: PagedRows): PagedRowSnapshot {
   // an accessor or a proxy cannot be compared without running it: it is
   // unverifiable, and the page counts as changed (Codex review rounds 14 and
   // 33 of PR #1869).
+  // A page an earlier budget cut gets no cursor from a declaration, also when a hook removes the receipt that says so.
+  if (paged.rowField !== undefined && Object.hasOwn(record, "output_budget_truncation")) return { rows: [], cursor: undefined, unreadable: true };
   const cursorSlot = snapshotDataSlot(record, "next_cursor");
   let itemsSlot: ReturnType<typeof snapshotDataSlot> = { value: record };
   for (const name of paged.path) if (itemsSlot.accessor !== true) itemsSlot = snapshotDataSlot(itemsSlot.value, name);
@@ -1300,7 +1303,10 @@ function snapshotRowId(items: readonly unknown[], index: number, rowField: strin
   // array index through its prototype, which this snapshot never reads
   // (Greptile review of PR #1869).
   if (!("value" in row)) return Symbol("unverifiable row");
-  if (rowField !== undefined) return snapshotRowData(row.value);
+  if (rowField !== undefined) {
+    const field = snapshotDataSlot(row.value, rowField);
+    return { row: row.value, cursor: field.accessor === true ? Symbol("unverifiable cursor field") : field.value } satisfies DeclaredRow;
+  }
   const own = snapshotDataSlot(row.value, "id");
   if (own.accessor === true) return Symbol("unverifiable row id");
   if (typeof own.value === "string") return own.value;
@@ -1311,50 +1317,20 @@ function snapshotRowId(items: readonly unknown[], index: number, rowField: strin
   return typeof nested.value === "string" ? nested.value : undefined;
 }
 
-/** How deep a row is read to tell whether a hook changed it. */
-const ROW_DATA_DEPTH = 16;
-
 /**
- * A row of a declared continuation, field by field. Its cursor field alone would not
- * tell a page that a hook reordered and numbered again, so every field the command
- * returned counts. Undefined for a row that is no plain record of data.
+ * A row of a declared continuation with the value of its cursor field. The same row object
+ * with the same value is the row the command returned, whatever else a hook wrote into it,
+ * so the cursor after it is right by construction and no content has to be compared.
  */
-function snapshotRowData(row: unknown): ReadonlyMap<string, string | undefined> | undefined {
-  return !types.isProxy(row) && isPlainData(row) ? new Map(Object.keys(row).map((name) => [name, dataSignature(row, name, 0)])) : undefined;
+interface DeclaredRow {
+  readonly row: unknown;
+  readonly cursor: unknown;
 }
 
-/** The kinds of a value that is data by itself. */
-const PLAIN_VALUES: ReadonlySet<string> = new Set(["string", "number", "boolean", "bigint", "undefined"]);
-
-/**
- * A text that tells the data of one property from any other. Undefined for what is no
- * plain data: an accessor, a proxy, a function, an object of a class such as a date, an
- * array with holes, or a value nested too deep.
- */
-function dataSignature(owner: object, name: string, depth: number): string | undefined {
-  const { value, accessor } = snapshotDataSlot(owner, name);
-  if (accessor === true || depth === ROW_DATA_DEPTH) return undefined;
-  if (value === null || PLAIN_VALUES.has(typeof value)) return `${typeof value} ${String(value).length} ${String(value)}`;
-  const keys = isPlainData(value) ? Object.keys(value) : undefined;
-  const parts = keys?.map((key) => {
-    const signature = dataSignature(value as object, key, depth + 1);
-    return signature === undefined ? undefined : `${key.length} ${key} ${signature}`;
-  });
-  return parts === undefined || parts.includes(undefined) ? undefined : `${Array.isArray(value) ? "array" : "object"} ${parts.length} ${parts.join(" ")}`;
-}
-
-/** Whether a value is a plain record or an array without holes, which their enumerable properties describe in full. */
-function isPlainData(value: unknown): value is object {
-  if (typeof value !== "object" || value === null) return false;
-  if (Array.isArray(value)) return Object.keys(value).length === value.length;
-  const prototype: unknown = Object.getPrototypeOf(value);
-  return prototype === null || prototype === Object.prototype;
-}
-
-/** Whether a delivered row still has every field the command returned, with the same data. A hook may add fields. */
-function keepsRowData(before: unknown, after: unknown): boolean {
-  return before instanceof Map && after instanceof Map
-    && [...before as ReadonlyMap<string, string | undefined>].every(([name, signature]) => signature !== undefined && after.get(name) === signature);
+/** Whether a delivered row is the one the command returned, with the cursor it had. */
+function isSameDeclaredRow(before: unknown, after: unknown): boolean {
+  const [producer, delivered] = [before as DeclaredRow, after as DeclaredRow];
+  return producer.row === delivered.row && producer.cursor === delivered.cursor;
 }
 
 /**
@@ -1376,7 +1352,7 @@ function hookChangedPagedRows(producer: PagedRowSnapshot | undefined, delivered:
   // review, Codex review round 27 of PR #1869). A declared continuation is
   // rebased without a cursor of the page.
   if (paged.rowField === undefined && typeof readOutputProducerCursorSource({ next_cursor: producer.cursor }, commandOptions) !== "string") return false;
-  const isSameRow = paged.rowField === undefined ? Object.is : keepsRowData;
+  const isSameRow = paged.rowField === undefined ? Object.is : isSameDeclaredRow;
   return (
     after.rows.length !== producer.rows.length ||
     producer.rows.some((row, index) => !isSameRow(row, after.rows[index]))

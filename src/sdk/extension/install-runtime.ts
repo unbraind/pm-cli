@@ -224,10 +224,9 @@ const copyKeepingInnerLinks = async (
 };
 
 /**
- * Copy the files npm publishes, each to the path npm lists. A package manager may link a
- * bundled package to its store; an archive holds the files themselves, and so does the
- * copy, which then works without its source. A file that is gone by now fails the copy, as
- * the install would otherwise replace a working extension with an incomplete one.
+ * Copy the files npm publishes, each to the path npm lists. A file that is gone by now
+ * fails the copy, as the install would otherwise replace a working extension with an
+ * incomplete one.
  */
 const copyPublishedFiles = async (
   source: string,

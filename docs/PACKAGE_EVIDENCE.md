@@ -14,14 +14,14 @@ GitHub sources and reports logical file bytes, file/directory/link counts, and
 the copy policy.
 
 A local directory whose `package.json` has a name and a version installs the
-files `npm pack` would publish: the `files` list, npm's ignore files and its
-bundled packages apply, no package script runs, and the managed copy holds the files
+files `npm pack` would publish: the `files` list and npm's ignore files
+apply, no package script runs, and the managed copy holds the files
 its archive gives. Two things stay different: an archive install runs npm for the runtime
-dependencies, and it removes `devDependencies` from the copied `package.json`. Where a
+dependencies other than peers, and it removes `devDependencies` from the copied `package.json`. Where a
 directory install leaves runtime dependencies out, the plan offers the archive in
 `packed_alternative` ([pm-gh1883](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1883.toon);
 tracker record excluded from npm). `copy.npm_pack` is present then and names
-the `bundled` packages and the top-level entries that are `left_out`. Only the
+the top-level entries that are `left_out`. Only the
 published files count toward the scan limits. If the extension does not activate, the
 install names those entries in `extension_unpublished_files_left_out`.
 
@@ -34,8 +34,8 @@ development artifacts other than `.git` and `node_modules`:
 - one whose list leaves out the extension's `manifest.json` or entry
   (`"required_files"`, warning `extension_files_not_published:<files>`): its
   archive would not work, so name these files in `files` before publishing;
-- one that bundles only some of its runtime dependencies, because npm would
-  install the others beside an archive.
+- one that bundles dependencies, because npm's list holds neither the links nor the
+  executables below its `node_modules`.
 
 Migration: up to 2026.12.30 every local directory was a snapshot. A package that
 starts from a file its `files` list or an ignore file leaves out has to

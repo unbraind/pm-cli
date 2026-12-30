@@ -460,9 +460,9 @@ field of a row that holds a text or a whole number, and the command has to retur
 the rows behind that row, in the same order, when it gets the value. A field that
 an `--output-include` leaves out still counts. Where the last row has no such value,
 the rows are an object map, the limit cut another list as well, an earlier output
-budget cut the page, or a hook changed anything in a row but added fields, the page is
-treated as one without the declaration. With such a hook installed, a row also has to be
-plain data: no dates or other objects of a class, no functions, no getters. `pm contracts --command "<path>" --full` publishes it.
+budget cut the page, or a hook (a command-result override or an `output_format` service)
+replaced the page, it is treated as one without the declaration. A hook that declines or
+renders text leaves the cursor as it is. `pm contracts --command "<path>" --full` publishes it.
 
 A package path such as the `files export` of an exporter called `files` never has the
 read surface of the native command its first word names; other spellings of a command of
