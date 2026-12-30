@@ -2,13 +2,13 @@ id: pm-gh1948
 title: "GH-1948: an installed package keeps absolute links into its download folder when that folder is reached through a linked parent"
 description: "The install copy compares the target of a link as text with the resolved source folder, so a target spelled through a linked parent, as every temporary folder on macOS, is not led into the copy and breaks once the download is removed."
 type: Issue
-status: in_progress
+status: closed
 priority: 1
 tags[5]: "area:extensions","area:packages","gh:1948",macos,nightly
 created_at: "2026-12-30T16:10:17.104Z"
-updated_at: "2026-12-30T16:37:39.539Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#4e6d6f3e1a0763b47fc40173"
+updated_at: "2026-12-30T17:16:05.348Z"
+closed_at: "2026-12-30T17:16:00.587Z"
+completed_at: "2026-12-30T17:16:00.587Z"
 author: "harness:claude-code"
 estimated_minutes: 60
 acceptance_criteria: "An absolute link into the package leads into the copy when the source is reached through a linked parent, for a destination beside and inside the source; a Linux test covers both and fails without the change; links to what the copy leaves out, links out of the package and absolute paths that go back over a link are unchanged; the macOS nightly shard passes"
@@ -16,8 +16,9 @@ parent: pm-doxj
 risk: low
 confidence: 95
 severity: medium
+resolution: "The install copy recognizes the package folder by the place a link leads to, also through a linked parent, and keeps a link whose target the copy does not hold"
 expected_result: "An installed package works after its download folder is gone, whatever name that folder was reached by"
-actual_result: Absolute links into the package lead to the removed download folder when a parent folder is a link
+actual_result: "With a linked temporary folder, as on macOS, the spec of the nightly run fails twice on main and passes here; the files are readable after the source is gone"
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-2zjs0g,related,"2026-12-30T16:10:29.940Z","harness:claude-code","cli:update:dep",detected
   pm-f36y5u,related,"2026-12-30T16:10:29.940Z","harness:claude-code","cli:update:dep",detected
@@ -28,4 +29,13 @@ files[2]{path,scope}:
   tests/unit/extensions/extension-copy-safety.spec.ts,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test tests/unit/extensions/extension-copy-safety.spec.ts,project,"harness:claude-code","2026-12-30T16:20:32.378Z",local_mutation,fix/pinned-writes-startup-links
+close_reason: "Absolute links of an installed package lead into the copy, whatever name its folder was reached by"
+escape_class: nightly_regression
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1948
+  gate_id: extension-copy-safety
+  negative_control: "With a linked temporary folder, main fails the two link assertions of the nightly run and the change passes them; the new spec fails without the change in both ways to copy"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/extensions/extension-copy-safety.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: "## Observed\n\nAn install copies a package so that its links into itself lead into the copy. When the folder of the package is reached through a linked parent folder, an absolute link into the package keeps the path of the source. After the install removes the folder it downloaded, the link leads nowhere.\n\nmacOS shows it in every nightly run, because its temporary folder `/var` is a link to `/private/var`. It is the same on Linux: with a parent folder `alias` that links to `physical`, a link to `alias/source/lib` stays absolute, while the same link through `physical/source` becomes `lib`. Both ways to copy are concerned, the destination beside the source and inside it.\n\n## Cause\n\nThe copy runs on the resolved path of the source, and the target of a link is compared with it as text. A target that is spelled through the linked parent is not recognized as a part of the package.\n\n## Keep\n\nA link to something the copy does not hold keeps leading to its place, and an absolute path that goes back over a link stays as it is."

@@ -27,6 +27,7 @@ const PROBE = `export default { activate(api) {
   const write = ({ sdk }) => sdk.client.create({ type: "Task", title: "from the package" });
   api.registerCommand({ name: "probe declared", description: "Report", read_only: true, run: () => ({ ok: true }) });
   api.registerCommand({ name: "probe rows", description: "Rows", read_output: { row_keys: ["items"] }, run: () => ({ items: [] }) });
+  api.registerCommand({ name: "probe reading", description: "Report", read_only: true, run: async ({ sdk }) => ({ first: await sdk.client.list(), second: await sdk.client.list() }) });
   api.registerCommand({ name: "probe undeclared", description: "Report", run: () => ({ ok: true }) });
   api.registerCommand({ name: "probe untrue", description: "Report", read_only: true, run: write });
 } };
@@ -146,6 +147,8 @@ const READS: Readonly<Record<string, Call[]>> = {
   events: [{}],
   extension: [{ options: { explore: true } }],
   files: [{ id: "t-one" }, { options: { lookupPath: ["package.json"] } }],
+  "files-discover": [{ id: "t-one" }],
+  "files-lookup": [{ options: { paths: ["package.json"] } }],
   gc: [{ options: { dryRun: true } }],
   get: [{ id: "t-one" }],
   graph: [{ subcommand: "analyze" }],
@@ -251,8 +254,13 @@ describe("an SDK client of an older pm in a pinned project", () => {
 
   it("takes a package command at its word, but not for what it writes through the client", async () => {
     const before = await filesOf(pinned);
-    const client = new PmClient({ pmRoot: trackerOf(pinned), cwd: pinned });
+    const warnings: ProjectRuntimeCompatibilityWarning[] = [];
+    const client = new PmClient({ pmRoot: trackerOf(pinned), cwd: pinned, onRuntimeWarning: (warning) => warnings.push(warning) });
     await expect(client.run("probe-declared" as never)).resolves.toMatchObject({ ok: true });
+    warnings.length = 0;
+    // The command and its two reads meet the same pin, which the caller hears about once.
+    await expect(client.run("probe-reading" as never)).resolves.toHaveProperty("second");
+    expect(warnings).toHaveLength(1);
     await expect(client.run("probe-rows" as never)).resolves.toMatchObject({ items: [] });
     await expect(client.run("probe-undeclared" as never)).rejects.toMatchObject(refusal);
     await expect(client.run("probe-untrue" as never)).rejects.toMatchObject(refusal);
