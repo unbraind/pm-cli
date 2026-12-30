@@ -177,6 +177,11 @@ describe("a workspace document changed outside pm", () => {
       expect(await resolveHistorySubject(pmPath, "_workspace", settings, typeRegistry.type_to_folder)).toMatchObject({ id: "_workspace", located: null });
       await runWithExactItemLookup(pmPath, "_WORKSPACE", async () => {
         await expect(resolveHistorySubject(pmPath, "_WORKSPACE", settings, typeRegistry.type_to_folder)).rejects.toThrow("not found");
+        // A file system that ignores case finds the file under every spelling.
+        const exists = vi.spyOn(fsUtils, "pathExists").mockImplementation(async (target) => path.basename(target) === "_WORKSPACE.jsonl");
+        await expect(resolveHistorySubject(pmPath, "_WORKSPACE", settings, typeRegistry.type_to_folder)).rejects.toThrow("not found");
+        expect(exists).toHaveBeenCalledWith(expect.stringContaining("_WORKSPACE.jsonl"));
+        exists.mockRestore();
       });
       expect(await runHistoryCompact("_workspace", { before: "2", message: "short" }, global)).toMatchObject({ id: "_workspace" });
       await appendFile(getWorkspaceHistoryPath(pmPath), '{"ts":"2026-');

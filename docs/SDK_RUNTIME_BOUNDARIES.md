@@ -53,8 +53,10 @@ const pm = new PmClient({ pmRoot, onRuntimeWarning: (warning) => log.warn(warnin
 ```
 
 A program that loads the SDK the project pins never meets the refusal. The
-functions behind the client, such as `runCreate`, judge nothing; a host that calls
-them directly uses `assertProjectRuntimeCompatibility` first.
+functions behind the client, such as `runCreate`, judge nothing. A host that calls
+them directly asks first with `admitTracker(pmRoot, { writes: true })`, or with
+`writes: false` for a read; `runWithRuntimeWarnings(receive, call)` hands it the
+warnings of a call once that has ended.
 
 The pin that counts belongs to the tracker a command acts on, not to the folder
 it runs in. The CLI finds that tracker as every command does (`--pm-path`, then

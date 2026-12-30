@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[3]: "area:mcp","area:sdk",runtime-compatibility
 created_at: "2026-12-30T00:52:49.758Z"
-updated_at: "2026-12-30T17:21:01.019Z"
+updated_at: "2026-12-30T17:49:21.137Z"
 closed_at: "2026-12-30T17:16:04.111Z"
 completed_at: "2026-12-30T17:16:04.111Z"
 author: "harness:claude-code"
@@ -24,19 +24,24 @@ dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-1o4d8t,discovered_from,"2026-12-30T00:52:49.758Z","harness:claude-code","cli:create:dep",detected
   pm-gh1917,related,"2026-12-30T02:14:06.649Z","harness:claude-code","cli:update:dep",detected
   pm-rjcxnk,related,"2026-12-30T02:14:06.649Z","harness:claude-code","cli:update:dep",detected
-comments[3]{created_at,author,text}:
+comments[4]{created_at,author,text}:
   "2026-12-30T00:52:49.758Z","harness:claude-code","Duplicate check on 2026-12-30: searched for MCP, version pin and stale runtime in all statuses. pm-gh1917, pm-rjcxnk and pm-1o4d8t are about the CLI only."
   "2026-12-30T16:39:28.891Z","harness:claude-code","Implemented. The judgement of the CLI moved into the SDK (`src/sdk/environment/dispatched-writes.ts`), and `runAction` calls it before the handler of an action runs, so MCP tools, `PmClient.run` and the typed methods share it with the CLI. `src/sdk/runtime/action-command.ts` says which command an action call stands for, by the same order in which its handler reads nested options and the parameters beside them; the check for previews uses it too, instead of a second translation.\n\nWork that runs no action is judged on its own: `commitItemMutations`, `itemTransactions.abandon` and `supersede`, and the tool `pm_mutate`. A package command counts as a write unless its package declares `read_only`, and what it writes through the client it is given is judged again.\n\nA read returns its result unchanged. The warning stands in `structuredContent.warnings` of an MCP result, and a client gets it with the new optional `onRuntimeWarning`.\n\nThe spec has a call for every action of the contracts, and a new action without one fails it. 54 writing calls are refused and change no file, 39 reading calls run, warn once each and change no file. Two deliberate mistakes in the translation (the order of nested options, a second spelling of dryRun) fail it.\n"
   "2026-12-30T17:01:21.335Z","harness:claude-code","A review before the pull request found fifteen calls the first version misjudged. Nearly all had one cause: the translation of an action into its command read a parameter from another place than the handler does. A handler takes its options from one record and ignores the same name beside it; `assurance`, `graph`, `merge` and `workspace` read one merged record; `focus` and `schema` turn a switch on from either place. The translation now has exactly these readings.\n\nA second spec compares it with the handlers themselves. 472 calls with contradictory parameters run against a tracker of their own. Each call that changes a file has to be refused in a project that pins a newer pm, and each call that runs and changes nothing must not be. Fixed besides: observations of `stats`, a blank output of the merge driver, a package command that declares `read_output`, the global scope given as `scope`, `output` of `describe`, which only the CLI writes, and the missing warning of `pm_discover`.\n\nTwo findings were left. The rule that trusts a package command by its name is older and has an item of its own, pm-declared-by-provider. `events` with a tracker path inside its options reads another tracker without the warning; it changes nothing there.\n"
+  "2026-12-30T17:49:21.137Z","harness:claude-code","The second review and the bots found the same class again, at a finer grain: the reading of an action still passed every option on, and the rules of the command line count spellings and values the handler never reads. A reading now names each option that decides a write, in the place and meaning of its handler, and leaves out the rest. So an unread option can neither add a write nor take one away, and one that cannot be turned into text no longer breaks a read.\n\nAlso changed: the options are judged after include modes are applied, because `outputInclude: \"full\"` turns on what `health` reads; `init` starts from the folder the request names; `events` is judged by the tracker it opens; a listener hears a warning after the call, so it cannot change what was judged.\n\nNot followed, with the reason in the thread: a retry of a committed transaction is refused like the command `item mutate`, and `itemTransactions.status` reads its receipt; the index of `graph` is a cache that every read refreshes; a relative output of `history attest` follows a caller that moves its process during the call, as every handler does.\n"
 learnings[1]{created_at,author,text}:
   "2026-12-30T17:01:23.793Z","harness:claude-code","A second model of what a handler reads is wrong wherever the handler has a habit of its own. Run the real handler on contradictory input and compare what changed on disk with the verdict: that found in one run what a review had to list case by case."
-files[13]:
+files[15]:
+  - path: src/mcp/server-runtime.ts
+    scope: project
   - path: src/mcp/server.ts
     scope: project
     note: tools/call dispatch
   - path: src/sdk/environment/dispatched-writes.ts
     scope: project
   - path: src/sdk/environment/runtime-warnings.ts
+    scope: project
+  - path: src/sdk/runtime-primitives.ts
     scope: project
   - path: src/sdk/runtime-public-contracts.ts
     scope: project

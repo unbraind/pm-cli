@@ -6,6 +6,7 @@
  * project, because it is updated on its own (pm-mcp-version-pin).
  */
 import { resolvePmCliVersion } from "../../core/packages/root.js";
+import { resolvePmRoot } from "../../core/store/paths.js";
 import { admitDispatchedCommand, admitTrackerAccess, type DispatchedCommand, type TrackerAccess } from "../environment/dispatched-writes.js";
 import type { ProjectRuntimeCompatibilityWarning } from "../environment/project-runtime-judgement.js";
 import { reportRuntimeWarning } from "../environment/runtime-warnings.js";
@@ -23,10 +24,10 @@ function admit(judge: (executingVersion: string) => ProjectRuntimeCompatibilityW
   if (warning !== undefined) reportRuntimeWarning(warning);
 }
 
-/** Refuse a native action that changes a project whose pins the running pm does not fit. */
-export function admitActionWrites(action: string, call: ActionCall, tracker: Pick<DispatchedCommand, "path" | "pmRoot">): void {
-  const { command, operands, options } = describeActionCommand(action, call);
-  admit((version) => admitDispatchedCommand(version, { command, args: operands, options, ...tracker, previewOption: PREVIEW_OPTION }));
+/** Refuse a native action that changes a project whose pins the running pm does not fit. It runs in `cwd` and selects a tracker with `path`. */
+export function admitActionWrites(action: string, call: ActionCall, { cwd = process.cwd(), path }: Pick<DispatchedCommand, "cwd" | "path">): void {
+  const { command, operands, options, path: opened = path } = describeActionCommand(action, call);
+  admit((version) => admitDispatchedCommand(version, { command, args: operands, options, cwd, path: opened, pmRoot: resolvePmRoot(cwd, opened), previewOption: PREVIEW_OPTION }));
 }
 
 /** Refuse a package command in the same way, by what its package declares about it. */

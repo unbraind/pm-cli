@@ -98,8 +98,8 @@ const WRITES: Readonly<Record<string, Call[]>> = {
   files: [{ id: "t-one", options: { add: ["path=a.md"] } }, { id: "t-one", options: { discover: true, apply: true } }],
   focus: [{ id: "t-one" }, { options: { clear: true } }],
   gc: [{}],
-  graph: [{ subcommand: "analyze", options: { saveBaseline: "x" } }],
-  health: [{ options: { refreshVectors: true } }],
+  graph: [{ subcommand: "audit", options: { saveBaseline: true } }],
+  health: [{ options: { refreshVectors: true } }, { options: { refreshVectors: true, skipVectors: true, outputInclude: "full" } }],
   "history-author-acknowledge": [{ options: { itemId: "t-one", reason: "x" } }],
   "history-compact": [{ id: "t-one" }],
   "history-redact": [{ id: "t-one", options: { literal: ["d"] } }],
@@ -152,7 +152,7 @@ const READS: Readonly<Record<string, Call[]>> = {
   gc: [{ options: { dryRun: true } }],
   get: [{ id: "t-one" }],
   graph: [{ subcommand: "analyze" }],
-  health: [{}],
+  health: [{}, { options: { refreshVectors: true, skipVectors: true } }],
   history: [{ id: "t-one" }],
   "history-attest": [{}],
   learnings: [{ id: "t-one" }],
@@ -224,6 +224,30 @@ describe("an SDK client of an older pm in a pinned project", () => {
     await expect(client.listAllItemMetadataLight()).resolves.toHaveLength(2);
     expect(warnings).toHaveLength(3);
     expect(await filesOf(pinned)).toEqual(before);
+  });
+
+  it("tells the listener after the call, so it cannot turn a read into a write", async () => {
+    const before = await filesOf(pinned);
+    const observe: string[] = [];
+    await new PmClient({ pmRoot: trackerOf(pinned), onRuntimeWarning: () => observe.push("latency=1") }).stats({ observe } as never);
+    expect(observe).toEqual(["latency=1"]);
+    expect(await filesOf(pinned)).toEqual(before);
+  });
+
+  it("reads no option that decides nothing, whatever it holds", async () => {
+    const client = new PmClient({ pmRoot: trackerOf(free) });
+    const odd = Object.assign(Object.create(null) as Call, { limit: 1, unknown: { toString: null }, other: Object.create(null) as unknown });
+    await expect(client.run("list", { options: odd } as never)).resolves.toBeDefined();
+    await expect(client.run("graph", { subcommand: "analyze", options: odd } as never)).resolves.toBeDefined();
+  });
+
+  it("judges the tracker whose events are read", async () => {
+    const warnings: ProjectRuntimeCompatibilityWarning[] = [];
+    const client = new PmClient({ pmRoot: trackerOf(free), onRuntimeWarning: (warning) => warnings.push(warning) });
+    await client.run("events", { options: { limit: 1 } } as never);
+    expect(warnings).toEqual([]);
+    await client.run("events", { options: { limit: 1, path: trackerOf(pinned) } } as never);
+    expect(warnings).toHaveLength(1);
   });
 
   it("offers the preview of an action in the words of the SDK, and only where there is one", async () => {

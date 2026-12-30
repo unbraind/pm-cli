@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 /** Describes one hashed output recorded in the generated CLI bundle manifest. */
 export interface CliBundleManifestFile {
@@ -122,6 +123,15 @@ function inspectCurrentBundleIntegrity(
 }
 
 /**
+ * Whether the loader missed a file inside the bundle. When the manifest and all its files are
+ * intact, the entry point asks for a file of another version than the bundle beside it.
+ */
+function missesBundleFile(error: Error, snapshot: CliBundleManifestSnapshot): boolean {
+  const { url } = error as { url?: unknown };
+  return typeof url === "string" && url.startsWith(`${pathToFileURL(path.dirname(snapshot.manifest_path)).href}/`);
+}
+
+/**
  * Returns a diagnostic only when a module-loader failure coincides with a changed,
  * missing, or hash-invalid bundle generation. Unproven module failures return
  * `undefined` so the original exception remains release-blocking.
@@ -150,7 +160,7 @@ export function diagnoseCliBundleIntegrityFailure(
   const reason = inspectCurrentBundleIntegrity(
     initialSnapshot,
     cliEntrypointPath,
-  );
+  ) ?? (missesBundleFile(error, initialSnapshot) ? "file_missing" : undefined);
   return reason
     ? {
         code: "bundle_integrity_torn_install",

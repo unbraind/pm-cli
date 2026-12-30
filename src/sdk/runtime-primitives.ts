@@ -118,6 +118,10 @@ export {
 } from "../core/history/history-stream-policy.js";
 export { publishReadOnlyDeclaration } from "../core/extensions/command-visibility-tier.js";
 export { protectTracker, runWithTrackerProtection } from "../core/store/tracker-protection.js";
+/** Version pins of a project for hosts that change it without the CLI or a client. */
+export { admitDispatchedCommand, protectIncompatibleTracker, type DispatchedCommand, type TrackerAccess } from "./environment/dispatched-writes.js";
+export { runWithRuntimeWarnings } from "./environment/runtime-warnings.js";
+export { admitTracker } from "./runtime/pin-admission.js";
 export {
   appendHistoryEntry,
   CURRENT_HISTORY_ITEM_HASH_VERSION,

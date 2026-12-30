@@ -3565,8 +3565,7 @@ function lifecycleReadOutputOptions(action: string, args: Record<string, unknown
 /**
  * Refuse a call that would write something else than it asks for: an unknown or
  * misplaced option, a bulk selection wider than its filters, or a preview its command
- * does not have. Those checks are loaded only for the actions they judge. A call that
- * changes a project which pins another pm is refused as well.
+ * does not have. The checks are loaded only for the actions they judge.
  */
 async function admitNativeAction(action: string, args: Record<string, unknown>, options: Record<string, unknown>, pmPath: string | undefined): Promise<void> {
   if (["create", "update", "update-many", "close-many"].includes(action)) {
@@ -3579,8 +3578,6 @@ async function admitNativeAction(action: string, args: Record<string, unknown>, 
     const { assertPreviewIsHonoured } = await import("./runtime/preview-admission.js");
     assertPreviewIsHonoured(action, { args, options });
   }
-  // The selection counts beside the root: `pm init` reads it to find the folder it creates.
-  admitActionWrites(action, { args, options }, { pmRoot: resolvePmRoot(process.cwd(), pmPath), path: pmPath });
 }
 
 /** Normalize transport options, dispatch the SDK or extension action, and finalize read projections. Detached attestations return complete proof data without lossy projection. */
@@ -3603,6 +3600,9 @@ async function dispatchAction(
   const readCommand = extensionCommand === undefined ? action : `extension:${extensionCommand}`;
   validateReadOutputOptions(readCommand, lifecycleReadOutputOptions(action, args, options));
   normalizeReadOutputIncludeModeOptions(readCommand, options);
+  // Judged with the options as they are now, because an include mode can turn on what the handler reads. `pm init`
+  // resolves its folder from the directory the request named, which a link can spell otherwise than the process does.
+  if (handler !== undefined) admitActionWrites(action, { args, options }, { cwd: (global as GlobalOptions & { [INIT_INVOCATION_CWD]?: string })[INIT_INVOCATION_CWD], path: global.path });
   // Finalization reads the options the handler receives, after include-mode normalization.
   const readOptions = lifecycleReadOutputOptions(action, args, options);
   const ctx: McpActionDispatchContext = {

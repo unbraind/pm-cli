@@ -3,7 +3,7 @@
  * against a tracker of its own, and a call that changes a file there has to be
  * refused in a project that pins a newer pm (pm-mcp-version-pin).
  */
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -95,6 +95,9 @@ describe("an action call is judged as what its handler does", () => {
     ["stats", {}, { observe: [none, ["latency=1"]], ".observe": [none, [], ["latency=1"], "latency=1"], ".analytics": [none, { observe: ["latency=1"] }] }, 3],
     ["profile", { name: "agile" }, { subcommand: [none, "list", "apply"], ".subcommand": [none, "list", "apply"], dryRun: [none, true], ".dryRun": [none, false] }, 4],
     ["plan", { title: "x" }, { subcommand: [none, "show", "create"], ".subcommand": [none, "show", "create"], ".title": [none, "x"] }, 3],
+    ["graph", { subcommand: "audit" }, { saveBaseline: [none, true, "false"], ".saveBaseline": [none, true, false, "false"], ".save_baseline": [none, true] }, 3],
+    ["test", { id: "t-one" }, { background: [none, true], ".background": [none, true], add: [none, ["command=node -v"]], ".add": [none, []], ".list": [none, true] }, 4],
+    ["notes", { id: "t-one" }, { ".body": [none, "x"], ".note": [none, "x"], ".stdin": [none, false], ".add": [none, "x"], ".addJson": [none, '{"text":"x"}'] }, 4],
     ["files", { id: "t-one" }, { add: [none, ["path=a.md"]], ".add": [none, ["path=a.md"]], ".discover": [none, true], ".apply": [none, true], ".lookupPath": [none, ["a.md"]] }, 4],
     ["package", { target: "probe" }, { ".deactivate": [none, true], ".scope": [none, "project", "global"], ".global": [none, true, false], global: [none, true] }, 2],
   ])("for contradictory places of the parameters of %s", async (action, fixed, placements, writes) => {
@@ -126,10 +129,24 @@ describe("an action call is judged as what its handler does", () => {
     // A folder beside the options is not read by init, which then creates the tracker where it runs.
     await expect(new PmClient({ cwd: pinned }).run("init", { prefix: "p", workspace: free, options: { defaults: true, agentGuidance: "skip", mergeFence: false } } as never)).rejects.toMatchObject(refusal);
     const driver = (more: Call) => new PmClient({ cwd: free, pmRoot: trackerOf(template) }).run("merge", { subcommand: "driver", artifact: "json", basePath: path.join(pinned, "base"), oursPath: path.join(pinned, "ours"), theirsPath: path.join(pinned, "theirs"), ...more } as never);
+    // The repository around a folder of its own version gets the merge drivers, unless init is told not to install them.
+    await mkdir(path.join(pinned, ".git"));
+    const inner = path.join(pinned, "inner");
+    await mkdir(inner);
+    await writeFile(path.join(inner, "package.json"), JSON.stringify({ devDependencies: { "@unbrained/pm-cli": "2020.1.1" } }));
+    await expect(new PmClient({ cwd: inner }).run("init", { prefix: "p", options: { defaults: true, agentGuidance: "skip", noMergeFence: true } } as never)).rejects.toMatchObject(refusal);
     // Without an output the driver writes to its own side; a blank one counts as none.
     await expect(driver({ output: "" })).rejects.toMatchObject(refusal);
     await expect(driver({ options: { outputPath: path.join(pinned, "result") } })).rejects.toMatchObject(refusal);
     expect(await readFile(path.join(pinned, "ours"), "utf8")).toBe("{}");
+    // The folder a relative place starts from is the one the request names, also where that name leads through a link.
+    if (process.platform !== "win32") {
+      const [named, physical] = [path.join(root, "named"), path.join(root, "physical")];
+      for (const folder of [named, path.join(physical, "work"), path.join(physical, "beside")]) await mkdir(folder, { recursive: true });
+      await symlink(path.join(physical, "work"), path.join(named, "work"));
+      await cp(pinned, path.join(named, "beside"), { recursive: true });
+      await expect(new PmClient({ cwd: path.join(named, "work") }).init("p", { workspace: "../beside", defaults: true, agentGuidance: "skip", mergeFence: false } as never)).rejects.toMatchObject(refusal);
+    }
     await driver({ output: path.join(pinned, "ignored"), options: { outputPath: path.join(free, "result") } });
     expect(JSON.parse(await readFile(path.join(free, "result"), "utf8"))).toEqual({ x: 1 });
   });

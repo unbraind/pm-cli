@@ -4351,8 +4351,20 @@
         {
           "classification": "advanced_export",
           "kind": "function",
+          "name": "admitDispatchedCommand",
+          "signature": "(executingVersion: string, dispatched: DispatchedCommand) => ProjectRuntimeCompatibilityWarning | undefined | calls: (executingVersion: string, dispatched: DispatchedCommand) => ProjectRuntimeCompatibilityWarning | undefined"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
           "name": "admitStartWithOpenBlockers",
           "signature": "(params: { pmRoot: string; settings: PmSettings; metadata: ItemMetadata; force?: boolean; }) => Promise<string[]> | calls: (params: { pmRoot: string; settings: PmSettings; metadata: ItemMetadata; force?: boolean; }) => Promise<string[]>"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "admitTracker",
+          "signature": "(pmRoot: string, access: TrackerAccess) => void | calls: (pmRoot: string, access: TrackerAccess) => void"
         },
         {
           "classification": "supported",
@@ -8937,6 +8949,12 @@
           "kind": "function",
           "name": "discoverWrittenProjects",
           "signature": "(targets: readonly CommandWriteTarget[], selection: InvocationSelection) => TrackerProjectRuntime[] | calls: (targets: readonly CommandWriteTarget[], selection: InvocationSelection) => TrackerProjectRuntime[]"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "interface",
+          "name": "DispatchedCommand",
+          "signature": "export interface DispatchedCommand { command: string; args: readonly string[]; options: Readonly<Record<string, unknown>>; pmRoot: string; path?: string; cwd?: string; packageHandler?: { readOnly: boolean; }; previewOption?: string; }"
         },
         {
           "classification": "supported",
@@ -18457,6 +18475,12 @@
         {
           "classification": "advanced_export",
           "kind": "function",
+          "name": "protectIncompatibleTracker",
+          "signature": "(executingVersion: string, pmRoot: string) => boolean | calls: (executingVersion: string, pmRoot: string) => boolean"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
           "name": "protectTracker",
           "signature": "(pmRoot: string) => void | calls: (pmRoot: string) => void"
         },
@@ -22237,6 +22261,12 @@
         {
           "classification": "advanced_export",
           "kind": "function",
+          "name": "runWithRuntimeWarnings",
+          "signature": "<T>(receive: (warning: ProjectRuntimeCompatibilityWarning) => void, run: () => Promise<T>) => Promise<T> | calls: <T>(receive: (warning: ProjectRuntimeCompatibilityWarning) => void, run: () => Promise<T>) => Promise<T>"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
           "name": "runWithTrackerProtection",
           "signature": "<T>(run: () => T) => T | calls: <T>(run: () => T) => T"
         },
@@ -24489,6 +24519,12 @@
           "kind": "interface",
           "name": "TraceabilityCandidate",
           "signature": "export interface TraceabilityCandidate { item: ItemMetadata; files: LinkedFile[]; }"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "interface",
+          "name": "TrackerAccess",
+          "signature": "export interface TrackerAccess { writes: boolean; previewOption?: string; }"
         },
         {
           "classification": "advanced_export",
@@ -43183,10 +43219,10 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1401,
+      "checked_functions": 1405,
       "checked_values": 416,
       "exempt_test_seams": 15,
-      "referenced_types": 1092
+      "referenced_types": 1095
     },
     "./sdk/authoring": {
       "checked_functions": 54,

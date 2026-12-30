@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[4]: "area:cli","area:packages",performance,startup
 created_at: "2026-12-30T16:10:26.745Z"
-updated_at: "2026-12-30T17:16:06.164Z"
+updated_at: "2026-12-30T17:49:18.501Z"
 closed_at: "2026-12-30T17:16:01.571Z"
 completed_at: "2026-12-30T17:16:01.571Z"
 author: "harness:claude-code"
@@ -24,11 +24,13 @@ dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-myzvmm,related,"2026-12-30T16:10:28.648Z","harness:claude-code","cli:update:dep",detected
 comments[1]{created_at,author,text}:
   "2026-12-30T16:20:25.966Z","harness:claude-code","Measured with the module hooks of Node on a workspace with one item, before and after: get loads 209 and then 103 modules, of these 60 and then 9 single files, and 69 and then 12 files of dependencies. User instructions of the whole process, mean of six runs, in millions: get 1551 to 1389, next 1923 to 1747, create 1861 to 1594 (create includes the shorter secret guard). Instructions were counted because the wall clock varied by more than the difference on a busy machine; the best of 25 runs of get went from 317 to 289 ms.\n\nTwo layouts were built and compared. As an entry of the first graph the check before the CLI splits the chunks every command loads from 60 into 81 files. With a graph of its own it adds three, so that layout was taken.\n\nThe reader of torn bundles stays a single file and now also covers the check before the CLI.\n"
-files[6]{path,scope}:
+files[8]{path,scope}:
   scripts/bundle-cli.mjs,project
   src/cli.ts,project
+  src/cli/bundle-integrity.ts,project
   src/cli/runtime-compatibility-boundary.ts,project
   src/sdk/extension/npm-parsers.ts,project
+  tests/unit/cli/cli-bundle-integrity.spec.ts,project
   tests/unit/cli/runtime-compatibility-boundary.spec.ts,project
   tests/unit/scripts/bundle-cli.spec.ts,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:

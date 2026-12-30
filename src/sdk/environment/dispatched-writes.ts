@@ -25,6 +25,8 @@ export interface DispatchedCommand {
   pmRoot: string;
   /** Tracker selected with the global option, as the override left it. */
   path?: string;
+  /** Folder it runs in; the one of the process when omitted. */
+  cwd?: string;
   /** What the package that owns the handler declares about it; undefined for a handler of pm. */
   packageHandler?: {
     /** Whether the handler only reads. */
@@ -84,14 +86,14 @@ function protectTrackerOf(executingVersion: string, pmRoot: string, project: Tra
  * and runs with a pm older than the project of its tracker.
  */
 export function admitDispatchedCommand(executingVersion: string, dispatched: DispatchedCommand): ProjectRuntimeCompatibilityWarning | undefined {
-  const { args, command, options, path, pmRoot, previewOption } = dispatched;
+  const { args, command, cwd = process.cwd(), options, path, pmRoot, previewOption } = dispatched;
   const invocation: CommandInvocation = { operation: command, operands: args, options: readHandlerOptions(command, options) };
   const { preview: flag, targets } = resolveDispatchedWrites(dispatched, invocation);
   const preview = flag === undefined ? undefined : previewOption ?? flag;
   // Nearly every write is one to the tracker, whose project is looked up only once.
   const tracker = discoverTrackerProjectRuntime({ pmRoot });
   const elsewhere = targets.filter((target) => target.kind !== "tracker");
-  const projects = [...(elsewhere.length < targets.length ? [tracker] : []), ...discoverWrittenProjects(elsewhere, { cwd: process.cwd(), path, pmRoot })];
+  const projects = [...(elsewhere.length < targets.length ? [tracker] : []), ...discoverWrittenProjects(elsewhere, { cwd, path, pmRoot })];
   for (const project of projects) {
     assertProjectRuntimeJudgement({ executingVersion, ...project, mutating: true, invocation, preview, allowStale: allowsStale() });
   }

@@ -4,6 +4,8 @@
  * Resolves live and deleted item identities consistently for history reads,
  * maintenance transforms, and restoration without importing a mutation command.
  */
+import { readdir } from "node:fs/promises";
+import path from "node:path";
 import { pathExists } from "../../core/fs/fs-utils.js";
 import { normalizeItemId, normalizeRawItemId } from "../../core/item/id.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
@@ -80,7 +82,8 @@ export async function resolveHistorySubject(
       : [normalizedId, rawNormalizedId];
   for (const candidateId of candidateIds) {
     const historyPath = getHistoryPath(pmRoot, candidateId);
-    if (await pathExists(historyPath)) {
+    // The folder tells the spelling: where the file system ignores case, a file exists under every other one as well.
+    if (await pathExists(historyPath) && (await readdir(path.dirname(historyPath))).includes(path.basename(historyPath))) {
       return {
         id: candidateId,
         historyPath,

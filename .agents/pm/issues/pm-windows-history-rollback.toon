@@ -1,0 +1,42 @@
+id: pm-windows-history-rollback
+title: "On Windows a half-written history line stays, and where case is ignored _WORKSPACE reads the stream of _workspace"
+description: "The way back from a partly written line shortens the file through a handle that is open for appending only, which Windows refuses. A retained history stream is found by the existence of its file, which a file system that ignores case confirms for another spelling."
+type: Issue
+status: closed
+priority: 1
+tags[4]: "area:history",macos,nightly,windows
+created_at: "2026-12-30T17:47:48.392Z"
+updated_at: "2026-12-30T17:49:17.634Z"
+closed_at: "2026-12-30T17:49:16.999Z"
+completed_at: "2026-12-30T17:49:16.999Z"
+author: "harness:claude-code"
+estimated_minutes: 45
+acceptance_criteria: A partly written line is taken back on Windows; an id in another spelling than the stream finds no retained stream on a file system that ignores case; both are tested on Linux under the condition of the other platform; the Windows and macOS nightly shards pass
+parent: pm-doxj
+risk: low
+confidence: 95
+severity: medium
+resolution: "The file is shortened by its path, and the history folder tells the spelling of a stream; both specs run on Windows for each pull request"
+expected_result: "The history stays readable after a full disk, and an id names one stream"
+actual_result: Both specs pass on Linux under the conditions of the other platforms and fail without the fixes; the Windows cohort of the pull request runs them natively
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1944,discovered_from,"2026-12-30T17:47:50.020Z","harness:claude-code","cli:update:dep",detected
+  pm-lluzjs,related,"2026-12-30T17:47:50.020Z","harness:claude-code","cli:update:dep",detected
+files[5]{path,scope}:
+  .github/workflows/ci.yml,project
+  src/core/fs/fs-utils.ts,project
+  src/sdk/history/subject.ts,project
+  tests/integration/workspace/documents-changed-outside.integration.spec.ts,project
+  tests/unit/core/fs/fs-utils.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/core/fs/fs-utils.spec.ts tests/integration/workspace/documents-changed-outside.integration.spec.ts,project,"harness:claude-code","2026-12-30T17:49:15.161Z",local_mutation,fix/pinned-writes-startup-links
+close_reason: "A half-written history line is taken back on Windows, and a retained stream answers only to its own spelling"
+escape_class: nightly_regression
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-windows-history-rollback
+  gate_id: windows-history-durability
+  negative_control: "On Linux with the refusal of Windows and a file system that finds every spelling simulated, both specs fail without the fixes"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/core/fs/fs-utils.spec.ts tests/integration/workspace/documents-changed-outside.integration.spec.ts
+  hosted_checks[1]: "Windows regression cohort (native 1/1, Node 24)"
+body: "## Observed\n\nA nightly run on a branch, before the scheduled one saw it, failed three tests on Windows (Node 24) that came with the repair of hand-edited settings:\n\n- When a disk takes only a part of a history line, the part is taken back by shortening the file. The file is open for appending only, and Windows refuses to shorten it through such a handle. The error is swallowed on purpose, so the half line stays, and the next event is glued to it or the history needs a repair.\n- `_WORKSPACE` answers with the stream of `_workspace`: a retained stream is found by asking whether its file exists, and a file system that ignores case says yes. macOS is concerned as well.\n\n## Direction\n\n- Shorten the file by its path, which opens it for writing.\n- Take a retained stream only under the exact spelling its folder lists."

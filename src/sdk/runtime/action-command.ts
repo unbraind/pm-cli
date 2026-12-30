@@ -3,11 +3,13 @@
  *
  * Says which command a call of an action runs. An action gives as named parameters
  * what a command line gives as words, and the declarations of what a command writes
- * read those words (pm-mcp-version-pin). Each reading here is the one of the handler:
- * most handlers take their options from one record and ignore the same name beside it.
+ * read those words (pm-mcp-version-pin).
+ *
+ * A reading names each option that makes the handler of its action write, or keeps it
+ * from writing, and takes it from the place and in the meaning of the handler. Every
+ * other option is left out: it changes nothing about the verdict, whatever it holds.
  */
 import { defaultConfigScope } from "../../core/config/positional-value.js";
-import { LIFECYCLE_CLI_ONLY_KEYS } from "../cli-contracts/lifecycle-alias-contracts.js";
 import { resolveDispatchedLifecycleAction, selectedLifecycleActions } from "../extension/lifecycle-action.js";
 import { readRuntimeString, readRuntimeTarget } from "../runtime-input.js";
 import { statsCommandOptionsFromRuntime } from "../runtime-stats-options.js";
@@ -29,28 +31,34 @@ export interface ActionCommand {
   command: string;
   /** Its operands, in the order of the command line. */
   operands: string[];
-  /** Its options by handler key. */
+  /** Those of its options that decide what it writes, by handler key. */
   options: ParameterRecord;
   /** The command with the verb it runs, for messages. */
   name: string;
+  /** Tracker the handler opens instead of the one the call selects. */
+  path?: string;
 }
 
-/** Where one action differs from a command of the same name that reads nothing but its options. */
+/** What one action says beyond its name and a preview. */
 interface ActionReading {
   command?: string;
   operands?: Array<string | undefined>;
   options?: ParameterRecord;
+  path?: string;
   verb?: string;
 }
+
+/** Switches a handler turns on with a literal `true` in one of the records, and with nothing else. */
+const switches = (keys: readonly string[], ...records: ParameterRecord[]): ParameterRecord =>
+  Object.fromEntries(keys.filter((key) => records.some((record) => record[key] === true)).map((key) => [key, true]));
+
+/** Options that count as soon as they hold something. What they hold says nothing about a write. */
+const given = (keys: readonly string[], record: ParameterRecord): ParameterRecord =>
+  Object.fromEntries(keys.filter((key) => ![undefined, null, false].includes(record[key] as undefined) && !(Array.isArray(record[key]) && record[key].length === 0)).map((key) => [key, "given"]));
 
 /** A text parameter of a handler that looks beside the options first. */
 function readBesideFirst({ args, options }: ActionCall, key: string): string | undefined {
   return readRuntimeString(args, key) ?? readRuntimeString(options, key);
-}
-
-/** The switches a handler turns on from either place, over the options it receives. */
-function withEitherSwitch({ args, options }: ActionCall, ...keys: string[]): ParameterRecord {
-  return { ...options, ...Object.fromEntries(keys.map((key) => [key, args[key] === true || options[key] === true ? true : undefined])) };
 }
 
 /** An action whose handler reads its verb beside the options first. */
@@ -59,11 +67,17 @@ const readVerb = (call: ActionCall): ActionReading => {
   return { operands: [verb], verb };
 };
 
-/** The options a package command reads: `scope` selects the global folder as well as the switch, and only the CLI writes `output`. */
-function packageOptions({ options }: ActionCall): ParameterRecord {
-  const read = Object.fromEntries(Object.entries(options).filter(([key]) => !LIFECYCLE_CLI_ONLY_KEYS.has(key)));
-  return options.scope === "global" ? { ...read, global: true } : read;
-}
+/** An entry of an item is added, edited or deleted, or else the entries are listed. */
+const readAnnotation = ({ options }: ActionCall): ActionReading => ({ options: { ...given(["add", "addJson", "delete", "edit", "file"], options), ...switches(["stdin"], options) } });
+
+/** A link of an item is changed, or else the links are listed. */
+const readLinks = ({ options }: ActionCall): ActionReading => ({ options: given(["add", "addGlob", "migrate", "remove"], options) });
+
+/** The options a package command reads. `scope` selects the global folder as well as the switch does. */
+const packageOptions = ({ options }: ActionCall): ParameterRecord => ({
+  ...switches(["cliOnly", "fixManagedState", "global"], options),
+  ...(options.scope === "global" ? { global: true } : {}),
+});
 
 /** A package command: a flag that selects its action stands beside the target, and else the target names it. */
 const readPackageCommand = (call: ActionCall): ActionReading => {
@@ -81,61 +95,73 @@ const readTarget = (call: ActionCall): ActionReading => ({ operands: [readRuntim
 const readMerge = (input: ParameterRecord): ActionReading => {
   const verb = readRuntimeString(input, "subcommand");
   const output = readRuntimeString(input, "outputPath") ?? readRuntimeString(input, "output");
-  return { operands: [verb, ...["artifact", "basePath", "oursPath"].map((key) => readRuntimeString(input, key))], options: { ...input, output }, verb };
+  return { operands: [verb, ...["artifact", "basePath", "oursPath"].map((key) => readRuntimeString(input, key))], options: { itemPath: readRuntimeString(input, "itemPath"), output }, verb };
 };
 
 const readWorkspace = (input: ParameterRecord): ActionReading => {
   const verb = readRuntimeString(input, "snapshotAction") ?? readRuntimeString(input, "snapshot_action");
-  return { command: `workspace ${readRuntimeString(input, "subcommand")}`, operands: [verb], options: input, verb };
+  return { command: `workspace ${readRuntimeString(input, "subcommand")}`, operands: [verb], verb };
 };
 
 /** A handler that reads one record, with the options over the parameters beside them. */
 const merged = (read: (input: ParameterRecord) => ActionReading) => ({ args, options }: ActionCall): ActionReading => read({ ...args, ...options });
 
-/** The actions that read more than their options, or run under another name. */
+/** The actions that write only for some of their calls, or whose place or name differs from their command. */
 const ACTION_READINGS: Readonly<Record<string, (call: ActionCall) => ActionReading>> = {
   assurance: merged((input) => {
     const verb = ["subcommand", "assuranceAction", "operation"].map((key) => readRuntimeString(input, key)).find((value) => value !== undefined);
-    return { operands: [verb], options: input, verb };
+    return { operands: [verb], options: switches(["apply"], input), verb };
   }),
+  comments: readAnnotation,
   config: (call) => {
     const key = readBesideFirst(call, "key");
     const verb = readBesideFirst(call, "configAction") ?? readRuntimeString(call.options, "action");
     return { operands: [readBesideFirst(call, "scope") ?? defaultConfigScope(key), verb, key], verb };
   },
+  docs: readLinks,
+  // A tracker beside the options is the one the call selects already; one in them wins.
+  events: ({ options }) => ({ path: readRuntimeString(options, "path") }),
   extension: readPackageCommand,
-  files: ({ options }) => ({ command: { discover: "files discover", link: "files", lookup: "files lookup" }[resolveFilesActionRoute(options)] }),
-  "files-discover": () => ({ command: "files discover" }),
+  files: (call) => {
+    const route = resolveFilesActionRoute(call.options);
+    if (route === "link") return readLinks(call);
+    return { command: `files ${route}`, options: switches(["apply"], call.options) };
+  },
+  "files-discover": ({ options }) => ({ command: "files discover", options: switches(["apply"], options) }),
   "files-lookup": () => ({ command: "files lookup" }),
-  focus: (call) => ({ operands: [readRuntimeString(call.args, "id")], options: withEitherSwitch(call, "clear") }),
-  graph: merged((input) => ({ options: input })),
-  init: ({ args }) => ({ operands: [readRuntimeString(args, "prefix")] }),
+  focus: ({ args, options }) => ({ operands: [readRuntimeString(args, "id")], options: switches(["clear"], args, options) }),
+  graph: merged((input) => ({ options: switches(["saveBaseline"], input) })),
+  health: ({ options }) => ({ options: switches(["full", "refreshVectors", "skipVectors"], options) }),
+  "history-attest": ({ options }) => ({ options: { output: readRuntimeString(options, "output") } }),
+  init: ({ args, options }) => ({
+    operands: [readRuntimeString(args, "prefix")],
+    options: { agentGuidance: readRuntimeString(options, "agentGuidance"), workspace: readRuntimeString(options, "workspace"), ...(options.mergeFence === false ? { mergeFence: false } : {}) },
+  }),
   install: readTarget,
   "item-reopen": () => ({ command: "item reopen" }),
+  learnings: readAnnotation,
   merge: merged(readMerge),
+  notes: readAnnotation,
   package: readPackageCommand,
   plan: readVerb,
   profile: readVerb,
-  schema: (call) => ({ ...readVerb(call), options: withEitherSwitch(call, "apply", "infer") }),
+  schema: (call) => ({ ...readVerb(call), options: switches(["apply", "infer"], call.args, call.options) }),
   // The command line gives a measurement inside a document.
   stats: ({ options }) => ({ options: { analytics: JSON.stringify({ observe: statsCommandOptionsFromRuntime(options).observe }) } }),
+  test: ({ options }) => ({ options: { ...given(["add", "addJson", "measure", "remove", "removeIndex", "update", "updateIndex"], options), ...switches(["acknowledgeLinkedTests", "run"], options) } }),
   upgrade: readTarget,
+  validate: ({ options }) => ({ options: switches(["autoFix", "pruneMissing"], options) }),
   workspace: merged(readWorkspace),
 };
 
-/** Leave out a second spelling in snake case of an option that is there; the dispatcher read it, and the handler does not. */
-function withoutTwins(options: ParameterRecord): ParameterRecord {
-  const camelCase = (key: string) => key.replaceAll(/_([a-z])/gu, (_, letter: string) => letter.toUpperCase());
-  return Object.fromEntries(Object.entries(options).filter(([key]) => camelCase(key) === key || !Object.hasOwn(options, camelCase(key))));
-}
-
-/** The command line a call of an action stands for. */
+/** The command line a call of an action stands for. The dispatcher gives the handler a preview the caller asked for in any place. */
 export function describeActionCommand(action: string, call: ActionCall): ActionCommand {
-  const { command = action, operands = [], options = call.options, verb } = ACTION_READINGS[action]?.(call) ?? {};
+  const { command = action, operands = [], options, path, verb } = ACTION_READINGS[action]?.(call) ?? {};
   return {
     command,
     operands: operands.filter((operand) => operand !== undefined),
-    options: withoutTwins(options),
+    options: { ...options, ...switches(["dryRun"], call.options) },
     name: verb === undefined ? command : `${command} ${verb}`,
+    path,
   };
 }

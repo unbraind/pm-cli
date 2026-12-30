@@ -56,9 +56,7 @@ import {
 } from "../sdk/mcp/discovery.js";
 import { commitItemMutations } from "../sdk/item-transaction.js";
 import { describeRuntimeWarning } from "../sdk/environment/project-runtime-judgement.js";
-import { runWithRuntimeWarnings } from "../sdk/environment/runtime-warnings.js";
-import { admitTracker } from "../sdk/runtime/pin-admission.js";
-import { runWithTrackerProtection } from "../sdk/runtime-primitives.js";
+import { admitTracker, runWithRuntimeWarnings, runWithTrackerProtection } from "../sdk/runtime-primitives.js";
 import {
   isRuntimeRecord,
   lifecycleAliasHonouredOptionKeys,

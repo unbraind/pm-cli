@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- On Windows a half-written history line stays, and where case is ignored \_WORKSPACE reads the stream of \_workspace ([pm-windows-history-rollback](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-windows-history-rollback.toon))
 - MCP tools and SDK clients of an older pm write to a project that pins a newer one ([pm-mcp-version-pin](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-mcp-version-pin.toon))
 - The secret guard adds about 28 ms to every cold mutation by compiling its patterns, which leaves the create start-up budget no room on a slower runner ([pm-myzvmm](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-myzvmm.toon))
 - Every command loads 116 files it never uses: npm's package parsers, tar, and the version-pin check as single files ([pm-startup-unused-modules](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-startup-unused-modules.toon))
