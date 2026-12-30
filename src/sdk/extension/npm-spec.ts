@@ -7,9 +7,8 @@
  * for it (pm-gh1778). Specs are classified with npm's own parser.
  */
 import path from "node:path";
-import npa from "npm-package-arg";
-import semver from "semver";
 import type { ManagedExtensionSource } from "./managed-state.js";
+import { loadNpmPackageArg, loadSemver } from "./npm-parsers.js";
 
 /** npm-package-arg types that resolve through the registry. */
 const REGISTRY_SPEC_TYPES = new Set(["tag", "version", "range"]);
@@ -17,7 +16,7 @@ const REGISTRY_SPEC_TYPES = new Set(["tag", "version", "range"]);
 /** npm's classification of a raw spec, or undefined when it does not parse. */
 function parseNpmSpecType(spec: string): string | undefined {
   try {
-    const parsed = npa(spec);
+    const parsed = loadNpmPackageArg()(spec);
     const aliased = (parsed as { subSpec?: { type?: string } }).subSpec;
     return parsed.type === "alias" ? aliased?.type : parsed.type;
   } catch {
@@ -50,7 +49,7 @@ export function isRegistryNpmSource(source: ManagedExtensionSource): boolean {
  */
 export function isExactNpmVersion(value: string): boolean {
   try {
-    return npa.resolve("pm-version-probe", value).type === "version";
+    return loadNpmPackageArg().resolve("pm-version-probe", value).type === "version";
   } catch {
     return false;
   }
@@ -65,6 +64,7 @@ export function isExactNpmVersion(value: string): boolean {
 export function isNewerRegistryVersion(latest: string, installed: string): boolean {
   // Parsed loosely, as npm-package-arg admits them (`01.0.0`), so an admitted version always compares by precedence
   // instead of falling back to string inequality (Codex review round 15).
+  const semver = loadSemver();
   const latestParsed = semver.parse(latest, { loose: true });
   const installedParsed = semver.parse(installed, { loose: true });
   if (latestParsed === null || installedParsed === null) return latest !== installed;

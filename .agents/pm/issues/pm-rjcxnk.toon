@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[3]: "area:cli","area:sdk",runtime-compatibility
 created_at: "2026-12-28T10:20:45.438Z"
-updated_at: "2026-12-28T15:16:37.674Z"
+updated_at: "2026-12-30T16:47:33.696Z"
 closed_at: "2026-12-28T14:11:44.609Z"
 completed_at: "2026-12-28T14:11:44.609Z"
 author: "harness:claude-code"
@@ -29,13 +29,13 @@ files[14]:
     note: pm init is judged at the start of its action
   - path: src/cli/runtime-compatibility-boundary.ts
     scope: project
-  - path: src/cli/runtime/command-target-compatibility.ts
-    scope: project
-    note: check of pm init after parsing
   - path: src/core/store/item-store.ts
     scope: project
   - path: src/core/store/paths.ts
     scope: project
+  - path: src/sdk/environment/dispatched-writes.ts
+    scope: project
+    note: check of pm init after parsing
   - path: src/sdk/environment/init-target.ts
     scope: project
   - path: src/sdk/environment/project-runtime-compatibility.ts
@@ -50,9 +50,9 @@ files[14]:
     scope: project
   - path: tests/unit/cli/runtime-compatibility-boundary.spec.ts
     scope: project
-  - path: tests/unit/cli/runtime/command-target-compatibility.spec.ts
-    scope: project
   - path: tests/unit/commands/workspace/init-command.spec.ts
+    scope: project
+  - path: tests/unit/sdk/environment/dispatched-writes.spec.ts
     scope: project
   - path: tests/unit/sdk/project-runtime-compatibility.spec.ts
     scope: project

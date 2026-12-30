@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -183,6 +185,29 @@ describe("CLI torn-bundle diagnosis", () => {
     expect(
       diagnoseCliBundleIntegrityFailure(missingExport, snapshot, fixture.cliPath),
     ).toMatchObject({ reason: "hash_mismatch" });
+  });
+
+  it("names a torn install when the entry point asks for a file its intact bundle never had", async () => {
+    const fixture = await createBundleFixture();
+    const snapshot = readCliBundleManifestSnapshot(fixture.cliPath);
+    const missing = (file: string) => Object.assign(new Error(`Cannot find module '${file}'`), { code: "ERR_MODULE_NOT_FOUND", url: pathToFileURL(file).href });
+    expect(diagnoseCliBundleIntegrityFailure(missing(path.join(fixture.bundleRoot, "cli-boundary.js")), snapshot, fixture.cliPath)).toMatchObject({ code: "bundle_integrity_torn_install", reason: "file_missing" });
+    // Bun tells the words of the import and the file that has it.
+    const onBun = Object.assign(new Error("Cannot find module './cli-bundle/cli-boundary.js'"), { code: "ERR_MODULE_NOT_FOUND", specifier: "./cli-bundle/cli-boundary.js", referrer: fixture.cliPath });
+    expect(diagnoseCliBundleIntegrityFailure(onBun, snapshot, fixture.cliPath)).toMatchObject({ reason: "file_missing" });
+    const dependency = Object.assign(new Error("Cannot find package 'commander'"), { code: "ERR_MODULE_NOT_FOUND", specifier: "commander", referrer: path.join(fixture.bundleRoot, "main.js") });
+    expect(diagnoseCliBundleIntegrityFailure(dependency, snapshot, fixture.cliPath)).toBeUndefined();
+    // A module missing elsewhere, such as a dependency, says nothing about the bundle.
+    expect(diagnoseCliBundleIntegrityFailure(missing(path.join(fixture.root, "node_modules", "commander", "index.js")), snapshot, fixture.cliPath)).toBeUndefined();
+
+    // The built entry point beside the bundle of a version without that file, as an interrupted upgrade leaves it.
+    for (const part of ["cli.js", "cli/bundle-integrity.js", "cli/invocation-profile.js", "sdk/compile-cache.js", "core"]) {
+      await cp(path.resolve("dist", part), path.join(fixture.root, "dist", part), { recursive: true });
+    }
+    await writeFile(path.join(fixture.root, "package.json"), JSON.stringify({ type: "module", version: "2026.12.30" }));
+    const run = spawnSync(process.execPath, [fixture.cliPath, "list"], { cwd: fixture.root, encoding: "utf8" });
+    expect(run.stderr).toContain("bundle_integrity_torn_install");
+    expect(run.status).toBe(1);
   });
 
   it("ignores manifest paths that escape the bundle root", async () => {

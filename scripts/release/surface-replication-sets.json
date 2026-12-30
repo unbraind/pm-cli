@@ -948,7 +948,7 @@
           ]
         },
         {
-          "path": "src/cli/runtime/command-target-compatibility.ts",
+          "path": "src/sdk/environment/dispatched-writes.ts",
           "contains_all": [
             "assertProjectRuntimeJudgement",
             "resolveCommandWriteTargets",

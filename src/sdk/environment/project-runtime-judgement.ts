@@ -108,6 +108,11 @@ function staleReadWarning(executingVersion: string, newest: ProjectRuntimeVersio
   };
 }
 
+/** The warning as one line of text, with what to do about it. */
+export function describeRuntimeWarning(warning: ProjectRuntimeCompatibilityWarning): string {
+  return `${warning.code} — ${warning.message} Running ${warning.executing_version}; project pin ${warning.project_version} (${warning.source}). ${warning.next_steps[0]}`;
+}
+
 /** Compare the running pm with the newest pin of the project, and with its readers of the history. */
 export function judgeProjectRuntime(judgement: ProjectRuntimeJudgement): ProjectRuntimeCompatibilityResult {
   const { executingVersion, invocation, mutating } = judgement;

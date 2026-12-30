@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[3]: "area:cli","area:extensions",runtime-compatibility
 created_at: "2026-12-28T13:46:38.311Z"
-updated_at: "2026-12-28T16:41:37.677Z"
+updated_at: "2026-12-30T16:47:35.275Z"
 closed_at: "2026-12-28T15:17:13.834Z"
 completed_at: "2026-12-28T15:17:13.834Z"
 author: "harness:claude-code"
@@ -27,8 +27,8 @@ comments[1]{created_at,author,text,edited_at}:
   "2026-12-28T15:17:10.622Z","harness:claude-code","Fixed in the pull request of pm-gh1917 after two reviewers named it as well. `assertRedirectedTrackerCompatibility` judges the project of another tracker than the typed one right before a handler starts. There are two kinds of handler, and each is judged by what it receives:\n\n- The handler of a package acts on the tracker its SDK is bound to. That is the one selected when the action starts, so a preflight override can change it and the last parser override cannot. It gets the options of the override.\n- The native action resolves its tracker from the final global options, so both overrides can change it. It reads Commander's options, which keep a typed option that the override leaves out, such as a dry run.\n\nCorrection: an earlier version of this comment said that a preflight override cannot select the tracker of the handler. That is wrong; a probe with the packaged CLI created the item in the other workspace.\n\nAn override can also turn a read into a write, for example with an `add` list for `pm files`, or the reverse. So the arguments of the handler count, under the stable name of the command, and not the typed line. A text behind the id of `comments`, `notes` and `learnings` counts as a write here, which the write policy itself does not know yet (pm-1o4d8t). The eight commands that are judged by the current folder (pm-4164wr) stay so. `pm init` keeps its own check at the start of its action, because it can also be given a folder.\n\nTwo limits stay by design. The typed tracker is judged first, so an override cannot lead away from a pinned one: the packages of a pinned project are not loaded by a pm that may not write there. And a refusal of the second tracker comes after the preparation that every command does in the first one, whose pin allowed it.","2026-12-28T16:41:36.482Z"
 files[4]{path,scope,note}:
   src/cli/main.ts,project,overrides after the check
-  src/cli/runtime/command-target-compatibility.ts,project,second check of a redirected command
-  tests/unit/cli/runtime/command-target-compatibility.spec.ts,project,redirected commands judged directly
+  src/sdk/environment/dispatched-writes.ts,project,second check of a redirected command
+  tests/unit/sdk/environment/dispatched-writes.spec.ts,project,redirected commands judged directly
   tests/unit/sdk/project-runtime-compatibility.spec.ts,project,packaged CLI with a redirecting parser
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/sdk/project-runtime-compatibility.spec.ts,project,240,"harness:claude-code","2026-12-28T15:17:12.175Z",local_mutation,fix/package-author-reports-2026-12-28

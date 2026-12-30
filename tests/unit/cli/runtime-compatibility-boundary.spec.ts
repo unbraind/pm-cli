@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runRuntimeCompatibleCli } from "../../../src/cli/runtime-compatibility-boundary.js";
 import { resolveTypedInvocationProjects } from "../../../src/cli/runtime/typed-invocation-projects.js";
@@ -41,6 +42,34 @@ describe("CLI runtime compatibility boundary", () => {
     expect(result.status).toBe(0);
     expect(result.stdout.trim()).toBe(JSON.parse(manifest).version);
   });
+
+  it("loads no package parser and hardly a single file for a command that needs neither (pm-startup-unused-modules)", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "pm-startup-modules-"));
+    roots.push(root);
+    const report = path.join(root, "modules.json");
+    const hook = path.join(root, "hook.mjs");
+    await writeFile(hook, `import { registerHooks } from "node:module";
+import { writeFileSync } from "node:fs";
+const loaded = [];
+registerHooks({ load(url, context, next) { loaded.push(url); return next(url, context); } });
+process.on("exit", () => writeFileSync(process.env.MODULE_REPORT, JSON.stringify(loaded)));
+`);
+    const run = async (...args: string[]) => {
+      const env = { ...process.env, MODULE_REPORT: report, PM_PATH: path.join(root, ".agents", "pm"), PM_GLOBAL_PATH: path.join(root, "global") };
+      const result = spawnSync(process.execPath, ["--import", pathToFileURL(hook).href, path.resolve("dist/cli.js"), ...args, "--json"], { cwd: root, encoding: "utf8", env });
+      expect(result.status, result.stderr).toBe(0);
+      const files = (JSON.parse(await readFile(report, "utf8")) as string[]).filter((url) => url.startsWith("file:") && !url.endsWith("/hook.mjs"));
+      const dependencies = files.filter((url) => url.includes("/node_modules/")).map((url) => /^(?:@[^/]+\/)?[^/]+/u.exec(url.slice(url.lastIndexOf("/node_modules/") + "/node_modules/".length))![0]);
+      return { output: result.stdout, single: files.filter((url) => !url.includes("/node_modules/") && !url.includes("/dist/cli-bundle/")), dependencies: [...new Set(dependencies)].sort() };
+    };
+    await run("init", "startup", "--defaults", "--agent-guidance", "skip");
+    const created = await run("create", "Task", "Measure the start");
+    const id = (JSON.parse(created.output) as { id: string }).id;
+    for (const command of [created, await run("get", id), await run("list"), await run("context"), await run("next"), await run("claim", id)]) {
+      expect(command.dependencies).toEqual(["@toon-format/toon", "commander", "fast-json-patch"]);
+      expect(command.single.length).toBeLessThanOrEqual(10);
+    }
+  }, 60_000);
 
   it.each([
     [["--json", "context"], true],

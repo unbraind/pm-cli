@@ -143,7 +143,10 @@ describe("core/fs/fs-utils", () => {
         await this.write(String(data).slice(0, 3));
         throw new Error("ENOSPC");
       });
+      // Windows refuses to shorten a file through a handle that is open for appending only.
+      const append = vi.spyOn(handles, "truncate").mockRejectedValue(Object.assign(new Error("operation not permitted"), { code: "EPERM" }));
       await expect(appendLineAtomic(filePath, "second", { isOnlyWriter: true })).rejects.toThrow("ENOSPC");
+      append.mockRestore();
       expect(await fs.readFile(filePath, "utf8")).toBe("first\n");
       await expect(appendLineAtomic(filePath, "second")).rejects.toThrow("ENOSPC");
       expect(await fs.readFile(filePath, "utf8")).toBe("first\nsec");

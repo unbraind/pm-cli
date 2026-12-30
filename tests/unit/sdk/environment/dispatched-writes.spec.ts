@@ -2,7 +2,7 @@ import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { admitDispatchedCommand, protectIncompatibleTracker, type DispatchedCommand } from "../../../../src/cli/runtime/command-target-compatibility.js";
+import { admitDispatchedCommand, protectIncompatibleTracker, type DispatchedCommand } from "../../../../src/sdk/environment/dispatched-writes.js";
 import { isTrackerProtected, protectTracker, runWithTrackerProtection } from "../../../../src/core/store/tracker-protection.js";
 
 const refusal = expect.objectContaining({ context: expect.objectContaining({ code: "project_runtime_stale_mutation" }) });

@@ -4,14 +4,10 @@
  * Applies the version pins of a project before the CLI loads, from the typed
  * arguments alone, and preserves the normal structured error presentation. The
  * command is judged again with what it really receives, see
- * `runtime/command-target-compatibility`.
+ * `sdk/environment/dispatched-writes`.
  */
-import {
-  formatPmCliErrorForDisplay,
-  formatPmCliErrorForJson,
-} from "./error-guidance.js";
 import { normalizeBootstrapInvocation, parseBootstrapGlobalOptions } from "../sdk/cli-bootstrap.js";
-import { judgeProjectRuntime, PmCliError, type ProjectRuntimeCompatibilityWarning } from "../sdk/environment/project-runtime-judgement.js";
+import { describeRuntimeWarning, judgeProjectRuntime, PmCliError, type ProjectRuntimeCompatibilityWarning } from "../sdk/environment/project-runtime-judgement.js";
 import { discoverFolderProjectRuntime, discoverTrackerProjectRuntime, type TrackerProjectRuntime } from "../sdk/environment/project-runtime-pins.js";
 
 /** Options for one early CLI compatibility check and deferred dispatch. */
@@ -68,9 +64,7 @@ export async function runRuntimeCompatibleCli(
   try {
     const warning = options.executingVersion === undefined ? undefined : await judgeNearPins(options.executingVersion, path, options);
     if (warning !== undefined && !jsonOutput) {
-      options.writeError(
-        `[pm] warning: ${warning.code} — ${warning.message} Running ${warning.executing_version}; project pin ${warning.project_version} (${warning.source}). ${warning.next_steps[0]}\n`,
-      );
+      options.writeError(`[pm] warning: ${describeRuntimeWarning(warning)}\n`);
     }
     await options.run();
     if (warning !== undefined && jsonOutput && Number(process.exitCode ?? 0) === 0) {
@@ -78,6 +72,8 @@ export async function runRuntimeCompatibleCli(
     }
   } catch (error) {
     if (!(error instanceof PmCliError)) throw error;
+    // Only a refusal needs the wording of errors, so no other command loads it.
+    const { formatPmCliErrorForDisplay, formatPmCliErrorForJson } = await import("./error-guidance.js");
     options.writeError(
       `${
         jsonOutput

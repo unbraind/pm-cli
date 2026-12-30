@@ -239,6 +239,10 @@ import { DISPATCH_NATIVE_HANDLER_RUNS, READ_CALLED_BY_PROGRAM } from "./read-out
 import { SDK_ACTION_HANDLERS } from "./runtime/actions.js";
 import type { ActiveExtensionRuntime,ExtensionActivationResult,McpActionDispatchContext } from "./runtime/context.js";
 import { getOwnHandler,readRequiredString } from "./runtime/context.js";
+import { publishReadOnlyDeclaration } from "../core/extensions/command-visibility-tier.js";
+import { runWithTrackerProtection } from "../core/store/tracker-protection.js";
+import { admitActionWrites, admitPackageWrites, admitTracker } from "./runtime/pin-admission.js";
+import { runWithRuntimeWarnings } from "./environment/runtime-warnings.js";
 import {
   type RunSchemaEvolutionMigrationOptions,
   type SchemaAddFieldCommandOptions,
@@ -909,9 +913,11 @@ function runsWithoutExtensions(defaults: PmClientDefaults): boolean {
  */
 export class PmClient {
   private readonly defaults: PmClientDefaults;
+  private readonly onRuntimeWarning: PmClientOptions["onRuntimeWarning"];
 
   /** Create a client with workspace, author, and extension-loading defaults. */
   constructor(options: PmClientOptions = {}) {
+    this.onRuntimeWarning = options.onRuntimeWarning;
     this.defaults = {
       ...(options.pmRoot === undefined ? {} : { path: options.pmRoot }),
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
@@ -938,7 +944,12 @@ export class PmClient {
     const nested = input.options;
     const requestStatesAuthor = statesAuthor || (isRuntimeRecord(nested) && writesAuthor(nested));
     if (this.defaults.author !== undefined && !requestStatesAuthor) Reflect.set(input, CLIENT_DEFAULT_AUTHOR, true);
-    return runAction(input);
+    return this.warned(() => runAction(input));
+  }
+
+  /** Run a call so that its warnings about the running pm reach the listener of this client. */
+  private warned<Result>(call: () => Promise<Result>): Promise<Result> {
+    return this.onRuntimeWarning === undefined ? call() : runWithRuntimeWarnings(this.onRuntimeWarning, call);
   }
 
   private runTyped<Result>(
@@ -948,9 +959,17 @@ export class PmClient {
     return this.run(action, args) as Promise<Result>;
   }
 
+  /** Execute direct work on the bound tracker as one call: its project's pins are judged first, as for a dispatched action. */
+  private withItemTransactionContext<T>(run: (identity: { pmRoot: string; author: string }) => Promise<T>, { configurationOnly = false, writes = false }: { configurationOnly?: boolean; writes?: boolean } = {}): Promise<T> {
+    return this.warned(() => runWithTrackerProtection(async () => {
+      const pmRoot = resolvePmRoot(this.defaults.cwd ?? process.cwd(), this.defaults.path);
+      admitTracker(pmRoot, { writes });
+      return this.runInItemTransactionContext(pmRoot, run, configurationOnly);
+    }));
+  }
+
   /** Execute a direct transaction using the bound root, author policy and active extension host. */
-  private async withItemTransactionContext<T>(run: (identity: { pmRoot: string; author: string }) => Promise<T>, configurationOnly = false): Promise<T> {
-    const pmRoot = resolvePmRoot(this.defaults.cwd ?? process.cwd(), this.defaults.path);
+  private async runInItemTransactionContext<T>(pmRoot: string, run: (identity: { pmRoot: string; author: string }) => Promise<T>, configurationOnly: boolean): Promise<T> {
     const execute = async () => {
       const settings = await runWithConfigurationOnlySettings(pmRoot, () => readSettings(pmRoot));
       return run({ pmRoot, author: resolveAuthor(this.defaults.author, settings.author_default) });
@@ -977,7 +996,7 @@ export class PmClient {
     // The controls supplied at entry, before the context awaits: a caller that reuses its options object cannot swap them.
     return rejectOnThrow(() => {
       const supplied = captureItemMutationOptions(options, PREVIEW_ITEM_MUTATION_KEYS);
-      return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).previewItemMutations({ ...supplied, ...identity }), true);
+      return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).previewItemMutations({ ...supplied, ...identity }), { configurationOnly: true });
     });
   }
 
@@ -986,7 +1005,7 @@ export class PmClient {
     // As for a preview: the controls, observer and lock values supplied at entry decide the whole batch.
     return rejectOnThrow(() => {
       const supplied = captureItemMutationOptions(options, COMMIT_ITEM_MUTATION_KEYS);
-      return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).commitItemMutations({ ...supplied, ...identity }));
+      return this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).commitItemMutations({ ...supplied, ...identity }), { writes: true });
     });
   }
 
@@ -1004,9 +1023,9 @@ export class PmClient {
     abandon: (transactionId: string, options: Omit<AbandonItemTransactionOptions, "pmRoot" | "author" | "transactionId">) => Promise<ItemTransactionStatus>;
     supersede: (transactionId: string, newId: string, options: Omit<AbandonItemTransactionOptions, "pmRoot" | "author" | "transactionId" | "supersededBy">) => Promise<ItemTransactionStatus>;
   } {
-    const abandon = (transactionId: string, options: Omit<AbandonItemTransactionOptions, "pmRoot" | "author" | "transactionId">) => this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).abandonItemTransaction({ ...options, ...identity, transactionId }));
+    const abandon = (transactionId: string, options: Omit<AbandonItemTransactionOptions, "pmRoot" | "author" | "transactionId">) => this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).abandonItemTransaction({ ...options, ...identity, transactionId }), { writes: true });
     return {
-      status: transactionId => this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).readItemTransaction(identity.pmRoot, transactionId), true),
+      status: transactionId => this.withItemTransactionContext(async identity => (await import("./item-transaction.js")).readItemTransaction(identity.pmRoot, transactionId), { configurationOnly: true }),
       match: (transactionId, mutations) => rejectOnThrow(() => {
         // The candidate rows and their payloads as supplied at entry, before the journal read awaits, as a commit takes them.
         const candidate = Array.isArray(mutations) ? [...mutations] : mutations;
@@ -1015,7 +1034,7 @@ export class PmClient {
           const transactions = await import("./item-transaction.js");
           const status = await transactions.readItemTransaction(identity.pmRoot, transactionId);
           return { transactions, status, match: transactions.matchItemTransactionPlan(status, supplied) };
-        }, true).then(({ transactions, status, match }): ItemTransactionPlanMatch => {
+        }, { configurationOnly: true }).then(({ transactions, status, match }): ItemTransactionPlanMatch => {
           if (match.kind === "mismatch") return match;
           // The result carries the caller's own rows in the recorded order, as documented, only while they still match
           // once the whole call, extension teardown included, has finished: a row edited meanwhile would make a commit of
@@ -1074,7 +1093,10 @@ export class PmClient {
 
   /** Read every item through the scalar-only metadata cache without materializing heavy collections or bodies. */
   listAllItemMetadataLight(): Promise<ItemMetadata[]> {
-    return listClientItemMetadataLight(this.defaults.path, this.defaults.cwd, runsWithoutExtensions(this.defaults));
+    return this.warned(() => runWithTrackerProtection(async () => {
+      admitTracker(resolvePmRoot(this.defaults.cwd ?? process.cwd(), this.defaults.path), { writes: false });
+      return listClientItemMetadataLight(this.defaults.path, this.defaults.cwd, runsWithoutExtensions(this.defaults));
+    }));
   }
 
   /** List items with the MCP/agent compact defaults. */
@@ -3270,11 +3292,12 @@ async function dispatchActiveExtensionAction(
   // receives the same defaults and coercion as CLI dispatch, through the shared normalizer.
   const flags = collectExtensionFlagDefinitionsForCommand(active.registrations, commandPath);
   const policy = resolveDirectExtensionOptionPolicy(commandPath);
+  // The last registration of a command is the one that runs and is published.
+  const registration = active.registrations.commands.filter((entry) => normalizeCommandPath(entry.command) === commandPath).at(-1);
   const input = readPackageActionInput({
     action,
     command: commandPath,
-    // The last registration of a command is the one that runs and is published.
-    declared: active.registrations.commands.filter((entry) => normalizeCommandPath(entry.command) === commandPath).at(-1)?.arguments ?? [],
+    declared: registration?.arguments ?? [],
     isOption: (name) => isDirectOptionName(name, flags, policy),
     takesAnyOption: flags.length === 0,
     args,
@@ -3286,6 +3309,7 @@ async function dispatchActiveExtensionAction(
     commandPath,
     policy,
   );
+  admitPackageWrites({ command: commandPath, args: input.operands, options: handlerOptions, pmRoot: active.pmRoot, path: global.path, packageHandler: { readOnly: registration !== undefined && publishReadOnlyDeclaration(registration).read_only === true } });
   const handlerResult = await runActiveCommandHandler({
     command: commandPath,
     args: input.operands,
@@ -3396,6 +3420,12 @@ function carryClientContext(args: PmActionInput, global: GlobalOptions): void {
 
 /** Execute one native or extension-contributed pm action in-process. */
 export async function runAction(args: PmActionInput): Promise<unknown> {
+  // A host serves many calls, so each one remembers for itself which tracker it must leave unchanged.
+  return runWithTrackerProtection(() => runProtectedAction(args));
+}
+
+/** Resolve the tracker and the extensions of one action, and dispatch it. */
+async function runProtectedAction(args: PmActionInput): Promise<unknown> {
   const resolved = resolveSdkActionInput(args);
   const global = globalOptions(resolved.args);
   carryClientContext(args, global);
@@ -3546,7 +3576,7 @@ async function admitNativeAction(action: string, args: Record<string, unknown>, 
   }
   if (options.dryRun === true) {
     const { assertPreviewIsHonoured } = await import("./runtime/preview-admission.js");
-    assertPreviewIsHonoured(action, { ...args, ...options });
+    assertPreviewIsHonoured(action, { args, options });
   }
 }
 
@@ -3570,6 +3600,9 @@ async function dispatchAction(
   const readCommand = extensionCommand === undefined ? action : `extension:${extensionCommand}`;
   validateReadOutputOptions(readCommand, lifecycleReadOutputOptions(action, args, options));
   normalizeReadOutputIncludeModeOptions(readCommand, options);
+  // Judged with the options as they are now, because an include mode can turn on what the handler reads. `pm init`
+  // resolves its folder from the directory the request named, which a link can spell otherwise than the process does.
+  if (handler !== undefined) admitActionWrites(action, { args, options }, { cwd: (global as GlobalOptions & { [INIT_INVOCATION_CWD]?: string })[INIT_INVOCATION_CWD], path: global.path });
   // Finalization reads the options the handler receives, after include-mode normalization.
   const readOptions = lifecycleReadOutputOptions(action, args, options);
   const ctx: McpActionDispatchContext = {
@@ -3712,6 +3745,7 @@ export type { ConfidenceTextLevel, HistoryEntry, ItemFormat, RuntimeSchemaSettin
 export type { GraphSubcommand } from "./cli-contracts/enum-contracts.js";
 export type { PmCreateActionOptions, PmUpdateActionOptions } from "./cli-contracts/typed-action-inputs.js";
 export type { CompletionRuntimeConfig } from "./completion/shared.js";
+export type { ProjectRuntimeCompatibilityWarning } from "./environment/project-runtime-judgement.js";
 export type { ValidateCheck } from "./governance/validate.js";
 export type { GraphCommandOptions, GraphResult } from "./graph/run.js";
 export type { HistoryCompactBulkCommandOptions, HistoryCompactBulkResult, HistoryCompactCommandOptions, HistoryCompactResult } from "./history-compact.js";

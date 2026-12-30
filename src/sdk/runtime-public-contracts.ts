@@ -7,6 +7,7 @@
 import type { ExtensionRegistrationRegistry } from "../core/extensions/index.js";
 import type { WorkspaceExtensionCommandContract, WorkspaceFieldContract } from "./workspace-contracts.js";
 import type { PmToolAction } from "./cli-contracts/enum-contracts.js";
+import type { ProjectRuntimeCompatibilityWarning } from "./environment/project-runtime-judgement.js";
 import type { PmCloseActionOptions } from "./cli-contracts/typed-action-inputs.js";
 import type { ContractsCommandOptions } from "./cli-contracts/runtime-contracts.js";
 import type { UpdateResult } from "./lifecycle/update.js";
@@ -184,4 +185,10 @@ export interface PmClientOptions {
   author?: string;
   /** Disable extension loading for every action. */
   noExtensions?: boolean;
+  /**
+   * Called when a read runs with a pm that is older than the project pins, at most once
+   * per call and pin. The read returns its result all the same; a change is refused with
+   * `project_runtime_stale_mutation` instead.
+   */
+  onRuntimeWarning?: (warning: ProjectRuntimeCompatibilityWarning) => void;
 }

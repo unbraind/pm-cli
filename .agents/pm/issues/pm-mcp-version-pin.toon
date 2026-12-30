@@ -2,11 +2,13 @@ id: pm-mcp-version-pin
 title: MCP tools and SDK clients of an older pm write to a project that pins a newer one
 description: The guard against an older pm runs only in the CLI. pm_create of an MCP server and PmClient.create change the tracker of a pinned project without a refusal or a warning.
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[3]: "area:mcp","area:sdk",runtime-compatibility
 created_at: "2026-12-30T00:52:49.758Z"
-updated_at: "2026-12-30T02:14:06.923Z"
+updated_at: "2026-12-30T18:17:26.369Z"
+closed_at: "2026-12-30T17:16:04.111Z"
+completed_at: "2026-12-30T17:16:04.111Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "With an SDK older than the pin of the project, each writing MCP tool and each writing PmClient method is refused with project_runtime_stale_mutation and changes no file; reads work and carry the stale warning; the class of an action comes from the declarations the CLI uses; the override works; a test goes over the actions of the contracts"
@@ -14,16 +16,67 @@ parent: pm-doxj
 risk: medium
 confidence: 90
 severity: medium
+resolution: The dispatcher of actions and the client's transactions use the judgement of the CLI; a read runs and carries the warning in structuredContent.warnings or onRuntimeWarning
 expected_result: Every way into an older pm refuses to change a pinned project
-actual_result: Only the CLI refuses
+actual_result: "54 writing calls over all actions are refused and change no file, 43 reads run and warn once; 472 calls with contradictory parameters are judged as what their handler does"
 dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-0xmajx,related,"2026-12-30T00:52:49.758Z","harness:claude-code","cli:create:dep",detected
   pm-1o4d8t,discovered_from,"2026-12-30T00:52:49.758Z","harness:claude-code","cli:create:dep",detected
   pm-gh1917,related,"2026-12-30T02:14:06.649Z","harness:claude-code","cli:update:dep",detected
   pm-rjcxnk,related,"2026-12-30T02:14:06.649Z","harness:claude-code","cli:update:dep",detected
-comments[1]{created_at,author,text}:
+comments[4]{created_at,author,text}:
   "2026-12-30T00:52:49.758Z","harness:claude-code","Duplicate check on 2026-12-30: searched for MCP, version pin and stale runtime in all statuses. pm-gh1917, pm-rjcxnk and pm-1o4d8t are about the CLI only."
-files[2]{path,scope,note}:
-  src/mcp/server.ts,project,tools/call dispatch
-  src/sdk/runtime/actions.ts,project,runAction
+  "2026-12-30T16:39:28.891Z","harness:claude-code","Implemented. The judgement of the CLI moved into the SDK (`src/sdk/environment/dispatched-writes.ts`), and `runAction` calls it before the handler of an action runs, so MCP tools, `PmClient.run` and the typed methods share it with the CLI. `src/sdk/runtime/action-command.ts` says which command an action call stands for, by the same order in which its handler reads nested options and the parameters beside them; the check for previews uses it too, instead of a second translation.\n\nWork that runs no action is judged on its own: `commitItemMutations`, `itemTransactions.abandon` and `supersede`, and the tool `pm_mutate`. A package command counts as a write unless its package declares `read_only`, and what it writes through the client it is given is judged again.\n\nA read returns its result unchanged. The warning stands in `structuredContent.warnings` of an MCP result, and a client gets it with the new optional `onRuntimeWarning`.\n\nThe spec has a call for every action of the contracts, and a new action without one fails it. 54 writing calls are refused and change no file, 39 reading calls run, warn once each and change no file. Two deliberate mistakes in the translation (the order of nested options, a second spelling of dryRun) fail it.\n"
+  "2026-12-30T17:01:21.335Z","harness:claude-code","A review before the pull request found fifteen calls the first version misjudged. Nearly all had one cause: the translation of an action into its command read a parameter from another place than the handler does. A handler takes its options from one record and ignores the same name beside it; `assurance`, `graph`, `merge` and `workspace` read one merged record; `focus` and `schema` turn a switch on from either place. The translation now has exactly these readings.\n\nA second spec compares it with the handlers themselves. 472 calls with contradictory parameters run against a tracker of their own. Each call that changes a file has to be refused in a project that pins a newer pm, and each call that runs and changes nothing must not be. Fixed besides: observations of `stats`, a blank output of the merge driver, a package command that declares `read_output`, the global scope given as `scope`, `output` of `describe`, which only the CLI writes, and the missing warning of `pm_discover`.\n\nTwo findings were left. The rule that trusts a package command by its name is older and has an item of its own, pm-declared-by-provider. `events` with a tracker path inside its options reads another tracker without the warning; it changes nothing there.\n"
+  "2026-12-30T17:49:21.137Z","harness:claude-code","The second review and the bots found the same class again, at a finer grain: the reading of an action still passed every option on, and the rules of the command line count spellings and values the handler never reads. A reading now names each option that decides a write, in the place and meaning of its handler, and leaves out the rest. So an unread option can neither add a write nor take one away, and one that cannot be turned into text no longer breaks a read.\n\nAlso changed: the options are judged after include modes are applied, because `outputInclude: \"full\"` turns on what `health` reads; `init` starts from the folder the request names; `events` is judged by the tracker it opens; a listener hears a warning after the call, so it cannot change what was judged.\n\nNot followed, with the reason in the thread: a retry of a committed transaction is refused like the command `item mutate`, and `itemTransactions.status` reads its receipt; the index of `graph` is a cache that every read refreshes; a relative output of `history attest` follows a caller that moves its process during the call, as every handler does.\n"
+learnings[1]{created_at,author,text}:
+  "2026-12-30T17:01:23.793Z","harness:claude-code","A second model of what a handler reads is wrong wherever the handler has a habit of its own. Run the real handler on contradictory input and compare what changed on disk with the verdict: that found in one run what a review had to list case by case."
+files[16]:
+  - path: src/mcp/server-runtime.ts
+    scope: project
+  - path: src/mcp/server.ts
+    scope: project
+    note: tools/call dispatch
+  - path: src/sdk/environment/dispatched-writes.ts
+    scope: project
+  - path: src/sdk/environment/runtime-warnings.ts
+    scope: project
+  - path: src/sdk/environment/written-projects.ts
+    scope: project
+  - path: src/sdk/runtime-primitives.ts
+    scope: project
+  - path: src/sdk/runtime-public-contracts.ts
+    scope: project
+  - path: src/sdk/runtime.ts
+    scope: project
+  - path: src/sdk/runtime/action-command.ts
+    scope: project
+  - path: src/sdk/runtime/actions.ts
+    scope: project
+    note: runAction
+  - path: src/sdk/runtime/pin-admission.ts
+    scope: project
+  - path: src/sdk/runtime/preview-admission.ts
+    scope: project
+  - path: tests/unit/sdk/environment/action-command.spec.ts
+    scope: project
+  - path: tests/unit/sdk/environment/dispatched-writes.spec.ts
+    scope: project
+  - path: tests/unit/sdk/environment/pin-admission.spec.ts
+    scope: project
+  - path: tests/unit/sdk/environment/pinned-clients.spec.ts
+    scope: project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/sdk/environment/pinned-clients.spec.ts tests/unit/sdk/environment/dispatched-writes.spec.ts,project,"harness:claude-code","2026-12-30T16:39:31.377Z",local_mutation,fix/pinned-writes-startup-links
+docs[1]{path,scope}:
+  docs/SDK_RUNTIME_BOUNDARIES.md,project
+close_reason: An older pm changes no pinned project through MCP or the SDK client
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-mcp-version-pin
+  gate_id: action-command
+  negative_control: On 2026.12.30 pm_create and PmClient.create write to a project that pins 2099.1.1; with another order of nested options or a kept second spelling of dryRun the specs fail
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/environment/pinned-clients.spec.ts tests/unit/sdk/environment/action-command.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: "## Observed\n\nIn a project whose manifest pins `@unbrained/pm-cli` 2099.1.1, with a tracker in `.agents/pm`:\n\n- `new PmClient({ pmRoot }).create({ type: \"Task\", title: \"x\" })` creates the item.\n- `tools/call` `pm_create` of `dist/mcp/server.js` with `cwd` of the project creates the item.\n- `pm create Task x` is refused with `project_runtime_stale_mutation`, exit 4.\n\nAn MCP server is often older than the project's pm, because the client that starts it (a plugin, a global install) is updated on its own.\n\n## Direction\n\nThe declarations of pm-1o4d8t answer what an invocation writes, by the operation, its operands and its flags. An action of the SDK has the same operation name, but gives its operands as named parameters (`scope`, `subcommand`, `text`), so it needs one mapping from an action call to the invocation the table reads, next to the parameter tables in `src/sdk/cli-contracts/tool-parameter-tables.ts`. The check belongs before the dispatch of `runAction`, so that MCP, `PmClient.run` and the typed methods share it. `PM_ALLOW_STALE_CLI` and the protection of the tracker beside a read apply as in the CLI. A program that embeds the SDK of the project itself never meets the refusal."

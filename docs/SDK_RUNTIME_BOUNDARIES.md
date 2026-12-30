@@ -12,8 +12,9 @@ recovery completeness are tracked by
 which project a command writes to, is tracked by
 [pm-1o4d8t](../.agents/pm/issues/pm-1o4d8t.toon),
 [pm-4164wr](../.agents/pm/issues/pm-4164wr.toon),
-[pm-cqbh53](../.agents/pm/issues/pm-cqbh53.toon), and
-[pm-gh1938](../.agents/pm/issues/pm-gh1938.toon).
+[pm-cqbh53](../.agents/pm/issues/pm-cqbh53.toon),
+[pm-gh1938](../.agents/pm/issues/pm-gh1938.toon), and
+[pm-mcp-version-pin](../.agents/pm/issues/pm-mcp-version-pin.toon).
 
 These SDK primitives keep host and project-runtime policy consistent across the
 bundled CLI, packages, and automation without requiring consumers to reproduce
@@ -36,6 +37,35 @@ human modes identify both versions, the redaction-safe pin source, and a
 package-manager-neutral recovery action. SDK callers receive the same warning
 inside `ProjectRuntimeCompatibilityResult`. `PM_ALLOW_STALE_CLI=1` is the
 explicit, auditable emergency override.
+
+Tools of the MCP server and methods of `PmClient` follow the same rules, because
+such a host is often older than the project: it is updated on its own. A call that
+changes a pinned project is refused with the same code before it writes anything,
+also a transaction (`pm_mutate`, `commitItemMutations`, `itemTransactions`) and a
+package command, which counts as a write unless its package declares
+`read_only: true`. What a package command writes through the client it is given is
+judged on its own. A read returns its result unchanged. The warning stands beside it
+in `structuredContent.warnings` of the tool result, and reaches a client that asks
+for it:
+
+```ts
+const pm = new PmClient({ pmRoot, onRuntimeWarning: (warning) => log.warn(warning.message) });
+```
+
+A program that loads the SDK the project pins never meets the refusal. The
+functions behind the client, such as `runCreate`, judge nothing. A host that calls
+them directly asks first with `admitTracker`, in the scope that keeps a read from
+adding anything to the tracker:
+
+```ts
+const history = await runWithRuntimeWarnings(
+  (warning) => log.warn(warning.message),
+  () => runWithTrackerProtection(async () => {
+    admitTracker(pmRoot, { writes: false }); // true throws where the project pins a newer pm
+    return runHistory(id, {}, { path: pmRoot });
+  }),
+);
+```
 
 The pin that counts belongs to the tracker a command acts on, not to the folder
 it runs in. The CLI finds that tracker as every command does (`--pm-path`, then

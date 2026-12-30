@@ -4,6 +4,8 @@
  * Resolves live and deleted item identities consistently for history reads,
  * maintenance transforms, and restoration without importing a mutation command.
  */
+import fs from "node:fs/promises";
+import path from "node:path";
 import { pathExists } from "../../core/fs/fs-utils.js";
 import { normalizeItemId, normalizeRawItemId } from "../../core/item/id.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
@@ -40,6 +42,28 @@ export interface HistorySubject {
   located: Awaited<ReturnType<typeof locateItem>>;
 }
 
+/**
+ * Whether a file that was found bears its name in this case. Where the file system
+ * ignores case, a file exists under every other spelling as well, and its real path
+ * tells the one it has. A stream that is a link to another file counts under its own
+ * name, and so does one whose accents are only stored in another form.
+ */
+async function hasNameInThisCase(file: string): Promise<boolean> {
+  const [real, name] = [await fs.realpath(file).catch(() => file), file].map((place) => path.basename(place).normalize("NFC")) as [string, string];
+  return real === name || real.toLowerCase() !== name.toLowerCase();
+}
+
+/**
+ * Whether a proven storage id is another spelling of the stream of the governed
+ * documents. Where the file system ignores case, that stream answers to it, also as
+ * the history of an item which bears the name, and a change would rewrite it.
+ */
+async function misspellsWorkspaceStream(pmRoot: string, id: string): Promise<boolean> {
+  if (id === WORKSPACE_HISTORY_ID || id.toLowerCase() !== WORKSPACE_HISTORY_ID) return false;
+  const historyPath = getHistoryPath(pmRoot, id);
+  return await pathExists(historyPath) && !(await hasNameInThisCase(historyPath));
+}
+
 /** Resolve a current item first, then retained streams under normalized and raw legacy IDs. */
 export async function resolveHistorySubject(
   pmRoot: string,
@@ -55,6 +79,7 @@ export async function resolveHistorySubject(
   if (id === WORKSPACE_HISTORY_ID && (await pathExists(getWorkspaceHistoryPath(pmRoot)))) {
     return { id: WORKSPACE_HISTORY_ID, historyPath: getWorkspaceHistoryPath(pmRoot), located: null };
   }
+  if (exact && await misspellsWorkspaceStream(pmRoot, id)) throw new PmCliError(`Item ${id} not found`, EXIT_CODE.NOT_FOUND);
   const located = await locateItem(
     pmRoot,
     id,
@@ -80,7 +105,7 @@ export async function resolveHistorySubject(
       : [normalizedId, rawNormalizedId];
   for (const candidateId of candidateIds) {
     const historyPath = getHistoryPath(pmRoot, candidateId);
-    if (await pathExists(historyPath)) {
+    if (await pathExists(historyPath) && await hasNameInThisCase(historyPath)) {
       return {
         id: candidateId,
         historyPath,

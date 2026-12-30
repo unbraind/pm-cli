@@ -4,7 +4,6 @@
  * Resolves install-source identity without executing package code.
  */
 import fs from "node:fs/promises";
-import npa from "npm-package-arg";
 import {
   findInstalledNpmPackageCandidate,
   parseExtensionInstallSource,
@@ -16,6 +15,7 @@ import {
 } from "./bundled-catalog.js";
 import { isFileMissingError } from "../../core/fs/fs-utils.js";
 import type { ManagedExtensionRecord } from "./managed-state.js";
+import { loadNpmPackageArg } from "./npm-parsers.js";
 
 /** Selected install-source identity. */
 export interface ExtensionInstallSourceSelection {
@@ -89,7 +89,7 @@ async function resolveManagedNpmReinstall(source: InstallSource, entries: readon
   const packageName = managed?.source.package;
   if (packageName === undefined) return source;
   try {
-    const identity = npa(packageName);
+    const identity = loadNpmPackageArg()(packageName);
     if (!identity.registry || identity.name !== packageName) return source;
   } catch {
     return source;

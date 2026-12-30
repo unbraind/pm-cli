@@ -833,7 +833,9 @@ jobs:
       #      through the platform's own jq and its line endings (pm-p06vwx), and
       # (12) exact item-lookup scopes, whose unscoped lookups a case-insensitive
       #      filesystem resolves through the caller's own spelling (GH-1842,
-      #      GH-1843).
+      #      GH-1843), and
+      # (13) the way back from a half-written history line, which Windows refuses
+      #      through an append-only handle (pm-windows-history-rollback).
       # The non-script guards (cli-main-errors, runtime-schema-path-win32,
       # static-extension-inventory) and the harness contract test stay pinned;
       # the full tests/unit/scripts/
@@ -895,7 +897,7 @@ jobs:
         if: matrix.cohort == 'native'
         env:
           PM_RUN_TESTS_SKIP_BUILD: "1"
-        run: node scripts/run-tests.mjs test -- tests/integration/history-durability.integration.spec.ts tests/integration/history-maintenance-replay.integration.spec.ts
+        run: node scripts/run-tests.mjs test -- tests/integration/history-durability.integration.spec.ts tests/integration/history-maintenance-replay.integration.spec.ts tests/integration/workspace/documents-changed-outside.integration.spec.ts tests/unit/core/fs/fs-utils.spec.ts
 
       # pm-gh1405 / pm-gh1390: verify both Git object formats and durable
       # receipt settlement across real worktrees on the native Windows runner.

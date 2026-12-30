@@ -251,7 +251,8 @@ export async function appendLineAtomic(
     await handle.writeFile(`${line}\n`, "utf8").catch(async (error: unknown) => {
       // A disk that fills up can take a part of the line. Where no other writer can have added one, that part is taken back.
       try {
-        if (isOnlyWriter) await handle.truncate(size);
+        // By its path, because Windows shortens no file through a handle that is open for appending only.
+        if (isOnlyWriter) await fs.truncate(targetPath, size);
       } catch {
         // The error of the write says more than one of the way back.
       }

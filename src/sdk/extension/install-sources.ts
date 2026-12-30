@@ -12,8 +12,7 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createGunzip } from "node:zlib";
-import npa from "npm-package-arg";
-import { type EntryData, extract as extractTar, Parser as TarParser } from "tar";
+import type { EntryData } from "tar";
 import { collectPackageExtensionDirectories } from "../../core/packages/manifest.js";
 import { resolvePmPackageRootFromModule } from "../../core/packages/root.js";
 import { pathExists } from "../../core/fs/fs-utils.js";
@@ -24,6 +23,7 @@ import {
   type PmCliErrorContext,
 } from "../../core/shared/errors.js";
 import { listBundledPackageAliases } from "./bundled-catalog.js";
+import { loadNpmPackageArg } from "./npm-parsers.js";
 
 const execFileAsync = promisify(execFile);
 const PM_CLI_PACKAGE_NAME = "@unbrained/pm-cli";
@@ -436,7 +436,7 @@ const QUALIFIED_REMOTE_NPM_SPEC = /^(?:(?:github|gitlab|bitbucket|gist):|git(?:\
 function resolveExpectedPackedNpmIdentity(spec: string): string | undefined {
   if (isNpmLocalFileAliasSpec(spec)) return undefined;
   try {
-    const parsed = npa(spec.trim());
+    const parsed = loadNpmPackageArg()(spec.trim());
     if ((parsed.type === "git" || parsed.type === "remote") && !parsed.name) return undefined;
   } catch {
     // An unparseable spec keeps the textual prefix check; npm itself reports why it cannot pack it.
@@ -451,9 +451,9 @@ function resolveExpectedPackedNpmIdentity(spec: string): string | undefined {
  */
 function refuseUnresolvedNpmShorthand(spec: string): void {
   const trimmed = spec.trim();
-  let parsed: ReturnType<typeof npa>;
+  let parsed: ReturnType<ReturnType<typeof loadNpmPackageArg>>;
   try {
-    parsed = npa(trimmed);
+    parsed = loadNpmPackageArg()(trimmed);
   } catch {
     return;
   }
@@ -1092,6 +1092,8 @@ async function inspectLocalPackageArchive(
   const ratio = LOCAL_PACKAGE_ARCHIVE_MAX_DECOMPRESSION_RATIO;
   const ratioMessage = `Local package archive exceeds the ${ratio}x decompression ratio.`;
   const state = { entries: 0, expandedBytes: 0, packageJsonEntries: 0 };
+  // Loaded at its first use, because no other command reads an archive (pm-startup-unused-modules).
+  const { Parser: TarParser } = await import("tar");
   const parser = new TarParser({ strict: true });
   let decompressedBytes = 0;
   let lastContentEnd = 0;
@@ -1193,6 +1195,7 @@ async function extractLocalPackageArchive(
         `Local package archive must contain exactly one package/package.json entry; found ${state.packageJsonEntries}.`,
       );
     }
+    const { extract: extractTar } = await import("tar");
     await extractTar({
       input: archive,
       file: archivePath,
@@ -1403,7 +1406,7 @@ function validateRuntimeDependencySpec(name: string, version: string): string {
     );
   }
   try {
-    npa.resolve(name, version);
+    loadNpmPackageArg().resolve(name, version);
   } catch {
     throw new PmCliError(
       `Extension runtime dependency "${name}@${version}" is not a valid npm dependency specifier.`,

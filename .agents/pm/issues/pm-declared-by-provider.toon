@@ -1,0 +1,22 @@
+id: pm-declared-by-provider
+title: "A package command is trusted by its name: another provider of calendar or guide counts as the reader pm knows"
+description: "The guard for an older pm takes what a command of a known package writes from a table by command name. Another extension that registers the same name without a declaration is taken for that package, so its handler can write to a project that pins a newer pm."
+type: Issue
+status: open
+priority: 3
+tags[3]: "area:packages","area:sdk",runtime-compatibility
+created_at: "2026-12-30T17:01:05.250Z"
+updated_at: "2026-12-30T17:01:07.594Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "The table counts only for a handler of the package it describes; another provider under the same name counts as a write unless it declares read_only or read_output; the CLI, MCP and the SDK client share the rule; the first-party packages behave as before"
+parent: pm-doxj
+risk: low
+confidence: 85
+severity: low
+expected_result: "An undeclared handler counts as a write, whatever its command is called"
+actual_result: The name alone decides for the commands of known packages
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-1o4d8t,related,"2026-12-30T17:01:07.053Z","harness:claude-code","cli:update:dep",detected
+  pm-mcp-version-pin,discovered_from,"2026-12-30T17:01:07.053Z","harness:claude-code","cli:update:dep",detected
+body: "Found in the review of the version pins for MCP and the SDK client. The rule itself is older: `isDeclaredPackageCommand` in `src/sdk/cli-contracts/command-write-contracts.ts` is asked with the name of the command, and the registration knows its provider (`source_package`, `name`)."
