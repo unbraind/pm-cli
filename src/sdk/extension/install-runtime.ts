@@ -6,6 +6,7 @@
 import { withHostEnvironmentBoundary } from "../../core/fs/host-environment-errors.js";
 import { includesExtensionCopyPath } from "./copy-scope.js";
 import { randomUUID } from "node:crypto";
+import { lstatSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -146,6 +147,37 @@ export const resolveCanonicalExtensionInstallDestination = async (
   );
 };
 
+/**
+ * Copy a package so that its links into itself, such as the ones npm puts into
+ * `node_modules/.bin`, lead into the copy. A plain copy lets them lead back into the
+ * source, and an install removes the folder it downloaded a package to.
+ */
+const copyKeepingInnerLinks = async (
+  copyDirectory: typeof fs.cp,
+  source: string,
+  destination: string,
+  includes: (sourcePath: string) => boolean,
+): Promise<void> => {
+  const links: string[] = [];
+  await copyDirectory(source, destination, {
+    recursive: true,
+    force: true,
+    filter: (sourcePath) => {
+      const candidate = path.resolve(sourcePath);
+      if (!includes(candidate)) return false;
+      if (lstatSync(candidate).isSymbolicLink()) links.push(candidate);
+      return true;
+    },
+  });
+  for (const link of links) {
+    const target = path.resolve(path.dirname(link), await fs.readlink(link));
+    if (!isPathWithinDirectory(source, target) || !includes(target)) continue;
+    const copied = path.join(destination, path.relative(source, link));
+    await fs.rm(copied);
+    await fs.symlink(path.relative(path.dirname(link), target), copied);
+  }
+};
+
 /** Copy an extension without recursively copying a destination nested below its source. */
 export const copyExtensionDirectoryWithoutSelfNesting = async (
   sourceDirectory: string,
@@ -164,14 +196,8 @@ export const copyExtensionDirectoryWithoutSelfNesting = async (
     return;
   }
   if (!isPathWithinDirectory(canonicalSource, canonicalDestination)) {
-    await copyDirectory(canonicalSource, destinationDirectory, {
-      recursive: true,
-      force: true,
-      filter: (sourcePath) => includesExtensionCopyPath(
-        canonicalSource, canonicalDestination,
-        path.resolve(sourcePath), false, skipDependencies,
-      ),
-    });
+    await copyKeepingInnerLinks(copyDirectory, canonicalSource, destinationDirectory, (candidate) =>
+      includesExtensionCopyPath(canonicalSource, canonicalDestination, candidate, false, skipDependencies));
     return;
   }
 
@@ -199,17 +225,12 @@ export const copyExtensionDirectoryWithoutSelfNesting = async (
   );
   const stagedDirectory = path.join(stagingRoot, "extension");
   try {
-    await copyDirectory(canonicalSource, stagedDirectory, {
-      recursive: true,
-      force: true,
-      filter: (sourcePath) => includesExtensionCopyPath(
-        canonicalSource, canonicalDestination,
-        path.resolve(sourcePath), true, skipDependencies,
-      ),
-    });
+    await copyKeepingInnerLinks(copyDirectory, canonicalSource, stagedDirectory, (candidate) =>
+      includesExtensionCopyPath(canonicalSource, canonicalDestination, candidate, true, skipDependencies));
     await copyDirectory(stagedDirectory, destinationDirectory, {
       recursive: true,
       force: true,
+      verbatimSymlinks: true,
     });
   } finally {
     await fs.rm(stagingRoot, { recursive: true, force: true });

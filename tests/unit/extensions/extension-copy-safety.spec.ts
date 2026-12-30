@@ -4,6 +4,8 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readlink,
+  realpath,
   rm,
   symlink,
   writeFile,
@@ -13,6 +15,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { _testOnly } from "../../../src/cli/commands/extension/extension.js";
+import { captureExtensionInstallSnapshot, restoreExtensionInstallSnapshot } from "../../../src/sdk/extension/install-snapshot.js";
 
 const tempRoots: string[] = [];
 
@@ -43,6 +46,40 @@ describe("extension install copy containment", () => {
       force: true,
       filter: expect.any(Function),
     }));
+  });
+
+  it.runIf(process.platform !== "win32").each([["beside", "installed"], ["inside", "source/.agents/pm/extensions/demo"]])("keeps links into a package inside the copy, with the destination %s the source", async (_, place) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-extension-copy-links-"));
+    tempRoots.push(root);
+    const source = path.join(root, "source");
+    const destination = path.join(root, place);
+    await mkdir(path.join(source, "lib"), { recursive: true });
+    await writeFile(path.join(source, "lib", "tool.js"), "tool\n");
+    await writeFile(path.join(root, "outside.js"), "outside\n");
+    await mkdir(path.join(source, ".git"));
+    await writeFile(path.join(source, ".git", "left-out"), "");
+    await symlink("lib/tool.js", path.join(source, "tool"));
+    await symlink(path.join(source, "lib"), path.join(source, "absolute"));
+    await symlink("../outside.js", path.join(source, "outside"));
+    await symlink(".git/left-out", path.join(source, "excluded"));
+    await _testOnly.copyExtensionDirectoryWithoutSelfNesting(source, destination, cp);
+    const target = (name: string) => readlink(path.join(destination, name));
+    expect(await Promise.all(["tool", "absolute"].map(target))).toEqual(["lib/tool.js", "lib"]);
+    // What the copy does not hold keeps leading to its place.
+    expect(await Promise.all(["outside", "excluded"].map(target))).toEqual([path.join(await realpath(root), "outside.js"), path.join(await realpath(source), ".git", "left-out")]);
+  });
+
+  it.runIf(process.platform !== "win32")("keeps every link as it is through the backup of an install and its rollback", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-extension-backup-links-"));
+    tempRoots.push(root);
+    const installed = path.join(root, "extensions", "demo");
+    const backup = path.join(root, "backup");
+    await mkdir(installed, { recursive: true });
+    await symlink("lib/tool.js", path.join(installed, "tool"));
+    const snapshot = await captureExtensionInstallSnapshot(root, root, installed, true, backup);
+    await rm(installed, { recursive: true });
+    await restoreExtensionInstallSnapshot(snapshot);
+    expect(await readlink(path.join(installed, "tool"))).toBe("lib/tool.js");
   });
 
   it("stages a symlinked source whose real install destination is nested inside it", async () => {

@@ -39,9 +39,14 @@ function isPackageLink(link: unknown): link is WorkspaceSnapshotLink {
     && path.posix.join(path.posix.dirname(entry as string), target).startsWith(`${folder}/`);
 }
 
-/** Whether the links of a stored manifest are intact; a restore writes at their paths, so a damaged one must not pass. */
+/**
+ * Whether the links of a stored manifest are intact. A restore writes at their
+ * paths, so none may lie below another one, which would lead the write elsewhere.
+ */
 export function arePackageLinks(links: unknown): boolean {
-  return links === undefined || (Array.isArray(links) && links.every(isPackageLink));
+  if (links === undefined) return true;
+  if (!Array.isArray(links) || !links.every(isPackageLink)) return false;
+  return !links.some((link) => links.some((other) => link !== other && `${link.path}/`.startsWith(`${other.path}/`)));
 }
 
 /** Whether the link to pm leads to a pm, or to nothing because the pm of the install is gone; a restore repairs that. */

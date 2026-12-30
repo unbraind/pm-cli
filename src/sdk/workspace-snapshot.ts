@@ -279,7 +279,8 @@ export interface RestoreWorkspaceSnapshotResult {
 
 /** Refuse a link that somebody placed in the tracker: its target is no part of the snapshot. */
 function snapshotSymbolicLinkError(entry: string): PmCliError {
-  const required = `Replace the link ${entry} with the file or folder it leads to, or remove it, then create the snapshot again.`;
+  const isInstalled = entry.startsWith("extensions/");
+  const required = `Replace the link ${entry} with the file or folder it leads to, or remove it${isInstalled ? ", or install its package again" : ""}, then create the snapshot again.`;
   return new PmCliError(`Workspace snapshots reject symbolic links: ${entry}`, EXIT_CODE.CONFLICT, {
     code: "workspace_snapshot_symbolic_link",
     required,

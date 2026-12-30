@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- Command line tools of an installed package point into the deleted download folder ([pm-package-bin-links](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-package-bin-links.toon))
 - An installed pm blames any 'is not a function' error on a broken install ([pm-torn-install-maps](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-torn-install-maps.toon))
 - pm workspace snapshot create refuses every tracker with an installed package ([pm-snapshot-package-links](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-snapshot-package-links.toon))
 - Starting an item whose start status is its current status skips the open-blocker check ([pm-vb3w27](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-vb3w27.toon))
