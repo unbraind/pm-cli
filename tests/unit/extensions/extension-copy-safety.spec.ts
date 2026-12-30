@@ -62,9 +62,15 @@ describe("extension install copy containment", () => {
     await symlink(path.join(source, "lib"), path.join(source, "absolute"));
     await symlink("../outside.js", path.join(source, "outside"));
     await symlink(".git/left-out", path.join(source, "excluded"));
+    await symlink(".", path.join(source, "lib", "current"));
+    await symlink(path.join(source, "lib"), path.join(source, "lib", "self"));
+    await symlink("absolute/../lib/tool.js", path.join(source, "detour"));
+    await symlink(`${source}/absolute/../lib/tool.js`, path.join(source, "absolute-detour"));
     await _testOnly.copyExtensionDirectoryWithoutSelfNesting(source, destination, cp);
     const target = (name: string) => readlink(path.join(destination, name));
     expect(await Promise.all(["tool", "absolute"].map(target))).toEqual(["lib/tool.js", "lib"]);
+    expect(await Promise.all(["lib/current", "lib/self", "detour"].map(target))).toEqual([".", ".", "absolute/../lib/tool.js"]);
+    expect(path.isAbsolute(await target("absolute-detour"))).toBe(true);
     // What the copy does not hold keeps leading to its place.
     expect(await Promise.all(["outside", "excluded"].map(target))).toEqual([path.join(await realpath(root), "outside.js"), path.join(await realpath(source), ".git", "left-out")]);
   });

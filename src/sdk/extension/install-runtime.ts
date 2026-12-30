@@ -170,11 +170,14 @@ const copyKeepingInnerLinks = async (
     },
   });
   for (const link of links) {
-    const target = path.resolve(path.dirname(link), await fs.readlink(link));
-    if (!isPathWithinDirectory(source, target) || !includes(target)) continue;
+    const text = await fs.readlink(link);
+    const target = path.resolve(path.dirname(link), text);
+    // An absolute path that goes back over a link says something else once it is shortened, so it stays.
+    if (!isPathWithinDirectory(source, target) || !includes(target) || (path.isAbsolute(text) && path.normalize(text) !== text)) continue;
     const copied = path.join(destination, path.relative(source, link));
     await fs.rm(copied);
-    await fs.symlink(path.relative(path.dirname(link), target), copied);
+    // The copy has the shape of the source, so a relative link means the same in it as it stands.
+    await fs.symlink(path.isAbsolute(text) ? path.relative(path.dirname(link), target) || "." : text, copied);
   }
 };
 
