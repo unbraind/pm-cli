@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: agent-ux,"area:packages","area:storage",workspace-snapshot
 created_at: "2026-12-30T00:52:52.288Z"
-updated_at: "2026-12-30T05:03:40.171Z"
+updated_at: "2026-12-30T05:51:05.320Z"
 closed_at: "2026-12-30T05:03:40.146Z"
 completed_at: "2026-12-30T05:03:40.146Z"
 author: "harness:claude-code"
@@ -25,11 +25,12 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-vgk0nj,related,"2026-12-30T02:14:07.721Z","harness:claude-code","cli:update:dep",detected
 comments[1]{created_at,author,text}:
   "2026-12-30T00:52:52.288Z","harness:claude-code","Duplicate check on 2026-12-30: searched for snapshot, symbolic link and package in all statuses. pm-jhkzk0 (closed) covers transaction previews, pm-vgk0nj the race of a restore; none covers creating a snapshot."
-notes[1]{created_at,author,text}:
+notes[2]{created_at,author,text}:
   "2026-12-30T05:03:39.033Z","harness:claude-code","Whether a package has the link counts for the fingerprint, where the link leads does not: two trackers that differ only in it are two snapshots, and a restore links exactly the packages of its snapshot. A link that leads to nothing is taken for an install whose pm is gone and is repaired by a restore. The events PM-CLI-4A and PM-CLI-4B came from a comparison run of the published 2026.12.29 and stopped the release of 2026-12-30."
+  "2026-12-30T05:50:41.164Z","harness:claude-code","After review: a restore uses the link helper of the installer and always links to the pm that runs it; a manually linked checkout is replaced, as by any install. The dry run names changed_package_links, and a manifest whose linked_packages is no package folder is refused before a restore writes."
 files[4]{path,scope}:
   src/core/packages/root.ts,project
-  src/sdk/extension/install-sources.ts,project
+  src/sdk/extension/install-runtime.ts,project
   src/sdk/workspace-snapshot.ts,project
   tests/unit/sdk/workspace-snapshot.spec.ts,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
@@ -45,7 +46,7 @@ gate_evidence:
   negative_control: On 2026.12.29 pm workspace snapshot create fails after pm package install; the spec fails there
   local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/workspace-snapshot.spec.ts
   hosted_checks[1]: Gates (coverage)
-observability_issues[2]{system,id}:
-  sentry,PM-CLI-4A
-  sentry,PM-CLI-4B
+observability_issues[2]{system,id,disposition{status,resolution,recorded_at}}:
+  sentry,PM-CLI-4A,resolved,in_next_release,"2026-12-30T05:50:59.097Z"
+  sentry,PM-CLI-4B,resolved,in_next_release,"2026-12-30T05:51:04.762Z"
 body: "## Observed\n\n1. `pm init t --defaults`, `pm package install calendar --project`\n2. `pm workspace snapshot create s1`\n\nExit 1: `Workspace snapshots reject symbolic links: extensions/builtin-calendar/node_modules/@unbrained/pm-cli`. The published 2026.12.29 answers the same. The message is not a typed refusal and names no way on.\n\nThe link is derived: `pm package install` creates it so that the package finds the running pm. pm-jhkzk0 already leaves out these links for transaction previews.\n\n## Direction\n\nLeave out the derived dependency links of managed packages as pm-jhkzk0 does, and record that they were left out; a restore links them again as an install does. A link that a user placed in the tracker stays refused, with a code and a next step."

@@ -106,7 +106,8 @@ first and judges the runs after them. Open children are refused with
 `close_validation_active_children`
 ([pm-strict-children-refusal](../.agents/pm/issues/pm-strict-children-refusal.toon)):
 the steps name the command that lists the children with their holders, and, for
-children that may stay open, the same close with `--validate-close warn`. Each
+children that may stay open, the same close with `--validate-close warn`, unless a
+linked test failed, which that close would pass over as well. Each
 child has its own holder and evidence, and an update that closes the item can hold
 other edits, so no command is offered for those. The recorded run changes the item: a close
 with `--expect-hash` needs the `item_hash` that `pm get` reports after it.

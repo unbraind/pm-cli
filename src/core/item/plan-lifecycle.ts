@@ -18,8 +18,8 @@ export function isTerminalPlanMode(mode: PlanMode | undefined): boolean {
 }
 
 /** Whether plan metadata means something for an item; one changed to another type can still carry it. */
-export function isPlanItem(item: Pick<ItemMetadata, "type">): boolean {
-  return item.type.trim().toLowerCase() === "plan";
+export function isPlanItem(item: { type?: string }): boolean {
+  return item.type?.trim().toLowerCase() === "plan";
 }
 
 /** Return whether closing this item should complete its Plan lifecycle in the same mutation. */

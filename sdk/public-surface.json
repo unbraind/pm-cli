@@ -4009,6 +4009,13 @@
       ],
       "package_version": "2026.12.29",
       "reason": "WorkspaceSnapshotManifest gains the optional linked_packages; readers of a manifest need no change"
+    },
+    {
+      "changes": [
+        "signature ./sdk:WorkspaceSnapshotRestorePlan"
+      ],
+      "package_version": "2026.12.29",
+      "reason": "WorkspaceSnapshotManifest gains the optional linked_packages and WorkspaceSnapshotRestorePlan names changed_package_links; readers of either need no change"
     }
   ],
   "entrypoints": {
@@ -25553,7 +25560,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "WorkspaceSnapshotRestorePlan",
-          "signature": "export interface WorkspaceSnapshotRestorePlan { target_fingerprint: string; current_fingerprint: string; changed_file_count: number; removed_file_count: number; added_file_count: number; removed_item_count: number; affected_history_stream_count: number; removed_history_entry_count: number; affected_history_streams: readonly WorkspaceSnapshotHistoryImpact[]; changes_authoritative_state: boolean; }"
+          "signature": "export interface WorkspaceSnapshotRestorePlan { target_fingerprint: string; current_fingerprint: string; changed_file_count: number; removed_file_count: number; added_file_count: number; changed_package_links: readonly string[]; removed_item_count: number; affected_history_stream_count: number; removed_history_entry_count: number; affected_history_streams: readonly WorkspaceSnapshotHistoryImpact[]; changes_authoritative_state: boolean; }"
         },
         {
           "classification": "advanced_export",

@@ -5,6 +5,10 @@
  */
 import { callerIdentityArgs, renderPmCommand, resolvePmCommandScopeArgs } from "../command-line.js";
 import { activeItemRevisionExpectations } from "../../core/store/item-mutation-precondition.js";
+import type { RuntimeStatusRegistry } from "../../core/schema/runtime-schema.js";
+import { resolveTypeWorkflows } from "../../core/schema/type-workflows.js";
+import { resolveStartTaskInProgressStatus } from "../start-task-status.js";
+import { firstAllowedStatus } from "./workflow-transition.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import {
   getActiveExtensionRegistrations,
@@ -1347,12 +1351,30 @@ function changedPlanMetadataFields(
   ].filter((key) => beforePlanFields.get(key) !== afterPlanFields.get(key));
 }
 
+/** The command after which a final plan can be changed; undefined where no single command does it as the caller asked. */
+function commandToChangePlan(plan: ItemMetadata, { ctx, options }: Pick<MutateStepArgs, "ctx" | "options">, statusRegistry: RuntimeStatusRegistry, hasEnded: boolean): string | undefined {
+  const guards = activeItemRevisionExpectations(ctx.pmRoot);
+  // The CLI has no spelling for a blank author, nor for two expected revisions of one item.
+  if (options.author?.trim() === "" || guards === undefined) return undefined;
+  let command = ["plan", "approve", plan.id, "--mode", "draft"];
+  if (hasEnded) {
+    const status = firstAllowedStatus({
+      enforcement: ctx.settings.governance.workflow_enforcement,
+      typeWorkflows: resolveTypeWorkflows(ctx.settings.schema),
+      statusRegistry,
+      typeName: plan.type,
+      fromStatus: plan.status,
+      candidates: [statusRegistry.open_status, resolveStartTaskInProgressStatus(statusRegistry)],
+    });
+    if (status === undefined) return undefined;
+    command = ["item", "reopen", plan.id, "<why the work goes on>", ...(status === statusRegistry.open_status ? [] : ["--status", status])];
+  }
+  return renderPmCommand([...ctx.commandScope, ...command, ...callerIdentityArgs(options), ...guards.map((guard) => `--expect-hash=${guard}`)]);
+}
+
 /** Refuse to change a final plan, and name the one command after which it can be changed. */
-function terminalPlanMutationError(plan: ItemMetadata, { ctx, options }: Pick<MutateStepArgs, "ctx" | "options">, hasEnded: boolean): PmCliError {
-  const command = hasEnded ? ["item", "reopen", plan.id, "<why the work goes on>"] : ["plan", "approve", plan.id, "--mode", "draft"];
-  // Revisions that no single command can state again, and a blank author, are left to the caller, and so is the command.
-  const guards = options.author?.trim() === "" ? undefined : activeItemRevisionExpectations(ctx.pmRoot)?.map((guard) => `--expect-hash=${guard}`);
-  const wayOut = guards && renderPmCommand([...ctx.commandScope, ...command, ...callerIdentityArgs(options), ...guards]);
+function terminalPlanMutationError(plan: ItemMetadata, args: Pick<MutateStepArgs, "ctx" | "options">, statusRegistry: RuntimeStatusRegistry, hasEnded: boolean): PmCliError {
+  const wayOut = commandToChangePlan(plan, args, statusRegistry, hasEnded);
   const step = `${hasEnded ? "Reopen the item" : "Give the plan a mode in which it can be changed"}${wayOut === undefined ? "" : ` with ${wayOut}`}`;
   const required = `${step}${hasEnded ? "; the plan then has the mode from before its end." : ". Its item is active already."}`;
   return new PmCliError(`Plan ${plan.id} is terminal (status=${plan.status}, plan_mode=${plan.plan_mode ?? "unset"}) and cannot be mutated.`, EXIT_CODE.CONFLICT, {
@@ -1387,7 +1409,7 @@ async function mutatePlanSteps(
       );
       const hasEnded = isTerminalStatus(doc.metadata.status, statusRegistry);
       if (hasEnded || (isTerminalPlanMode(doc.metadata.plan_mode) && args.leavesTerminalMode !== true)) {
-        throw terminalPlanMutationError(doc.metadata, args, hasEnded);
+        throw terminalPlanMutationError(doc.metadata, args, statusRegistry, hasEnded);
       }
       const steps = (doc.metadata.plan_steps ?? []).slice();
       const beforePlanFields = new Map(

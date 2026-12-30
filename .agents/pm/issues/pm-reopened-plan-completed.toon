@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: copy,lifecycle,plan,reopen
 created_at: "2026-12-29T20:19:32.959Z"
-updated_at: "2026-12-30T05:03:30.603Z"
+updated_at: "2026-12-30T05:50:43.333Z"
 closed_at: "2026-12-30T05:03:30.576Z"
 completed_at: "2026-12-30T05:03:30.576Z"
 author: "harness:claude-code"
@@ -23,16 +23,18 @@ actual_result: "Ten specs run the steps by reopen, update, copy and schema field
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-g512pv,related,"2026-12-29T20:19:32.959Z","harness:claude-code","cli:create:dep",detected
   pm-tfqxgq,discovered_from,"2026-12-29T20:19:32.959Z","harness:claude-code","cli:create:dep",detected
-notes[2]{created_at,author,text}:
+notes[3]{created_at,author,text}:
   "2026-12-29T20:19:32.959Z","harness:claude-code","Found by the second review of the change for pm-tfqxgq on 2026-12-29 and reproduced on the current build and on main. Where to start: shouldCompletePlanOnClose in src/sdk/lifecycle/close.ts sets the mode; followRecordedFields (src/core/history/replay.ts) with plan_mode gives the mode of the last active state, as it does for the results in src/sdk/lifecycle/terminal-evidence.ts."
   "2026-12-30T05:03:10.200Z","harness:claude-code","The mode is settled last in the update, after the item type and every schema field, because either can come from the same call. A mode that changed in a status the workspace no longer has counts as unknown and becomes draft: an approval from before it may have been withdrawn. Left as it is: where a workflow forbids closed to open, the suggested pm item reopen is refused with the allowed transitions and writes nothing."
-files[7]{path,scope}:
+  "2026-12-30T05:50:42.628Z","harness:claude-code","After review: the suggested reopen uses the first of open and in progress that a strict workflow of plans allows, and is left out when it allows neither. A mode that a schema field of the update states is kept, also when it equals the stored one."
+files[8]{path,scope}:
   src/core/item/plan-lifecycle.ts,project
   src/sdk/command-line.ts,project
   src/sdk/lifecycle/copy.ts,project
   src/sdk/lifecycle/plan.ts,project
   src/sdk/lifecycle/terminal-evidence.ts,project
   src/sdk/lifecycle/update.ts,project
+  src/sdk/lifecycle/workflow-transition.ts,project
   tests/unit/sdk/lifecycle/plan-mode-after-return.spec.ts,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/sdk/lifecycle/plan-mode-after-return.spec.ts,project,"harness:claude-code","2026-12-30T05:03:09.675Z",local_mutation,fix/plan-reopen-strict-close-snapshots

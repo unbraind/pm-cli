@@ -1,0 +1,21 @@
+id: pm-sentry-symbolication
+title: Sentry errors of a published pm cannot be traced to a source line
+description: "Found 2026-12-30 on PM-CLI-4A. Its frames say function $f, file [scrubbed_path], line 9 of a minified chunk, with no source map and no debug image. Two causes: the release injects debug ids into dist, but a later step of the same job builds dist again before the package is packed, so the published 2026.12.29 has no debug id in any bundle file; and the client replaces the whole file name of a frame, so nothing else can match either."
+type: Issue
+status: open
+priority: 1
+tags[3]: observability,release,sentry
+created_at: "2026-12-30T05:50:38.844Z"
+updated_at: "2026-12-30T05:50:38.844Z"
+author: "harness:claude-code"
+acceptance_criteria: "The bundle files of the published package carry the debug ids whose source maps were uploaded, and the integrity manifest describes these files; a frame keeps the path of the file inside the package and nothing of the path before it; an error of an installed release shows source file and line in Sentry, checked with a real event after the release; the release fails when the packed files carry no debug id"
+parent: pm-doxj
+risk: medium
+confidence: high
+severity: high
+expected_result: An error in Sentry names the source file and line
+actual_result: It names a minified function and a scrubbed path
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-998juj,related,"2026-12-30T05:50:38.844Z","harness:claude-code","cli:create:dep",detected
+  pm-torn-install-maps,related,"2026-12-30T05:50:38.844Z","harness:claude-code","cli:create:dep",detected
+body: ""

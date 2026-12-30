@@ -2340,9 +2340,9 @@ function applyStatusAndCloseReasonMutations(
 }
 
 /** Let a plan be changed again when its item goes on after its end, unless a schema field of the update states its mode. */
-function returnToActivePlan(metadata: ItemMetadata, { returningState, statusRegistry }: UpdateMutationContext, previousStatus: string, changedFields: string[]): void {
+function returnToActivePlan(metadata: ItemMetadata, { returningState, runtimeFieldUpdates, statusRegistry }: UpdateMutationContext, previousStatus: string, changedFields: string[]): void {
   const goesOn = isTerminalStatus(previousStatus, statusRegistry) && !isTerminalStatus(metadata.status, statusRegistry);
-  if (goesOn && !changedFields.includes("plan_mode")) returnPlanMode(metadata, changedFields, returningState?.planMode);
+  if (goesOn && !Object.hasOwn(runtimeFieldUpdates, "plan_mode")) returnPlanMode(metadata, changedFields, returningState?.planMode);
 }
 
 /** Resolve priority and type changes against runtime registries before enforcing type-specific options and recording changed fields. */

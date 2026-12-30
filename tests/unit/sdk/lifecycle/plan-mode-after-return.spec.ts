@@ -6,6 +6,7 @@ import { runClose } from "../../../../src/sdk/lifecycle/close.js";
 import { runCopy } from "../../../../src/sdk/lifecycle/copy.js";
 import { readItemRevision, withExpectedItemRevisions } from "../../../../src/sdk/lifecycle/item-revision.js";
 import { runPlan } from "../../../../src/sdk/lifecycle/plan.js";
+import { readSettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { PmClient } from "../../../../src/sdk/runtime.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
 
@@ -94,8 +95,11 @@ describe("the mode of a plan that goes on after its end", () => {
       expect(await modeOf()).toBe("completed");
       await client.update(id, { status: "closed", closeReason: "Done", type: "Plan" });
       // A mode the caller states is not replaced.
-      await client.update(id, { status: "open", phase: "superseded" } as never);
-      expect(await modeOf()).toBe("superseded");
+      for (const phase of ["superseded", "completed"]) {
+        await client.update(id, { status: "open", phase } as never);
+        expect(await modeOf()).toBe(phase);
+        await client.update(id, { status: "closed", closeReason: "Done" });
+      }
     });
   });
 
@@ -132,6 +136,23 @@ describe("the refusal to change a final plan", () => {
       await expect(plan("add-step", { stepTitle: "x" })).rejects.toMatchObject({ context: { code: "terminal_plan_mutation", recovery: { next_best_command: command }, nextSteps: [expect.stringContaining(command)] } });
       // Another mode does not bring back a closed item.
       await expect(plan("approve", { mode: "draft" })).rejects.toMatchObject({ context: { code: "terminal_plan_mutation" } });
+    });
+  });
+
+  it("names a reopen the workflow of plans allows, or none", async () => {
+    await withPlan(async ({ context, plan, close }) => {
+      await close();
+      const wayOut = async (allowed: string[][]) => {
+        const settings = await readSettings(context.pmPath);
+        settings.governance = { ...settings.governance, workflow_enforcement: "strict" };
+        settings.schema.type_workflows = [{ type: "Plan", allowed_transitions: allowed }];
+        await writeSettings(context.pmPath, settings, "test:plan-workflow");
+        const { context: refusal } = await plan("add-step", { stepTitle: "x" }).catch((error: unknown) => error as { context: { recovery?: { next_best_command: string } } }) as { context: { recovery?: { next_best_command: string } } };
+        return refusal.recovery?.next_best_command;
+      };
+      expect(await wayOut([["open", "closed"], ["closed", "in_progress"]])).toMatch(/ item reopen \S+ "<why the work goes on>" --status in_progress$/u);
+      expect(await wayOut([["closed", "open"]])).toMatch(/"<why the work goes on>"$/u);
+      expect(await wayOut([["open", "closed"]])).toBeUndefined();
     });
   });
 

@@ -225,6 +225,8 @@ export interface WorkspaceSnapshotRestorePlan {
   removed_file_count: number;
   /** Target authoritative files absent from current state. */
   added_file_count: number;
+  /** Folders of packages that have the link to pm in only one of the two states. */
+  changed_package_links: readonly string[];
   /** Current item documents absent from the target snapshot. */
   removed_item_count: number;
   /** History streams absent from, or shorter in, the target snapshot. */
@@ -277,8 +279,10 @@ export interface RestoreWorkspaceSnapshotResult {
   audit_operation: "workspace_snapshot_restore";
 }
 
+/** The folder of an installed package. */
+const PACKAGE_FOLDER = /^extensions\/(?!\.{1,2}$)[^/\\]+$/u;
 /** The link to the running pm that `pm package install` puts into the folder of a package. */
-const PACKAGE_LINK = /^(extensions\/[^/]+)\/node_modules\/@unbrained\/pm-cli$/u;
+const PACKAGE_LINK = "/node_modules/@unbrained/pm-cli";
 
 /** Whether a link leads to nothing, unlike one that cannot be followed, such as a link to itself. */
 function isMissing(target: string): boolean {
@@ -291,8 +295,9 @@ function isMissing(target: string): boolean {
 
 /** The package an install linked to pm with this link; undefined for a link that leads to anything else. */
 function linkedPackageOf(root: string, entry: string): string | undefined {
-  const folder = PACKAGE_LINK.exec(entry)?.[1];
+  const folder = entry.endsWith(PACKAGE_LINK) ? entry.slice(0, -PACKAGE_LINK.length) : "";
   const target = path.join(root, entry);
+  if (!PACKAGE_FOLDER.test(folder)) return undefined;
   // The pm of the install can be gone since, for example after an update into another folder. A restore repairs the link.
   return isMissing(target) || packageJsonNamesPmCli(path.join(target, "package.json")) ? folder : undefined;
 }
@@ -676,7 +681,9 @@ export async function inspectWorkspaceSnapshot(
   );
   if (
     manifest.schema !== SNAPSHOT_SCHEMA ||
-    manifest.fingerprint !== fingerprint
+    manifest.fingerprint !== fingerprint ||
+    // A restore writes below these folders.
+    !(manifest.linked_packages ?? []).every((folder) => PACKAGE_FOLDER.test(folder))
   ) {
     throw new PmCliError(
       `Snapshot manifest identity mismatch: ${target}`,
@@ -684,7 +691,7 @@ export async function inspectWorkspaceSnapshot(
       {
         code: "workspace_snapshot_manifest_mismatch",
         required:
-          "Use an intact snapshot whose manifest fingerprint matches its object path.",
+          "Use an intact snapshot whose manifest fingerprint matches its object path and which links only installed packages.",
         why: "Content identity must be verified before snapshot data is trusted.",
         examples: ["pm workspace snapshot list --json"],
         nextSteps: ["Inspect or recreate the snapshot before restoring it."],
@@ -796,10 +803,12 @@ export async function planWorkspaceSnapshotRestore(
     })
     .filter((entry) => entry.removed_entries > 0)
     .sort((left, right) => left.path.localeCompare(right.path));
+  const [currentLinks, targetLinks] = [currentManifest, targetManifest].map((manifest) => manifest.linked_packages ?? []) as [string[], string[]];
   return {
     target_fingerprint: targetManifest.fingerprint,
     current_fingerprint: currentManifest.fingerprint,
     changed_file_count: changedFiles.size,
+    changed_package_links: [...currentLinks.filter((folder) => !targetLinks.includes(folder)), ...targetLinks.filter((folder) => !currentLinks.includes(folder))].sort((left, right) => left.localeCompare(right)),
     removed_file_count: [...currentFiles].filter(
       (file) => !targetFiles.has(file),
     ).length,
@@ -822,8 +831,8 @@ export async function planWorkspaceSnapshotRestore(
 /** Link the packages that had a link in the snapshot to the running pm, as their install did. */
 async function linkRestoredPackages(staging: string, linkedPackages: readonly string[]): Promise<void> {
   if (linkedPackages.length === 0) return;
-  const { linkHostedPmCliDependency } = await import("./extension/install-sources.js");
-  for (const folder of linkedPackages) await linkHostedPmCliDependency(path.join(staging, folder));
+  const { ensureInstalledExtensionSdkLink } = await import("./extension/install-runtime.js");
+  for (const folder of linkedPackages) await ensureInstalledExtensionSdkLink(path.join(staging, folder));
 }
 
 /**

@@ -1077,10 +1077,10 @@ describe("runClose", () => {
       const global = { path: context.pmPath };
       const scope = `pm --pm-path ${context.pmPath}`;
       const run = (step: string) => {
-        const typed = step.slice(step.indexOf(scope)).replace(/"<[^>]*>"/gu, "Text").split(" ").slice(1);
+        const typed = step.slice(step.indexOf(scope)).replace(/"<[^>]*>"/gu, "Text").replaceAll('"', "").split(" ").slice(1);
         const result = context.runCli([...typed, "--json"], { expectJson: true });
         expect(result.code, `${step} ${result.stderr}`).toBe(0);
-        return result.json as { item: Record<string, unknown>; items: Array<{ id: string }> };
+        return result.json as { item: Record<string, unknown>; items: Array<Record<string, unknown>> };
       };
       const refused = async (call: Promise<unknown>) => (await call.catch((error: unknown) => error)) as PmCliError;
 
@@ -1089,10 +1089,10 @@ describe("runClose", () => {
       expect(direct).toMatchObject({
         exitCode: EXIT_CODE.USAGE,
         message: expect.stringContaining(`(${child})`),
-        context: { code: "close_validation_active_children", required: `Close, cancel or move the open children of ${first}, then repeat the same close.`, recovery: { next_best_command: `${scope} list --parent ${first}` } },
+        context: { code: "close_validation_active_children", required: `Close, cancel or move the open children of ${first}, then repeat the same close.`, recovery: { next_best_command: `${scope} list --parent ${first} --fields "id,title,status,assignee"` } },
       });
       const [list, settle, anyway] = direct.context!.nextSteps!;
-      expect(run(list!).items.map(({ id }) => id)).toEqual([child]);
+      expect(run(list!).items).toEqual([expect.objectContaining({ id: child, assignee: "Alice" })]);
       // Holder, revision and evidence of a child are its own, so no command is offered that changes it.
       expect(settle).not.toContain(child);
       expect(run(anyway!).item).toMatchObject({ duplicate_of: other, close_reason: "Text", resolution: expect.any(String) });

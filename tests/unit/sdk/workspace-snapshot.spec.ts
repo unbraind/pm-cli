@@ -26,7 +26,7 @@ import {
   publishWorkspaceSnapshotObject,
   swapWorkspaceSnapshotRoot,
 } from "../../../src/sdk/workspace-snapshot.js";
-import { linkHostedPmCliDependency } from "../../../src/sdk/extension/install-sources.js";
+import { ensureInstalledExtensionSdkLink } from "../../../src/sdk/extension/install-runtime.js";
 import * as lockModule from "../../../src/core/lock/lock.js";
 import { captureProcessIdentity } from "../../../src/core/shared/process-identity.js";
 import { acquireLock } from "../../../src/core/lock/lock.js";
@@ -60,7 +60,7 @@ describe("workspace snapshots", () => {
       await writeFile(path.join(installed, "index.js"), "export {};\n");
       const plain = await createWorkspaceSnapshot(pmPath, { name: "unlinked" });
       expect(plain.manifest).not.toHaveProperty("linked_packages");
-      await linkHostedPmCliDependency(installed);
+      await ensureInstalledExtensionSdkLink(installed);
       const { manifest } = await createWorkspaceSnapshot(pmPath, { name: "linked" });
       // Where the link leads is no content, that there is one is part of the state.
       expect(manifest).toMatchObject({ files: plain.manifest.files, bytes: plain.manifest.bytes, linked_packages: ["extensions/probe"] });
@@ -73,9 +73,18 @@ describe("workspace snapshots", () => {
       expect((await lstat(link)).isSymbolicLink()).toBe(true);
       expect(JSON.parse(await readFile(path.join(link, "package.json"), "utf8"))).toMatchObject({ name: "@unbrained/pm-cli" });
 
-      // A package without the link gets none, whatever the tracker held before the restore.
+      // A package without the link gets none, whatever the tracker held before the restore, and the preview says so.
+      expect(await planWorkspaceSnapshotRestore(pmPath, "unlinked")).toMatchObject({ changed_package_links: ["extensions/probe"], changes_authoritative_state: true });
       await restoreWorkspaceSnapshotWithRecovery(pmPath, "unlinked", { force: true });
       await expect(lstat(link)).rejects.toMatchObject({ code: "ENOENT" });
+      expect((await planWorkspaceSnapshotRestore(pmPath, "linked")).changed_package_links).toEqual(["extensions/probe"]);
+
+      // A restore writes below the folders a manifest names, so a damaged one is refused.
+      const stored = path.join(pmPath, "runtime", "workspace-snapshots", "objects", manifest.fingerprint, "manifest.json");
+      for (const folder of ["extensions/..", "../outside", "extensions/a/b"]) {
+        await writeFile(stored, JSON.stringify({ ...manifest, linked_packages: [folder] }));
+        await expect(restoreWorkspaceSnapshotWithRecovery(pmPath, "linked", { force: true })).rejects.toMatchObject({ context: { code: "workspace_snapshot_manifest_mismatch" } });
+      }
 
       // The pm of the install can be gone; its files stay as they are where a package brought its own.
       await mkdir(path.dirname(link), { recursive: true });
@@ -85,7 +94,7 @@ describe("workspace snapshots", () => {
       await mkdir(link);
       await writeFile(path.join(link, "package.json"), "{}\n");
       await createWorkspaceSnapshot(pmPath, { name: "own" });
-      await linkHostedPmCliDependency(installed);
+      await ensureInstalledExtensionSdkLink(installed);
       await restoreWorkspaceSnapshotWithRecovery(pmPath, "own", { force: true });
       expect(await readFile(path.join(link, "package.json"), "utf8")).toBe("{}\n");
     });

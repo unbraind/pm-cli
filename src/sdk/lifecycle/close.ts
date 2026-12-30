@@ -859,13 +859,15 @@ function collectDeferredFieldCloseWarnings(
  * child has its own holder, revision and evidence, which this refusal does not
  * know, so it prints the command that shows them and none that changes them.
  */
-function closeValidationActiveChildrenError(metadata: ItemMetadata, activeChildIds: readonly string[], context: CloseRetryContext & Pick<CloseMutationContext, "routed">): PmCliError {
+function closeValidationActiveChildrenError(metadata: ItemMetadata, activeChildIds: readonly string[], context: Parameters<typeof collectFailedTestWarnings>[2]): PmCliError {
   const { id } = metadata;
-  const list = renderPmCommand([...context.commandScope, "list", "--parent", id]);
+  const list = renderPmCommand([...context.commandScope, "list", "--parent", id, "--fields", "id,title,status,assignee"]);
   // No single command stores the other edits of an update and closes over open children.
   const retry = context.routed ? undefined : repeatClose(id, ["<why the children may stay open>"], context, new Set(["--validate-close"]));
   let anyway = "store the other fields with an update of their own, then close with pm close, --validate-close warn and the reason why.";
-  if (typeof retry === "string") anyway = `repeat the same SDK close with validateClose "warn" and the reason why; ${retry}.`;
+  // The warning close passes over every other finding too, so it is no way out while a linked test failed.
+  if (collectFailedTestWarnings(metadata, "warn", context).length > 0) anyway = "settle the linked tests first: they failed when they last ran, and --validate-close warn would pass over that as well.";
+  else if (typeof retry === "string") anyway = `repeat the same SDK close with validateClose "warn" and the reason why; ${retry}.`;
   else if (retry !== undefined) anyway = `close with the reason why: ${renderPmCommand([...retry, "--validate-close", "warn"])}`;
   return new PmCliError(`Cannot close item ${id}: active child items remain open (${activeChildIds.join(", ")}).`, EXIT_CODE.USAGE, {
     code: "close_validation_active_children",
