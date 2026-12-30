@@ -665,12 +665,21 @@ function stageSourceFiles(root, stage, manifest, files) {
 }
 
 /** The comment sentry-cli adds to a file whose source map was uploaded under the same id. */
-const DEBUG_ID = /^\/\/# debugId=[0-9a-f-]{36}$/mu;
+const DEBUG_ID = /^\/\/# debugId=([0-9a-f-]{36})$/mu;
+/** The line sentry-cli puts before the code, which tells Sentry at run time which id a file has. */
+const debugIdSnippet = (id) => `\n!function(){try{var e="undefined"!=typeof window?window:"undefined"!=typeof global?global:"undefined"!=typeof globalThis?globalThis:"undefined"!=typeof self?self:{},n=(new e.Error).stack;n&&(e._sentryDebugIds=e._sentryDebugIds||{},e._sentryDebugIds[n]="${id}")}catch(e){}}();\n`;
+
+/** The file as the build wrote it: the injected line and comment are taken out again, and nothing else. */
+function withoutDebugId(text) {
+  const id = DEBUG_ID.exec(text)?.[1];
+  return id === undefined ? text : text.replace(debugIdSnippet(id), "").replace(`\n//# debugId=${id}\n`, "");
+}
 
 /**
  * Describe the staged bundle by the bytes that ship. The build wrote the manifest
  * before the debug ids were added, and an installed pm compares itself with it. A
- * file that differs from the build in any other way refuses the pack.
+ * file that differs from the build in any other way refuses the pack, also when it
+ * carries an id: without the injection it has to be the file of the build again.
  */
 export function describeStagedBundle(stage) {
   const bundle = path.join(stage, "dist", "cli-bundle");
@@ -678,9 +687,10 @@ export function describeStagedBundle(stage) {
   if (!existsSync(target)) return;
   const built = JSON.parse(readFileSync(target, "utf8"));
   const files = built.files.filter((entry) => !entry.path.endsWith(".map")).map((entry) => {
+    const digest = (content) => createHash("sha256").update(content).digest("hex");
     const bytes = readFileSync(path.join(bundle, entry.path));
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
-    if (sha256 !== entry.sha256 && !DEBUG_ID.test(bytes.toString("utf8"))) throw new Error(`Bundle file changed after the build: ${entry.path}`);
+    const sha256 = digest(bytes);
+    if (sha256 !== entry.sha256 && digest(withoutDebugId(bytes.toString("utf8"))) !== entry.sha256) throw new Error(`Bundle file changed after the build: ${entry.path}`);
     return { path: entry.path, sha256 };
   });
   const generation = createHash("sha256").update(files.map((entry) => `${entry.path}:${entry.sha256}`).join("\n")).digest("hex");

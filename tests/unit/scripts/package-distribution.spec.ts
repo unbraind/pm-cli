@@ -6,6 +6,7 @@ import {
 import { createHash } from "node:crypto";
 import {
   mkdtemp,
+  rename,
   mkdir,
   readFile,
   rm,
@@ -339,11 +340,18 @@ it("describes the bundle by the bytes that ship, and refuses a module without it
     await mkdir(bundle, { recursive: true });
     describeStagedBundle(stage);
     const digest = (text: string) => createHash("sha256").update(text).digest("hex");
-    const built = "export const a = 1;\n";
-    const injected = `!function(){}();${built}//# debugId=0a8ca208-d202-5b3c-9407-577ec0fe2658\n`;
+    const built = "export const a = 1;\n//# sourceMappingURL=a.js.map\n";
     const describe = (...files: string[]) => writeFile(path.join(bundle, "bundle-manifest.json"), JSON.stringify({ schema_version: 1, generation: "built", files: files.map((file) => ({ path: file, sha256: digest(built) })) }));
     await writeFile(path.join(bundle, "a.js"), built);
-    await writeFile(path.join(bundle, "b.js"), injected);
+    // The release tool itself, so a version of it that injects anything else is noticed here.
+    await writeFile(path.join(bundle, "b.js"), built);
+    await mkdir(path.join(stage, "injected"));
+    await rename(path.join(bundle, "b.js"), path.join(stage, "injected", "b.js"));
+    await writeFile(path.join(stage, "injected", "a.js.map"), JSON.stringify({ version: 3, sources: ["a.ts"], names: [], mappings: "AAAA" }));
+    execFileSync(process.execPath, [createRequire(import.meta.url).resolve("@sentry/cli/bin/sentry-cli"), "sourcemaps", "inject", path.join(stage, "injected")], { env: { ...process.env, SENTRY_AUTH_TOKEN: "" }, stdio: "pipe" });
+    await rename(path.join(stage, "injected", "b.js"), path.join(bundle, "b.js"));
+    const injected = await readFile(path.join(bundle, "b.js"), "utf8");
+    expect(injected).not.toBe(built);
     await describe("a.js", "b.js", "b.js.map");
     describeStagedBundle(stage);
     const shipped = JSON.parse(await readFile(path.join(bundle, "bundle-manifest.json"), "utf8"));
@@ -352,6 +360,13 @@ it("describes the bundle by the bytes that ship, and refuses a module without it
     // Any other difference from the build, and a file that is gone, refuses the pack.
     await writeFile(path.join(bundle, "a.js"), "changed\n");
     expect(() => describeStagedBundle(stage)).toThrow("Bundle file changed after the build: a.js");
+    // An id does not vouch for the code beside it, nor for a second line like the injected one.
+    for (const tampered of [injected.replace("a = 1", "a = 999"), "export const a = 999;\n//# debugId=0a8ca208-d202-5b3c-9407-577ec0fe2658\n", injected.replace(/\n!function.*\n/u, "$&$&"), injected.replace("e._sentryDebugIds=", "globalThis.x=1,e._sentryDebugIds=")]) {
+      await describe("a.js");
+      await writeFile(path.join(bundle, "a.js"), tampered);
+      expect(() => describeStagedBundle(stage)).toThrow("Bundle file changed after the build: a.js");
+    }
+    await writeFile(path.join(bundle, "a.js"), "changed\n");
     await describe("gone.js");
     expect(() => describeStagedBundle(stage)).toThrow("ENOENT");
     const packed = ["dist/cli-bundle/a.js", "dist/cli-bundle/b.js", "dist/cli-bundle/bundle-manifest.json", "docs/x.js"];
