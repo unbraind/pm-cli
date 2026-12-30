@@ -28,6 +28,7 @@ describe("reading a command line by the declarations of its command (pm-1o4d8t)"
     [["notes", "t-1", "-"], ["notes", ["t-1", "-"], {}]],
     // A group has no options of its own, its subcommand has.
     [["item", "mutate", "--from", "--dry-run"], ["item", ["mutate"], { "--from": ["--dry-run"] }]],
+    [["--no-changed-fields", "item", "mutate", "--from", "x.jsonl"], ["item", ["mutate"], { "--no-changed-fields": [], "--from": ["x.jsonl"] }]],
     [["gc", "--dry-run=true"], ["gc", [], { "--dry-run": [] }]],
     [["gc", "--dry-run=false"], ["gc", [], { "--dry-run": ["false"] }]],
     // Nothing says that an undeclared option takes a value.

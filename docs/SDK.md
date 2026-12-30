@@ -4119,8 +4119,8 @@ api.registerCommand({
 ```
 
 A command that only reads but returns no rows declares `read_only: true`
-instead. Without either declaration a pm that is older than the project's pin
-counts the command as a write and refuses it there; see
+instead. A pm that is older than the project's pin counts a command without either
+declaration as a write and refuses it there, unless pm itself knows the command; see
 [what counts as a write](SDK_RUNTIME_BOUNDARIES.md#what-counts-as-a-write).
 
 The handler must return a structured object. Each declared path must contain

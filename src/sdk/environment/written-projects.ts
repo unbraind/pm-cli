@@ -40,10 +40,10 @@ const LINK_LIMIT = 40;
  * exists at its end yet.
  */
 export function followWrittenPath(cwd: string, target: string): string {
-  const separator = path.sep === "/" ? /\//u : /[\\/]/u;
+  const split = (name: string): string[] => name.split(path.sep).flatMap((part) => part.split("/"));
   const absolute = path.isAbsolute(target) ? target : cwd + path.sep + target;
   let place = path.parse(absolute).root;
-  const parts = absolute.slice(place.length).split(separator);
+  const parts = split(absolute.slice(place.length));
   for (let links = 0; parts.length > 0; ) {
     const part = parts.shift()!;
     const next = part === ".." ? path.dirname(place) : path.join(place, part);
@@ -55,7 +55,7 @@ export function followWrittenPath(cwd: string, target: string): string {
     links += 1;
     const root = path.isAbsolute(link) ? path.parse(link).root : "";
     if (root !== "") place = root;
-    parts.unshift(...link.slice(root.length).split(separator));
+    parts.unshift(...split(link.slice(root.length)));
   }
   return place;
 }
@@ -82,10 +82,10 @@ function discoverNamedProjects(cwd: string, name: string): TrackerProjectRuntime
 }
 
 /** The projects of a new or existing tracker, and the checkout when `pm init` writes there as well. */
-function discoverInitProjects({ mergeFence, operand, workspace }: Extract<CommandWriteTarget, { kind: "init" }>, cwd: string, selected: string | undefined): Array<TrackerProjectRuntime | undefined> {
+function discoverInitProjects({ mergeFence, operand, workspace, workspaceFiles }: Extract<CommandWriteTarget, { kind: "init" }>, cwd: string, selected: string | undefined): Array<TrackerProjectRuntime | undefined> {
   const { pmRoot, target } = resolveInitInvocation(cwd, { path: selected }, operand, workspace);
   const installsDrivers = mergeFence && !existsSync(path.join(pmRoot, "settings.json"));
-  const writesCheckout = installsDrivers || resolveInitWorkspaceRoot(target) === undefined;
+  const writesCheckout = installsDrivers || (workspaceFiles && resolveInitWorkspaceRoot(target) === undefined);
   return [discoverTrackerProjectRuntime({ pmRoot }), writesCheckout ? discoverRepositoryRuntime(pmRoot) : undefined];
 }
 
@@ -97,9 +97,11 @@ function discoverTargetProjects(target: CommandWriteTarget, { cwd, path: selecte
     const start = resolveMergeInstallContext({ cwd, explicitPath: selected, dryRun: false, environment: process.env }).workspace_start;
     return [discoverTrackerProjectRuntime({ pmRoot: start }), discoverRepositoryRuntime(start)];
   }
+  if (target.kind === "repository" && target.around === "folder") return [discoverRepositoryRuntime(cwd)];
   const tracker = pmRoot ?? resolvePmRoot(cwd, selected);
   if (target.kind === "tracker") return [discoverTrackerProjectRuntime({ pmRoot: tracker })];
   const checkout = discoverRepositoryRuntime(tracker);
+  if (target.kind === "repository") return [checkout];
   return [checkout && hasMergeFence(checkout.projectRoot) ? checkout : undefined];
 }
 

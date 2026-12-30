@@ -66,12 +66,12 @@ describe("declared writes of a command (pm-1o4d8t)", () => {
     "comments t-1 text", "comments t-1 -", "item notes t-1 text", "learnings t-1 --learning x", "comments --id t-1 text", "comments t-1 --text=x", "notes t-1 --delete 1",
     "files t-1 --add a.md", "files t-1 --list --add a.md", "docs t-1 --migrate from=a,to=b", "files discover t-1 --apply",
     "test t-1 --run", "test t-1 --acknowledge-linked-tests", "test t-1 --update-index 1 --set-json {}",
-    "focus t-1", "context focus --clear", "plan create x", "plan approve t-1", "graph audit --save-baseline", "graph index --rebuild",
+    "focus t-1", "context focus --clear", "plan create x", "plan approve t-1", "graph audit --save-baseline", "gc", "ops gc --scope index,locks", "gc --scope runtime",
     "health --refresh-vectors", "validate --auto-fix", "normalize --apply", "dedupe-merge --keep a --close b --apply",
     "config set id-prefix q", "workspace config --policy strict set governance-preset", "config project set telemetry-tracking off", "config set",
     "schema add-field size --type string", "schema policy-mode advise", "schema apply-preset agile", "schema add-type --infer --apply",
     "profile apply agile", "templates save x", "workspace snapshot create x", "workspace snapshot restore x --force",
-    "assurance put assertion x", "assurance derive --apply", "assurance run gate --trigger ci", "merge reconcile",
+    "assurance put assertion x", "assurance derive --apply", "assurance run gate --trigger ci",
     "package install calendar", "install calendar", "upgrade", "package upgrade --packages-only", "extension --install calendar", "package doctor --fix-managed-state",
     "package manage --fix-managed-state", "package activate x", "package migrate", "package migrate --global",
     "changelog corrections append x", "changelog milestone create x --export-change-receipts=r.json",
@@ -85,7 +85,7 @@ describe("declared writes of a command (pm-1o4d8t)", () => {
 
   it.each([
     "list", "list-open", "get t-1", "context", "ctx", "next", "search add", "deps t-1", "events --follow", "history t-1", "activity", "graph audit", "stats --storage",
-    `stats --analytics '{"measurements":true}'`, `stats --analytics '{"observe":[]}'`, "health", "health --refresh-vectors --skip-vectors", "health --full", "ops health --check-only", "validate --fix-hints", "validate --auto-fix --dry-run", "duplicates", "eval",
+    `stats --analytics '{"measurements":true}'`, `stats --analytics '{"observe":[]}'`, "health", "health --refresh-vectors --skip-vectors", "health --full", "ops health --check-only", "validate --fix-hints", "validate --auto-fix --dry-run", "duplicates", "eval", "graph index --clear", "graph index --rebuild", "gc --scope index", "gc --scope index --scope=embeddings",
     "comments t-1", "item comments t-1 --limit 5", "files t-1", "item files t-1 --list", "files lookup a.md", "files discover t-1", "docs t-1 --note x", "test t-1", "test t-1 --metric-below d=1",
     "focus", "plan show t-1", "test-runs logs r", "calendar", "cal", "templates", "templates show x", "completion bash", "guide", "contracts",
     "update-many --dry-run", "update many --dry-run=true", "close-many --dry-run", "delete t-1 --dry-run", "gc --dry-run", "item mutate --dry-run", "history-redact t-1 --dry-run",
@@ -103,10 +103,11 @@ describe("declared writes of a command (pm-1o4d8t)", () => {
   });
 
   it.each<[string, CommandWriteTarget[]]>([
-    ["init", [{ kind: "init", operand: undefined, workspace: undefined, mergeFence: true }]],
-    ["workspace init ./sub --no-merge-fence", [{ kind: "init", operand: "./sub", workspace: undefined, mergeFence: false }]],
-    ["init t- --workspace sub --defaults", [{ kind: "init", operand: "t-", workspace: "sub", mergeFence: true }]],
-    ["init --agent-guidance STATUS", [{ kind: "init", operand: undefined, workspace: undefined, mergeFence: false }]],
+    ["init", [{ kind: "init", operand: undefined, workspace: undefined, mergeFence: true, workspaceFiles: true }]],
+    ["workspace init ./sub --no-merge-fence", [{ kind: "init", operand: "./sub", workspace: undefined, mergeFence: false, workspaceFiles: true }]],
+    ["init t- --workspace sub --defaults", [{ kind: "init", operand: "t-", workspace: "sub", mergeFence: true, workspaceFiles: true }]],
+    ["init --agent-guidance STATUS", [{ kind: "init", operand: undefined, workspace: undefined, mergeFence: false, workspaceFiles: false }]],
+    ["merge reconcile --stage", [{ kind: "tracker" }, { kind: "repository", around: "tracker" }]],
     ["schema add-type Hello", [{ kind: "tracker" }, { kind: "merge-fence" }]],
     ["schema remove-type Hello", [{ kind: "tracker" }, { kind: "merge-fence" }]],
     ["schema Hello --dry-run", [{ kind: "tracker" }, { kind: "merge-fence" }]],
@@ -114,7 +115,7 @@ describe("declared writes of a command (pm-1o4d8t)", () => {
     ["merge install", [{ kind: "checkout" }]],
     ["workspace merge install --pre-commit-hook", [{ kind: "checkout" }]],
     ["merge driver json base ours theirs --item-path x", [{ kind: "path", path: "ours" }]],
-    ["merge driver item base ours theirs --output out --item-path tasks/t-1.toon --dry-run", [{ kind: "path", path: "out" }, { kind: "path", path: "." }, { kind: "path", path: "tasks/t-1.toon" }]],
+    ["merge driver item base ours theirs --output out --item-path tasks\\t-1.toon --dry-run", [{ kind: "path", path: "out" }, { kind: "path", path: "tasks/t-1.toon" }, { kind: "repository", around: "folder" }]],
     ["merge driver", [{ kind: "path", path: "." }]],
     ["package init ./demo", [{ kind: "path", path: "./demo" }]],
     // The flag of the older form wins over a target that has the name of an action.
@@ -138,7 +139,7 @@ describe("declared writes of a command (pm-1o4d8t)", () => {
 
   it("offers a preview only where the handler writes nothing with it and the command accepts it", () => {
     const preview = (line: string) => resolvePreviewFlag(readCommandInvocation(tokens(line))!);
-    for (const line of ["gc", "update-many --status open", "package install x", "schema rename-type a --to b", "merge install", "validate --auto-fix", "workspace snapshot restore x"]) expect(preview(line), line).toBe("--dry-run");
+    for (const line of ["gc", "update-many --status open", "package install x", "schema rename-type a --to b", "merge install", "validate --auto-fix", "workspace snapshot restore x", "item mutate --from x"]) expect(preview(line), line).toBe("--dry-run");
     for (const line of ["create Task x", "workspace snapshot delete x", "assurance put assertion x", "schema add-type Hello", "health --refresh-vectors", "dedupe-merge --apply", "no-such-command"]) expect(preview(line), line).toBeUndefined();
   });
 

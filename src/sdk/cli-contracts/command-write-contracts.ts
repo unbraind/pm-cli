@@ -7,11 +7,12 @@
  * name of a flag: `--dry-run` counts only where the handler writes nothing with it.
  *
  * Not a write to a project: the global settings and queues of pm, and the caches
- * that every read may refresh.
+ * that every read may refresh. The search index is none of these: only a command
+ * for it rebuilds it, and the pm of the project then searches with it.
  */
 import { defaultConfigScope } from "../../core/config/positional-value.js";
 import type { CommandInvocation } from "./command-invocation.js";
-import { resolveSubcommandFlagContractsForCommand } from "./flag-contracts.js";
+import { PACKAGE_OWNED_COMMANDS, resolveSubcommandFlagContractsForCommand } from "./flag-contracts.js";
 
 /** One place an invocation writes to, before it is resolved to a folder. */
 export type CommandWriteTarget =
@@ -28,6 +29,8 @@ export type CommandWriteTarget =
       workspace?: string;
       /** Whether a new tracker also gets its merge drivers installed in the checkout around it. */
       mergeFence: boolean;
+      /** Whether files of the workspace are written, such as its `.gitignore`. */
+      workspaceFiles: boolean;
     }
   | {
       /** The Git checkout `pm merge install` configures. */
@@ -36,6 +39,12 @@ export type CommandWriteTarget =
   | {
       /** The merge drivers of the checkout around the tracker, when they are installed there: they list its type folders. */
       kind: "merge-fence";
+    }
+  | {
+      /** The Git repository around the tracker or the current folder: its index, and the merge receipts of the clone. */
+      kind: "repository";
+      /** The place the repository is looked up from. */
+      around: "tracker" | "folder";
     }
   | {
       /** A file or folder the command names. */
@@ -137,14 +146,16 @@ const schema = writesExcept(["", "list", "list-fields", "policies", "policy-chec
 function mergeDriverTargets(input: RuleInput): readonly CommandWriteTarget[] {
   const [, artifact, , ours = "."] = input.operands;
   const itemPath = artifact?.trim().toLowerCase() === "item" ? valueOf(input, "--item-path") : undefined;
-  return [...place(valueOf(input, "--output") ?? ours), ...(itemPath === undefined ? [] : [...place("."), ...place(itemPath)])];
+  // The receipt takes either slash for a separator.
+  const receipts = itemPath === undefined ? NOTHING : [...place(itemPath.replaceAll("\\", "/")), { kind: "repository", around: "folder" } as const];
+  return [...place(valueOf(input, "--output") ?? ours), ...receipts];
 }
 
 const merge: WriteRule = (input) => {
   if (actionOf(input) === "report") return NOTHING;
   if (actionOf(input) === "driver") return mergeDriverTargets(input);
   if (isOn(input, "--dry-run")) return NOTHING;
-  return actionOf(input) === "install" ? [{ kind: "checkout" }] : TRACKER;
+  return actionOf(input) === "install" ? [{ kind: "checkout" }] : [...TRACKER, { kind: "repository", around: "tracker" }];
 };
 
 /** Installed packages belong to the selected tracker, or to the global folder, which is no project. */
@@ -214,6 +225,20 @@ function recordsObservation(input: RuleInput): boolean {
   }
 }
 
+/** Scopes of `gc` that only remove caches. */
+const CACHE_SCOPES = ["embeddings", "index"];
+/** Without a scope, or with any other one, `gc` also removes checkpoints, transactions and records of runs. */
+const collectsMoreThanCaches = (input: RuleInput): boolean => {
+  const scopes = (input.options.get("--scope") ?? []).flatMap((value) => value.split(",")).map((scope) => scope.trim().toLowerCase());
+  return scopes.length === 0 || scopes.some((scope) => !CACHE_SCOPES.includes(scope));
+};
+
+/** What `pm init` creates. With the guidance only reported, it leaves the files of the workspace alone. */
+const init: WriteRule = (input) => {
+  const workspaceFiles = valueOf(input, "--agent-guidance")?.trim().toLowerCase() !== "status";
+  return [{ kind: "init", operand: input.operands[0], workspace: valueOf(input, "--workspace"), mergeFence: workspaceFiles && !isOn(input, "--no-merge-fence"), workspaceFiles }];
+};
+
 /** Every declared command by its stable name; the longest name that fits an invocation decides. */
 const COMMAND_WRITE_RULES: ReadonlyMap<string, WriteRule> = new Map<string, WriteRule>([
   ...[
@@ -229,7 +254,7 @@ const COMMAND_WRITE_RULES: ReadonlyMap<string, WriteRule> = new Map<string, Writ
     "todos import", "update",
   ].map((command) => [command, writes] as const),
   ...[
-    "close-many", "delete", "gc", "history-author-acknowledge", "history-compact", "history-redact", "history-repair", "item complete",
+    "close-many", "delete", "history-author-acknowledge", "history-compact", "history-redact", "history-repair", "item complete",
     "item mutate", "update-many",
   ].map((command) => [command, writesUnlessDryRun] as const),
   ["assurance", writesExcept(["", "lineages", "list", "presets", "risk", "show", "verdicts"], (input) => {
@@ -244,10 +269,11 @@ const COMMAND_WRITE_RULES: ReadonlyMap<string, WriteRule> = new Map<string, Writ
   ["files", linkedArtifact],
   ["files discover", writesWith("--apply")],
   ["focus", writesWhen((input) => input.operands.length > 0 || has(input, "--clear"))],
-  ["graph", writesWith("--clear", "--rebuild", "--save-baseline")],
+  ["gc", writesWhen((input) => !isOn(input, "--dry-run") && collectsMoreThanCaches(input))],
+  ["graph", writesWith("--save-baseline")],
   ["health", writesWhen((input) => has(input, "--refresh-vectors") && !(isOn(input, "--skip-vectors") && !has(input, "--full")))],
   ["history-attest", (input) => writtenFile(input, "--output")],
-  ["init", (input) => [{ kind: "init", operand: input.operands[0], workspace: valueOf(input, "--workspace"), mergeFence: !isOn(input, "--no-merge-fence") && valueOf(input, "--agent-guidance")?.trim().toLowerCase() !== "status" }]],
+  ["init", init],
   ["learnings", annotation],
   ["merge", merge],
   ["normalize", writesWith("--apply")],
@@ -291,6 +317,11 @@ const COMMAND_WORDS: Readonly<Record<string, readonly string[]>> = {
   upgrade: ["package", "upgrade"],
 };
 
+/** Whether a package provides a command whose writes are declared here, so that its handler is known. */
+export function isDeclaredPackageCommand(operation: string): boolean {
+  return PACKAGE_OWNED_COMMANDS.has(operation) || /^(?:beads|changelog|todos)(?: |$)/u.test(operation);
+}
+
 /**
  * The places of a project one invocation writes to; none for a read. Undefined
  * for a command that is not declared, such as one of an extension: nothing is
@@ -312,6 +343,7 @@ export function resolveCommandWriteTargets({ operation, operands, options }: Com
 export function resolvePreviewFlag(invocation: CommandInvocation): "--dry-run" | undefined {
   const flag = "--dry-run";
   const previews = resolveCommandWriteTargets({ ...invocation, options: new Map([...invocation.options, [flag, []]]) });
-  const accepted = resolveSubcommandFlagContractsForCommand(invocation.operation).some((contract) => contract.flag === flag);
+  const names = [invocation.operation, `${invocation.operation} ${invocation.operands[0]}`];
+  const accepted = names.some((name) => resolveSubcommandFlagContractsForCommand(name).some((contract) => contract.flag === flag));
   return accepted && previews?.length === 0 ? flag : undefined;
 }

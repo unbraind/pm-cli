@@ -29,8 +29,9 @@ CLI older than that pin refuses mutation with
 `project_runtime_stale_mutation`; read commands stay available so an agent can
 recover context before upgrading. Stale reads, including `context` and
 `health`, emit the non-blocking
-`project_runtime_stale_read` warning. JSON modes write a single structured
-warning object to stderr, leaving the command's normal stdout envelope valid;
+`project_runtime_stale_read` warning. JSON modes write it as one JSON object on a
+line of its own to stderr, beside other warnings of the command, and leave the
+normal stdout envelope valid;
 human modes identify both versions, the redaction-safe pin source, and a
 package-manager-neutral recovery action. SDK callers receive the same warning
 inside `ProjectRuntimeCompatibilityResult`. `PM_ALLOW_STALE_CLI=1` is the
@@ -49,7 +50,7 @@ by the same rule, from whatever folder it runs:
 | --- | --- |
 | `config set`, `config project set`, `package install` and the other project-scoped package commands, `package migrate`, `upgrade`, `merge reconcile` | the selected tracker |
 | `init` | the folder it is given |
-| `merge install`, and `init` when it installs the merge drivers for a new tracker | also the root of the Git repository, whose `.gitattributes` they change |
+| `merge install`, `merge reconcile`, `merge driver item`, and `init` when it installs the merge drivers for a new tracker | also the root of the Git repository, where they change `.gitattributes`, the index or the merge receipts of the clone |
 | `changelog generate`, `changelog export --output`, `todos export`, `package init`, `package describe --output`, `history attest --output`, `merge driver` | the file or folder it writes, relative to the current folder; a link counts by the folder it is in and by the place it leads to |
 | `config global set`, `config set telemetry-tracking`, `package install --global` and other changes of global packages, `upgrade --cli-only`, `telemetry` | none: the global folder belongs to no project |
 
@@ -111,8 +112,9 @@ api.registerCommand({ name: "fleet report", read_only: true, run: report });
 api.registerExporter("fleet", exportFleet, { read_only: true });
 ```
 
-`runRegisteredCommandForTest` fails when a command that declares `read_only`
-changed a tracker file. Migration: up to 2026.12.29 an older pm ran a package
+A package that takes over the name of a command of pm, such as `list`, declares its
+own handler the same way. `runRegisteredCommandForTest` fails when a command that
+declares `read_only` changed a file of the tracker the test gives it with `pmRoot`. Migration: up to 2026.12.29 an older pm ran a package
 command that core knew nothing about. Add the declaration to the commands that
 only read; without it they need the project's own pm.
 

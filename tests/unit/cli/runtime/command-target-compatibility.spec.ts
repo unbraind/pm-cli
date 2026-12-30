@@ -96,13 +96,22 @@ describe("a command judged by what its handler receives", () => {
     ["get t-1 text"],
     ["files t-1 --add"],
     ["telemetry clear"],
-    ["my-report", { since: 7 }, { readOnly: true }],
+    ["my-report", { since: 7 }, { packageHandler: { readOnly: true } }],
+    ["create Task x", {}, { packageHandler: { readOnly: true } }],
+    ["templates list", {}, { packageHandler: { readOnly: false } }],
+    ["changelog audit", {}, { packageHandler: { readOnly: false } }],
   ])("lets %s with the options %j read there, and protects the tracker", (line, options, more) => {
     runWithTrackerProtection(() => {
       admit(free, pinned, line, options, more)();
       expect(isTrackerProtected(pinned)).toBe(true);
       expect(isTrackerProtected(free)).toBe(false);
     });
+  });
+
+  it("asks a package that takes over a command of pm what its own handler does", () => {
+    expect(admit(free, pinned, "list")).not.toThrow();
+    expect(admit(free, pinned, "list", {}, { packageHandler: { readOnly: false } })).toThrow(refusal);
+    expect(admit(free, pinned, "templates save x", {}, { packageHandler: { readOnly: false } })).toThrow(refusal);
   });
 
   it("offers the preview of the refused command, and names reads that run (GH-1938)", () => {

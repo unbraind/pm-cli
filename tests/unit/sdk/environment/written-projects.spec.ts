@@ -91,13 +91,23 @@ describe("a checkout around a tracker", () => {
 
   it("counts for a new tracker that gets them, and not for one that exists", async () => {
     const { repository, pmRoot } = await nested();
-    const init = (mergeFence: boolean) => pinsOf({ kind: "init", operand: "t", workspace: "sub", mergeFence }, { cwd: repository });
+    const init = (mergeFence: boolean) => pinsOf({ kind: "init", operand: "t", workspace: "sub", mergeFence, workspaceFiles: true }, { cwd: repository });
     expect(init(true)).toEqual(both);
     expect(init(false)).toEqual(both.slice(0, 1));
     // Without a workspace folder of its own, a tracker gets the files of the workspace at the root of the checkout.
-    expect(pinsOf({ kind: "init", operand: "./sub/custom", mergeFence: false }, { cwd: repository })).toEqual(both);
+    const custom = (workspaceFiles: boolean) => pinsOf({ kind: "init", operand: "./sub/custom", mergeFence: false, workspaceFiles }, { cwd: repository });
+    expect(custom(true)).toEqual(both);
+    expect(custom(false)).toEqual(both.slice(0, 1));
     await writeFile(path.join(pmRoot, "settings.json"), "{}");
     expect(init(true)).toEqual(both.slice(0, 1));
+  });
+
+  it("counts where the index or the merge receipts of the clone change", async () => {
+    const { repository, pmRoot } = await nested();
+    const sub = path.join(repository, "sub");
+    expect(pinsOf({ kind: "repository", around: "tracker" }, { cwd: root, pmRoot })).toEqual(both.slice(1));
+    expect(pinsOf({ kind: "repository", around: "folder" }, { cwd: sub, pmRoot: root })).toEqual(both.slice(1));
+    expect(pinsOf({ kind: "repository", around: "folder" }, { cwd: root, pmRoot })).toEqual([]);
   });
 
   it("counts for a change of the item types only where they are installed", async () => {

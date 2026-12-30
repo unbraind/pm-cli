@@ -5,7 +5,7 @@
  * options. Whether an option takes the next token comes from the declaration of
  * the command, so a value is never taken for an operand or a switch (pm-1o4d8t).
  */
-import { normalizeBootstrapInvocation, parseBootstrapCommandPathName, removeLeadingCommandTerminator, stripGlobalBootstrapTokens } from "../cli-bootstrap.js";
+import { normalizeBootstrapInvocation, parseBootstrapCommandPathName, removeLeadingCommandTerminator } from "../cli-bootstrap.js";
 import { enrichCliFlagInvocationContracts } from "../flag-invocation-contracts.js";
 import { resolvePmCommandOperation } from "./command-aliases.js";
 import { cliFlagContractSpellings, GLOBAL_FLAG_CONTRACTS, hasSubcommandFlagContractsForCommand, resolveSubcommandFlagContractsForCommand } from "./flag-contracts.js";
@@ -49,25 +49,42 @@ function isOptionToken(token: string): boolean {
   return token.length > 1 && token.startsWith("-");
 }
 
-/**
- * Record the option at one position, and return the position of its last token.
- * An undeclared option counts as a switch, because nothing says that it takes a value.
- */
-function readOption(tokens: readonly string[], index: number, spellings: ReadonlyMap<string, OptionSpelling>, options: Map<string, string[]>): number {
-  const token = tokens[index]!;
-  const equals = token.startsWith("--") ? token.indexOf("=") : -1;
-  const spelling = equals < 0 ? token : token.slice(0, equals);
-  const { flag, value } = spellings.get(spelling) ?? { flag: spelling, value: "none" };
+/** The words and options of a command line. */
+interface CommandLine {
+  words: string[];
+  options: Map<string, string[]>;
+}
+
+/** Record the option at one position, and return the position of its last token. */
+function readOption(tokens: readonly string[], index: number, { flag, value }: OptionSpelling, inline: string | undefined, options: Map<string, string[]>): number {
   const values = options.get(flag) ?? [];
   options.set(flag, values);
-  if (equals >= 0) {
-    if (value !== "none" || token.slice(equals + 1) !== "true") values.push(token.slice(equals + 1));
+  if (inline !== undefined) {
+    if (value !== "none" || inline !== "true") values.push(inline);
     return index;
   }
   const next = tokens[index + 1];
   if (value === "none" || next === undefined || (value === "optional" && isOptionToken(next))) return index;
   values.push(next);
   return index + 1;
+}
+
+/** Read every token up to a terminator by the declared spellings; what stands behind it are words. */
+function readCommandLine(tokens: readonly string[], spellings: ReadonlyMap<string, OptionSpelling>, undeclared: OptionSpelling["value"]): CommandLine {
+  const line: CommandLine = { words: [], options: new Map() };
+  let index = 0;
+  for (; index < tokens.length && tokens[index] !== "--"; index += 1) {
+    const token = tokens[index]!;
+    if (!isOptionToken(token)) {
+      line.words.push(token);
+      continue;
+    }
+    const equals = token.startsWith("--") ? token.indexOf("=") : -1;
+    const name = equals < 0 ? token : token.slice(0, equals);
+    index = readOption(tokens, index, spellings.get(name) ?? { flag: name, value: undeclared }, equals < 0 ? undefined : token.slice(equals + 1), line.options);
+  }
+  line.words.push(...tokens.slice(index + 1));
+  return line;
 }
 
 /** The path of the command that runs. The bootstrap reads `package --init Doctor` as `package doctor`; the parser runs a subcommand only under its exact name. */
@@ -77,29 +94,30 @@ function readCommandPath(command: string[]): string | undefined {
   return subcommands.every((name) => command.includes(name)) ? commandPath : root;
 }
 
+/** Read a command line with one reading of the options its command does not declare. */
+export function readCommandInvocationWith(argv: readonly string[], undeclared: OptionSpelling["value"]): CommandInvocation | undefined {
+  const tokens = normalizeBootstrapInvocation([...argv]).argv;
+  // The command can stand behind a terminator (`pm -- create x`); what follows it there are operands.
+  const commandPath = readCommandPath(removeLeadingCommandTerminator(tokens));
+  if (commandPath === undefined) return undefined;
+  const pathLength = commandPath.split(" ").length;
+  let line = readCommandLine(tokens, readOptionSpellings(commandPath), undeclared);
+  // `item mutate` and the like have options of their own, although only their group is a command of the bootstrap.
+  const leaf = `${commandPath} ${line.words[pathLength]}`;
+  if (hasSubcommandFlagContractsForCommand(leaf)) line = readCommandLine(tokens, readOptionSpellings(commandPath, leaf), undeclared);
+  const { options, words } = line;
+  if (INFORMATION_FLAGS.some((flag) => options.has(flag))) return { operation: "help", operands: words, options };
+  return { operation: resolvePmCommandOperation(commandPath), operands: words.slice(pathLength), options };
+}
+
 /**
  * Read a command line, or return undefined when it names no command. A request for
  * help is the operation `help`. Arguments the bootstrap refuses throw its refusal.
+ * An option the command does not declare counts as a switch, because nothing says
+ * that it takes a value.
  */
 export function readCommandInvocation(argv: readonly string[]): CommandInvocation | undefined {
-  const tokens = normalizeBootstrapInvocation([...argv]).argv;
-  // The command can stand behind a terminator (`pm -- create x`); what follows it there are operands.
-  const command = removeLeadingCommandTerminator(tokens);
-  const commandPath = readCommandPath(command);
-  if (commandPath === undefined) return undefined;
-  // `item mutate` and the like have options of their own, although only their group is a command of the bootstrap.
-  const leaf = `${commandPath} ${stripGlobalBootstrapTokens(command)[commandPath.split(" ").length]}`;
-  const spellings = readOptionSpellings(commandPath, ...(hasSubcommandFlagContractsForCommand(leaf) ? [leaf] : []));
-  const words: string[] = [];
-  const options = new Map<string, string[]>();
-  let index = 0;
-  for (; index < tokens.length && tokens[index] !== "--"; index += 1) {
-    if (isOptionToken(tokens[index]!)) index = readOption(tokens, index, spellings, options);
-    else words.push(tokens[index]!);
-  }
-  words.push(...tokens.slice(index + 1));
-  if (INFORMATION_FLAGS.some((flag) => options.has(flag))) return { operation: "help", operands: words, options };
-  return { operation: resolvePmCommandOperation(commandPath), operands: words.slice(commandPath.split(" ").length), options };
+  return readCommandInvocationWith(argv, "none");
 }
 
 /**

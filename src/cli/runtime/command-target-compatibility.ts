@@ -6,7 +6,7 @@
  * check before the CLI loads knows only what was typed.
  */
 import { protectTracker } from "../../core/store/tracker-protection.js";
-import { resolveCommandWriteTargets, type CommandWriteTarget } from "../../sdk/cli-contracts/command-write-contracts.js";
+import { isDeclaredPackageCommand, resolveCommandWriteTargets, type CommandWriteTarget } from "../../sdk/cli-contracts/command-write-contracts.js";
 import { readHandlerOptions, type CommandInvocation } from "../../sdk/cli-contracts/command-invocation.js";
 import { assertProjectRuntimeJudgement, judgeProjectRuntime } from "../../sdk/environment/project-runtime-judgement.js";
 import { discoverTrackerProjectRuntime } from "../../sdk/environment/project-runtime-pins.js";
@@ -24,12 +24,26 @@ export interface DispatchedCommand {
   pmRoot: string;
   /** Tracker selected with the global option, as the override left it. */
   path?: string;
-  /** Whether the package that owns the handler declares that it only reads. */
-  readOnly?: boolean;
+  /** What the package that owns the handler declares about it; undefined for a handler of pm. */
+  packageHandler?: {
+    /** Whether the handler only reads. */
+    readOnly: boolean;
+  };
 }
 
 /** A command that nobody declares can write anything to the tracker it is given (pm-1o4d8t). */
 const UNDECLARED: readonly CommandWriteTarget[] = [{ kind: "tracker" }];
+
+/**
+ * The places a dispatched command writes to. The rule of a command describes the
+ * handler of pm, or of a package pm knows; what another package runs under the same
+ * name says so itself.
+ */
+function resolveDispatchedTargets({ command, packageHandler }: DispatchedCommand, invocation: CommandInvocation): readonly CommandWriteTarget[] {
+  if (packageHandler?.readOnly === true) return [];
+  if (packageHandler !== undefined && !isDeclaredPackageCommand(command)) return UNDECLARED;
+  return resolveCommandWriteTargets(invocation) ?? UNDECLARED;
+}
 
 /** Whether the project of a tracker allows the running pm to change it. */
 function mayChangeTracker(executingVersion: string, pmRoot: string): boolean {
@@ -54,10 +68,9 @@ export function protectIncompatibleTracker(executingVersion: string, pmRoot: str
 
 /** Refuse a command that changes a project whose pins the running pm does not fit, and protect the tracker it reads. */
 export function admitDispatchedCommand(executingVersion: string, dispatched: DispatchedCommand): void {
-  const { args, command, options, path, pmRoot, readOnly } = dispatched;
+  const { args, command, options, path, pmRoot } = dispatched;
   const invocation: CommandInvocation = { operation: command, operands: args, options: readHandlerOptions(command, options) };
-  const targets = readOnly === true ? [] : resolveCommandWriteTargets(invocation) ?? UNDECLARED;
-  for (const project of discoverWrittenProjects(targets, { cwd: process.cwd(), path, pmRoot })) {
+  for (const project of discoverWrittenProjects(resolveDispatchedTargets(dispatched, invocation), { cwd: process.cwd(), path, pmRoot })) {
     assertProjectRuntimeJudgement({ executingVersion, ...project, mutating: true, invocation, allowStale: allowsStale() });
   }
   protectIncompatibleTracker(executingVersion, pmRoot);

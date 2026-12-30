@@ -1143,7 +1143,7 @@ async function runRequiredExtensionCommand(
     extensionFlagDefinitions,
   );
   // The parser override ran once more for this attempt, so what the handler receives now is judged as well.
-  admitDispatchedCommand(CLI_VERSION, { command: resolvePmCommandOperation(commandPath), args: commandArgs, options: commandOptions, pmRoot, path: resolvedGlobalOptions.path, readOnly: declaresReadOnly(commandPath) });
+  admitDispatchedCommand(CLI_VERSION, { command: resolvePmCommandOperation(commandPath), args: commandArgs, options: commandOptions, pmRoot, path: resolvedGlobalOptions.path, packageHandler: { readOnly: declaresReadOnly(commandPath) } });
   setActiveCommandResult(undefined);
   setActiveCommandContext({
     command: commandPath,
@@ -1257,9 +1257,9 @@ function admitCliReadOutputOptions(
   validateReadOutputOptions(commandPath, cliReadOutputAdmissionOptions(commandPath, commandOptions, positionalArgs, typedGlobalOptions));
 }
 
-/** Whether the package that owns the active handler of a command declares that it only reads. */
+/** Whether the package that owns the handler of a command declares that it only reads. */
 function declaresReadOnly(commandPath: string): boolean {
-  return hasActiveCommandHandler(commandPath) && activeRuntimeExtensionCommandDescriptors.get(normalizeExtensionCommandPath(commandPath))?.read_only === true;
+  return activeRuntimeExtensionCommandDescriptors.get(normalizeExtensionCommandPath(commandPath))?.read_only === true;
 }
 
 /** Wrap each action once so validated parser overrides and extension handlers precede the original core action. */
@@ -1343,7 +1343,7 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
         });
 
         // A handler of a package acts on the tracker its SDK is bound to, with the options of the override (pm-vo09ia).
-        if (hasActiveCommandHandler(commandPath)) admitDispatchedCommand(CLI_VERSION, { command: commandPath, args: commandArgs, options: commandOptions, pmRoot, path: globalOptions.path, readOnly: declaresReadOnly(commandPath) });
+        if (hasActiveCommandHandler(commandPath)) admitDispatchedCommand(CLI_VERSION, { command: commandPath, args: commandArgs, options: commandOptions, pmRoot, path: globalOptions.path, packageHandler: { readOnly: declaresReadOnly(commandPath) } });
         const extensionCommandResult = await runActiveCommandHandler({
           command: commandPath,
           args: commandArgs,

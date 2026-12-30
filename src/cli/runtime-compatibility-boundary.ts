@@ -12,7 +12,7 @@ import {
 } from "./error-guidance.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { parseBootstrapGlobalOptions } from "../sdk/cli-bootstrap.js";
-import { readCommandInvocation, type CommandInvocation } from "../sdk/cli-contracts/command-invocation.js";
+import { readCommandInvocation, readCommandInvocationWith, type CommandInvocation } from "../sdk/cli-contracts/command-invocation.js";
 import { resolveCommandWriteTargets } from "../sdk/cli-contracts/command-write-contracts.js";
 import { hasSubcommandFlagContractsForCommand } from "../sdk/cli-contracts/flag-contracts.js";
 import { assertProjectRuntimeJudgement, judgeProjectRuntime, type ProjectRuntimeCompatibilityWarning } from "../sdk/environment/project-runtime-judgement.js";
@@ -50,13 +50,14 @@ export interface TypedInvocationProjects {
  * command itself uses: the option in any accepted spelling, then PM_PATH, then
  * discovery from `cwd` (GH-1917). Arguments or a selection that cannot be read
  * are left to the command, which refuses them before it writes anything. So is a
- * command whose options pm does not declare, because its operands are not certain.
+ * command whose operands are not certain: one whose options pm does not declare, and
+ * one that writes only if an option added by a package takes no value.
  */
 export function resolveTypedInvocationProjects(cwd: string, argv: readonly string[]): TypedInvocationProjects | undefined {
   try {
     const invocation = readCommandInvocation(argv);
     const selection = { cwd, path: invocation ? invocation.options.get("--pm-path")?.at(-1) : parseBootstrapGlobalOptions([...argv]).path };
-    const certain = invocation !== undefined && hasSubcommandFlagContractsForCommand(invocation.operation);
+    const certain = invocation !== undefined && hasSubcommandFlagContractsForCommand(invocation.operation) && resolveCommandWriteTargets(readCommandInvocationWith(argv, "optional")!)?.length !== 0;
     const targets = (certain && resolveCommandWriteTargets(invocation)) || [];
     if (targets.length > 0) return { invocation, written: discoverWrittenProjects(targets, selection) };
     return { invocation, written: [], read: discoverTrackerProjectRuntime(selection) };

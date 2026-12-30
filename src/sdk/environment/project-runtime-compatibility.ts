@@ -43,9 +43,8 @@ export interface ProjectRuntimeCompatibilityOptions {
 function readArguments(argv: readonly string[]): CommandInvocation | undefined {
   try {
     return readCommandInvocation(argv);
-  } catch (error) {
-    if (error instanceof PmCliError) return undefined;
-    throw error;
+  } catch {
+    return undefined;
   }
 }
 

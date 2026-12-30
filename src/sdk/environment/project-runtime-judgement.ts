@@ -142,8 +142,8 @@ function pinLocation(projectRoot: string, source: ProjectRuntimeVersionPin["sour
  * own preview, when it has one. The arguments are not repeated, because they can
  * hold text that belongs into no log.
  */
-function readOnlySteps(invocation: CommandInvocation | undefined): string[] {
-  const preview = invocation === undefined ? undefined : resolvePreviewFlag(invocation);
+function readOnlySteps(invocation: CommandInvocation): string[] {
+  const preview = resolvePreviewFlag(invocation);
   return [
     ...(preview === undefined ? [] : [`To see what this command would change, run it again with ${preview}; it then writes nothing and needs no override.`]),
     "Commands that change nothing, such as pm health, pm list and pm get, run without an override.",
@@ -154,7 +154,8 @@ function readOnlySteps(invocation: CommandInvocation | undefined): string[] {
 export function assertProjectRuntimeJudgement(judgement: ProjectRuntimeJudgement): ProjectRuntimeCompatibilityResult {
   const result = judgeProjectRuntime(judgement);
   if (result.compatible) return result;
-  const steps = readOnlySteps(judgement.invocation);
+  // Only an invocation that was read can be a write.
+  const steps = readOnlySteps(judgement.invocation!);
   if (result.history_epoch_incompatible) {
     throw new PmCliError(
       `pm ${result.executing_version} cannot write item-hash epoch ${result.writer_item_hash_version} into a project pinned to pm ${result.incompatible_project_version}.`,

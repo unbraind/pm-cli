@@ -154,6 +154,18 @@ describe("CLI runtime compatibility boundary", () => {
     // Arguments the command refuses, and a folder that cannot be found, are no reason for a refusal of their own.
     expect(resolveTypedInvocationProjects(free, ["comments", "a", "--id", "b", "--path", pinned])).toBeUndefined();
     expect(resolveTypedInvocationProjects(free, ["init", "--workspace", pinned, "--path", pinned])).toBeUndefined();
+    const run = vi.fn(async () => undefined);
+    await runRuntimeCompatibleCli({ executingVersion: "2026.8.7", cwd: pinned, argv: ["comments", "a", "--id", "b", "--add", "x"], allowStale: false, run, writeError: vi.fn() });
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it("leaves a command to its dispatch when only an unknown option decides whether it writes", async () => {
+    const pinned = await folder(newerPin);
+    const written = (...argv: string[]) => resolveTypedInvocationProjects(pinned, argv)?.written.length;
+    // A package can add an option with a value to a command of pm.
+    expect(written("comments", "t-1", "--added-option", "value")).toBe(0);
+    expect(written("comments", "t-1", "text", "--added-option", "value")).toBe(1);
+    expect(written("create", "Task", "x", "--added-option", "value")).toBe(1);
   });
 
   it("judges each command by the folders it writes to, from any folder (pm-4164wr)", async () => {

@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[4]: agent-ux,"area:cli","gh:1938",runtime-compatibility
 created_at: "2026-12-30T00:02:48.000Z"
-updated_at: "2026-12-30T00:54:14.096Z"
+updated_at: "2026-12-30T02:14:05.963Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#874fc288c96633fa555f72a1"
 author: "harness:claude-code"
@@ -18,9 +18,11 @@ confidence: 95
 severity: medium
 expected_result: The refusal names pm health --check-only as the first next step
 actual_result: "The refusal names the project's own pm, the override and read-only commands in general"
-dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
   pm-1o4d8t,related,"2026-12-30T00:02:48.000Z","harness:claude-code","cli:create:dep",detected
   pm-zjelve,related,"2026-12-30T00:02:48.000Z","harness:claude-code","cli:create:dep",detected
+  pm-4164wr,related,"2026-12-30T02:14:05.720Z","harness:claude-code","cli:update:dep",detected
+  pm-cqbh53,related,"2026-12-30T02:14:05.720Z","harness:claude-code","cli:update:dep",detected
 comments[1]{created_at,author,text}:
   "2026-12-30T00:02:48.000Z","harness:claude-code","Duplicate check on 2026-12-30: searched for the refusal code, health --check-only and the version pin guard, and read the open items. pm-1o4d8t, pm-cqbh53 and pm-4164wr are about the same guard, none about what the refusal names."
 notes[1]{created_at,author,text}:
