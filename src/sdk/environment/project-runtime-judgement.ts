@@ -9,7 +9,6 @@ import path from "node:path";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import type { CommandInvocation } from "../cli-contracts/command-invocation.js";
-import { resolvePreviewFlag } from "../cli-contracts/command-write-contracts.js";
 import {
   comparePmDateVersions,
   discoverProjectRuntimeVersionPins,
@@ -78,6 +77,8 @@ export interface ProjectRuntimeJudgement {
   mutating: boolean;
   /** The invocation, when it could be read. */
   invocation?: CommandInvocation;
+  /** The flag that makes this invocation write nothing, when its handler has one. */
+  preview?: string;
   /** Explicit recovery override for one invocation. */
   allowStale?: boolean;
 }
@@ -142,8 +143,7 @@ function pinLocation(projectRoot: string, source: ProjectRuntimeVersionPin["sour
  * own preview, when it has one. The arguments are not repeated, because they can
  * hold text that belongs into no log.
  */
-function readOnlySteps(invocation: CommandInvocation): string[] {
-  const preview = resolvePreviewFlag(invocation);
+function readOnlySteps(preview: string | undefined): string[] {
   return [
     ...(preview === undefined ? [] : [`To see what this command would change, run it again with ${preview}; it then writes nothing and needs no override.`]),
     "Commands that change nothing, such as pm health, pm list and pm get, run without an override.",
@@ -154,8 +154,7 @@ function readOnlySteps(invocation: CommandInvocation): string[] {
 export function assertProjectRuntimeJudgement(judgement: ProjectRuntimeJudgement): ProjectRuntimeCompatibilityResult {
   const result = judgeProjectRuntime(judgement);
   if (result.compatible) return result;
-  // Only an invocation that was read can be a write.
-  const steps = readOnlySteps(judgement.invocation!);
+  const steps = readOnlySteps(judgement.preview);
   if (result.history_epoch_incompatible) {
     throw new PmCliError(
       `pm ${result.executing_version} cannot write item-hash epoch ${result.writer_item_hash_version} into a project pinned to pm ${result.incompatible_project_version}.`,

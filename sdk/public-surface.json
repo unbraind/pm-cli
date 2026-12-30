@@ -8881,6 +8881,12 @@
           "signature": "(selection: { cwd: string; path?: string; } | { pmRoot: string; }) => TrackerProjectRuntime | calls: (selection: { cwd: string; path?: string; } | { pmRoot: string; }) => TrackerProjectRuntime"
         },
         {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "discoverWrittenProjects",
+          "signature": "(targets: readonly CommandWriteTarget[], selection: InvocationSelection) => TrackerProjectRuntime[] | calls: (targets: readonly CommandWriteTarget[], selection: InvocationSelection) => TrackerProjectRuntime[]"
+        },
+        {
           "classification": "supported",
           "kind": "function",
           "name": "docs",
@@ -12269,6 +12275,12 @@
           "kind": "function",
           "name": "interpretMcpResultType",
           "signature": "(result: unknown, era: PmMcpProtocolEra) => string | calls: (result: unknown, era: PmMcpProtocolEra) => string"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "interface",
+          "name": "InvocationSelection",
+          "signature": "export interface InvocationSelection { cwd: string; path?: string; pmRoot?: string; }"
         },
         {
           "classification": "supported",
@@ -18392,6 +18404,12 @@
         },
         {
           "classification": "advanced_export",
+          "kind": "function",
+          "name": "protectTracker",
+          "signature": "(pmRoot: string) => void | calls: (pmRoot: string) => void"
+        },
+        {
+          "classification": "advanced_export",
           "kind": "interface",
           "name": "ProvenanceCoverageAnalytics",
           "signature": "export interface ProvenanceCoverageAnalytics { descriptors: AgentProvenanceDescriptorCoverage[]; observations: AgentProvenanceDimensionCoverage[]; inert: Array<{ harness: string; dimension: string; explicit_samples: number; }>; undeclared: string[]; warnings: string[]; window: HistoryAnalyticsWindowReceipt; }"
@@ -18461,6 +18479,12 @@
           "kind": "function",
           "name": "publishItemMetadataDerivedIndex",
           "signature": "(mutation: ItemMetadataDerivedIndexMutation, startedFrom?: string | null) => Promise<string[]> | calls: (mutation: ItemMetadataDerivedIndexMutation, startedFrom?: string | null) => Promise<string[]>"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "publishReadOnlyDeclaration",
+          "signature": "({ read_only: declared, read_output: readOutput }: Pick<CommandDefinition, \"read_only\" | \"read_output\">) => { read_only?: true; } | calls: ({ read_only: declared, read_output: readOutput }: Pick<CommandDefinition, \"read_only\" | \"read_output\">) => { read_only?: true; }"
         },
         {
           "classification": "supported",
@@ -22157,6 +22181,12 @@
           "kind": "function",
           "name": "runWithReproducibleProcessEnvironment",
           "signature": "<T>(environment: ReproducibleProcessEnvironment, operation: () => Promise<T>) => Promise<T> | calls: <T>(environment: ReproducibleProcessEnvironment, operation: () => Promise<T>) => Promise<T>"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "runWithTrackerProtection",
+          "signature": "<T>(run: () => T) => T | calls: <T>(run: () => T) => T"
         },
         {
           "classification": "supported",
@@ -43075,10 +43105,10 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1396,
+      "checked_functions": 1400,
       "checked_values": 416,
       "exempt_test_seams": 15,
-      "referenced_types": 1091
+      "referenced_types": 1092
     },
     "./sdk/authoring": {
       "checked_functions": 54,

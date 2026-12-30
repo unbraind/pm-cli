@@ -5,8 +5,8 @@
  * operands and options its handler receives, after every extension override. The
  * check before the CLI loads knows only what was typed.
  */
-import { protectTracker } from "../../core/store/tracker-protection.js";
-import { isDeclaredPackageCommand, resolveCommandWriteTargets, type CommandWriteTarget } from "../../sdk/cli-contracts/command-write-contracts.js";
+import { protectTracker } from "../../sdk/runtime-primitives.js";
+import { isDeclaredPackageCommand, resolveCommandWriteTargets, resolvePreviewFlag, type CommandWriteTarget } from "../../sdk/cli-contracts/command-write-contracts.js";
 import { readHandlerOptions, type CommandInvocation } from "../../sdk/cli-contracts/command-invocation.js";
 import { assertProjectRuntimeJudgement, judgeProjectRuntime } from "../../sdk/environment/project-runtime-judgement.js";
 import { discoverTrackerProjectRuntime } from "../../sdk/environment/project-runtime-pins.js";
@@ -39,10 +39,11 @@ const UNDECLARED: readonly CommandWriteTarget[] = [{ kind: "tracker" }];
  * handler of pm, or of a package pm knows. Another package that runs under the same
  * name says itself that it reads; else it can write to the tracker as well.
  */
-function resolveDispatchedTargets({ command, packageHandler }: DispatchedCommand, invocation: CommandInvocation): readonly CommandWriteTarget[] {
-  if (packageHandler?.readOnly === true) return [];
+function resolveDispatchedWrites({ command, packageHandler }: DispatchedCommand, invocation: CommandInvocation): { targets: readonly CommandWriteTarget[]; preview?: string } {
+  if (packageHandler?.readOnly === true) return { targets: [] };
   const declared = resolveCommandWriteTargets(invocation) ?? UNDECLARED;
-  return packageHandler !== undefined && !isDeclaredPackageCommand(command) ? [...UNDECLARED, ...declared] : declared;
+  if (packageHandler !== undefined && !isDeclaredPackageCommand(command)) return { targets: [...UNDECLARED, ...declared] };
+  return { targets: declared, preview: resolvePreviewFlag(invocation) };
 }
 
 /** Whether the project of a tracker allows the running pm to change it. */
@@ -70,8 +71,9 @@ export function protectIncompatibleTracker(executingVersion: string, pmRoot: str
 export function admitDispatchedCommand(executingVersion: string, dispatched: DispatchedCommand): void {
   const { args, command, options, path, pmRoot } = dispatched;
   const invocation: CommandInvocation = { operation: command, operands: args, options: readHandlerOptions(command, options) };
-  for (const project of discoverWrittenProjects(resolveDispatchedTargets(dispatched, invocation), { cwd: process.cwd(), path, pmRoot })) {
-    assertProjectRuntimeJudgement({ executingVersion, ...project, mutating: true, invocation, allowStale: allowsStale() });
+  const { preview, targets } = resolveDispatchedWrites(dispatched, invocation);
+  for (const project of discoverWrittenProjects(targets, { cwd: process.cwd(), path, pmRoot })) {
+    assertProjectRuntimeJudgement({ executingVersion, ...project, mutating: true, invocation, preview, allowStale: allowsStale() });
   }
   protectIncompatibleTracker(executingVersion, pmRoot);
 }

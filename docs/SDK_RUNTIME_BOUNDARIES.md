@@ -89,10 +89,11 @@ taken for an operand, and `pm workspace config` is the same command as
 writes to: none for a read, and `undefined` for a command nobody declares.
 
 ```ts
-import { readCommandInvocation, resolveCommandWriteTargets } from "@unbrained/pm-cli/sdk";
+import { discoverWrittenProjects, readCommandInvocation, resolveCommandWriteTargets } from "@unbrained/pm-cli/sdk";
 
 const invocation = readCommandInvocation(["workspace", "config", "--policy", "strict", "set", "governance-preset"]);
-resolveCommandWriteTargets(invocation!); // [{ kind: "tracker" }]
+const targets = resolveCommandWriteTargets(invocation!); // [{ kind: "tracker" }]
+discoverWrittenProjects(targets!, { cwd: process.cwd() }); // each project with its folder and pins
 ```
 
 Core declares the options of its own commands. For a command of a package, such as

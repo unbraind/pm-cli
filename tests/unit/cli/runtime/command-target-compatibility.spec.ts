@@ -117,9 +117,9 @@ describe("a command judged by what its handler receives", () => {
   });
 
   it("offers the preview of the refused command, and names reads that run (GH-1938)", () => {
-    const steps = (line: string, options?: Record<string, unknown>): string[] => {
+    const steps = (line: string, more: Partial<DispatchedCommand> = {}): string[] => {
       try {
-        admit(free, pinned, line, options)();
+        admit(free, pinned, line, {}, more)();
       } catch (error) {
         return (error as { context: { nextSteps: string[] } }).context.nextSteps;
       }
@@ -132,6 +132,8 @@ describe("a command judged by what its handler receives", () => {
       expect.stringContaining("PM_ALLOW_STALE_CLI=1"),
     ]);
     expect(steps("create Task x").join("\n")).not.toContain("--dry-run");
+    // Nothing says what the handler of another package does with the flag.
+    expect(steps("gc", { packageHandler: { readOnly: false } }).join("\n")).not.toContain("--dry-run");
     expect(steps("create Task x")).toHaveLength(3);
   });
 });

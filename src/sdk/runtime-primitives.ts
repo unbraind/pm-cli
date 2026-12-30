@@ -116,6 +116,8 @@ export {
   enforceHistoryStreamPolicyForItem,
   enforceHistoryStreamPolicyForItems,
 } from "../core/history/history-stream-policy.js";
+export { publishReadOnlyDeclaration } from "../core/extensions/command-visibility-tier.js";
+export { protectTracker, runWithTrackerProtection } from "../core/store/tracker-protection.js";
 export {
   appendHistoryEntry,
   CURRENT_HISTORY_ITEM_HASH_VERSION,

@@ -10,11 +10,11 @@ import {
   formatPmCliErrorForDisplay,
   formatPmCliErrorForJson,
 } from "./error-guidance.js";
-import { PmCliError } from "../core/shared/errors.js";
 import { normalizeBootstrapInvocation, parseBootstrapGlobalOptions } from "../sdk/cli-bootstrap.js";
 import { readCommandInvocation, readCommandInvocationWith, type CommandInvocation } from "../sdk/cli-contracts/command-invocation.js";
-import { resolveCommandWriteTargets } from "../sdk/cli-contracts/command-write-contracts.js";
+import { resolveCommandWriteTargets, resolvePreviewFlag } from "../sdk/cli-contracts/command-write-contracts.js";
 import { hasSubcommandFlagContractsForCommand } from "../sdk/cli-contracts/flag-contracts.js";
+import { PmCliError } from "../sdk/environment/project-runtime-compatibility.js";
 import { assertProjectRuntimeJudgement, judgeProjectRuntime, type ProjectRuntimeCompatibilityWarning } from "../sdk/environment/project-runtime-judgement.js";
 import { discoverTrackerProjectRuntime, type TrackerProjectRuntime } from "../sdk/environment/project-runtime-pins.js";
 import { discoverWrittenProjects } from "../sdk/environment/written-projects.js";
@@ -71,7 +71,7 @@ function judgeTypedInvocation(executingVersion: string, { allowStale, argv, cwd 
   const projects = resolveTypedInvocationProjects(cwd, argv);
   if (projects === undefined) return undefined;
   const { invocation, read, written } = projects;
-  for (const project of written) assertProjectRuntimeJudgement({ executingVersion, ...project, mutating: true, invocation, allowStale });
+  for (const project of written) assertProjectRuntimeJudgement({ executingVersion, ...project, mutating: true, invocation, preview: resolvePreviewFlag(invocation!), allowStale });
   return read && judgeProjectRuntime({ executingVersion, ...read, mutating: false, invocation, allowStale }).warning;
 }
 

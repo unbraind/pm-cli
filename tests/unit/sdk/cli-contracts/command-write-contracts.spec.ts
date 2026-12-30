@@ -73,7 +73,7 @@ describe("declared writes of a command (pm-1o4d8t)", () => {
     "profile apply agile", "templates save x", "workspace snapshot create x", "workspace snapshot restore x --force",
     "assurance put assertion x", "assurance derive --apply", "assurance run gate --trigger ci",
     "package install calendar", "install calendar", "upgrade", "package upgrade --packages-only", "extension --install calendar", "package doctor --fix-managed-state",
-    "package manage --fix-managed-state", "package activate x", "package migrate", "package migrate --global",
+    "package manage --fix-managed-state", "package activate x", "package migrate", "package migrate --global", "package Whatever",
     "changelog corrections append x", "changelog milestone create x --export-change-receipts=r.json",
     `stats --analytics '{"observe":["a=1"]}'`, "stats --analytics '{broken'",
     // Previews that write: the handler accepts the flag, or an override sets it, and ignores it.
@@ -95,7 +95,7 @@ describe("declared writes of a command (pm-1o4d8t)", () => {
     "profile lint agile", "profile apply agile --dry-run", "workspace", "workspace position", "workspace snapshot", "workspace snapshot inspect x", "workspace snapshot restore x --dry-run",
     "assurance list", "assurance derive", "assurance run gate --trigger ci --dry-run", "merge report", "merge install --dry-run", "merge reconcile --dry-run --stage",
     "package", "package list", "package explore", "package reload", "extension --reload", "package doctor", "package manage --offline", "package describe x",
-    "package install x --dry-run", "package install x --global", "install x --global", "package upgrade --cli-only", "upgrade --dry-run",
+    "package install x --dry-run", "package migrate --dry-run", "package install x --global", "install x --global", "package upgrade --cli-only", "upgrade --dry-run",
     "telemetry stats", "telemetry clear", "telemetry flush", "changelog", "changelog audit", "changelog export", "changelog corrections view", "changelog generate --check", "changelog generate --stdout", "changelog generate --format=JSON", "changelog generate --audit-evidence", "package Doctor",
     "history-attest", "help create", "create --help", "create -h", "create --title --help", "files t-1 --add x --help", "gc --version",
   ])("takes %s for a read of every project", (line) => {

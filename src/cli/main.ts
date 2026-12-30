@@ -24,7 +24,7 @@ import { ANNOTATION_OPTION_REFUSAL_CODE, repairAnnotationOptionRecovery } from "
 import { STRICT_CREATE_CLEAR_REFUSAL_REASON, repairStrictCreateClearRecovery } from "./runtime/strict-create-clear-retry.js";
 import { CLOSE_FIELDS_REFUSAL_CODE, repairCloseFieldsRecovery } from "./runtime/close-fields-retry.js";
 import { admitDispatchedCommand, protectIncompatibleTracker } from "./runtime/command-target-compatibility.js";
-import { runWithTrackerProtection } from "../core/store/tracker-protection.js";
+import { runWithTrackerProtection } from "../sdk/runtime-primitives.js";
 import { MISSING_OPTIONS_REFUSAL_CODE, type ParsedCommandOptions, repairMissingOptionsRecovery } from "./runtime/missing-options-retry.js";
 import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { applyInvocationAuthorOverride } from "../sdk/invocation-author.js";

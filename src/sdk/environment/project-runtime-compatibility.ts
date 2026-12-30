@@ -6,7 +6,7 @@
  */
 import { PmCliError } from "../../core/shared/errors.js";
 import { readCommandInvocation, type CommandInvocation } from "../cli-contracts/command-invocation.js";
-import { resolveCommandWriteTargets } from "../cli-contracts/command-write-contracts.js";
+import { resolveCommandWriteTargets, resolvePreviewFlag } from "../cli-contracts/command-write-contracts.js";
 import { assertProjectRuntimeJudgement, judgeProjectRuntime, type ProjectRuntimeCompatibilityResult, type ProjectRuntimeJudgement } from "./project-runtime-judgement.js";
 import type { ProjectRuntimeVersionPin } from "./project-runtime-pins.js";
 
@@ -66,7 +66,7 @@ export function isProjectMutatingInvocation(argv: readonly string[]): boolean {
 /** Bind a command line to the project it is judged for. */
 function toJudgement({ argv, ...project }: ProjectRuntimeCompatibilityOptions): ProjectRuntimeJudgement {
   const invocation = readArguments(argv);
-  return { ...project, invocation, mutating: changesProject(invocation) };
+  return { ...project, invocation, mutating: changesProject(invocation), preview: invocation && resolvePreviewFlag(invocation) };
 }
 
 /** Inspect whether one invocation is compatible with the project's newest pin. */

@@ -3,7 +3,7 @@
  *
  * Provides CLI runtime support for Extension Command Help.
  */
-import { publishReadOnlyDeclaration } from "../core/extensions/command-visibility-tier.js";
+import { publishReadOnlyDeclaration } from "../sdk/runtime-primitives.js";
 import { Command, Option } from "commander";
 import { PM_RELOCATED_COMMAND_ALIASES, resolvePmCommandOperation } from "../sdk/cli-contracts/command-aliases.js";
 import { findBootstrapCommandTokenIndex } from "../sdk/cli-bootstrap.js";
