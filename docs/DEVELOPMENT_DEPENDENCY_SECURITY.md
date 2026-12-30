@@ -345,6 +345,28 @@ resolved 11.0.9, which none of that day's three advisories affected. The
 ESLint and Stryker paths that load `minimatch` remain development-only, so
 no published package installed the affected version.
 
+## December 30, 2026 advisories: minimatch row merging and tar on Windows
+
+Tracked by [pm-advisories-2026-12-30](../.agents/pm/chores/pm-advisories-2026-12-30.toon).
+Both advisories were published between 00:37Z and 00:41Z, three hours before the
+daily release run, and the gate refused both versions the lockfile held.
+
+- [GHSA-q375-c72j-q2hj](https://github.com/advisories/GHSA-q375-c72j-q2hj)
+  (low, `tar` up to 8.2.0 packs a path with a Windows drive root although
+  `preservePaths` is off). `tar` is a runtime dependency, but pm only reads
+  archives with it: the installer uses `Parser` and `extract`, never the packer,
+  so no released version is affected. The pin moves to 8.2.3 and not to 8.2.1,
+  the first fixed version. From 8.2.0 on, `tar` creates a new file with
+  `O_EXCL`, and on Windows such an `open` follows a link that leads to nothing
+  and creates its target. 8.2.3 leaves the flag out there.
+- [GHSA-p9q2-3w37-w9wr](https://github.com/advisories/GHSA-p9q2-3w37-w9wr)
+  (medium, `minimatch` 11 before 11.0.25 needs more than linear time to compile
+  some patterns). It reaches pm-cli only through ESLint and Stryker. The override
+  floor rises to 11.0.25, and the lockfile holds 11.0.30.
+
+Both versions are older than the minimum release age of one day, so no exclusion
+was needed.
+
 ## CodSpeed 6.1.1 patch
 
 CodSpeed's declared dependency previously resolved Axios 1.19.0, and both
