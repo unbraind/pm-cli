@@ -8,8 +8,14 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { resolvePhysicalPath } from "./paths.js";
 
-/** Places of the protected trackers, with every link followed, so each name of a tracker counts. */
-const protectedRoots = new AsyncLocalStorage<Set<string>>();
+/**
+ * Places of the protected trackers, with every link followed, so each name of a tracker
+ * counts. The entry points of the SDK are bundles of their own and share this store: a
+ * reader of one leaves a tracker unchanged that was protected through another.
+ */
+const PROTECTED_ROOTS_KEY = Symbol.for("@unbrained/pm-cli/protected-tracker-roots");
+const registry = globalThis as typeof globalThis & { [PROTECTED_ROOTS_KEY]?: AsyncLocalStorage<Set<string>> };
+const protectedRoots = (registry[PROTECTED_ROOTS_KEY] ??= new AsyncLocalStorage<Set<string>>());
 
 /** Run one invocation with a set of protected trackers of its own. */
 export function runWithTrackerProtection<T>(run: () => T): T {

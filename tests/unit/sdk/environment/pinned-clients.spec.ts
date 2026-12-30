@@ -55,6 +55,8 @@ beforeAll(async () => {
   await client.init("t", { defaults: true, agentGuidance: "skip", mergeFence: false } as never);
   await client.create({ type: "Task", title: "First item", id: "one", description: "d" } as never);
   await client.create({ type: "Task", title: "Second item", id: "two", description: "d" } as never);
+  await mkdir(path.join(trackerOf(free), "search"), { recursive: true });
+  await writeFile(path.join(trackerOf(free), "search", "eval-queries.json"), JSON.stringify({ schema: "https://schema.unbrained.dev/pm/eval-query-set/v1", queries: [{ query: "First", relevant_ids: ["t-one"], mode: "keyword" }] }));
   const extension = path.join(trackerOf(free), "extensions", "probe");
   await mkdir(extension, { recursive: true });
   await writeFile(path.join(extension, "manifest.json"), JSON.stringify({ name: "probe", version: "0.1.0", entry: "index.mjs", priority: 10, capabilities: ["commands"] }));
@@ -143,7 +145,7 @@ const READS: Readonly<Record<string, Call[]>> = {
   deps: [{ id: "t-one" }],
   docs: [{ id: "t-one" }],
   duplicates: [{}],
-  eval: [],
+  eval: [{ options: { k: 1 } }],
   events: [{}],
   extension: [{ options: { explore: true } }],
   files: [{ id: "t-one" }, { options: { lookupPath: ["package.json"] } }],
@@ -179,7 +181,7 @@ describe("an SDK client of an older pm in a pinned project", () => {
   it("knows every action of the contracts, and what its command writes", () => {
     for (const action of PM_TOOL_ACTIONS) {
       const resolved = RESOLVED.get(action)!;
-      expect(resolved in WRITES || resolved in READS, `${action} needs a call in WRITES or READS`).toBe(true);
+      expect((WRITES[resolved]?.length ?? 0) + (READS[resolved]?.length ?? 0), `${action} needs a call in WRITES or READS`).toBeGreaterThan(0);
     }
     for (const [action, { options = {}, ...args }] of [...rowsOf(WRITES), ...rowsOf(READS)]) {
       const { command, operands, options: given } = describeActionCommand(action, { args, options: options as Call });

@@ -140,8 +140,12 @@ describe("extension install copy containment", () => {
     await symlink("z/tool", path.join(source, "a"));
     await symlink("nested/subdir", path.join(source, "middle"));
     await symlink("middle/../lib", path.join(source, "z"));
+    // Shortened without following `middle`, the target of `z` would be this name of a folder the copy leaves out.
+    await mkdir(path.join(source, ".git", "lib"), { recursive: true });
+    await symlink(".git/lib", path.join(source, "lib"));
     await _testOnly.copyExtensionDirectoryWithoutSelfNesting(source, destination, cp);
     expect(await Promise.all(["a", "middle", "z"].map((name) => readlink(path.join(destination, name))))).toEqual(["z/tool", "nested/subdir", "middle/../lib"]);
+    expect(await readFile(path.join(destination, "a"), "utf8")).toBe("tool");
   });
 
   it.runIf(process.platform !== "win32")("rewrites a link in a read-only folder, which stays read-only", async () => {

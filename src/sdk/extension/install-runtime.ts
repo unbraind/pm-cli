@@ -165,12 +165,13 @@ const locateInPackage = async (source: string, target: string): Promise<string |
 };
 
 /**
- * Whether a target leads to something the copy leaves out, under another name: through a
- * second link, or in another spelling where the file system ignores case. The source alone
- * decides it, because the links of the copy lead elsewhere until all of them are rewritten.
+ * Whether a link leads to something the copy leaves out, under another name: through a
+ * second link, or in another spelling where the file system ignores case. The link of the
+ * source decides it, as it stands: the links of the copy lead elsewhere until all of them
+ * are rewritten, and a target that goes back over a link means another place once shortened.
  */
-const leadsToLeftOut = async (source: string, target: string, includes: (sourcePath: string) => boolean): Promise<boolean> => {
-  const place = await fs.realpath(target).catch(() => target);
+const leadsToLeftOut = async (source: string, link: string, includes: (sourcePath: string) => boolean): Promise<boolean> => {
+  const place = await fs.realpath(link).catch(() => link);
   return isPathWithinDirectory(source, place) && !includes(place);
 };
 
@@ -214,7 +215,7 @@ const copyKeepingInnerLinks = async (
     // An absolute path that goes back over a link says something else once it is shortened, so it stays.
     if (path.isAbsolute(text) && path.normalize(text) !== text) continue;
     const target = path.isAbsolute(text) ? await locateInPackage(source, text) : path.resolve(path.dirname(link), text);
-    if (target === undefined || !isPathWithinDirectory(source, target) || !includes(target) || await leadsToLeftOut(source, target, includes)) continue;
+    if (target === undefined || !isPathWithinDirectory(source, target) || !includes(target) || await leadsToLeftOut(source, link, includes)) continue;
     const copied = path.join(destination, path.relative(source, link));
     // The copy has the shape of the source, so a relative link means the same in it as it stands.
     await relink(copied, path.isAbsolute(text) ? path.relative(path.dirname(link), target) || "." : text);

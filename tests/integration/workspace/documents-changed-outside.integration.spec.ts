@@ -1,5 +1,6 @@
 /** Settling a workspace document that was changed outside pm (GH-1944). */
 import { appendFile, chmod, copyFile, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import fsPromises from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fsUtils from "../../../src/core/fs/fs-utils.js";
@@ -181,9 +182,11 @@ describe("a workspace document changed outside pm", () => {
         await copyFile(path.join(pmPath, "chores", "_workspace.toon"), path.join(pmPath, "chores", "_WORKSPACE.copy"));
         await rename(path.join(pmPath, "chores", "_WORKSPACE.copy"), path.join(pmPath, "chores", "_WORKSPACE.toon"));
         const exists = vi.spyOn(fsUtils, "pathExists").mockImplementation(async (target) => path.basename(target) === "_WORKSPACE.jsonl");
+        const real = vi.spyOn(fsPromises, "realpath").mockResolvedValue(getWorkspaceHistoryPath(pmPath));
         await expect(resolveHistorySubject(pmPath, "_WORKSPACE", settings, typeRegistry.type_to_folder)).rejects.toThrow("not found");
-        expect(exists).toHaveBeenCalledWith(expect.stringContaining("_WORKSPACE.jsonl"));
+        expect(real).toHaveBeenCalledWith(expect.stringContaining("_WORKSPACE.jsonl"));
         exists.mockRestore();
+        real.mockRestore();
         // Where case counts, an item under that spelling with a stream of its own is one as every other.
         if (await fsUtils.pathExists(path.join(pmPath, "chores", "_Workspace.toon"))) return;
         await writeFile(path.join(pmPath, "history", "_WORKSPACE.jsonl"), "");
@@ -210,6 +213,31 @@ describe("a workspace document changed outside pm", () => {
       } finally {
         await chmod(folder, 0o755);
       }
+    });
+  });
+
+  it("takes a retained stream whose real name differs in more than its case, or only in the form of an accent", async () => {
+    await withTracker(async ({ pmPath }) => {
+      const { settings, typeRegistry } = await resolveHistoryWorkspace(pmPath);
+      const folder = path.join(pmPath, "history");
+      await writeFile(path.join(folder, "pm-gone.jsonl"), "");
+      const find = () => resolveHistorySubject(pmPath, "pm-gone", settings, typeRegistry.type_to_folder);
+      const real = vi.spyOn(fsPromises, "realpath");
+      for (const [name, found] of [["elsewhere.jsonl", true], ["PM-gone.jsonl", false]] as const) {
+        real.mockResolvedValue(path.join(folder, name));
+        if (found) await expect(find(), name).resolves.toMatchObject({ id: "pm-gone" });
+        else await expect(find(), name).rejects.toThrow("not found");
+      }
+      // The file is gone by the time its name is asked for; reading it tells that better than a spelling does.
+      real.mockRejectedValue(new Error("ENOENT"));
+      await expect(find()).resolves.toMatchObject({ id: "pm-gone" });
+      const accented = "pm-caf\u00e9";
+      await writeFile(path.join(folder, `${accented}.jsonl`), "");
+      real.mockResolvedValue(path.join(folder, `${accented.normalize("NFD")}.jsonl`));
+      await runWithExactItemLookup(pmPath, accented, async () => {
+        await expect(resolveHistorySubject(pmPath, accented, settings, typeRegistry.type_to_folder)).resolves.toMatchObject({ id: accented });
+      });
+      real.mockRestore();
     });
   });
 

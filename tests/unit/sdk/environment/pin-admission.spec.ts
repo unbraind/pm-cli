@@ -25,4 +25,18 @@ describe("the version an admission compares", () => {
     if (refused) expect(write).toThrow(/pm 2026\.12\.1 cannot mutate a project pinned to newer pm 2099\.1\.1/u);
     else expect(write).not.toThrow();
   });
+
+  it("protects a tracker for a reader of another entry point, which is a bundle of its own", async () => {
+    project = await mkdtemp(path.join(tmpdir(), "pm-admission-bundles-"));
+    vi.resetModules();
+    const host = await import("../../../../src/core/store/tracker-protection.js");
+    vi.resetModules();
+    const reader = await import("../../../../src/core/store/tracker-protection.js");
+    expect(reader).not.toBe(host);
+    host.runWithTrackerProtection(() => {
+      host.protectTracker(project);
+      expect(reader.isTrackerProtected(project)).toBe(true);
+    });
+    expect(reader.isTrackerProtected(project)).toBe(false);
+  });
 });

@@ -4,7 +4,7 @@
  * Resolves live and deleted item identities consistently for history reads,
  * maintenance transforms, and restoration without importing a mutation command.
  */
-import { readdir } from "node:fs/promises";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { pathExists } from "../../core/fs/fs-utils.js";
 import { normalizeItemId, normalizeRawItemId } from "../../core/item/id.js";
@@ -43,13 +43,14 @@ export interface HistorySubject {
 }
 
 /**
- * Whether the folder of a file lists it in exactly this spelling. Where the file system
- * ignores case, a file exists under every other one as well. A folder that may be entered
- * but not listed tells nothing, so the file that was found counts.
+ * Whether a file that was found bears its name in this case. Where the file system
+ * ignores case, a file exists under every other spelling as well, and its real path
+ * tells the one it has. A stream that is a link to another file counts under its own
+ * name, and so does one whose accents are only stored in another form.
  */
-async function isListedAsSpelled(file: string): Promise<boolean> {
-  const name = path.basename(file);
-  return (await readdir(path.dirname(file)).catch(() => [name])).includes(name);
+async function hasNameInThisCase(file: string): Promise<boolean> {
+  const [real, name] = [await fs.realpath(file).catch(() => file), file].map((place) => path.basename(place).normalize("NFC")) as [string, string];
+  return real === name || real.toLowerCase() !== name.toLowerCase();
 }
 
 /**
@@ -60,7 +61,7 @@ async function isListedAsSpelled(file: string): Promise<boolean> {
 async function misspellsWorkspaceStream(pmRoot: string, id: string): Promise<boolean> {
   if (id === WORKSPACE_HISTORY_ID || id.toLowerCase() !== WORKSPACE_HISTORY_ID) return false;
   const historyPath = getHistoryPath(pmRoot, id);
-  return await pathExists(historyPath) && !(await isListedAsSpelled(historyPath));
+  return await pathExists(historyPath) && !(await hasNameInThisCase(historyPath));
 }
 
 /** Resolve a current item first, then retained streams under normalized and raw legacy IDs. */
@@ -104,7 +105,7 @@ export async function resolveHistorySubject(
       : [normalizedId, rawNormalizedId];
   for (const candidateId of candidateIds) {
     const historyPath = getHistoryPath(pmRoot, candidateId);
-    if (await pathExists(historyPath) && await isListedAsSpelled(historyPath)) {
+    if (await pathExists(historyPath) && await hasNameInThisCase(historyPath)) {
       return {
         id: candidateId,
         historyPath,
