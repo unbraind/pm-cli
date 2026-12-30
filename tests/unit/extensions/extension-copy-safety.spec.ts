@@ -75,6 +75,43 @@ describe("extension install copy containment", () => {
     expect(await Promise.all(["outside", "excluded"].map(target))).toEqual([path.join(await realpath(root), "outside.js"), path.join(await realpath(source), ".git", "left-out")]);
   });
 
+  it.runIf(process.platform !== "win32").each([["beside", "installed"], ["inside", "physical/source/.agents/pm/extensions/demo"]])("leads absolute links into the copy when they name the package through a linked parent, with the destination %s the source (GH-1948)", async (_, place) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "pm-extension-copy-alias-"));
+    tempRoots.push(root);
+    const physical = path.join(root, "physical", "source");
+    await mkdir(path.join(physical, "lib"), { recursive: true });
+    await writeFile(path.join(physical, "lib", "tool.js"), "tool\n");
+    await writeFile(path.join(root, "physical", "outside.js"), "outside\n");
+    await mkdir(path.join(physical, ".git"));
+    await symlink(path.join(root, "physical"), path.join(root, "alias"));
+    // The folder of the package can have another name of its own as well.
+    await symlink(physical, path.join(root, "current"));
+    const source = path.join(root, "alias", "source");
+    const outside = path.join(root, "alias", "outside.js");
+    await symlink(path.join(source, "lib"), path.join(source, "absolute"));
+    await symlink(path.join(root, "current", "lib", "tool.js"), path.join(source, "lib", "named"));
+    await symlink(source, path.join(source, "itself"));
+    await symlink(outside, path.join(source, "outside"));
+    await symlink(path.join(source, ".git"), path.join(source, "excluded"));
+    await symlink(path.join(root, "gone", "tool.js"), path.join(source, "gone"));
+    await symlink(`${source}/absolute/../lib/tool.js`, path.join(source, "detour"));
+    // A relative link that leaves the package says nothing about the copy, wherever it leads back.
+    await symlink("../../alias/source/lib/tool.js", path.join(source, "around"));
+
+    const destination = path.join(root, place);
+    await _testOnly.copyExtensionDirectoryWithoutSelfNesting(source, destination, cp);
+    const target = (name: string) => readlink(path.join(destination, name));
+    expect(await Promise.all(["absolute", "lib/named", "itself"].map(target))).toEqual(["lib", "tool.js", "."]);
+    expect(await Promise.all(["outside", "excluded", "gone"].map(target))).toEqual([outside, path.join(source, ".git"), path.join(root, "gone", "tool.js")]);
+    expect(await Promise.all(["detour", "around"].map(async (name) => path.isAbsolute(await target(name))))).toEqual([true, true]);
+
+    // An install removes the folder it downloaded the package to; the copy has to work without it.
+    const installed = path.join(root, "kept");
+    await cp(destination, installed, { recursive: true, verbatimSymlinks: true });
+    await rm(physical, { recursive: true });
+    expect(await Promise.all(["absolute/tool.js", "lib/named", "itself/lib/tool.js"].map((name) => readFile(path.join(installed, name), "utf8")))).toEqual(["tool\n", "tool\n", "tool\n"]);
+  });
+
   it.runIf(process.platform !== "win32")("keeps every link as it is through the backup of an install and its rollback", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "pm-extension-backup-links-"));
     tempRoots.push(root);

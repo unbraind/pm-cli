@@ -40,6 +40,7 @@ const programEntryPoints = {
   "telemetry-flush-worker": path.join(repoRoot, "dist", "sdk", "telemetry-flush.js"),
 };
 const bundledImports = [
+  ["cli.js", "./cli/runtime-compatibility-boundary.js", "./cli-bundle/cli-boundary.js"],
   ["cli.js", "./cli/main.js", "./cli-bundle/main.js"],
   ["cli/public.js", "./main.js", "../cli-bundle/embedded-cli.js"],
   ["cli/search-refresh.js", "../sdk/search-refresh-worker.js", "../cli-bundle/search-refresh-worker.js"],
@@ -64,6 +65,11 @@ const focusedEntryPoints = {
 // merge-only consumer traverse unrelated focused chunks during module loading.
 const isolatedEntryPoints = {
   "sdk-merge": path.join(repoRoot, "dist", "sdk", "merge.js"),
+};
+// The check that runs before the CLI. As an entry of the first graph it splits the
+// chunks every command loads into a third more files.
+const boundaryEntryPoints = {
+  "cli-boundary": path.join(repoRoot, "dist", "cli", "runtime-compatibility-boundary.js"),
 };
 const outputDir = path.join(repoRoot, "dist", "cli-bundle");
 const lockDir = path.join(repoRoot, "dist", ".cli-bundle-build.lock");
@@ -259,7 +265,11 @@ export async function main() {
     const programBuildResult = await build(
       bundleOptions(programEntryPoints, "program-chunks/[name]-[hash]"),
     );
+    const boundaryBuildResult = await build(
+      bundleOptions(boundaryEntryPoints, "boundary-chunks/[name]-[hash]"),
+    );
     const outputs = {
+      ...boundaryBuildResult.metafile.outputs,
       ...primaryBuildResult.metafile.outputs,
       ...programBuildResult.metafile.outputs,
       ...focusedBuildResult.metafile.outputs,

@@ -85,7 +85,7 @@ async function runMainScenario(mocks: MainMocks = {}) {
   const readFile = vi.fn(async (target: string, encoding: string) =>
     mocks.readFile
       ? mocks.readFile(target, encoding)
-      : '#!/usr/bin/env node\nawait import("./cli/main.js")\n',
+      : '#!/usr/bin/env node\nawait import("./cli/runtime-compatibility-boundary.js");await import("./cli/main.js")\n',
   );
   const writeFile = vi.fn(
     async (target: string, content: string, encoding: string) => {
@@ -172,12 +172,12 @@ describe("bundle-cli main()", () => {
       }),
       readFile: async (target) =>
         target.endsWith(path.join("dist", "cli.js"))
-          ? '#!/usr/bin/env node\nawait import("./cli/main.js")\n'
+          ? '#!/usr/bin/env node\nawait import("./cli/runtime-compatibility-boundary.js");await import("./cli/main.js")\n'
           : ["./main.js", "../sdk/search-refresh-worker.js", "../sdk/telemetry-flush.js", "./server-runtime.js", "./http-server-runtime.js"].map((module) => `import"${module}"`).join(";"),
     });
 
     expect(scenario.failure).toBeNull();
-    expect(scenario.build).toHaveBeenCalledTimes(4);
+    expect(scenario.build).toHaveBeenCalledTimes(5);
     expect(scenario.build.mock.calls[0]?.[0]).toMatchObject({
       chunkNames: "chunks/[name]-[hash]",
     });
@@ -199,6 +199,12 @@ describe("bundle-cli main()", () => {
       },
       splitting: false,
     });
+    // The check before the CLI has a graph of its own, so it does not split the chunks of the first one.
+    expect(scenario.build.mock.calls[4]?.[0]).toMatchObject({
+      chunkNames: "boundary-chunks/[name]-[hash]",
+      entryPoints: { "cli-boundary": expect.stringContaining(path.join("dist", "cli", "runtime-compatibility-boundary.js")) },
+      splitting: true,
+    });
     expect(scenario.rename).toHaveBeenCalled();
     expect(scenario.unlink).toHaveBeenCalledWith(
       expect.stringContaining("obsolete.js"),
@@ -206,6 +212,11 @@ describe("bundle-cli main()", () => {
     expect(scenario.writeFile).toHaveBeenCalledWith(
       expect.stringContaining(path.join("dist", "cli.js")),
       expect.stringContaining('await import("./cli-bundle/main.js")'),
+      "utf8",
+    );
+    expect(scenario.writeFile).toHaveBeenCalledWith(
+      expect.stringContaining(path.join("dist", "cli.js")),
+      expect.stringContaining('await import("./cli-bundle/cli-boundary.js")'),
       "utf8",
     );
     expect(
@@ -217,7 +228,7 @@ describe("bundle-cli main()", () => {
 
   it("lets every program and the ./cli entry load from the bundle, once (pm-package-size-room)", async () => {
     const sources: Record<string, string> = {
-      "cli.js": 'import("./cli/main.js")',
+      "cli.js": 'import("./cli/runtime-compatibility-boundary.js");import("./cli/main.js")',
       "cli/public.js": 'import{runPmCli as r}from"./main.js"',
       "cli/search-refresh.js": 'import{runSearchRefreshWorkerEntrypoint as r}from"../sdk/search-refresh-worker.js"',
       "cli/telemetry-flush.js": 'import{flushTelemetryQueue as r}from"../sdk/telemetry-flush.js"',
@@ -231,7 +242,7 @@ describe("bundle-cli main()", () => {
     };
     expect((await runMainScenario(files)).failure).toBeNull();
     expect(sources).toEqual({
-      "cli.js": 'import("./cli-bundle/main.js")',
+      "cli.js": 'import("./cli-bundle/cli-boundary.js");import("./cli-bundle/main.js")',
       "cli/public.js": 'import{runPmCli as r}from"../cli-bundle/embedded-cli.js"',
       "cli/search-refresh.js": 'import{runSearchRefreshWorkerEntrypoint as r}from"../cli-bundle/search-refresh-worker.js"',
       "cli/telemetry-flush.js": 'import{flushTelemetryQueue as r}from"../cli-bundle/telemetry-flush-worker.js"',
@@ -247,7 +258,7 @@ describe("bundle-cli main()", () => {
     const missing = await runMainScenario({
       readFile: async () => '#!/usr/bin/env node\nconsole.log("missing marker")\n',
     });
-    expect(String(missing.failure ?? "")).toContain("Unable to rewrite dist/cli.js to load ./cli-bundle/main.js");
+    expect(String(missing.failure ?? "")).toContain("Unable to rewrite dist/cli.js to load ./cli-bundle/cli-boundary.js");
   });
 });
 

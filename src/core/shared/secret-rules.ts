@@ -72,6 +72,18 @@ export const PRIVATE_HOME_PATH_PATTERN = new RegExp(
   "giu",
 );
 
+/**
+ * What every match of {@link PRIVATE_HOME_PATH_PATTERN} holds: the folder of the
+ * accounts and the separator behind it, under the same case folding. A text without it
+ * is not worth compiling the pattern for, which takes longer than the rest of a scan.
+ */
+const HOME_FOLDER = /(?:home|users|root)[/\\]/iu;
+
+/** Whether a pattern can match in a text. Any other pattern than the inventory's own is always tried. */
+function mayMatchHomePath(regex: RegExp, text: string): boolean {
+  return regex !== PRIVATE_HOME_PATH_PATTERN || HOME_FOLDER.test(text);
+}
+
 const MAX_NORMALIZATION_PASSES = 4;
 const REMAINING_ENCODING = /%[a-f0-9]{2}|\\(?:u[a-f0-9]{4}|x[a-f0-9]{2}|\/)/iu;
 const utf8 = new TextDecoder("utf-8");
@@ -122,7 +134,7 @@ function* normalizedHomePathMatches(line: string, regex: RegExp, detected: boole
   for (let pass = 0; pass < MAX_NORMALIZATION_PASSES; pass += 1) {
     const previous = view;
     view = nextNormalizedView(view, steps);
-    if (!detected) {
+    if (!detected && mayMatchHomePath(regex, view)) {
       regex.lastIndex = 0;
       for (const _match of view.matchAll(regex)) {
         detected = true;
@@ -140,11 +152,13 @@ function* normalizedHomePathMatches(line: string, regex: RegExp, detected: boole
 export function* findPrivateHomePathMatches(content: string, regex: RegExp): Generator<SecretRuleMatch> {
   let offset = 0;
   for (const line of content.split("\n")) {
-    regex.lastIndex = 0;
     let rawFound = false;
-    for (const match of line.matchAll(regex)) {
-      rawFound = true;
-      yield { index: offset + match.index! };
+    if (mayMatchHomePath(regex, line)) {
+      regex.lastIndex = 0;
+      for (const match of line.matchAll(regex)) {
+        rawFound = true;
+        yield { index: offset + match.index! };
+      }
     }
     for (const match of normalizedHomePathMatches(line, regex, rawFound)) yield { ...match, index: offset };
     offset += line.length + 1;
@@ -523,6 +537,43 @@ export const SECRET_RULES = [
 const INVENTORY_RULES: ReadonlySet<SecretRule> = new Set<SecretRule>(SECRET_RULES);
 
 /**
+ * What a text holds when a key of one of the words can name a value in it: a word with a
+ * separator behind it, after an optional quote and white space, or in a text with a tag a
+ * word that can end its name. No run of white space is read, so the test takes linear
+ * time; three characters of it already count.
+ */
+function namesKey(words: string): (text: string) => boolean {
+  const assigned = new RegExp(String.raw`(?:${words})(?:["']?(?:\s{0,2}[:=]|\s{3}))`, "i");
+  const tagged = new RegExp(String.raw`(?:${words})[\s>]`, "i");
+  return (text) => assigned.test(text) || (text.includes("<") && tagged.test(text));
+}
+
+/** Whether a text holds the first two numbers of a private address. */
+const holdsPrivateNetwork = (text: string): boolean => /(?:10|172|192)\.\d/u.test(text);
+
+/**
+ * What a text has to hold before a reading of a rule can match in it, for the rules
+ * whose patterns take milliseconds to compile. A command judges a few short texts, so
+ * compiling them was nearly all the guard cost (pm-myzvmm). Each test follows from the
+ * patterns of its rule and never narrows a scan. The tests belong to the inventory's own
+ * rule objects: a changed copy of a rule is scanned without one.
+ */
+const RULE_PRECONDITIONS: ReadonlyMap<string, (text: string) => boolean> = new Map([
+  ["npm_auth_token_assignment", namesKey(NPM_AUTH_KEYS)],
+  ["private_ip", holdsPrivateNetwork],
+  ["private_ssh_target", holdsPrivateNetwork],
+  ["user_at_private_host", holdsPrivateNetwork],
+  ["password_assignment", namesKey(PASSWORD_KEYS)],
+  ["high_entropy_assignment", namesKey(HIGH_ENTROPY_KEYS)],
+  ["credential_key_assignment", namesKey("password|passphrase|secret|token|key|passwd|pwd")],
+]);
+
+/** Whether a rule can report anything in a text as it stands (see RULE_PRECONDITIONS). */
+function mayReport(rule: SecretRule, content: string): boolean {
+  return !INVENTORY_RULES.has(rule) || RULE_PRECONDITIONS.get(rule.mutationRule)?.(content) !== false;
+}
+
+/**
  * A text and, once read, the escaped JSON string literals in it with their
  * decoded texts, so the inventory rules judging one string share one decoding
  * of it, and any other rules share another. Nodes hang
@@ -588,6 +639,7 @@ function* ruleReadingMatches(rule: SecretRule, content: string): Generator<Secre
     yield* findPrivateHomePathMatches(content, rule.regex);
     return;
   }
+  if (!mayReport(rule, content)) return;
   for (const reading of ruleReadings(rule)) {
     yield* flatMatches(reading, content);
     if (reading.structured) yield* findStructuredSpellingMatches(reading, reading.structured, content);
@@ -2608,6 +2660,7 @@ function literalMatches(grammar: RegExp, literal: string, code: boolean): boolea
 export function structuredKeyShape(rule: SecretRule, name: string): "exact" | "prefixed" | undefined {
   if (!rule.structured) return undefined;
   const content = `${JSON.stringify(name)}:`;
+  if (!mayReport(rule, content)) return undefined;
   // The shared key pattern is used synchronously here, so resetting its cursor is safe.
   const key = compileSpelling(rule.structured).key;
   key.lastIndex = 0;

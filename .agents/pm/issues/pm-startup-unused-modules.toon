@@ -1,0 +1,33 @@
+id: pm-startup-unused-modules
+title: "Every command loads 116 files it never uses: npm's package parsers, tar, and the version-pin check as single files"
+description: "A cold pm get loads 56 files of package parsers that only package commands use, and 60 single files behind the version-pin check whose code the bundle holds again. The start-up budget failed on main for five commands on a qualified runner."
+type: Issue
+status: in_progress
+priority: 1
+tags[4]: "area:cli","area:packages",performance,startup
+created_at: "2026-12-30T16:10:26.745Z"
+updated_at: "2026-12-30T16:20:31.394Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#4e6d6f3e1a0763b47fc40173"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "A cold get, list, context, next, create and claim load no file of npm-package-arg, semver, hosted-git-info, lru-cache, validate-npm-package-name, proc-log or tar, and a test over the built CLI holds that; what runs before the CLI is loaded from the bundle, and at most ten single files remain; package commands, the pin refusal and its error text behave as before, on Node and Bun; the budgets are unchanged, and the measured time before and after is recorded"
+parent: pm-bu8lkr
+risk: medium
+confidence: 90
+severity: medium
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-bj7rq0,related,"2026-12-30T16:10:28.648Z","harness:claude-code","cli:update:dep",detected
+  pm-myzvmm,related,"2026-12-30T16:10:28.648Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-30T16:20:25.966Z","harness:claude-code","Measured with the module hooks of Node on a workspace with one item, before and after: get loads 209 and then 103 modules, of these 60 and then 9 single files, and 69 and then 12 files of dependencies. User instructions of the whole process, mean of six runs, in millions: get 1551 to 1389, next 1923 to 1747, create 1861 to 1594 (create includes the shorter secret guard). Instructions were counted because the wall clock varied by more than the difference on a busy machine; the best of 25 runs of get went from 317 to 289 ms.\n\nTwo layouts were built and compared. As an entry of the first graph the check before the CLI splits the chunks every command loads from 60 into 81 files. With a graph of its own it adds three, so that layout was taken.\n\nThe reader of torn bundles stays a single file and now also covers the check before the CLI.\n"
+files[6]{path,scope}:
+  scripts/bundle-cli.mjs,project
+  src/cli.ts,project
+  src/cli/runtime-compatibility-boundary.ts,project
+  src/sdk/extension/npm-parsers.ts,project
+  tests/unit/cli/runtime-compatibility-boundary.spec.ts,project
+  tests/unit/scripts/bundle-cli.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test tests/unit/cli/runtime-compatibility-boundary.spec.ts tests/unit/scripts/bundle-cli.spec.ts,project,"harness:claude-code","2026-12-30T16:20:31.353Z",local_mutation,fix/pinned-writes-startup-links
+body: "## Observed\n\nA cold `pm get` on a workspace with one item loads 209 modules. Two groups of them do no work for the command:\n\n- 56 files of npm's package parsers and of `tar`: `semver` alone has 47, then `npm-package-arg`, `hosted-git-info`, `lru-cache`, `validate-npm-package-name`, `proc-log` and `tar`. Only commands for packages use them.\n- 60 single files behind the check of the project's version pins, which runs before the bundle is loaded. The bundle holds the same code again. They are also loaded before the compile cache is switched on.\n\n## Why it matters\n\nThe start-up budget of the static gates failed on main on 2026-12-30 for `get`, `context`, `next`, `create` and `claim` together, on a runner that its control had qualified. The published versions from 2026.12.15 to 2026.12.30 take the same time within a few milliseconds, so no change made it slower: the budget has no room left on a slower runner. The same gate runs before each release.\n\n## Direction\n\n- Load the package parsers at their first use.\n- Bundle what runs before the CLI, and load the code that words an error only when there is one.\n- Leave the budgets as they are."

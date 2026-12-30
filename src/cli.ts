@@ -10,7 +10,6 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCliWithBundleIntegrity } from "./cli/bundle-integrity.js";
-import { runRuntimeCompatibleCli } from "./cli/runtime-compatibility-boundary.js";
 import { registerInvocationProfile } from "./cli/invocation-profile.js";
 import {
   pruneCompileCacheGenerations,
@@ -118,23 +117,34 @@ export const _testOnly = {
 
 registerInvocationProfile(process.argv.slice(2));
 
+/**
+ * Load the check of the project's version pins, and behind it the CLI. Both come from
+ * the bundle and through the compile cache, so nothing of them is imported above
+ * (pm-startup-unused-modules).
+ */
+async function loadCheckedCli(cliEntrypointPath: string): Promise<{ runPmCli: (argv: string[]) => Promise<void> }> {
+  const { runRuntimeCompatibleCli } = await import("./cli/runtime-compatibility-boundary.js");
+  const writeError = process.stderr.write.bind(process.stderr);
+  return {
+    runPmCli: (argv) =>
+      runRuntimeCompatibleCli({
+        executingVersion: readPackageVersionForPath(cliEntrypointPath),
+        cwd: process.cwd(),
+        argv,
+        allowStale: process.env.PM_ALLOW_STALE_CLI === "1",
+        run: async () => (await import("./cli/main.js")).runPmCli(argv),
+        writeError,
+      }),
+  };
+}
+
 if (!printFastVersionIfRequested()) {
   enableNodeCompileCache();
   const cliEntrypointPath = fileURLToPath(import.meta.url);
-  const executingVersion = readPackageVersionForPath(cliEntrypointPath);
-  const invocationArgv = process.argv.slice(2);
-  await runRuntimeCompatibleCli({
-    executingVersion,
-    cwd: process.cwd(),
-    argv: invocationArgv,
-    allowStale: process.env.PM_ALLOW_STALE_CLI === "1",
-    run: () =>
-      runCliWithBundleIntegrity(
-        invocationArgv,
-        cliEntrypointPath,
-        () => import("./cli/main.js"),
-        process.stderr.write.bind(process.stderr),
-      ),
-    writeError: process.stderr.write.bind(process.stderr),
-  });
+  await runCliWithBundleIntegrity(
+    process.argv.slice(2),
+    cliEntrypointPath,
+    () => loadCheckedCli(cliEntrypointPath),
+    process.stderr.write.bind(process.stderr),
+  );
 }

@@ -148,6 +148,23 @@ export const resolveCanonicalExtensionInstallDestination = async (
 };
 
 /**
+ * The place an absolute link leads to, spelled below the resolved folder of a package,
+ * or undefined when it leads elsewhere. The link can name that folder through a linked
+ * parent, as every temporary folder on macOS is; the outermost folder that is the
+ * package then counts, and the rest of the path is read as it is written.
+ */
+const locateInPackage = async (source: string, target: string): Promise<string | undefined> => {
+  if (isPathWithinDirectory(source, target)) return target;
+  const { root } = path.parse(target);
+  let folder = root;
+  for (const segment of target.slice(root.length).split(path.sep)) {
+    folder = path.join(folder, segment);
+    if ((await fs.realpath(folder).catch(() => undefined)) === source) return path.join(source, path.relative(folder, target));
+  }
+  return undefined;
+};
+
+/**
  * Copy a package so that its links into itself, such as the ones npm puts into
  * `node_modules/.bin`, lead into the copy. A plain copy lets them lead back into the
  * source, and an install removes the folder it downloaded a package to.
@@ -171,9 +188,10 @@ const copyKeepingInnerLinks = async (
   });
   for (const link of links) {
     const text = await fs.readlink(link);
-    const target = path.resolve(path.dirname(link), text);
     // An absolute path that goes back over a link says something else once it is shortened, so it stays.
-    if (!isPathWithinDirectory(source, target) || !includes(target) || (path.isAbsolute(text) && path.normalize(text) !== text)) continue;
+    if (path.isAbsolute(text) && path.normalize(text) !== text) continue;
+    const target = path.isAbsolute(text) ? await locateInPackage(source, text) : path.resolve(path.dirname(link), text);
+    if (target === undefined || !isPathWithinDirectory(source, target) || !includes(target)) continue;
     const copied = path.join(destination, path.relative(source, link));
     await fs.rm(copied);
     // The copy has the shape of the source, so a relative link means the same in it as it stands.

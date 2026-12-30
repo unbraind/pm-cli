@@ -6,10 +6,6 @@
  * command is judged again with what it really receives, see
  * `runtime/command-target-compatibility`.
  */
-import {
-  formatPmCliErrorForDisplay,
-  formatPmCliErrorForJson,
-} from "./error-guidance.js";
 import { normalizeBootstrapInvocation, parseBootstrapGlobalOptions } from "../sdk/cli-bootstrap.js";
 import { judgeProjectRuntime, PmCliError, type ProjectRuntimeCompatibilityWarning } from "../sdk/environment/project-runtime-judgement.js";
 import { discoverFolderProjectRuntime, discoverTrackerProjectRuntime, type TrackerProjectRuntime } from "../sdk/environment/project-runtime-pins.js";
@@ -78,6 +74,8 @@ export async function runRuntimeCompatibleCli(
     }
   } catch (error) {
     if (!(error instanceof PmCliError)) throw error;
+    // Only a refusal needs the wording of errors, so no other command loads it.
+    const { formatPmCliErrorForDisplay, formatPmCliErrorForJson } = await import("./error-guidance.js");
     options.writeError(
       `${
         jsonOutput

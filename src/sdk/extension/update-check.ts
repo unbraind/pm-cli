@@ -7,9 +7,9 @@ import { nowIso } from "../../core/shared/time.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isMainThread } from "node:worker_threads";
-import npa from "npm-package-arg";
 import { killProcessTree } from "../../core/shared/process-tree.js";
 import type { ManagedExtensionSource } from "./managed-state.js";
+import { loadNpmPackageArg } from "./npm-parsers.js";
 import { isNewerRegistryVersion } from "./npm-spec.js";
 import { resolveNpmCommandName, shouldRunNpmCommandInShell } from "./install-sources.js";
 
@@ -315,7 +315,7 @@ function runBoundedUpdateQuery(file: string, args: string[], timeout: number, sp
 function resolveExactNpmVersion(packageName: string, version: unknown, errorCode: string): string {
   if (typeof version === "string") {
     try {
-      const parsed = npa.resolve(packageName, version);
+      const parsed = loadNpmPackageArg().resolve(packageName, version);
       if (parsed.type === "version") return parsed.fetchSpec;
     } catch {
       // npm-package-arg errors contain raw input; report only the caller's stable reason.
