@@ -1534,7 +1534,7 @@ async function dispatchModernMcpRequest(
   );
 }
 
-/** Implements handle request for the public runtime surface of this module. */
+/** Route one request to the legacy or the modern dispatcher, by the protocol version it carries; notifications have no answer. */
 async function handleRequestInReproducibleContext(
   request: JsonRpcRequest,
 ): Promise<Record<string, unknown> | undefined> {
@@ -1641,10 +1641,11 @@ async function handleStdioTransportControl(
   return true;
 }
 
-// pm-3puw: parse one JSON-RPC line, dispatch it, and write the response. Kept
-// as a standalone async unit so the stdio loop can enqueue it onto a serial
-// queue (process lines in arrival order) and tests can drive it directly.
-/** Implements process rpc line for the public runtime surface of this module. */
+/**
+ * Parse one JSON-RPC line, dispatch it, and write the response. Kept as a
+ * standalone async unit so the stdio loop can enqueue it onto a serial queue
+ * (process lines in arrival order) and tests can drive it directly (pm-3puw).
+ */
 async function processRpcLineWithHandler(
   line: string,
   requestHandler:
@@ -1690,12 +1691,12 @@ async function processRpcLineWithHandler(
   }
 }
 
-/** Implements process rpc line for the public runtime surface of this module. */
+/** Answer one JSON-RPC line on standard output, with the process configuration resolved for this request alone. */
 export async function processRpcLine(line: string): Promise<void> {
   await processRpcLineWithHandler(line, handleRequest);
 }
 
-/** Implements start mcp server for the public runtime surface of this module. */
+/** Serve JSON-RPC over standard input and output until the input closes, then end the open subscriptions. */
 export function startMcpServer(): void {
   const rl = readline.createInterface({
     input: process.stdin,
@@ -1730,11 +1731,12 @@ export function startMcpServer(): void {
   });
 }
 
-// npm bin entries are symlinks (node_modules/.bin/pm-mcp -> dist/mcp/server.js),
-// so argv[1] must be realpath-resolved before comparing against this module's
-// path — a plain equality check made the published `pm-mcp` bin exit 0 without
-// ever starting the server (pm-qtbc).
-/** Implements check whether invoked as mcp main module for the public runtime surface of this module. */
+/**
+ * Whether a module is the program Node was started with. The npm bin entries are
+ * symlinks (node_modules/.bin/pm-mcp -> dist/mcp/server.js), so both paths are
+ * resolved first: a plain comparison made the published `pm-mcp` exit 0 without
+ * ever starting the server (pm-qtbc).
+ */
 export function isInvokedAsMcpMainModule(
   argvPath: string | undefined,
   moduleUrl: string,

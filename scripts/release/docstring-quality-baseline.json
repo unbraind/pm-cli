@@ -110,7 +110,6 @@
     "src/core/validate/fix-planning.ts": 10,
     "src/core/validate/missing-link-owners.ts": 9,
     "src/core/validate/stale-file-classification.ts": 2,
-    "src/mcp/server-runtime.ts": 5,
     "src/mcp/tool-definitions.ts": 8,
     "src/sdk/annotations.ts": 6,
     "src/sdk/cli-bootstrap.ts": 24,
