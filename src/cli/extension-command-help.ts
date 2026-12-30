@@ -3,6 +3,7 @@
  *
  * Provides CLI runtime support for Extension Command Help.
  */
+import { publishReadOnlyDeclaration } from "../sdk/runtime-primitives.js";
 import { Command, Option } from "commander";
 import { PM_RELOCATED_COMMAND_ALIASES, resolvePmCommandOperation } from "../sdk/cli-contracts/command-aliases.js";
 import { findBootstrapCommandTokenIndex } from "../sdk/cli-bootstrap.js";
@@ -61,6 +62,8 @@ export interface ExtensionCommandHelpDescriptor {
   family: PmCommandCapabilityFamily;
   /** Whether the package declared structured read output, which admits the read-output host controls. */
   read_output_declared?: boolean;
+  /** Whether the package declared that the command only reads, with `read_only` or `read_output`. */
+  read_only?: true;
   /** Value that configures or reports source for this contract. */
   source?: {
     layer: "global" | "project";
@@ -415,6 +418,7 @@ function collectExtensionDefinitionsByCommand(
       tier: definition.tier ?? "standard",
       family: definition.family ?? "extensions",
       ...(definition.read_output === undefined ? {} : { read_output_declared: true }),
+      ...publishReadOnlyDeclaration(definition),
       source: {
         layer: definition.layer,
         name: definition.name,

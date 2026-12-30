@@ -144,6 +144,7 @@ const echoFlags: FlagDefinition[] = [
 export function buildEchoCommandDefinition(): CommandDefinition {
   return {
     name: ECHO_COMMAND,
+    read_only: true,
     action: "command-kit-echo",
     tier: "standard",
     family: "extensions",

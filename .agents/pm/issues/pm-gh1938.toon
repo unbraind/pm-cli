@@ -1,0 +1,48 @@
+id: pm-gh1938
+title: "GH-1938: the version refusal of pm health does not name health --check-only, which works"
+description: "In a project whose manifest pins a newer pm, pm health stops with project_runtime_stale_mutation. The answer says that read-only commands remain available, but not that pm health --check-only is one of them, so an agent reaches for the override."
+type: Issue
+status: closed
+priority: 2
+tags[4]: agent-ux,"area:cli","gh:1938",runtime-compatibility
+created_at: "2026-12-30T00:02:48.000Z"
+updated_at: "2026-12-30T02:35:22.138Z"
+closed_at: "2026-12-30T02:35:21.466Z"
+completed_at: "2026-12-30T02:35:21.466Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "pm health runs in a project that pins a newer pm, with the stale read warning, because it changes nothing there; pm health --refresh-vectors is refused; the refusal of a command whose handler writes nothing with --dry-run names that form, and of no other command; the named form runs with exit 0; the refusal names pm health among the commands that run"
+parent: pm-doxj
+risk: low
+confidence: 95
+severity: medium
+resolution: "Plain pm health changes nothing, so the guard no longer refuses it; only --refresh-vectors counts as a write. A refusal names --dry-run where the handler writes nothing with it, and pm health among the commands that run."
+expected_result: pm health gives the diagnosis with the stale read warning instead of a refusal
+actual_result: "In the project of the report pm health exits 0 with project_runtime_stale_read. pm gc names --dry-run, and pm gc --dry-run exits 0."
+dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
+  pm-1o4d8t,related,"2026-12-30T00:02:48.000Z","harness:claude-code","cli:create:dep",detected
+  pm-zjelve,related,"2026-12-30T00:02:48.000Z","harness:claude-code","cli:create:dep",detected
+  pm-4164wr,related,"2026-12-30T02:14:05.720Z","harness:claude-code","cli:update:dep",detected
+  pm-cqbh53,related,"2026-12-30T02:14:05.720Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-30T00:02:48.000Z","harness:claude-code","Duplicate check on 2026-12-30: searched for the refusal code, health --check-only and the version pin guard, and read the open items. pm-1o4d8t, pm-cqbh53 and pm-4164wr are about the same guard, none about what the refusal names."
+notes[1]{created_at,author,text}:
+  "2026-12-30T00:53:39.726Z","harness:claude-code","Cause (2026-12-30). The guard still assumed that plain `pm health` refreshes vectors. The handler does that only with `--refresh-vectors` (`resolveVectorRefreshPolicy` in `src/sdk/governance/health.ts`), so the refusal protected nothing. `pm health` now runs with the stale read warning. This is the second suggestion of the issue, without a fallback, because nothing has to be left out. For commands that do write, the refusal names `--dry-run` when the handler writes nothing with it; the flag is derived from the same declaration."
+files[3]{path,scope}:
+  src/sdk/cli-contracts/command-write-contracts.ts,project
+  src/sdk/environment/project-runtime-judgement.ts,project
+  tests/unit/cli/runtime/version-pin-guard.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/cli/runtime/version-pin-guard.spec.ts,project,600,"harness:claude-code","2026-12-30T00:54:14.009Z",local_mutation,fix/version-pin-guard-2026-12-30
+docs[1]{path,scope}:
+  docs/SDK_RUNTIME_BOUNDARIES.md,project
+close_reason: "pm health runs in a project that pins a newer pm, and a refusal names a preview that works"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1938
+  gate_id: stale-refusal-names-working-forms
+  negative_control: On 2026.12.29 pm health exits 4 in the project of the report
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/cli/runtime/version-pin-guard.spec.ts
+  hosted_checks[1]: Gates (coverage)
+body: "## Observed\n\nIn a project whose package manifest pins a newer pm, `pm health` stops with `project_runtime_stale_mutation`. That is by design, because plain `health` may refresh vectors. The next steps name the project's own pm, the override `PM_ALLOW_STALE_CLI=1`, and \"Read-only commands remain available without an override\". `pm health --check-only` and `pm health --no-refresh` both work in this state and give the full answer with the warning `project_runtime_stale_read`.\n\nAn agent that meets the refusal tries `health` because it looks like a read, and then reaches for the override.\n\n## Steps\n\n1. A tracker in a project with `\\\"devDependencies\\\": {\\\"@unbrained/pm-cli\\\": \\\"2099.1.1\\\"}`.\n2. `pm --pm-path <tracker> health --json`: exit 4, `project_runtime_stale_mutation`.\n3. `pm --pm-path <tracker> health --check-only --json`: exit 0, stale read warning.\n\n## Direction\n\nWhen the refused command has a form that writes nothing, the refusal names it as the first next step, as a command that runs as it stands. The form is declared with the command, next to what the command writes (pm-1o4d8t), so every command with a preview or a check gets the same help."

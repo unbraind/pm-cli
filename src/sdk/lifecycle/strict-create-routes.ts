@@ -26,7 +26,7 @@
  */
 import { DEFERRABLE_ITEM_FIELDS } from "../../core/item/deferred-fields.js";
 import { DEFERRED_FIELDS_ITEM_FORMAT_VERSION } from "../../core/item/item-format-version.js";
-import { assertTrackerItemFormatGuard } from "../environment/project-runtime-compatibility.js";
+import { assertTrackerItemFormatGuard } from "../environment/project-runtime-pins.js";
 import { mutationOptionLabel, type MutationInputAudience } from "../../core/item/literal-mutation-input.js";
 import type { WorkflowPolicy, WorkflowPolicyDocument } from "../../core/policy/workflow-policy.js";
 import { readWorkflowPolicies } from "../../core/policy/workflow-policy-store.js";

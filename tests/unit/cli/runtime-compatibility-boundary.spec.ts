@@ -2,8 +2,9 @@ import { spawnSync } from "node:child_process";
 import { cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { resolveInvocationProject, runRuntimeCompatibleCli } from "../../../src/cli/runtime-compatibility-boundary.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runRuntimeCompatibleCli } from "../../../src/cli/runtime-compatibility-boundary.js";
+import { resolveTypedInvocationProjects } from "../../../src/cli/runtime/typed-invocation-projects.js";
 import { PmCliError } from "../../../src/sdk/runtime-primitives.js";
 
 const newerPin = {
@@ -11,7 +12,13 @@ const newerPin = {
 };
 const roots: string[] = [];
 
+beforeEach(() => {
+  // The test runner selects a sandbox tracker, whose project would count instead of the folder of a test.
+  vi.stubEnv("PM_PATH", "");
+});
+
 afterEach(async () => {
+  vi.unstubAllEnvs();
   process.exitCode = undefined;
   await Promise.all(
     roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
@@ -39,6 +46,7 @@ describe("CLI runtime compatibility boundary", () => {
     [["--json", "context"], true],
     [["--output-format", "json", "health", "--check-only"], true],
     [["--output-format=json", "context"], true],
+    [["context", "--output_format", "json"], true],
     [["--json", "--output-format", "toon", "context"], false],
     [["--output-format=toon", "context", "--json"], false],
     [["--output-format=json", "context", "--output-format=toon"], false],
@@ -58,7 +66,7 @@ describe("CLI runtime compatibility boundary", () => {
     );
     await runRuntimeCompatibleCli({
       executingVersion: "2026.8.7",
-      projectRoot,
+      cwd: projectRoot,
       argv,
       allowStale: false,
       run,
@@ -104,7 +112,7 @@ describe("CLI runtime compatibility boundary", () => {
     );
     await runRuntimeCompatibleCli({
       executingVersion: "2026.8.7",
-      projectRoot,
+      cwd: projectRoot,
       argv,
       allowStale: false,
       run,
@@ -124,47 +132,86 @@ describe("CLI runtime compatibility boundary", () => {
     }
   });
 
+  /** A folder with a pin, or without one. */
+  async function folder(manifest: object = {}): Promise<string> {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), "pm-runtime-selection-")));
+    roots.push(root);
+    await writeFile(path.join(root, "package.json"), JSON.stringify(manifest));
+    return root;
+  }
+  const isPinned = (projectRoot: string) => expect.objectContaining({ projectRoot, pins: [expect.objectContaining({ version: "2026.8.9" })] });
+
   it("judges the project of the tracker the invocation names, and leaves an unreadable selection to the command", async () => {
-    const projectRoot = await realpath(await mkdtemp(path.join(tmpdir(), "pm-runtime-selection-")));
-    roots.push(projectRoot);
-    await writeFile(path.join(projectRoot, "package.json"), JSON.stringify(newerPin));
-    const pmRoot = path.join(projectRoot, ".agents", "pm");
-    expect(resolveInvocationProject(tmpdir(), ["--pm-path", pmRoot, "create"])).toMatchObject({ projectRoot, pins: [{ version: "2026.8.9" }] });
+    const [pinned, free] = [await folder(newerPin), await folder()];
+    const pmRoot = path.join(pinned, ".agents", "pm");
     // Every spelling the command accepts, and the last selection when there are two.
-    for (const argv of [["create", `--path=${pmRoot}`], ["create", "--pmPath", pmRoot], ["create", "--PM_PATH", pmRoot], ["--pm-path", tmpdir(), "--path", pmRoot, "create"]]) {
-      expect(resolveInvocationProject(tmpdir(), argv), argv.join(" ")).toMatchObject({ projectRoot });
+    for (const argv of [["--pm-path", pmRoot, "create"], ["create", `--path=${pmRoot}`], ["create", "--pmPath", pmRoot], ["create", "--PM_PATH", pmRoot], ["--pm-path", free, "--path", pmRoot, "create"], ["--path=", "create", "--path", pinned], ["--path", pinned, "--", "create", "x", `--path=${free}`]]) {
+      expect(resolveTypedInvocationProjects(free, argv), argv.join(" ")).toMatchObject({ written: [isPinned(pinned)] });
     }
-    const working = vi.spyOn(path, "dirname").mockImplementation(() => {
-      throw new Error("unreadable");
-    });
-    try {
-      expect(resolveInvocationProject("/work", ["--pm-path", pmRoot, "create"])).toEqual({ projectRoot: "/work" });
-    } finally {
-      working.mockRestore();
+    // The last selection wins, also when it is empty, and what stands elsewhere is no command.
+    expect(resolveTypedInvocationProjects(free, ["--path", pinned, "create", "--path="])?.written).toEqual([{ projectRoot: free, pins: [] }]);
+    for (const argv of [["list", "init"], ["--json"], [], ["update", "pm-a", "--help"]]) {
+      expect(resolveTypedInvocationProjects(free, ["--path", pinned, ...argv]), argv.join(" ")).toMatchObject({ written: [], read: isPinned(pinned) });
     }
+    // Arguments the command refuses, and a folder that cannot be found, are no reason for a refusal of their own.
+    expect(resolveTypedInvocationProjects(free, ["comments", "a", "--id", "b", "--path", pinned])).toBeUndefined();
+    expect(resolveTypedInvocationProjects(free, ["init", "--workspace", pinned, "--path", pinned])).toBeUndefined();
+    const run = vi.fn(async () => undefined);
+    await runRuntimeCompatibleCli({ executingVersion: "2026.8.7", cwd: pinned, argv: ["comments", "a", "--id", "b", "--add", "x"], allowStale: false, run, writeError: vi.fn() });
+    expect(run).toHaveBeenCalledOnce();
   });
 
-  it("judges commands that can write elsewhere by the current folder, whatever tracker is selected (pm-rjcxnk)", async () => {
-    const pinned = await realpath(await mkdtemp(path.join(tmpdir(), "pm-runtime-init-")));
-    roots.push(pinned);
-    await writeFile(path.join(pinned, "package.json"), JSON.stringify(newerPin));
-    vi.stubEnv("PM_PATH", "");
+  it("leaves a selection that cannot be looked up to the command", async () => {
+    const pinned = await folder(newerPin);
+    const options = { executingVersion: "2026.8.7", cwd: pinned, argv: ["create", "Task", "x"], allowStale: false, writeError: vi.fn() };
+    const unreadable = vi.spyOn(path, "dirname").mockImplementation(() => {
+      throw new Error("unreadable");
+    });
+    const run = vi.fn(async () => undefined);
     try {
-      for (const argv of [["init"], ["workspace", "init", "t-"], ["--author", "create", "init"], ["merge", "install"], ["changelog", "generate"], ["config", "global", "set", "x"], ["package", "init", "./starter"], ["--", "package", "init", "x"], ["packages", "install"], ["extension", "--json", "init", "x"], ["install", "calendar"], ["upgrade"], ["telemetry", "clear"]]) {
-        expect(resolveInvocationProject(pinned, ["--path", tmpdir(), ...argv]), argv.join(" ")).toEqual({ projectRoot: pinned });
-      }
-      // The names elsewhere are no such command.
-      for (const argv of [["list", "init"], ["--author", "init", "create"], ["update", "pm-a", "--title", "--output"], ["--json"], ["--"], ["--", "create"]]) {
-        expect(resolveInvocationProject(tmpdir(), ["--path", pinned, ...argv]), argv.join(" ")).toMatchObject({ projectRoot: pinned, pins: [{ version: "2026.8.9" }] });
-      }
-      // Behind a terminator, the spelling of a selection is an operand of the command.
-      expect(resolveInvocationProject(tmpdir(), ["--path", pinned, "--", "create", "x", `--path=${tmpdir()}`])).toMatchObject({ projectRoot: pinned });
-      // The last selection wins, also when it is empty.
-      expect(resolveInvocationProject(tmpdir(), ["--path", pinned, "create", "--path="])).toMatchObject({ pins: [] });
-      expect(resolveInvocationProject(tmpdir(), ["--path=", "create", "--path", pinned])).toMatchObject({ projectRoot: pinned });
+      await runRuntimeCompatibleCli({ ...options, run });
     } finally {
-      vi.unstubAllEnvs();
+      unreadable.mockRestore();
     }
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it("leaves a command to its dispatch when only an unknown option decides whether it writes", async () => {
+    const pinned = await folder(newerPin);
+    const written = (...argv: string[]) => resolveTypedInvocationProjects(pinned, argv)?.written.length;
+    // A package can add an option with a value to a command of pm.
+    expect(written("comments", "t-1", "--added-option", "value")).toBe(0);
+    expect(written("comments", "t-1", "text", "--added-option", "value")).toBe(1);
+    expect(written("create", "Task", "x", "--added-option", "value")).toBe(1);
+  });
+
+  it("judges each command by the folders it writes to, from any folder (pm-4164wr)", async () => {
+    const [pinned, free] = [await folder(newerPin), await folder()];
+    const written = (cwd: string, argv: string[]) => resolveTypedInvocationProjects(cwd, argv)?.written.map((project) => project.projectRoot);
+    // They write to the selected tracker, not to the current folder.
+    for (const argv of [["config", "set", "id-prefix", "x"], ["install", "calendar"], ["package", "activate", "x"], ["upgrade"], ["package", "migrate", "--global"], ["merge", "reconcile"]]) {
+      expect(written(free, ["--path", pinned, ...argv]), argv.join(" ")).toEqual([pinned]);
+      expect(written(pinned, ["--path", free, ...argv]), argv.join(" ")).toEqual([free]);
+    }
+    // They write to the current folder, whatever tracker is selected.
+    for (const argv of [["package", "init", "starter"], ["--", "package", "init", "x"], ["package", "describe", "x", "--output", "x.md"], ["history", "attest", "--output", "x.json"], ["merge", "driver", "item", "a", "b", "c"]]) {
+      expect(resolveTypedInvocationProjects(free, ["--path", pinned, ...argv])?.written.flatMap((project) => project.pins), argv.join(" ")).toEqual([]);
+      expect(written(pinned, ["--path", free, ...argv]), argv.join(" ")).toEqual([pinned]);
+    }
+    // They write to the folder they are given.
+    expect(written(free, ["init", pinned])).toEqual([pinned]);
+    expect(written(pinned, ["init", "--workspace", path.join(free, "sub")])).toEqual([path.join(free, "sub")]);
+    expect(written(free, ["package", "init", path.join(pinned, "starter")])).toEqual([pinned]);
+    // The checkout of `merge install` is the current one, or that of the tracker it is given.
+    expect(written(pinned, ["merge", "install"])).toEqual([pinned]);
+    expect(written(free, ["--path", pinned, "merge", "install"])).toEqual([pinned]);
+    // Global settings belong to no project.
+    for (const argv of [["config", "global", "set", "id-prefix", "x"], ["config", "set", "telemetry-tracking", "off"], ["install", "calendar", "--global"], ["telemetry", "clear"], ["upgrade", "--cli-only"]]) {
+      expect(written(pinned, argv), argv.join(" ")).toEqual([]);
+    }
+    // Two places of one project are judged once, and a package command whose options pm does not declare is judged when it runs.
+    expect(written(pinned, ["merge", "driver", "item", "a", "b", "c", "--item-path", path.join(pinned, "t.toon")])).toEqual([pinned]);
+    expect(written(pinned, ["changelog", "generate"])).toEqual([]);
   });
 
   it("runs without a readable executable version and returns no exit code", async () => {
@@ -172,7 +219,7 @@ describe("CLI runtime compatibility boundary", () => {
     const writeError = vi.fn();
     await expect(
       runRuntimeCompatibleCli({
-        projectRoot: "/missing",
+        cwd: "/missing",
         argv: ["create"],
         allowStale: false,
         run,
@@ -188,7 +235,7 @@ describe("CLI runtime compatibility boundary", () => {
     const defect = new TypeError("bundle defect");
     await expect(
       runRuntimeCompatibleCli({
-        projectRoot: "/missing",
+        cwd: "/missing",
         argv: ["context"],
         allowStale: false,
         run: async () => {
@@ -207,7 +254,7 @@ describe("CLI runtime compatibility boundary", () => {
     await expect(
       runRuntimeCompatibleCli({
         executingVersion: "2026.8.7",
-        projectRoot,
+        cwd: projectRoot,
         argv: ["--json", "context"],
         allowStale: false,
         run: async () => {

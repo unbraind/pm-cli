@@ -3989,6 +3989,19 @@
       ],
       "package_version": "2026.12.29",
       "reason": "pm-tfqxgq, pm-gh1936: only additions for readers. GetResult has the optional results_before_close and PreviousTerminalEvidence the optional duplicate_of; NullClearableOptionKey leaves out the new unset entry for the duplicate mark, which update has no option for."
+    },
+    {
+      "changes": [
+        "signature ./sdk:CommandDefinition",
+        "signature ./sdk:ExporterRegistrationOptions",
+        "signature ./sdk:RegisteredExtensionCommandDefinition",
+        "signature ./sdk:WorkspaceExtensionCommandContract",
+        "signature ./sdk/authoring:CommandDefinition",
+        "signature ./sdk/authoring:ExporterRegistrationOptions",
+        "signature ./sdk/runtime:WorkspaceExtensionCommandContract"
+      ],
+      "package_version": "2026.12.29",
+      "reason": "pm-1o4d8t: only additions. A command and an exporter of an extension can declare read_only, and the registered and the workspace contract carry the declaration as an optional field."
     }
   ],
   "entrypoints": {
@@ -6801,7 +6814,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "CommandDefinition",
-          "signature": "export interface CommandDefinition { read_output?: ExtensionCommandReadOutput; name: string; run?: CommandHandler; handler?: CommandHandler; action?: string; description?: string; intent?: string; examples?: string[]; failure_hints?: string[]; arguments?: ExtensionCommandArgumentDefinition[]; flags?: FlagDefinition[]; tier?: \"core\" | \"standard\" | \"full\" | \"internal\"; family?: ExtensionCommandCapabilityFamily; }"
+          "signature": "export interface CommandDefinition { read_output?: ExtensionCommandReadOutput; read_only?: boolean; name: string; run?: CommandHandler; handler?: CommandHandler; action?: string; description?: string; intent?: string; examples?: string[]; failure_hints?: string[]; arguments?: ExtensionCommandArgumentDefinition[]; flags?: FlagDefinition[]; tier?: \"core\" | \"standard\" | \"full\" | \"internal\"; family?: ExtensionCommandCapabilityFamily; }"
         },
         {
           "classification": "supported",
@@ -6832,6 +6845,12 @@
           "kind": "interface",
           "name": "CommandHandlerResult",
           "signature": "export interface CommandHandlerResult { readonly cause?: unknown; handled: boolean; result: unknown; warnings: string[]; errorMessage?: string; exitCode?: number; errorCode?: string; remediation?: string; }"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "interface",
+          "name": "CommandInvocation",
+          "signature": "export interface CommandInvocation { operation: string; operands: readonly string[]; options: ReadonlyMap<string, readonly string[]>; }"
         },
         {
           "classification": "advanced_export",
@@ -6880,6 +6899,12 @@
           "kind": "type",
           "name": "CommandShellDialect",
           "signature": "export type CommandShellDialect = \"posix\" | \"cmd\" | \"powershell\";"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "type",
+          "name": "CommandWriteTarget",
+          "signature": "export type CommandWriteTarget = { kind: \"tracker\"; } | { kind: \"init\"; operand?: string; workspace?: string; mergeFence: boolean; workspaceFiles: boolean; } | { kind: \"checkout\"; } | { kind: \"merge-fence\"; } | { kind: \"repository\"; } | { kind: \"merge-receipt\"; itemPath: string; } | { kind: \"path\"; path: string; };"
         },
         {
           "classification": "supported",
@@ -8856,6 +8881,12 @@
           "signature": "(selection: { cwd: string; path?: string; } | { pmRoot: string; }) => TrackerProjectRuntime | calls: (selection: { cwd: string; path?: string; } | { pmRoot: string; }) => TrackerProjectRuntime"
         },
         {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "discoverWrittenProjects",
+          "signature": "(targets: readonly CommandWriteTarget[], selection: InvocationSelection) => TrackerProjectRuntime[] | calls: (targets: readonly CommandWriteTarget[], selection: InvocationSelection) => TrackerProjectRuntime[]"
+        },
+        {
           "classification": "supported",
           "kind": "function",
           "name": "docs",
@@ -9507,7 +9538,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "ExporterRegistrationOptions",
-          "signature": "export interface ExporterRegistrationOptions extends ImportExportRegistrationOptions { output?: ExporterArtifactOutputContract; }"
+          "signature": "export interface ExporterRegistrationOptions extends ImportExportRegistrationOptions { output?: ExporterArtifactOutputContract; read_only?: boolean; }"
         },
         {
           "classification": "advanced_export",
@@ -12244,6 +12275,12 @@
           "kind": "function",
           "name": "interpretMcpResultType",
           "signature": "(result: unknown, era: PmMcpProtocolEra) => string | calls: (result: unknown, era: PmMcpProtocolEra) => string"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "interface",
+          "name": "InvocationSelection",
+          "signature": "export interface InvocationSelection { cwd: string; path?: string; pmRoot?: string; }"
         },
         {
           "classification": "supported",
@@ -18367,6 +18404,12 @@
         },
         {
           "classification": "advanced_export",
+          "kind": "function",
+          "name": "protectTracker",
+          "signature": "(pmRoot: string) => void | calls: (pmRoot: string) => void"
+        },
+        {
+          "classification": "advanced_export",
           "kind": "interface",
           "name": "ProvenanceCoverageAnalytics",
           "signature": "export interface ProvenanceCoverageAnalytics { descriptors: AgentProvenanceDescriptorCoverage[]; observations: AgentProvenanceDimensionCoverage[]; inert: Array<{ harness: string; dimension: string; explicit_samples: number; }>; undeclared: string[]; warnings: string[]; window: HistoryAnalyticsWindowReceipt; }"
@@ -18436,6 +18479,12 @@
           "kind": "function",
           "name": "publishItemMetadataDerivedIndex",
           "signature": "(mutation: ItemMetadataDerivedIndexMutation, startedFrom?: string | null) => Promise<string[]> | calls: (mutation: ItemMetadataDerivedIndexMutation, startedFrom?: string | null) => Promise<string[]>"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "publishReadOnlyDeclaration",
+          "signature": "({ read_only: declared, read_output: readOutput }: Pick<CommandDefinition, \"read_only\" | \"read_output\">) => { read_only?: true; } | calls: ({ read_only: declared, read_output: readOutput }: Pick<CommandDefinition, \"read_only\" | \"read_output\">) => { read_only?: true; }"
         },
         {
           "classification": "supported",
@@ -18610,6 +18659,12 @@
           "kind": "function",
           "name": "readCliLinkedArtifactList",
           "signature": "(options: Readonly<Record<string, unknown>>, key: string) => string[] | undefined | calls: (options: Readonly<Record<string, unknown>>, key: string) => string[] | undefined"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "readCommandInvocation",
+          "signature": "(argv: readonly string[]) => CommandInvocation | undefined | calls: (argv: readonly string[]) => CommandInvocation | undefined"
         },
         {
           "classification": "advanced_export",
@@ -19197,7 +19252,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "RegisteredExtensionCommandDefinition",
-          "signature": "export interface RegisteredExtensionCommandDefinition { source_version?: string; read_output?: ExtensionCommandReadOutput; layer: ExtensionLayer; name: string; source_package?: string; command: string; action: string; description?: string; intent?: string; examples: string[]; failure_hints: string[]; arguments: ExtensionCommandArgumentDefinition[]; tier?: \"core\" | \"standard\" | \"full\" | \"internal\"; family?: ExtensionCommandCapabilityFamily; }"
+          "signature": "export interface RegisteredExtensionCommandDefinition { source_version?: string; read_output?: ExtensionCommandReadOutput; read_only?: true; layer: ExtensionLayer; name: string; source_package?: string; command: string; action: string; description?: string; intent?: string; examples: string[]; failure_hints: string[]; arguments: ExtensionCommandArgumentDefinition[]; tier?: \"core\" | \"standard\" | \"full\" | \"internal\"; family?: ExtensionCommandCapabilityFamily; }"
         },
         {
           "classification": "supported",
@@ -20374,6 +20429,12 @@
           "kind": "value",
           "name": "resolveCommandShellDialect",
           "signature": "(platform?: NodeJS.Platform, env?: Readonly<Record<string, string | undefined>>) => CommandShellDialect | calls: (platform?: NodeJS.Platform, env?: Readonly<Record<string, string | undefined>>) => CommandShellDialect"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "resolveCommandWriteTargets",
+          "signature": "({ operation, operands, options }: CommandInvocation) => readonly CommandWriteTarget[] | undefined | calls: ({ operation, operands, options }: CommandInvocation) => readonly CommandWriteTarget[] | undefined"
         },
         {
           "classification": "advanced_export",
@@ -22120,6 +22181,12 @@
           "kind": "function",
           "name": "runWithReproducibleProcessEnvironment",
           "signature": "<T>(environment: ReproducibleProcessEnvironment, operation: () => Promise<T>) => Promise<T> | calls: <T>(environment: ReproducibleProcessEnvironment, operation: () => Promise<T>) => Promise<T>"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "runWithTrackerProtection",
+          "signature": "<T>(run: () => T) => T | calls: <T>(run: () => T) => T"
         },
         {
           "classification": "supported",
@@ -25287,7 +25354,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "WorkspaceExtensionCommandContract",
-          "signature": "export interface WorkspaceExtensionCommandContract { command: string; action: string; arguments: Array<{ name: string; required: boolean; variadic: boolean; description?: string; }>; description?: string; tier: \"core\" | \"standard\" | \"full\" | \"internal\"; family: PmCommandCapabilityFamily; }"
+          "signature": "export interface WorkspaceExtensionCommandContract { command: string; action: string; arguments: Array<{ name: string; required: boolean; variadic: boolean; description?: string; }>; description?: string; tier: \"core\" | \"standard\" | \"full\" | \"internal\"; family: PmCommandCapabilityFamily; readOnly?: true; }"
         },
         {
           "classification": "advanced_export",
@@ -25749,7 +25816,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "CommandDefinition",
-          "signature": "export interface CommandDefinition { read_output?: ExtensionCommandReadOutput; name: string; run?: CommandHandler; handler?: CommandHandler; action?: string; description?: string; intent?: string; examples?: string[]; failure_hints?: string[]; arguments?: ExtensionCommandArgumentDefinition[]; flags?: FlagDefinition[]; tier?: \"core\" | \"standard\" | \"full\" | \"internal\"; family?: ExtensionCommandCapabilityFamily; }"
+          "signature": "export interface CommandDefinition { read_output?: ExtensionCommandReadOutput; read_only?: boolean; name: string; run?: CommandHandler; handler?: CommandHandler; action?: string; description?: string; intent?: string; examples?: string[]; failure_hints?: string[]; arguments?: ExtensionCommandArgumentDefinition[]; flags?: FlagDefinition[]; tier?: \"core\" | \"standard\" | \"full\" | \"internal\"; family?: ExtensionCommandCapabilityFamily; }"
         },
         {
           "classification": "supported",
@@ -26007,7 +26074,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "ExporterRegistrationOptions",
-          "signature": "export interface ExporterRegistrationOptions extends ImportExportRegistrationOptions { output?: ExporterArtifactOutputContract; }"
+          "signature": "export interface ExporterRegistrationOptions extends ImportExportRegistrationOptions { output?: ExporterArtifactOutputContract; read_only?: boolean; }"
         },
         {
           "classification": "supported",
@@ -41589,7 +41656,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "WorkspaceExtensionCommandContract",
-          "signature": "export interface WorkspaceExtensionCommandContract { command: string; action: string; arguments: Array<{ name: string; required: boolean; variadic: boolean; description?: string; }>; description?: string; tier: \"core\" | \"standard\" | \"full\" | \"internal\"; family: PmCommandCapabilityFamily; }"
+          "signature": "export interface WorkspaceExtensionCommandContract { command: string; action: string; arguments: Array<{ name: string; required: boolean; variadic: boolean; description?: string; }>; description?: string; tier: \"core\" | \"standard\" | \"full\" | \"internal\"; family: PmCommandCapabilityFamily; readOnly?: true; }"
         },
         {
           "classification": "advanced_export",
@@ -43038,10 +43105,10 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1394,
+      "checked_functions": 1400,
       "checked_values": 416,
       "exempt_test_seams": 15,
-      "referenced_types": 1089
+      "referenced_types": 1092
     },
     "./sdk/authoring": {
       "checked_functions": 54,

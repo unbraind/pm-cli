@@ -1176,7 +1176,8 @@ export async function deactivateExtensionForTest(
  * while a handler that throws a non-exit error yields
  * `{ handled: false, warnings: [code], errorMessage }` so the failure can be
  * asserted. A handler that throws an error carrying a numeric `exitCode`
- * propagates the throw, matching runtime semantics.
+ * propagates the throw, matching runtime semantics. A run also throws when a
+ * command that declares `read_only` changed a tracker file.
  */
 export async function runRegisteredCommandForTest(
   commands: ExtensionCommandRegistry,
@@ -1330,7 +1331,14 @@ async function runCommandHandlerRecordingReads(
     // tracker the harness never saw; one such run withholds the command's finding.
     const observed = trackerRoot.length > 0 && selectorsAgreedBefore && trackerSelectorsAgree(context) && options.sdk === undefined && options.sdkFactory === undefined;
     if (mutated || succeeded || !observed) recordReadSurfaceRun(commands, context.command, { observed, mutated });
+    if (mutated) assertNoReadOnlyDeclaration(commands, context.command);
   }
+}
+
+/** Fail a test whose command wrote to the tracker although it declares `read_only`: an older pm would run it in a pinned project (pm-1o4d8t). */
+function assertNoReadOnlyDeclaration(commands: ExtensionCommandRegistry, command: string): void {
+  const definition = readActivatedFlagRegistrations(commands)?.commands.filter((entry) => entry.command === command).at(-1);
+  if (definition?.read_only === true) throw new Error(`Extension command "${command}" declares read_only but changed the tracker. Remove read_only from its registration, or keep the handler from writing.`);
 }
 
 /**

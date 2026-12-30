@@ -25,7 +25,7 @@ import {
 } from "../shared/primitives.js";
 import { resolveGlobalPmRoot } from "../store/paths.js";
 import { captureExtensionActivationRollback } from "./activation-transaction.js";
-import { assertCommandDefinitionMetadataStrings } from "./command-visibility-tier.js";
+import { assertCommandDefinitionMetadataStrings, resolveAdapterReadOnlyDeclaration, resolveReadOnlyDeclaration } from "./command-visibility-tier.js";
 import { normalizeExtensionReadOutput } from "./read-output-contract.js";
 import { normalizeExtensionContributionInventory } from "./contribution-inventory.js";
 import {
@@ -1558,6 +1558,7 @@ class ExtensionApiRegistrar implements ExtensionApi {
       const registration: RegisteredExtensionCommandDefinition = {
         source_version: this.#loadedExtension.version,
         read_output: readOutput,
+        ...resolveReadOnlyDeclaration("registerCommand definition.read_only", definition.read_only, readOutput !== undefined),
         layer: this.#loadedExtension.layer,
         name: this.#loadedExtension.name,
         source_package: this.#loadedExtension.source_package,
@@ -2062,6 +2063,7 @@ class ExtensionApiRegistrar implements ExtensionApi {
       commandPath,
       resolvedOptions.action,
     );
+    const readOnly = resolveAdapterReadOnlyDeclaration(method, resolvedOptions);
     const examples = normalizeOptionalStringArrayField(
       `${method} options.examples`,
       resolvedOptions.examples,
@@ -2081,6 +2083,7 @@ class ExtensionApiRegistrar implements ExtensionApi {
       layer: this.#loadedExtension.layer,
       name: this.#loadedExtension.name,
       source_package: this.#loadedExtension.source_package,
+      ...readOnly,
       command: commandPath,
       action,
       examples,

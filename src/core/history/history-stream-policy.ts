@@ -10,6 +10,7 @@ import { ensureDir, pathExists } from "../fs/fs-utils.js";
 import { EXIT_CODE } from "../shared/constants.js";
 import { PmCliError } from "../shared/errors.js";
 import { getHistoryPath } from "../store/paths.js";
+import { isTrackerProtected } from "../store/tracker-protection.js";
 import type { PmSettings } from "../../types/index.js";
 
 /** Inputs for applying the history stream policy to one item before a mutation writes its history. */
@@ -160,6 +161,11 @@ export async function enforceHistoryStreamPolicyForItems(
     }
     if (strict) {
       throw strictMissingStreamError(itemId, params.commandLabel);
+    }
+    // An older pm that reads a pinned project reports the gap and leaves it (pm-cqbh53).
+    if (isTrackerProtected(params.pmRoot)) {
+      warnings.push(`history_stream_missing:${itemId}`);
+      continue;
     }
     warnings.push(...(await createStream(historyPath, params.commandLabel)));
     warnings.push(`history_stream_auto_created:${itemId}`);

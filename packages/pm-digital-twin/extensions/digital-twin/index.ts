@@ -789,6 +789,7 @@ export function buildTwinCommands(): CommandDefinition[] {
     },
     {
       name: "twin query",
+      read_only: true,
       action: "twin-query",
       description:
         "Query point-in-time state, topology, provenance, conflicts, invariants, and impact.",
@@ -803,6 +804,7 @@ export function buildTwinCommands(): CommandDefinition[] {
     },
     {
       name: "twin export",
+      read_only: true,
       action: "twin-export",
       description:
         "Export a bounded shell-friendly event bundle with a tamper-evident checkpoint.",
@@ -831,6 +833,7 @@ export function buildTwinCommands(): CommandDefinition[] {
     },
     {
       name: "twin verify",
+      read_only: true,
       action: "twin-verify",
       description:
         "Verify checkpoint integrity, deterministic replay, topology, and invariants.",

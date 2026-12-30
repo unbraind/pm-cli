@@ -259,7 +259,7 @@ describe("agent receipt and recovery contracts", () => {
           const failedRead = runDirectDistCli(args, { env: context.env, cwd: context.tempRoot });
           const instrumentedRead = await runInProcessDistCli(args, { env: context.env, cwd: context.tempRoot },
             (argv) => runRuntimeCompatibleCli({
-              executingVersion: "2026.8.7", projectRoot: context.tempRoot, argv, allowStale: false,
+              executingVersion: "2026.8.7", cwd: context.tempRoot, argv, allowStale: false,
               run: () => runPmCli(argv), writeError: (message) => { process.stderr.write(message); },
             }));
           const reads = [failedRead, instrumentedRead];

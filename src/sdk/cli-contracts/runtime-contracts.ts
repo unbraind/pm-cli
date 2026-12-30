@@ -4,6 +4,7 @@
  * Assembles executable core and package contracts into bounded discovery
  * projections shared by CLI, SDK, and MCP consumers.
  */
+import { publishReadOnlyDeclaration } from "../../core/extensions/command-visibility-tier.js";
 import { PM_TOOL_PARAMETER_PROPERTIES } from "./tool-parameter-tables.js";
 import {
   resolveExtensionFlagValueContract,
@@ -524,6 +525,8 @@ interface ExtensionCommandContract {
    * the path only during unrestricted discovery. Absent otherwise.
    */
   inventory_declared?: false;
+  /** True when the package declares that the command only reads, so an older pm may run it in a pinned project (pm-1o4d8t). */
+  read_only?: true;
   description: string | null;
   intent: string | null;
   arguments: Array<{
@@ -1374,10 +1377,12 @@ function collectExtensionFlagContractsByCommand(
   return normalized;
 }
 
-/** Add universal controls only to commands declaring structured read output. */
-function extensionReadOutputDiscovery(definition: RegisteredExtensionCommandDefinition, flags: CliFlagContract[]): Pick<ExtensionCommandContract, "flags" | "read_output"> {
-  if (definition.read_output === undefined) return { flags };
+/** Publish what a package declares about a reading command, with universal controls only for structured read output. */
+function extensionReadDiscovery(definition: RegisteredExtensionCommandDefinition, flags: CliFlagContract[]): Pick<ExtensionCommandContract, "flags" | "read_only" | "read_output"> {
+  const readOnly = publishReadOnlyDeclaration(definition);
+  if (definition.read_output === undefined) return { ...readOnly, flags };
   return {
+    ...readOnly,
     read_output: definition.read_output,
     flags: [...flags, ...SUBCOMMAND_GLOBAL_FLAG_CONTRACTS.filter(({ flag }) => flag.startsWith("--output-"))],
   };
@@ -1435,7 +1440,7 @@ function collectExtensionCommandContracts(
     definitionsByCommand.set(command, {
       ...(definition.tier === undefined ? {} : { tier: definition.tier }),
       ...(displaced.length === 0 ? {} : { displaced_sources: displaced }),
-      ...extensionReadOutputDiscovery(definition, flagsByCommand.get(command)?.flags ?? []),
+      ...extensionReadDiscovery(definition, flagsByCommand.get(command)?.flags ?? []),
       command,
       action,
       source: {

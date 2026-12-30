@@ -110,3 +110,11 @@ export function resolveInitInvocation(
         : { mode: "tracker-path", tracker_root: pmRoot },
   };
 }
+
+/** The workspace of a tracker by its folder; undefined when only the Git checkout around it can tell. */
+export function resolveInitWorkspaceRoot(target: InitTargetResolution): string | undefined {
+  const trackerRoot = path.resolve(target.tracker_root);
+  const agentsRoot = path.dirname(trackerRoot);
+  if (path.basename(trackerRoot) === "pm" && path.basename(agentsRoot) === ".agents") return path.dirname(agentsRoot);
+  return target.workspace_root;
+}

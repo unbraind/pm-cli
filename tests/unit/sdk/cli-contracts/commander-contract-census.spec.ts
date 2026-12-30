@@ -14,6 +14,7 @@ import { registerMutationCommands } from "../../../../src/cli/register-mutation.
 import { registerOperationCommands } from "../../../../src/cli/register-operations.js";
 import { registerSetupCommands } from "../../../../src/cli/register-setup.js";
 import { createPmCliProgram } from "../../../../src/sdk/cli-program.js";
+import { enrichCliFlagInvocationContract } from "../../../../src/sdk/flag-invocation-contracts.js";
 import {
   GLOBAL_FLAG_CONTRACTS,
   hasCoreInheritedFlagSurface,
@@ -115,6 +116,26 @@ describe("Commander and flag-contract census (pm-9ke7h9)", () => {
 
   it("finds a contract entry for every executable command and agreement in both directions", () => {
     expect(censusCommanderContracts(program, LIVE_LOOKUP)).toEqual([]);
+  });
+
+  // An argument reader takes an option value for an operand when this fails (pm-1o4d8t).
+  it("declares for every option whether it takes a value, as the parser reads it", () => {
+    const parserArity = (option: Option) => (option.required ? "required" : option.optional ? "optional" : "none");
+    const census = (command: Command, path: readonly string[]): string[] => {
+      const key = path.join(" ");
+      const rows = new Map([...GLOBAL_FLAG_CONTRACTS, ...resolveSubcommandFlagContractsForCommand(key)].flatMap((row) => contractSpellings(row).map((flag) => [dashed(flag), row] as const)));
+      const own = !isExecutable(command) ? [] : command.options.flatMap((option) => {
+        const row = enrichCliFlagInvocationContract(key, rows.get(dashed(option.long ?? option.short!))!);
+        const declared = !row.takes_value ? "none" : row.value_required ? "required" : "optional";
+        return declared === parserArity(option) ? [] : [`${key} ${option.flags}: declared ${declared}, parsed ${parserArity(option)}`];
+      });
+      return [...own, ...command.commands.flatMap((child) => census(child, [...path, child.name()]))];
+    };
+    expect(census(program, [])).toEqual([]);
+    expect(program.options.filter((option) => {
+      const row = GLOBAL_FLAG_CONTRACTS.find((candidate) => contractSpellings(candidate).includes(option.long!));
+      return row === undefined || enrichCliFlagInvocationContract("", row).takes_value !== (option.required || option.optional);
+    }).map((option) => option.flags)).toEqual([]);
   });
 
   it("reaches the nested subcommands the contracts used to miss", () => {

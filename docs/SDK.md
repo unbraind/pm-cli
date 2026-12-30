@@ -4118,6 +4118,13 @@ api.registerCommand({
 });
 ```
 
+A command that only reads but returns no rows declares `read_only: true`
+instead. A pm that is older than the project's pin counts a command without either
+declaration as a write and refuses it there. Only the package commands pm knows by
+name, such as `calendar`, `templates` and `changelog`, need none; a package that
+replaces a command of pm, such as `list`, does. See
+[what counts as a write](SDK_RUNTIME_BOUNDARIES.md#what-counts-as-a-write).
+
 The handler must return a structured object. Each declared path must contain
 an array or object map; paths may be nested, unique and non-overlapping. Use
 `row_keys: []` for a singleton result. Activation snapshots the declaration,

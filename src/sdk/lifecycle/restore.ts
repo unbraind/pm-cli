@@ -7,7 +7,7 @@ import { collectRegisteredItemFieldNames } from "../../core/extensions/item-fiel
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { withItemText } from "../../core/item/item-format.js";
 import { normalizeItemFormatVersion, requiredItemFormatVersion } from "../../core/item/item-format-version.js";
-import { assertTrackerItemFormatGuard } from "../environment/project-runtime-compatibility.js";
+import { assertTrackerItemFormatGuard } from "../environment/project-runtime-pins.js";
 import { enforceWorkflowMutation } from "../../core/policy/workflow-policy-store.js";
 import jsonPatch from "fast-json-patch";
 import fs from "node:fs/promises";

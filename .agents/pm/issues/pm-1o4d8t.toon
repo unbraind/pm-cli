@@ -2,38 +2,90 @@ id: pm-1o4d8t
 title: The guard against an older pm takes noun-first commands and operand text for reads
 description: "isProjectMutatingInvocation knows only the short command names and the annotation options, so writes such as pm workspace config set or pm comments <id> text pass the guard."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[3]: "area:cli","area:sdk",runtime-compatibility
 created_at: "2026-12-28T10:20:44.301Z"
-updated_at: "2026-12-28T11:45:01.324Z"
+updated_at: "2026-12-30T03:28:26.486Z"
+closed_at: "2026-12-30T02:35:14.150Z"
+completed_at: "2026-12-30T02:35:14.150Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: "Whether an invocation writes to the project is declared next to the options of its command, and a command without a declaration counts as a write; noun-first and short names have the same class; operands are read with the option declarations of the command, so an option value is never taken for one; every form listed in the comment has the class given there; a test takes the command list from the contracts"
 parent: pm-doxj
 risk: medium
 confidence: 95
-expected_result: Every write to a pinned project is refused by an older pm
-actual_result: Noun-first commands and operand text pass as reads
+severity: medium
+resolution: "One table declares for each command which places of a project an invocation writes to, by its operands and options. The CLI refuses what is typed as a write and judges again what the handler receives. A command nobody declares counts as a write; an extension declares a reading command with read_only or read_output."
+expected_result: "Every write to a pinned project is refused by an older pm, under every spelling, and every read runs"
+actual_result: The forms of the report and the eight points of the comment have the class given there. About 190 forms of the built CLI changed only files that their declaration allows. Six forms were compared with the published 2026.12.29.
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1917,discovered_from,"2026-12-28T10:20:44.301Z","harness:claude-code","cli:create:dep",detected
 comments[1]{created_at,author,text,edited_at}:
   "2026-12-28T11:16:54.592Z","harness:claude-code","Handed back to open: the first implementation was taken out of the pull request again. A review of it showed that a scanner written by hand cannot tell the operands of a command from the values of its options, and that each new rule for one command opened the next gap. The branch history keeps it as commit 3405c087f (`readInvocation`, the lists of reading actions, and the specs that compare noun-first and short names).\n\nWhat a new attempt has to decide by construction:\n\n1. Read operands with the option declarations of the command, not with a list of value options. `pm workspace config --policy strict set …` and `pm schema --description list add-type Hello` are writes.\n2. A lone `-` after the item id of `comments`, `notes` and `learnings` is text from stdin, so it is a write.\n3. `--dry-run` makes a command a read only where it implements it: not for `workspace snapshot delete` or `assurance remove`. `--infer` is a read only for `schema add-type`.\n4. `package migrate --global` writes `extension-migrations.json` and history into the selected project all the same.\n5. `package upgrade --project` and `--packages-only` write to the project, `upgrade --cli-only` does not: use the scope rules of `runUpgrade` for both spellings.\n6. `test … --acknowledge-linked-tests` writes `runtime/linked-test-trust.json`.\n7. No write to a project: `config set` for a key whose default scope is global (`defaultConfigScope`, telemetry tracking), `telemetry clear` and `telemetry flush` (global queue only), `context focus` without an id and without `--clear`.\n8. A value that looks like a switch or the terminator (`--pm-path --`) stays a value.\n\nDirection: let each command declare whether an invocation writes, next to its option declarations, and let every command without a declaration count as a write. The guard then has no list of its own.","2026-12-28T11:44:54.298Z"
-files[5]:
+notes[5]{created_at,author,text}:
+  "2026-12-30T00:53:30.990Z","harness:claude-code","Design (2026-12-30). `src/sdk/cli-contracts/command-write-contracts.ts` holds one rule per command: which places of a project an invocation writes to, by its operands and options. The rules were written from the handlers and compared with the files that about 190 command forms of the built CLI change. Nothing else decides, and the lists MUTATING_COMMANDS and MIXED_COMMAND_CLASSIFIERS are gone.\n\n`readCommandInvocation` reads the arguments with the option declarations of the command. The arity comes from `enrichCliFlagInvocationContract`; the census spec now compares it with the real parser for every option, so a value can not be read as an operand.\n\nThe CLI judges twice: the typed arguments before it loads, which gives the good answer for flags only a newer pm knows, and what the handler receives after every extension override. The second one decides. That is why a misreading of the arguments can no longer let a write through."
+  "2026-12-30T00:53:32.467Z","harness:claude-code","Differences to the list in the comment, found in the handlers: plain `pm health` changes nothing any more (only `--refresh-vectors` does), `package reload` never writes, `dedupe-merge` and `normalize` write only with `--apply`, and `telemetry` never writes to a project. Previews that write all the same, so they stay writes: `workspace snapshot create` and `delete`, `merge driver`, `assurance put`, `remove`, `apply`, `promote` and `derive --apply`, `vcs ref-create`, `propose` and `abandon`. Writes the old lists did not know: `package upgrade`, `package scaffold`, `schema apply-preset`, `schema policy-*`, the shorthand `schema <Name>`, `changelog milestone create`, `changelog corrections append`."
+  "2026-12-30T00:53:34.398Z","harness:claude-code","Extension commands: a command that nobody declares counts as a write to the tracker. A package declares a reading command with `read_only: true`, or with `read_output`, which only a reader may declare. The declaration is in `pm contracts` and in the workspace contract, and the test harness fails a command that declares it and changes the tracker. Up to 2026.12.29 an older pm ran every extension command in a pinned project."
+  "2026-12-30T01:37:20.632Z","harness:claude-code","Rules that end a series of findings (2026-12-30, two reviews by Codex). An option at dispatch counts under the flag that gives it, in every declared spelling; a switch takes a write away only under the key the handlers read and with a literal `true`, so an unusual value from an extension leads to a refusal and never to a write. The rule of a command judges only the subcommands it knows by name. Preparing the tracker never refuses, only the dispatch does."
+  "2026-12-30T03:28:25.806Z","harness:claude-code","Cost of a start (2026-12-30): the first version read the arguments before every command, which took 11 to 20 ms and failed the hosted start-up benchmark. The early check now asks first whether the project of the tracker or of the current folder pins a version this pm does not fit, and loads the reader only then. Start-up is back at the level of main within the noise of the measurement."
+learnings[2]{created_at,author,text}:
+  "2026-12-30T00:54:15.842Z","harness:claude-code","Judge a command by what its handler receives, not by what was typed. The typed arguments can be read well enough for a good early answer, but an extension can change them, and only the dispatch knows the declaration of an extension command. With both checks reading one table, a gap in the first one costs a better message and not a lost record."
+  "2026-12-30T00:54:17.414Z","harness:claude-code","Compare a declared class with the files a command really changes. The comparison took a minute for 190 forms, and found that the guard protected pm health for a write that no longer exists. A probe has to skip symbolic links: Node's recursive readdir follows them, and an installed package links the whole checkout."
+files[16]:
   - path: src/cli/runtime-compatibility-boundary.ts
     scope: project
     note: classifier and its caller
+  - path: src/cli/runtime/command-target-compatibility.ts
+    scope: project
+  - path: src/cli/runtime/typed-invocation-projects.ts
+    scope: project
+  - path: src/core/extensions/command-visibility-tier.ts
+    scope: project
   - path: src/sdk/cli-bootstrap.ts
+    scope: project
+  - path: src/sdk/cli-contracts/command-invocation.ts
+    scope: project
+  - path: src/sdk/cli-contracts/command-write-contracts.ts
     scope: project
   - path: src/sdk/environment/project-runtime-compatibility.ts
     scope: project
     note: classifier and its caller
+  - path: src/sdk/environment/project-runtime-judgement.ts
+    scope: project
+  - path: src/sdk/testing.ts
+    scope: project
   - path: tests/unit/cli/runtime-compatibility-boundary.spec.ts
+    scope: project
+  - path: tests/unit/extensions/read-only-declaration.spec.ts
+    scope: project
+  - path: tests/unit/sdk/cli-contracts/command-invocation.spec.ts
+    scope: project
+  - path: tests/unit/sdk/cli-contracts/command-write-contracts.spec.ts
+    scope: project
+  - path: tests/unit/sdk/cli-contracts/commander-contract-census.spec.ts
     scope: project
   - path: tests/unit/sdk/project-runtime-compatibility.spec.ts
     scope: project
-tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+tests[2]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/sdk/project-runtime-compatibility.spec.ts tests/unit/cli/runtime-compatibility-boundary.spec.ts,project,600,"harness:claude-code","2026-12-28T11:17:19.984Z",local_mutation,fix/package-author-reports-2026-12-28
-docs[1]{path,scope}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/cli-contracts tests/unit/extensions/read-only-declaration.spec.ts tests/unit/cli/runtime,project,600,"harness:claude-code","2026-12-30T00:53:57.128Z",local_mutation,fix/version-pin-guard-2026-12-30
+docs[3]{path,scope}:
+  docs/EXTENSIONS.md,project
   docs/SDK_RUNTIME_BOUNDARIES.md,project
+  docs/SDK.md,project
+close_reason: "What an invocation writes is declared per command, and the guard follows that declaration"
+contract_change:
+  api: "registerCommand, registerExporter, isProjectMutatingInvocation, project_runtime_stale_mutation"
+  before: An older pm ran every extension command that core did not know in a project that pins a newer pm
+  after: It runs only extension commands that declare read_only or read_output; every other one is refused as a write
+  migrate: "Add read_only: true to the registration of commands that only read. Users run the command through the project own pm, or set PM_ALLOW_STALE_CLI=1 once for a recovery"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-1o4d8t
+  gate_id: command-write-declarations
+  negative_control: "On 2026.12.29 pm workspace config set, pm comments <id> text and pm workspace snapshot create --dry-run exit 0 in a pinned project; the specs fail there. A command without a rule fails the census, and an option whose declared arity differs from the parser fails the second census."
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/cli-contracts tests/unit/cli/runtime
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: "## Observed\n\n`isProjectMutatingInvocation` (`src/sdk/environment/project-runtime-compatibility.ts`) decides which invocations the guard against an older pm refuses. It judges several writes as reads, so an older pm can change a project that pins a newer one:\n\n- noun-first names: `pm workspace config set …`, `pm workspace init`, `pm workspace merge …`, `pm ops gc`, `pm ops reindex`, `pm ops normalize`, `pm ops test-all`, `pm calendar event …`, `pm calendar remind …`, `pm calendar meet …`, `pm context focus …`. The short names of the same commands are recognised.\n- the other way round, `pm item comments <id>`, `pm item files <id>` and similar reads count as writes, because `item` does.\n- text given as an operand: `pm comments <id> \"text\"`, `pm notes <id> \"text\"` and `pm learnings <id> \"text\"` add an entry, but only the options `--add`, `--delete`, `--edit`, `--file` and `--stdin` count.\n- a global option in another accepted spelling before the command, for example `pm --pmPath <tracker> create …`: the value is taken for the command.\n\nFound on 2026-12-28 by comparing the class of 48,230 invocations before and after `normalizeBootstrapInvocation`: 34 kinds differ.\n\n## Possible fix\n\nLet the CLI pass the normalized arguments, and let the classifier resolve a noun-first path with `findPmNamespacedCommand` before it looks up the command. Count an operand after the item id as a write for comments, notes and learnings. A test that takes the command list from the contracts keeps the classifier complete."

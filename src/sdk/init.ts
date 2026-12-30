@@ -54,7 +54,7 @@ import {
   type InitAgentGuidanceMode,
   type InitAgentGuidanceSummary,
 } from "./init-agent-guidance.js";
-import { isPathLikeInitTarget, resolveInitInvocation, type InitTargetResolution } from "./environment/init-target.js";
+import { isPathLikeInitTarget, resolveInitInvocation, resolveInitWorkspaceRoot, type InitTargetResolution } from "./environment/init-target.js";
 import { findGitWorkspaceRoot, installMergeFence } from "./merge/install.js";
 
 export type { InitTargetResolution } from "./environment/init-target.js";
@@ -1159,20 +1159,6 @@ async function ensureInitTypeDirectories(params: {
   );
   params.createdDirs.push(...scaffold.createdDirs);
   params.warnings.push(...scaffold.warnings);
-}
-
-function resolveInitWorkspaceRoot(
-  target: InitTargetResolution,
-): string | undefined {
-  const trackerRoot = path.resolve(target.tracker_root);
-  const agentsRoot = path.dirname(trackerRoot);
-  if (
-    path.basename(trackerRoot) === "pm" &&
-    path.basename(agentsRoot) === ".agents"
-  ) {
-    return path.dirname(agentsRoot);
-  }
-  return target.workspace_root;
 }
 
 async function maybeInstallInitBundledPackages(

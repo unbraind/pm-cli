@@ -932,10 +932,26 @@
       "code": "project_runtime_stale_mutation",
       "members": [
         {
-          "path": "src/sdk/environment/project-runtime-compatibility.ts",
+          "path": "src/sdk/environment/project-runtime-judgement.ts",
           "contains_all": [
             "project_runtime_stale_mutation",
+            "assertProjectRuntimeJudgement",
+            "PM_ALLOW_STALE_CLI"
+          ]
+        },
+        {
+          "path": "src/sdk/environment/project-runtime-compatibility.ts",
+          "contains_all": [
             "assertProjectRuntimeCompatibility",
+            "assertProjectRuntimeJudgement",
+            "resolveCommandWriteTargets"
+          ]
+        },
+        {
+          "path": "src/cli/runtime/command-target-compatibility.ts",
+          "contains_all": [
+            "assertProjectRuntimeJudgement",
+            "resolveCommandWriteTargets",
             "PM_ALLOW_STALE_CLI"
           ]
         },
@@ -944,9 +960,17 @@
           "contains_all": ["runRuntimeCompatibleCli"]
         },
         {
+          "path": "src/cli/runtime/typed-invocation-projects.ts",
+          "contains_all": [
+            "assertProjectRuntimeJudgement",
+            "resolveCommandWriteTargets"
+          ]
+        },
+        {
           "path": "src/cli/runtime-compatibility-boundary.ts",
           "contains_all": [
-            "assertProjectRuntimeCompatibility",
+            "judgeProjectRuntime",
+            "judgeTypedInvocation",
             "formatPmCliErrorForJson"
           ]
         },

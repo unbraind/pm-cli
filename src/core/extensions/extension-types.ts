@@ -931,6 +931,12 @@ export interface ExtensionCommandArgumentDefinition {
 export interface CommandDefinition {
   /** Opt a read-only handler into host projection, row bounds, budgets and continuation. */
   read_output?: ExtensionCommandReadOutput;
+  /**
+   * The handler changes neither the tracker nor a file of the project, whatever
+   * its arguments are. A pm that is older than the project's pin runs only commands
+   * that declare this or `read_output`; every other one counts as a write.
+   */
+  read_only?: boolean;
   /** Value that configures or reports name for this contract. */
   name: string;
   /** Value that configures or reports run for this contract. */
@@ -1020,6 +1026,8 @@ export type ExporterArtifactOutputContract =
 export interface ExporterRegistrationOptions extends ImportExportRegistrationOptions {
   /** Declaration for artifact bytes and the host receipt. */
   output?: ExporterArtifactOutputContract;
+  /** The exporter changes neither the tracker nor a file of the project; see {@link CommandDefinition.read_only}. */
+  read_only?: boolean;
 }
 
 /** Fully normalized exporter artifact contract stored in inventories. */
@@ -1627,6 +1635,8 @@ export interface RegisteredExtensionCommandDefinition {
   source_version?: string;
   /** Validated read-only output declaration, snapshotted during activation. */
   read_output?: ExtensionCommandReadOutput;
+  /** Whether the command declared `read_only`; a command with `read_output` only reads as well. */
+  read_only?: true;
   /** Value that configures or reports layer for this contract. */
   layer: ExtensionLayer;
   /** Value that configures or reports name for this contract. */

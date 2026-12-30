@@ -145,7 +145,7 @@ import {
 } from "../test/entry.js";
 import { attachLinkedTestMutationProvenance } from "../test/trust.js";
 import { parseLinkedTestPhase } from "../test/run-phases.js";
-import { stampRequiredItemFormat } from "../environment/project-runtime-compatibility.js";
+import { stampRequiredItemFormat } from "../environment/project-runtime-pins.js";
 import { hasClientDefaultAuthor } from "../invocation-author.js";
 import { missingRequiredSchemaFields, normalizeItemMetadataWithStatusRegistry } from "../../core/item/item-format.js";
 import {

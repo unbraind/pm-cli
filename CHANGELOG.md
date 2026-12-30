@@ -4,6 +4,7 @@
 
 ### Changed (SDK contract)
 
+- The guard against an older pm takes noun-first commands and operand text for reads: An older pm ran every extension command that core did not know in a project that pins a newer pm → It runs only extension commands that declare read_only or read_output; every other one is refused as a write. Migrate: Add read_only: true to the registration of commands that only read. Users run the command through the project own pm, or set PM_ALLOW_STALE_CLI=1 once for a recovery ([pm-1o4d8t](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-1o4d8t.toon))
 - Schema fields that store completed_at or close_reason are written apart from the lifecycle change they describe: The time was stored on an item in any status → It is refused unless the write leaves a status that means the work was done. Migrate: Move the item to such a status in the same command, or keep planned dates under a key of your own ([pm-somai8](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-somai8.toon))
 - GH-1915: pm close passes over a recorded failing run of a linked test, even with --validate-close strict: A closure ignored a recorded failing run, also with --validate-close strict → warn reports it and strict refuses with close_linked_test_failed; pm test --run --force also records the run on an item another actor holds. Migrate: Run pm test <id\> --run before the close, or close with --validate-close warn and state why the failure does not count ([pm-gh1915](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1915.toon))
 - GH-1936: duplicate_of stays after reopening an item, and no command can remove it: duplicate_of stayed after a reopen and after a closure for another reason, and no command removed it → It goes with the closure that set it, together with the reason and evidence pm wrote for it. Migrate: Items that were reopened with an earlier version can still carry the mark: remove it with pm update <id\> --unset duplicate-of ([pm-gh1936](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1936.toon))
@@ -19,11 +20,18 @@
 
 ### Fixed
 
+- GH-1938: the version refusal of pm health does not name health --check-only, which works ([pm-gh1938](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1938.toon))
+- A read with an older pm still runs the pending package migrations of a pinned project ([pm-cqbh53](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-cqbh53.toon))
+- Settings, packages, changelog and merge are judged by the version pin of the current folder, not of the project they change ([pm-4164wr](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-4164wr.toon))
 - Windows: a delete-pending lock read counts as an expired lock, so a bounded wait refuses with stale_lock_requires_override instead of waiting ([pm-rv1syq](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-rv1syq.toon))
 
 ### Security
 
 - Adopt tar 8.2.3 and minimatch 11.0.25+ for GHSA-q375-c72j-q2hj and GHSA-p9q2-3w37-w9wr before they block the 2026-12-30 cut ([pm-advisories-2026-12-30](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-advisories-2026-12-30.toon))
+
+### Other
+
+- Keep the npm package below its size limit by leaving out build scripts that cannot run there ([pm-package-build-scripts](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-package-build-scripts.toon))
 
 ## 2026.12.29 - 2026-12-29
 

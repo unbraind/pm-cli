@@ -23,13 +23,11 @@ import type { GlobalOptions } from "../../core/shared/command-types.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { resolveAuthor } from "../../core/shared/author.js";
 import { nowIso } from "../../core/shared/time.js";
-import { resolveNamedFolder, resolvePmRoot } from "../../core/store/paths.js";
 import {
   readSettings,
   resolveGovernanceKnobs,
 } from "../../core/store/settings.js";
 import { isPathOutsideRoot } from "../workspace.js";
-import { resolveSourceContextWritePolicy } from "../environment/source-context.js";
 
 import {
   gitWorkspaceEnvironment,
@@ -37,16 +35,15 @@ import {
   stripGitPathTerminator,
   writeMergeDriverGitConfig,
 } from "./worktree-config.js";
-import { discoverProjectRuntimeVersionPins } from "../environment/project-runtime-compatibility.js";
+import { discoverProjectRuntimeVersionPins } from "../environment/project-runtime-pins.js";
+import { includesMergeFence, PM_GITATTRIBUTES_START, PM_GITATTRIBUTES_V2_START, resolveMergeInstallContext } from "./install-context.js";
+
+export { PM_GITATTRIBUTES_START, PM_GITATTRIBUTES_V2_START, resolveMergeInstallContext, type MergeInstallContextResolution } from "./install-context.js";
 
 const execFileAsync = promisify(execFile);
 
-/** Opening marker for the pm-owned merge-driver `.gitattributes` block. */
-export const PM_GITATTRIBUTES_START = "# pm-cli:merge-drivers:start";
 /** Closing marker for the pm-owned merge-driver `.gitattributes` block. */
 export const PM_GITATTRIBUTES_END = "# pm-cli:merge-drivers:end";
-/** Opening marker for the versioned fence that older releases leave untouched. */
-export const PM_GITATTRIBUTES_V2_START = "# pm-cli:merge-drivers:v2:start";
 /** Closing marker for the versioned fence that older releases leave untouched. */
 export const PM_GITATTRIBUTES_V2_END = "# pm-cli:merge-drivers:v2:end";
 
@@ -222,70 +219,6 @@ export interface MergeInstallResult {
   guidance: string[];
   /** ISO 8601 timestamp recording when generated occurred. */
   generated_at: string;
-}
-
-/** Resolved tracker and workspace selection for one merge-install invocation. */
-export interface MergeInstallContextResolution {
-  /** Tracker root selected without performing filesystem writes. */
-  pm_root: string;
-  /** Starting path used to discover the enclosing Git workspace. */
-  workspace_start: string;
-  /** Whether complete inherited source coordinates were present. */
-  source_coordinates_available: boolean;
-  /** Whether inherited source coordinates were selected. */
-  source_context_selected: boolean;
-  /** Source-coordinate write policy active for the invocation. */
-  source_policy: ReturnType<typeof resolveSourceContextWritePolicy>;
-}
-
-/** Resolve explicit, inherited-source, and current-workspace precedence without I/O. */
-export function resolveMergeInstallContext(options: {
-  cwd: string;
-  explicitPath?: string;
-  dryRun: boolean;
-  environment: Readonly<Record<string, string | undefined>>;
-}): MergeInstallContextResolution {
-  const { explicitPath } = options;
-  const sourceWorkspaceRoot =
-    options.environment.PM_SOURCE_WORKSPACE_ROOT?.trim();
-  const sourcePmRoot = options.environment.PM_SOURCE_PM_PATH?.trim();
-  const sourcePolicy = resolveSourceContextWritePolicy(options.environment);
-  const sourceCoordinatesAvailable = Boolean(
-    sourceWorkspaceRoot && sourcePmRoot,
-  );
-  const sourceContextSelected =
-    explicitPath === undefined &&
-    sourceCoordinatesAvailable &&
-    (options.dryRun || sourcePolicy.source_writes_allowed);
-  if (explicitPath !== undefined) {
-    const pmRoot = resolvePmRoot(options.cwd, explicitPath);
-    return {
-      pm_root: pmRoot,
-      workspace_start: pmRoot,
-      source_coordinates_available: sourceCoordinatesAvailable,
-      source_context_selected: false,
-      source_policy: sourcePolicy,
-    };
-  }
-  if (sourceContextSelected) {
-    return {
-      // The source tracker is exactly the folder named, never one below it. Both coordinates share the process directory.
-      pm_root: resolveNamedFolder(process.cwd(), options.environment.PM_SOURCE_PM_PATH as string),
-      workspace_start: path.resolve(sourceWorkspaceRoot as string),
-      source_coordinates_available: true,
-      source_context_selected: true,
-      source_policy: sourcePolicy,
-    };
-  }
-  return {
-    pm_root: sourceCoordinatesAvailable
-      ? resolvePmRoot(options.cwd, ".agents/pm")
-      : resolvePmRoot(options.cwd),
-    workspace_start: options.cwd,
-    source_coordinates_available: sourceCoordinatesAvailable,
-    source_context_selected: false,
-    source_policy: sourcePolicy,
-  };
 }
 
 /** Result of auditing clone-local driver definitions behind a committed fence. */
@@ -772,7 +705,7 @@ async function findManagedFenceFile(walk: {
   let directory = walk.trackerRoot;
   for (let depth = 0; walk.topLevel !== null || depth < 8; depth += 1) {
     const content = await read(path.join(directory, ".gitattributes"));
-    if (content !== null && (content.includes(PM_GITATTRIBUTES_V2_START) || content.includes(PM_GITATTRIBUTES_START))) {
+    if (content !== null && includesMergeFence(content)) {
       return { directory, content };
     }
     const parent = path.dirname(directory);
@@ -940,8 +873,7 @@ export async function refreshMergeAttributeFenceIfInstalled(
       throw error;
     }
     if (
-      !current.includes(PM_GITATTRIBUTES_V2_START) &&
-      !current.includes(PM_GITATTRIBUTES_START)
+      !includesMergeFence(current)
     ) {
       return { status: "not_installed", path: gitattributesPath };
     }

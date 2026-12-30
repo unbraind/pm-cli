@@ -2647,17 +2647,16 @@ describe("release readiness runtime coverage", () => {
       "LICENSE",
       "docs/**",
       "packages/pm-*/**",
-      "scripts/bundle-cli.mjs",
-      "scripts/finalize-build.mjs",
       "scripts/install.sh",
       "scripts/install.ps1",
-      "scripts/prepare-build-cache.mjs",
     ];
 
     expect(packageJson.files).toBeDefined();
     for (const requiredPath of requiredPublishFiles) {
       expect(packageJson.files).toContain(requiredPath);
     }
+    // The package has no sources and no compiler, so nothing in it can be built again.
+    expect(packageJson.files?.filter((entry) => entry.startsWith("scripts/"))).toEqual(["scripts/install.sh", "scripts/install.ps1"]);
 
     expect(packageJson.scripts?.prepublishOnly).toBe("pnpm build");
     expect(packageJson.scripts?.build).toBe(
