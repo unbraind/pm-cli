@@ -1121,7 +1121,8 @@ blocker opened after ranking, and nothing is written to it), claims the next
 eligible candidate, and lists the skipped ids in `start_refused`. When the walk
 is exhausted, the `no_available_next_item` refusal (or the `--if-available`
 empty result) carries them too. An item already in that status is not
-rechecked, so `claim --start` on it succeeds. The check runs before any write: the
+rechecked for its holder, so `claim --start` on it succeeds; for anyone else who
+takes it, it is. The check runs before any write: the
 explicit `claim <id> --start` judges it under the claim's item lock, and its
 status update judges again under its own lock. When the first check refuses,
 nothing is written. When a blocker opens between the two writes, the start

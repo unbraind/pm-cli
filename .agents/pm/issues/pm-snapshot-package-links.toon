@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: agent-ux,"area:packages","area:storage",workspace-snapshot
 created_at: "2026-12-30T00:52:52.288Z"
-updated_at: "2026-12-30T05:51:05.320Z"
+updated_at: "2026-12-30T06:03:47.649Z"
 closed_at: "2026-12-30T05:03:40.146Z"
 completed_at: "2026-12-30T05:03:40.146Z"
 author: "harness:claude-code"
@@ -16,7 +16,7 @@ parent: pm-doxj
 risk: medium
 confidence: 95
 severity: medium
-resolution: "Snapshots leave out the link to pm that an install makes, name the packages that had one, and a restore links them to the running pm. Any other link is refused with workspace_snapshot_symbolic_link, its path and a next step."
+resolution: "Snapshots keep the links below an installed package in package_links: the link to pm that an install makes, and links that stay inside the package. A restore creates them again and links pm to the one that runs it. Any other link is refused with workspace_snapshot_symbolic_link, its path and a next step."
 expected_result: Snapshot and restore work in a tracker with an installed package
 actual_result: "Specs save, change and restore such a tracker, and refuse links that no install made"
 dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
@@ -25,12 +25,14 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-vgk0nj,related,"2026-12-30T02:14:07.721Z","harness:claude-code","cli:update:dep",detected
 comments[1]{created_at,author,text}:
   "2026-12-30T00:52:52.288Z","harness:claude-code","Duplicate check on 2026-12-30: searched for snapshot, symbolic link and package in all statuses. pm-jhkzk0 (closed) covers transaction previews, pm-vgk0nj the race of a restore; none covers creating a snapshot."
-notes[2]{created_at,author,text}:
+notes[3]{created_at,author,text}:
   "2026-12-30T05:03:39.033Z","harness:claude-code","Whether a package has the link counts for the fingerprint, where the link leads does not: two trackers that differ only in it are two snapshots, and a restore links exactly the packages of its snapshot. A link that leads to nothing is taken for an install whose pm is gone and is repaired by a restore. The events PM-CLI-4A and PM-CLI-4B came from a comparison run of the published 2026.12.29 and stopped the release of 2026-12-30."
   "2026-12-30T05:50:41.164Z","harness:claude-code","After review: a restore uses the link helper of the installer and always links to the pm that runs it; a manually linked checkout is replaced, as by any install. The dry run names changed_package_links, and a manifest whose linked_packages is no package folder is refused before a restore writes."
-files[4]{path,scope}:
+  "2026-12-30T05:58:25.689Z","harness:claude-code","Also after review: npm puts links to command line tools into node_modules/.bin of a package, and a snapshot refused those as well. Every link that stays inside the folder of its package is now part of the snapshot, in package_links beside the link to pm."
+files[5]{path,scope}:
   src/core/packages/root.ts,project
   src/sdk/extension/install-runtime.ts,project
+  src/sdk/extension/snapshot-links.ts,project
   src/sdk/workspace-snapshot.ts,project
   tests/unit/sdk/workspace-snapshot.spec.ts,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:

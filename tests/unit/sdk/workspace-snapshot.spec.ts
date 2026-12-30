@@ -55,17 +55,18 @@ describe("workspace snapshots", () => {
   it("saves and restores a tracker whose packages link to the running pm (pm-snapshot-package-links)", async () => {
     await withTempPmPath(async ({ pmPath }) => {
       const installed = path.join(pmPath, "extensions", "probe");
-      const link = path.join(installed, "node_modules", "@unbrained", "pm-cli");
+      const pmLink = "extensions/probe/node_modules/@unbrained/pm-cli";
+      const link = path.join(pmPath, pmLink);
       await mkdir(installed, { recursive: true });
       await writeFile(path.join(installed, "index.js"), "export {};\n");
       const plain = await createWorkspaceSnapshot(pmPath, { name: "unlinked" });
-      expect(plain.manifest).not.toHaveProperty("linked_packages");
+      expect(plain.manifest).not.toHaveProperty("package_links");
       await ensureInstalledExtensionSdkLink(installed);
       const { manifest } = await createWorkspaceSnapshot(pmPath, { name: "linked" });
       // Where the link leads is no content, that there is one is part of the state.
-      expect(manifest).toMatchObject({ files: plain.manifest.files, bytes: plain.manifest.bytes, linked_packages: ["extensions/probe"] });
+      expect(manifest).toMatchObject({ files: plain.manifest.files, bytes: plain.manifest.bytes, package_links: [{ path: pmLink }] });
       expect(manifest.fingerprint).not.toBe(plain.manifest.fingerprint);
-      expect((await inspectWorkspaceSnapshot(pmPath, "linked")).linked_packages).toEqual(["extensions/probe"]);
+      expect((await inspectWorkspaceSnapshot(pmPath, "linked")).package_links).toEqual([{ path: pmLink }]);
 
       await writeFile(path.join(installed, "index.js"), "export const changed = true;\n");
       await restoreWorkspaceSnapshotWithRecovery(pmPath, "linked", { force: true });
@@ -74,22 +75,23 @@ describe("workspace snapshots", () => {
       expect(JSON.parse(await readFile(path.join(link, "package.json"), "utf8"))).toMatchObject({ name: "@unbrained/pm-cli" });
 
       // A package without the link gets none, whatever the tracker held before the restore, and the preview says so.
-      expect(await planWorkspaceSnapshotRestore(pmPath, "unlinked")).toMatchObject({ changed_package_links: ["extensions/probe"], changes_authoritative_state: true });
+      expect(await planWorkspaceSnapshotRestore(pmPath, "unlinked")).toMatchObject({ changed_package_links: [pmLink], changes_authoritative_state: true });
       await restoreWorkspaceSnapshotWithRecovery(pmPath, "unlinked", { force: true });
       await expect(lstat(link)).rejects.toMatchObject({ code: "ENOENT" });
-      expect((await planWorkspaceSnapshotRestore(pmPath, "linked")).changed_package_links).toEqual(["extensions/probe"]);
+      expect((await planWorkspaceSnapshotRestore(pmPath, "linked")).changed_package_links).toEqual([pmLink]);
 
       // A restore writes below the folders a manifest names, so a damaged one is refused.
       const stored = path.join(pmPath, "runtime", "workspace-snapshots", "objects", manifest.fingerprint, "manifest.json");
-      for (const folder of ["extensions/..", "../outside", "extensions/a/b"]) {
-        await writeFile(stored, JSON.stringify({ ...manifest, linked_packages: [folder] }));
-        await expect(restoreWorkspaceSnapshotWithRecovery(pmPath, "linked", { force: true })).rejects.toMatchObject({ context: { code: "workspace_snapshot_manifest_mismatch" } });
+      const damaged = [null, {}, { path: 1 }, { path: "extensions/probe" }, { path: "extensions/../node_modules/@unbrained/pm-cli" }, { path: "extensions/..\\x/node_modules/@unbrained/pm-cli" }, { path: "schema/x", target: "y" }, { path: "extensions/probe/x" }, ...[1, "", "/etc", "..", "../../schema", "..\\..\\schema"].map((target) => ({ path: "extensions/probe/x", target }))];
+      for (const entry of damaged) {
+        await writeFile(stored, JSON.stringify({ ...manifest, package_links: [entry] }));
+        await expect(restoreWorkspaceSnapshotWithRecovery(pmPath, "linked", { force: true }), JSON.stringify(entry)).rejects.toMatchObject({ context: { code: "workspace_snapshot_manifest_mismatch" } });
       }
 
       // The pm of the install can be gone; its files stay as they are where a package brought its own.
       await mkdir(path.dirname(link), { recursive: true });
       await symlink(path.join(pmPath, "gone"), link, "junction");
-      expect((await createWorkspaceSnapshot(pmPath)).manifest.linked_packages).toEqual(["extensions/probe"]);
+      expect((await createWorkspaceSnapshot(pmPath)).manifest.package_links).toEqual([{ path: pmLink }]);
       await rm(link);
       await mkdir(link);
       await writeFile(path.join(link, "package.json"), "{}\n");
@@ -97,6 +99,22 @@ describe("workspace snapshots", () => {
       await ensureInstalledExtensionSdkLink(installed);
       await restoreWorkspaceSnapshotWithRecovery(pmPath, "own", { force: true });
       expect(await readFile(path.join(link, "package.json"), "utf8")).toBe("{}\n");
+    });
+  });
+
+  it.runIf(process.platform !== "win32")("saves and restores the links npm makes inside a package", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      const modules = path.join(pmPath, "extensions", "probe", "node_modules");
+      await mkdir(path.join(modules, ".bin"), { recursive: true });
+      await mkdir(path.join(modules, "tool"));
+      await writeFile(path.join(modules, "tool", "cli.js"), "tool\n");
+      await symlink("../tool/cli.js", path.join(modules, ".bin", "tool"));
+      const { manifest } = await createWorkspaceSnapshot(pmPath, { name: "tool" });
+      expect(manifest.package_links).toEqual([{ path: "extensions/probe/node_modules/.bin/tool", target: "../tool/cli.js" }]);
+      await rm(path.join(modules, ".bin"), { recursive: true });
+      expect((await planWorkspaceSnapshotRestore(pmPath, "tool")).changed_package_links).toEqual(["extensions/probe/node_modules/.bin/tool -> ../tool/cli.js"]);
+      await restoreWorkspaceSnapshotWithRecovery(pmPath, "tool", { force: true });
+      expect(await readFile(path.join(modules, ".bin", "tool"), "utf8")).toBe("tool\n");
     });
   });
 

@@ -4016,6 +4016,13 @@
       ],
       "package_version": "2026.12.29",
       "reason": "WorkspaceSnapshotManifest gains the optional linked_packages and WorkspaceSnapshotRestorePlan names changed_package_links; readers of either need no change"
+    },
+    {
+      "changes": [
+        "signature ./sdk:WorkspaceSnapshotManifest"
+      ],
+      "package_version": "2026.12.29",
+      "reason": "WorkspaceSnapshotManifest gains the optional package_links and WorkspaceSnapshotRestorePlan names changed_package_links; readers of either need no change"
     }
   ],
   "entrypoints": {
@@ -25547,8 +25554,14 @@
         {
           "classification": "advanced_export",
           "kind": "interface",
+          "name": "WorkspaceSnapshotLink",
+          "signature": "export interface WorkspaceSnapshotLink { path: string; target?: string; }"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "interface",
           "name": "WorkspaceSnapshotManifest",
-          "signature": "export interface WorkspaceSnapshotManifest { schema: typeof SNAPSHOT_SCHEMA; fingerprint: string; linked_packages?: string[]; files: readonly string[]; bytes: number; }"
+          "signature": "export interface WorkspaceSnapshotManifest { schema: typeof SNAPSHOT_SCHEMA; fingerprint: string; package_links?: WorkspaceSnapshotLink[]; files: readonly string[]; bytes: number; }"
         },
         {
           "classification": "advanced_export",
