@@ -852,7 +852,7 @@ export async function runHistoryRepair(
   if (subjectId === WORKSPACE_HISTORY_ID) assertNoWorkspaceRevisionGuard(workspace.pmRoot, "history-repair");
   const result = await repairHistoryStream(id, options, workspace);
   return result.id === WORKSPACE_HISTORY_ID && options.salvageTail !== true && !isEvidenceBoundRepair(options)
-    ? repairWorkspaceDocuments(result, { pmRoot: workspace.pmRoot, settings: workspace.settings, author: options.author, message: options.message })
+    ? repairWorkspaceDocuments(result, { pmRoot: workspace.pmRoot, settings: workspace.settings, author: options.author, message: options.message, force: options.force })
     : result;
 }
 

@@ -50,6 +50,8 @@ export interface WorkspaceDocumentsOptions {
   lockTtlSeconds: number;
   /** Maximum lock wait in milliseconds. */
   lockWaitMs: number;
+  /** Whether the caller takes over a lock that somebody left behind. */
+  force: boolean;
   /** Whether the tracker lets only an explicit override take a stale lock of its schema. */
   forceRequiredForStaleLock: boolean;
 }
@@ -71,7 +73,7 @@ const SCHEMA_LOCKS = ["schema-types", "schema-statuses", "schema-fields"];
 async function withWorkspaceState<Result>(options: WorkspaceDocumentsOptions, step: (state: VerifiedWorkspaceState) => Promise<Result>): Promise<Result> {
   const releases: Array<() => Promise<void>> = [];
   try {
-    const take = async (lock: string, forceRequired: boolean) => releases.push(await acquireLock(options.pmRoot, lock, options.lockTtlSeconds, options.author, false, forceRequired, options.lockWaitMs));
+    const take = async (lock: string, forceRequired: boolean) => releases.push(await acquireLock(options.pmRoot, lock, options.lockTtlSeconds, options.author, options.force, forceRequired, options.lockWaitMs));
     for (const lock of SCHEMA_LOCKS) await take(lock, options.forceRequiredForStaleLock);
     await take(WORKSPACE_HISTORY_LOCK, false);
     return await step(await readVerifiedWorkspaceState(options.pmRoot));

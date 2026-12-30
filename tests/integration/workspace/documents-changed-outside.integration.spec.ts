@@ -6,7 +6,7 @@ import * as fsUtils from "../../../src/core/fs/fs-utils.js";
 import * as historyModule from "../../../src/core/history/history.js";
 import { appendWorkspaceAuditEvent, getWorkspaceHistoryPath, inspectWorkspaceHistoryState, writeWorkspaceJsonWithHistory } from "../../../src/core/history/workspace-history.js";
 import { clearSettingsReadCache } from "../../../src/core/store/settings-read-cache.js";
-import { acquireLock } from "../../../src/core/lock/lock.js";
+import * as lockModule from "../../../src/core/lock/lock.js";
 import * as settingsModule from "../../../src/core/store/settings.js";
 import { readSettings, writeSettings } from "../../../src/core/store/settings.js";
 import { runHistoryRepair, runHistoryRepairAll } from "../../../src/sdk/history-repair.js";
@@ -206,13 +206,15 @@ describe("a workspace document changed outside pm", () => {
       await edit({ author_default: "by hand" });
       const settings = await readSettings(pmPath);
       settings.locks.wait_ms = 0;
-      const release = await acquireLock(pmPath, "schema-fields", 60, "schema add-field", false, false, 0);
+      const release = await lockModule.acquireLock(pmPath, "schema-fields", 60, "schema add-field", false, false, 0);
       vi.spyOn(settingsModule, "readSettings").mockResolvedValue(settings);
       const before = await readFile(file, "utf8");
       await expect(runRestore("_workspace", "1", {}, global)).rejects.toMatchObject({ exitCode: 4 });
       expect(await readFile(file, "utf8")).toBe(before);
       await release();
-      expect((await runRestore("_workspace", "1", {}, global)).changed_fields).toEqual(["settings.json"]);
+      const taken = vi.spyOn(lockModule, "acquireLock");
+      expect((await runRestore("_workspace", "1", { force: true }, global)).changed_fields).toEqual(["settings.json"]);
+      expect(taken.mock.calls.slice(0, 4).map(([, lock, , , force]) => [lock, force])).toEqual(["schema-types", "schema-statuses", "schema-fields", "workspace-history"].map((lock) => [lock, true]));
     });
   });
 

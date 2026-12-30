@@ -143,6 +143,9 @@ describe("the selection of a bulk change", () => {
       expect((await call(context, { action: "close-many", options: { rollback: "no-such-checkpoint", filterHasNotes: false } })).refusal).toMatch(/not found/iu);
       const nested = await Promise.all(["open", "in_progress"].map((status) => call(context, { action: "close-many", options: { list: { type: "Task", status }, reason: "x", dryRun: true } })));
       expect(nested.map(({ result }) => result?.matched_count)).toEqual([1, 0]);
+      // A list takes several tags, and an empty placeholder is no second status.
+      const listed = await Promise.all([{ tag: ["release", "later"] }, { type: "Task", status: null }].map((list) => call(context, { action: "close-many", options: { filterStatus: "open", list, reason: "x", dryRun: true } })));
+      expect(listed.map(({ result }) => result?.matched_count)).toEqual([0, 1]);
       expect((await call(context, { action: "close-many", options: { filterType: "Task", list: null, reason: "x", dryRun: true } })).result?.matched_count).toBe(1);
     });
   });
@@ -159,7 +162,7 @@ describe("the selection of a bulk change", () => {
     ["close-many", { options: { filterStatus: "open", list: { type: "Task", status: "open" } } }, "unknown_mutation_option"],
     ["close-many", { options: { filterStatus: "," } }, "bulk_filter_unreadable"],
     ["close-many", { options: { list: { type: "Task", filterReviewerMissing: "true" } } }, "bulk_filter_unreadable"],
-    ["close-many", { options: { list: { type: "Task", tag: ["release"] } } }, "bulk_filter_unreadable"],
+    ["close-many", { options: { list: { type: "Task", tag: ["release", " "] } } }, "bulk_filter_unreadable"],
     ["update-many", { options: { filterStatus: "open", list: { type: "Task", lifecycleBucket: "in_progress" }, update: { priority: 0 } } }, "unknown_mutation_option"],
     ["close-many", { options: { list: "Task" } }, "invalid_mutation_option_value"],
     ["update-many", { options: { list: { type: "Task", status: "open" }, update: { priority: 0 } } }, "unknown_mutation_option"],

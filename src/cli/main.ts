@@ -1613,7 +1613,7 @@ async function recordActiveDeprecatedAliasUsage(rootProgram: Command): Promise<v
 async function prepareTypedTracker(commandPath: string, args: readonly string[], options: Record<string, unknown>, pmRoot: string, decision: PreflightRuntimeDecision): Promise<{ trackerProtected: boolean; enforcesMigrations: boolean }> {
   const trackerProtected = protectIncompatibleTracker(CLI_VERSION, pmRoot);
   // A restore of the governed documents writes no item, and the pin would meet the very change it undoes (GH-1944).
-  const restoresDocuments = commandPath === "restore" && args[0]?.replace(/^#/u, "").toLowerCase() === WORKSPACE_HISTORY_ID;
+  const restoresDocuments = ["restore", "history restore"].includes(commandPath) && args[0]?.replace(/^#/u, "") === WORKSPACE_HISTORY_ID;
   if (!trackerProtected && !restoresDocuments) await enforceItemFormatWriteGateAndPreflightMigration(commandPath, options, pmRoot, decision);
   return { trackerProtected, enforcesMigrations: decision.enforce_mandatory_migration_gate && !trackerProtected };
 }

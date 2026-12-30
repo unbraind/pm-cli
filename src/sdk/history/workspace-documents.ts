@@ -28,16 +28,18 @@ interface WorkspaceDocumentsRequest {
   settings: PmSettings;
   author?: string;
   message?: string;
+  force?: boolean;
 }
 
 /** Give the core step its actor and the lock limits of the tracker. */
-function stepOptions({ pmRoot, settings, author, message }: WorkspaceDocumentsRequest) {
+function stepOptions({ pmRoot, settings, author, message, force }: WorkspaceDocumentsRequest) {
   return {
     pmRoot,
     author: resolveAuthor(author, settings.author_default),
     message: message?.trim() ? message : undefined,
     lockTtlSeconds: settings.locks.ttl_seconds,
     lockWaitMs: settings.locks.wait_ms,
+    force: force === true,
     forceRequiredForStaleLock: settings.governance.force_required_for_stale_lock,
   };
 }

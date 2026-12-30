@@ -350,7 +350,7 @@ export async function runRestore(
     typeRegistry.type_to_folder,
   );
   const resolvedId = subject.id;
-  if (resolvedId === WORKSPACE_HISTORY_ID) return restoreRecordedWorkspaceDocuments(target, { pmRoot, settings, author: options.author, message: options.message });
+  if (resolvedId === WORKSPACE_HISTORY_ID) return restoreRecordedWorkspaceDocuments(target, { pmRoot, settings, author: options.author, message: options.message, force: options.force });
   const { raw: historyRawBeforeLock, entries: history } = await readHistorySnapshot(subject.historyPath, resolvedId);
   if (history.length === 0) {
     throw new PmCliError(

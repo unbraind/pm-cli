@@ -144,18 +144,25 @@ function assertBulkContainers(action: BulkAction, options: Record<string, unknow
   }
 }
 
-/** What a filter takes: a switch, a switch the option types of the SDK allow as text, one text or number, or a list of ids. */
-type FilterKind = "boolean" | "flag" | "text" | "list";
+/** What a filter takes: a switch, a switch the option types of the SDK allow as text, one text or number, one or several of them, or a list of ids. */
+type FilterKind = "boolean" | "flag" | "text" | "texts" | "list";
+
+/** Whether a text or number names something to select by. */
+function isFilterText(value: unknown): boolean {
+  return (typeof value === "string" && /[^\s,]/u.test(value)) || (typeof value === "number" && Number.isFinite(value));
+}
 
 /** Whether the selection reads a value. */
 const FILTER_READERS: Readonly<Record<FilterKind, (value: unknown) => boolean>> = {
   boolean: (value) => typeof value === "boolean",
   flag: (value) => typeof value === "boolean" || value === "true" || value === "false",
   // A text of separators holds no value, for example a status filter of ",".
-  text: (value) => (typeof value === "string" && /[^\s,]/u.test(value)) || (typeof value === "number" && Number.isFinite(value)),
+  text: isFilterText,
+  // The list options join several texts.
+  texts: (value) => isFilterText(value) || (Array.isArray(value) && value.length > 0 && value.every(isFilterText)),
   list: () => true,
 };
-const FILTER_ADVICE: Readonly<Record<FilterKind, string>> = { boolean: "true, or leave it out", flag: "true, or leave it out", text: "one text", list: "a list of ids" };
+const FILTER_ADVICE: Readonly<Record<FilterKind, string>> = { boolean: "true, or leave it out", flag: "true, or leave it out", text: "one text", texts: "one text or a list of them", list: "a list of ids" };
 
 /** Refuse a filter value the selection would drop; ids are judged where they are read. */
 function assertFilterValue(action: BulkAction, key: string, value: unknown, kind: FilterKind): void {
@@ -168,8 +175,8 @@ const outerFilterKind = (key: string): FilterKind => (key === "ids" ? "list" : B
 
 /** Refuse a list record with a value nobody reads, or with a second statement about the status. */
 function assertListValues(action: BulkAction, list: Record<string, unknown>, outerKeys: Set<string>): void {
-  if (list.lifecycleBucket !== undefined && outerKeys.has("filterStatus")) refuseUnread(`${action} does not read "list.lifecycleBucket" beside filterStatus.`, "list.lifecycleBucket", "State the status selection once.");
-  for (const key of LIST_VALUE_FILTER_KEYS) assertFilterValue(action, `list.${key}`, list[key], key === "ids" ? "list" : "text");
+  if (list.lifecycleBucket !== undefined && list.lifecycleBucket !== null && outerKeys.has("filterStatus")) refuseUnread(`${action} does not read "list.lifecycleBucket" beside filterStatus.`, "list.lifecycleBucket", "State the status selection once.");
+  for (const key of LIST_VALUE_FILTER_KEYS) assertFilterValue(action, `list.${key}`, list[key], key === "ids" ? "list" : "texts");
   for (const key of LIST_BOOLEAN_FILTER_KEYS) assertFilterValue(action, `list.${key}`, list[key], "boolean");
 }
 
@@ -183,7 +190,8 @@ function assertListValues(action: BulkAction, list: Record<string, unknown>, out
 async function assertListRecord(action: BulkAction, list: Record<string, unknown>, outerKeys: Set<string>, pmRoot: string | undefined): Promise<void> {
   if (Object.hasOwn(list, "id")) refuseKey(`${action} list`, "id", new Set(["ids"]));
   // The planner of update-many overwrites the list record's status with filterStatus, so no schema field can claim this key; close-many reads it.
-  if (Object.hasOwn(list, "status") && (action === "update-many" || outerKeys.has("filterStatus"))) refuseUnread(`${action} "list.status" is not read beside this selection.`, "list.status", LIST_COMMAND_ONLY_KEYS.get("status")!);
+  const hasStatus = action === "update-many" ? Object.hasOwn(list, "status") : outerKeys.has("filterStatus") && list.status !== undefined && list.status !== null;
+  if (hasStatus) refuseUnread(`${action} "list.status" is not read beside this selection.`, "list.status", LIST_COMMAND_ONLY_KEYS.get("status")!);
   assertListValues(action, list, outerKeys);
   const flat = [...outerKeys].find((key) => FLAT_SELECTION_KEYS.has(key));
   if (flat !== undefined) refuseUnread(`${action} "${flat}" is not read beside this selection.`, flat, `Put the selection inside list, or drop the list record; a flat "${flat}" beside it is not read.`);
