@@ -9,6 +9,7 @@ import {
   setActiveExtensionHooks,
 } from "../../../../src/core/extensions/index.js";
 import { getHistoryPath } from "../../../../src/core/store/paths.js";
+import { protectTracker, runWithTrackerProtection } from "../../../../src/core/store/tracker-protection.js";
 import { SETTINGS_DEFAULTS } from "../../../../src/core/shared/constants.js";
 import type { PmSettings } from "../../../../src/types/index.js";
 
@@ -66,6 +67,18 @@ describe("history stream policy probes (GH-1664)", () => {
     expect(result.warnings).toEqual(["history_stream_auto_created:pm-a", "history_stream_auto_created:pm-c"]);
     expect(written).toEqual(["pm-a.jsonl", "pm-c.jsonl"]);
     await expect(stat(getHistoryPath(pmRoot, "pm-b"))).resolves.toBeTruthy();
+  });
+
+  it("reports a missing stream and leaves it in a tracker this pm must not change (pm-cqbh53)", async () => {
+    const pmRoot = await trackerRoot();
+    const enforce = (missing: "auto_create" | "strict_error") => enforceHistoryStreamPolicyForItems({ pmRoot, settings: settings(missing), itemIds: ["pm-a", "pm-b"], commandLabel: "activity" });
+    await runWithTrackerProtection(async () => {
+      protectTracker(pmRoot);
+      expect(await enforce("auto_create")).toEqual({ auto_created_ids: [], warnings: ["history_stream_missing:pm-a", "history_stream_missing:pm-b"] });
+      await expect(enforce("strict_error")).rejects.toThrow("pm-a");
+    });
+    await expect(stat(getHistoryPath(pmRoot, "pm-a"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await enforce("auto_create")).auto_created_ids).toEqual(["pm-a", "pm-b"]);
   });
 
   it("recreates a later stream that an earlier creation's write hook removed", async () => {

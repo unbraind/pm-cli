@@ -718,6 +718,7 @@ export function buildVcsCommands(): CommandDefinition[] {
     },
     {
       name: `${VCS_COMMAND_NAMESPACE} show`,
+      read_only: true,
       action: "vcs-show",
       description: "Read current or point-in-time changeset state.",
       intent: "Inspect current or historical state for one changeset.",
@@ -729,6 +730,7 @@ export function buildVcsCommands(): CommandDefinition[] {
     },
     {
       name: `${VCS_COMMAND_NAMESPACE} log`,
+      read_only: true,
       action: "vcs-log",
       description: "Project the immutable merge relationship stream.",
       intent: "Read the immutable changeset-to-ref merge projection.",

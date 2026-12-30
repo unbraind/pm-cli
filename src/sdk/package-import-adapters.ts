@@ -36,7 +36,7 @@ import { PmCliError } from "../core/shared/errors.js";
 import { resolveAuthor } from "../core/shared/author.js";
 import { nowIso } from "../core/shared/time.js";
 import { assertInitializedTracker } from "./environment/tracker-preflight.js";
-import { stampRequiredItemFormat } from "./environment/project-runtime-compatibility.js";
+import { stampRequiredItemFormat } from "./environment/project-runtime-pins.js";
 import type {
   ConfidenceTextLevel,
   ItemDocument,

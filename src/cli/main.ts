@@ -23,7 +23,8 @@ import { RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH, resolveRuntimeFieldOptionSpellin
 import { ANNOTATION_OPTION_REFUSAL_CODE, repairAnnotationOptionRecovery } from "./runtime/annotation-option-retry.js";
 import { STRICT_CREATE_CLEAR_REFUSAL_REASON, repairStrictCreateClearRecovery } from "./runtime/strict-create-clear-retry.js";
 import { CLOSE_FIELDS_REFUSAL_CODE, repairCloseFieldsRecovery } from "./runtime/close-fields-retry.js";
-import { assertRedirectedTrackerCompatibility } from "./runtime/command-target-compatibility.js";
+import { admitDispatchedCommand, type DispatchedCommand } from "./runtime/command-target-compatibility.js";
+import { runWithTrackerProtection } from "../core/store/tracker-protection.js";
 import { MISSING_OPTIONS_REFUSAL_CODE, type ParsedCommandOptions, repairMissingOptionsRecovery } from "./runtime/missing-options-retry.js";
 import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { applyInvocationAuthorOverride } from "../sdk/invocation-author.js";
@@ -1080,12 +1081,21 @@ async function resolveHelpRecoveryDescriptors(
   return loadRuntimeExtensionCommandDescriptorsForRecovery(resolvePmRoot(process.cwd(), bootstrapGlobal.path));
 }
 
-async function executeRegisteredRuntimeMigrations(migrations: RegisteredExtensionSchemaMigrationDefinition[], pmRoot: string): Promise<string[]> {
+/** Run the pending migrations of the installed packages, or name them when this pm must leave the tracker unchanged (pm-cqbh53). */
+async function executeRegisteredRuntimeMigrations(migrations: RegisteredExtensionSchemaMigrationDefinition[], pmRoot: string, trackerProtected = false): Promise<string[]> {
   const result = await runExtensionMigrations({
     pmRoot,
     migrations,
     author: "pm-extension-migration",
+    dryRun: trackerProtected,
   });
+  const left = trackerProtected ? result.migrations.filter((migration) => migration.outcome === "pending").map((migration) => migration.key) : [];
+  if (left.length > 0) {
+    emitPreflightWarning(
+      `extension_migrations_left_pending:${left.join(",")}`,
+      `warning:extension_migrations_left_pending:${left.join(",")}: this pm is not the version the project pins, so it ran no package migration. The project's own pm runs them with its next command.`,
+    );
+  }
   return result.migrations
     .filter((migration) => migration.outcome === "failed")
     .map((migration) => `extension_migration_failed:${migration.layer}:${migration.extension}:${migration.id}`);
@@ -1245,8 +1255,13 @@ function admitCliReadOutputOptions(
   validateReadOutputOptions(commandPath, cliReadOutputAdmissionOptions(commandPath, commandOptions, positionalArgs, typedGlobalOptions));
 }
 
+/** Whether the package that owns the active handler of a command declares that it only reads. */
+function declaresReadOnly(commandPath: string): boolean {
+  return hasActiveCommandHandler(commandPath) && activeRuntimeExtensionCommandDescriptors.get(normalizeExtensionCommandPath(commandPath))?.read_only === true;
+}
+
 /** Wrap each action once so validated parser overrides and extension handlers precede the original core action. */
-function wrapProgramActionsForExtensionHandlers(rootProgram: Command, typedPath?: string): void {
+function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
   /** Traverse nested command registrations and wrap each action at most once. */
   const visit = (entry: Command): void => {
     const actionEntry = entry as ActionMutableCommand;
@@ -1326,7 +1341,7 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command, typedPath?
         });
 
         // A handler of a package acts on the tracker its SDK is bound to, with the options of the override (pm-vo09ia).
-        if (hasActiveCommandHandler(commandPath)) assertRedirectedTrackerCompatibility(CLI_VERSION, typedPath, { command: commandPath, args: commandArgs, options: commandOptions, pmRoot });
+        if (hasActiveCommandHandler(commandPath)) admitDispatchedCommand(CLI_VERSION, { command: commandPath, args: commandArgs, options: commandOptions, pmRoot, path: globalOptions.path, readOnly: declaresReadOnly(commandPath) });
         const extensionCommandResult = await runActiveCommandHandler({
           command: commandPath,
           args: commandArgs,
@@ -1361,7 +1376,7 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command, typedPath?
         // same identity (Codex review round 23).
         const nativeOptions = readCliHandlerOptions(actionCommand);
         // The native action resolves its tracker from the final global options.
-        assertRedirectedTrackerCompatibility(CLI_VERSION, typedPath, { command: commandPath, args: commandArgs, options: nativeOptions, pmRoot: resolvePmRoot(process.cwd(), globalOptions.path) });
+        admitDispatchedCommand(CLI_VERSION, { command: commandPath, args: commandArgs, options: nativeOptions, pmRoot: resolvePmRoot(process.cwd(), globalOptions.path), path: globalOptions.path });
         recordCliHandlerReadOptions(commandOptions, nativeOptions, true);
         admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, typedGlobalOptions);
         setActiveCommandContext({
@@ -1587,6 +1602,13 @@ async function recordActiveDeprecatedAliasUsage(rootProgram: Command): Promise<v
   if (typeof alias === "string") await recordDeprecatedAliasUsage(alias);
 }
 
+/** Judge a command before pm prepares its tracker, and prepare the item format only where this pm may write. Returns whether the tracker stays unchanged. */
+async function admitAndPrepareTracker(dispatched: DispatchedCommand, decision: PreflightRuntimeDecision): Promise<boolean> {
+  const trackerProtected = admitDispatchedCommand(CLI_VERSION, dispatched);
+  if (!trackerProtected) await enforceItemFormatWriteGateAndPreflightMigration(dispatched.command, dispatched.options, dispatched.pmRoot, decision);
+  return trackerProtected;
+}
+
 /** Skip host-owned durable preparation for structured previews using the same effective inherited options as command dispatch. */
 async function runCommandPreparation<T>(actionCommand: Command, skipped: T, run: () => Promise<T>): Promise<T> {
   const commandPath = getCommandPath(actionCommand);
@@ -1676,7 +1698,7 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
       });
       await recordActiveDeprecatedAliasUsage(rootProgram);
       await startActiveSentryCommandTracing(commandPath, commandArgs, commandOptions);
-      await enforceItemFormatWriteGateAndPreflightMigration(commandPath, commandOptions, fallbackPmRoot, defaultPreflightDecision());
+      await admitAndPrepareTracker({ command: commandPath, args: commandArgs, options: commandOptions, pmRoot: fallbackPmRoot, path: globalOptions.path }, defaultPreflightDecision());
       await enforceMutationGuardPreflight(commandPath, commandArgs, commandOptions, globalOptions, fallbackPmRoot);
       await bindInvocationExpectedRevisions({ command: actionCommand, commandPath, commandArgs, commandOptions, expectHash: bootstrapGlobalOptions.expectHash, pmRoot: fallbackPmRoot, globalOptions });
       return;
@@ -1737,7 +1759,8 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     admitCliReadOutputOptions(commandPath, commandOptions, commandArgs, rawGlobalOptions);
     const preflightDecision = preflightOverride.decision;
 
-    await enforceItemFormatWriteGateAndPreflightMigration(commandPath, commandOptions, runtimeExtensions.pmRoot, preflightDecision);
+    // Nothing was written yet. The steps below act on the typed tracker, whatever tracker an override selects for the handler.
+    const trackerProtected = await admitAndPrepareTracker({ command: commandPath, args: commandArgs, options: commandOptions, pmRoot: runtimeExtensions.pmRoot, path: bootstrapGlobalOptions.path, readOnly: declaresReadOnly(commandPath) }, preflightDecision);
     await enforceMutationGuardPreflight(commandPath, commandArgs, commandOptions, globalOptions, runtimeExtensions.pmRoot);
     // Bind the user-supplied guard: an extension parser/preflight override cannot drop it from global options.
     // Overrides that rewrote the tracker or arguments refuse a guard; otherwise every view is the typed one.
@@ -1752,7 +1775,7 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     /* c8 ignore next */
     // The action of init can still refuse the tracker whose migrations these are; the next command runs them (pm-rjcxnk).
     const migrationWarnings = preflightDecision.run_extension_migrations && commandPath !== "init"
-      ? await runCommandPreparation(actionCommand, [], () => executeRegisteredRuntimeMigrations(runtimeExtensions.registrations.migrations, runtimeExtensions.pmRoot))
+      ? await runCommandPreparation(actionCommand, [], () => executeRegisteredRuntimeMigrations(runtimeExtensions.registrations.migrations, runtimeExtensions.pmRoot, trackerProtected))
       : [];
     if (globalOptions.profile && migrationWarnings.length > 0) {
       printError(`profile:extensions migration_warnings=${formatHookWarnings(migrationWarnings)}`);
@@ -2355,7 +2378,7 @@ async function runPmCliInReproducibleContext(rawArgv: string[], settingsPolicy: 
     if (shouldAttachRichHelpTextForInvocation(invocationArgv)) {
       attachRichHelpText(program, invocationArgv);
     }
-    wrapProgramActionsForExtensionHandlers(program, bootstrapGlobal.path);
+    wrapProgramActionsForExtensionHandlers(program);
     const recoveryHelpDescriptors = await resolveHelpRecoveryDescriptors(helpRequest, bootstrapGlobal);
     const renderedBootstrapJsonHelp = await maybeRenderBootstrapJsonHelp(program, invocationArgv, recoveryHelpDescriptors, rawArgv);
     if (renderedBootstrapJsonHelp) {
@@ -2413,7 +2436,7 @@ export async function runPmCli(rawArgv: string[] = process.argv.slice(2)): Promi
   try { invocationArgv = normalizeBootstrapInvocation(rawArgv).argv; }
   catch { /* Report normalization failures through the normal invocation path inside the selected settings scope. */ }
   // Every sanitizer (refusals, telemetry, Sentry) removes this invocation's URL userinfo, whatever word layout echoes it.
-  await runWithUrlCredentialInvocation([...rawArgv, ...invocationArgv], () => runPmCliInvocation(rawArgv, invocationArgv));
+  await runWithUrlCredentialInvocation([...rawArgv, ...invocationArgv], () => runWithTrackerProtection(() => runPmCliInvocation(rawArgv, invocationArgv)));
 }
 
 async function runPmCliInvocation(rawArgv: string[], invocationArgv: string[]): Promise<void> {

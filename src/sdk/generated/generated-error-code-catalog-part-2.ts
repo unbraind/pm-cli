@@ -324,22 +324,22 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
   {
     code: "project_runtime_history_epoch_incompatible",
     exit_code: 4,
-    sources: ["sdk/environment/project-runtime-compatibility.ts"],
+    sources: ["sdk/environment/project-runtime-judgement.ts"],
   },
   {
     code: "project_runtime_item_format_incompatible",
     exit_code: 4,
-    sources: ["sdk/environment/project-runtime-compatibility.ts"],
+    sources: ["sdk/environment/project-runtime-pins.ts"],
   },
   {
     code: "project_runtime_stale_mutation",
     exit_code: 4,
-    sources: ["sdk/environment/project-runtime-compatibility.ts"],
+    sources: ["sdk/environment/project-runtime-judgement.ts"],
   },
   {
     code: "project_runtime_stale_read",
     exit_code: 1,
-    sources: ["sdk/environment/project-runtime-compatibility.ts"],
+    sources: ["sdk/environment/project-runtime-judgement.ts"],
   },
   {
     code: "project_schema_field_requires_declared_flag",

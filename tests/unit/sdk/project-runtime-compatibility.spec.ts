@@ -59,7 +59,7 @@ describe("project runtime compatibility", () => {
     [["test", "pm-a", "--update", "command=node --version", "--set-json", "{}"], true],
     [["test", "pm-a", "--update-index", "1", "--set-json", "{}"], true],
     [["close-task", "pm-a"], true],
-    [["dedupe-merge", "pm-a"], true],
+    [["dedupe-merge", "--keep", "pm-a", "--apply"], true],
     [["create", "--help"], false],
     [["comments", "pm-a"], false],
     [["comments", "pm-a", "--add", "x"], true],
@@ -90,13 +90,12 @@ describe("project runtime compatibility", () => {
     [["package", "explore"], false],
     [["package", "install", "pm-example"], true],
     [["extension", "doctor"], false],
-    [["extension", "--reload"], true],
+    [["extension", "--reload"], false],
     [["telemetry", "stats"], false],
-    [["telemetry", "flush"], true],
+    // The telemetry queue belongs to no project.
+    [["telemetry", "flush"], false],
     [["templates", "show", "default"], false],
     [["templates", "save", "default"], true],
-    [["vcs", "show", "pm-change"], false],
-    [["vcs"], false],
     [["vcs", "create", "change"], true],
     [["workspace", "snapshot", "inspect", "baseline"], false],
     [["workspace", "snapshot"], false],
@@ -108,12 +107,21 @@ describe("project runtime compatibility", () => {
     [["test", "pm-a", "--metric-below", "duration=10"], false],
     [["test", "pm-a", "--measure", "duration=10"], true],
     [["health", "--check-only"], false],
-    [["health"], true],
+    // Plain health refreshes nothing any more, so an older pm may run it (GH-1938).
+    [["health"], false],
+    [["health", "--refresh-vectors"], true],
     [["validate", "--check-resolution"], false],
     [["validate", "--auto-fix", "--fix-scope", "metadata"], true],
     [["update-many", "--dry-run"], false],
     [["update-many", "--dry-run=true"], false],
-    [["unknown-command"], false],
+    // A command that nobody declares, such as one of an extension, counts as a write.
+    [["unknown-command"], true],
+    [["workspace", "config", "set", "id-prefix", "q"], true],
+    [["comments", "pm-a", "text"], true],
+    [["package", "upgrade", "--packages-only"], true],
+    // The bootstrap refuses it before anything runs.
+    [["comments", "pm-a", "--id", "pm-b", "--add", "x"], false],
+    [["--json"], false],
     [["--pm-path", "--odd-path", "create", "Task", "x"], true],
     [["--author", "merge", "merge", "report"], false],
   ] as const)("classifies %j mutation capability as %s", (argv, expected) => {
@@ -627,7 +635,7 @@ describe("project runtime compatibility", () => {
           required: `Change the project in ${pinned.root} only with a pm version that fits its pin in ${path.join(pinned.root, "package.json")}.`,
         });
       }
-      // `pm init` is judged by the folder its parsed arguments name (pm-rjcxnk), besides the current one.
+      // `pm init` is judged by the folder its parsed arguments name (pm-rjcxnk).
       const target = path.join(pinned.root, "sub");
       for (const args of [["init", target], ["workspace", "init", "--defaults", "--workspace", target], ["init", "--workspace", "--quiet", target, "--defaults"], ["init", target, "--path="], ["--", "workspace", "init", target], ["init", "--pm-path", target]]) {
         const refused = run(free.root, args);
@@ -647,15 +655,18 @@ describe("project runtime compatibility", () => {
       await writeFile(path.join(extension, "manifest.json"), JSON.stringify({ name: "probe", version: "0.1.0", entry: "index.mjs", priority: 10, capabilities: ["schema"] }));
       await writeFile(path.join(extension, "index.mjs"), "export default { activate(api) { api.registerMigration({ id: 'pending', description: 'Synthetic', run: () => ({}) }); } };");
       const pending = await files(pinned.pmRoot);
-      for (const [cwd, args] of [[pinned.root, ["init"]], [pinned.root, ["init", "--workspace", path.join(free.root, "fresh")]], [free.root, ["init", "--pm-path", pinned.pmRoot]]] as const) {
+      for (const [cwd, args] of [[pinned.root, ["init"]], [free.root, ["init", "--pm-path", pinned.pmRoot]]] as const) {
         const refused = run(cwd, [...args]);
         expect(refused.stderr, args.join(" ")).toContain("project_runtime_stale_mutation");
         expect(refused.status).toBe(4);
       }
+      // Only the folder it is given counts, also when it runs in the pinned project, whose migration stays pending (pm-4164wr).
+      for (const [cwd, folder] of [[pinned.root, "from-pinned"], [free.root, "fresh"]] as const) {
+        const created = run(cwd, ["init", "--defaults", "--workspace", path.join(free.root, folder)]);
+        expect(created.stderr, folder).not.toContain("project_runtime_stale");
+        expect(created.status, folder).toBe(0);
+      }
       expect(await files(pinned.pmRoot)).toEqual(pending);
-      const created = run(free.root, ["init", "--defaults", "--workspace", path.join(free.root, "fresh")]);
-      expect(created.stderr).not.toContain("project_runtime_stale");
-      expect(created.status).toBe(0);
       // An extension that sends init to another folder does not get around the check.
       const redirecting = path.join(free.pmRoot, "extensions", "redirect");
       await mkdir(redirecting, { recursive: true });

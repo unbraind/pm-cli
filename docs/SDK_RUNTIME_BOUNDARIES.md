@@ -8,7 +8,12 @@ protection tracked by
 recovery completeness are tracked by
 [pm-elmpav](../.agents/pm/features/pm-elmpav.toon),
 [pm-185870](../.agents/pm/issues/pm-185870.toon), and
-[pm-yqe0mo](../.agents/pm/issues/pm-yqe0mo.toon).
+[pm-yqe0mo](../.agents/pm/issues/pm-yqe0mo.toon). What counts as a write, and
+which project a command writes to, is tracked by
+[pm-1o4d8t](../.agents/pm/issues/pm-1o4d8t.toon),
+[pm-4164wr](../.agents/pm/issues/pm-4164wr.toon),
+[pm-cqbh53](../.agents/pm/issues/pm-cqbh53.toon), and
+[pm-gh1938](../.agents/pm/issues/pm-gh1938.toon).
 
 These SDK primitives keep host and project-runtime policy consistent across the
 bundled CLI, packages, and automation without requiring consumers to reproduce
@@ -23,7 +28,7 @@ the package manifest, installed package metadata, and supported lockfiles. A
 CLI older than that pin refuses mutation with
 `project_runtime_stale_mutation`; read commands stay available so an agent can
 recover context before upgrading. Stale reads, including `context` and
-read-only `health` invocations, emit the non-blocking
+`health`, emit the non-blocking
 `project_runtime_stale_read` warning. JSON modes write a single structured
 warning object to stderr, leaving the command's normal stdout envelope valid;
 human modes identify both versions, the redaction-safe pin source, and a
@@ -37,10 +42,18 @@ it runs in. The CLI finds that tracker as every command does (`--pm-path`, then
 tracker's workspace up to the root of its Git repository. Outside a repository
 only the workspace and the nearest folder with a `package.json` count. When the
 tracker is a link, the folder it leads to counts first, and then the one that
-holds the link. Commands that can write somewhere else than to the tracker are
-judged by the pin of the current folder: `init`, `merge`, `changelog`, `config`,
-`package`, `install`, `upgrade` and `telemetry`. The project of the target counts
-for `pm init` as well. Packages get the same answer from
+holds the link. A command that writes somewhere else is judged by that place,
+by the same rule, from whatever folder it runs:
+
+| Command | Judged by the project of |
+| --- | --- |
+| `config set`, `config project set`, `package install` and the other project-scoped package commands, `package migrate`, `upgrade`, `merge reconcile` | the selected tracker |
+| `init` | the folder it is given |
+| `merge install` | the checkout it configures |
+| `changelog generate`, `changelog export --output`, `package init`, `package describe --output`, `history attest --output`, `merge driver` | the file or folder it writes, relative to the current folder |
+| `config global set`, `config set telemetry-tracking`, package commands with `--global`, `upgrade --cli-only`, `telemetry` | none: global settings belong to no project |
+
+Packages find the project of a tracker with
 `discoverTrackerProjectRuntime({ cwd, path })`, whose result fits the options of
 `inspectProjectRuntimeCompatibility` and `assertProjectRuntimeCompatibility`. A
 refusal names the file with the pin and the project it protects in `required`,
@@ -65,13 +78,52 @@ the incompatible declaration, its redaction-safe source, and the minimum
 upgrade. Reads remain available, and the same emergency override is reserved
 for an intentionally coordinated fleet migration.
 
-The public `isProjectMutatingInvocation` classifier applies the same decision
-to package hosts and the bundled CLI. It resolves mixed command families by
-their effective action: configuration, merge, schema, profile, package,
-telemetry, workspace snapshot, template, VCS, validation, health, test, linked
-artifact, and changelog reads remain available while their write forms are
-fenced. Help, checks, previews, and dry runs remain reads, so compatibility
-enforcement does not turn diagnostics into writes.
+### What counts as a write
+
+Each command declares in one table what an invocation writes, by its operands
+and options. The guard has no other list. `readCommandInvocation(argv)` reads a
+command line with the option declarations of its command, so a value is never
+taken for an operand, and `pm workspace config` is the same command as
+`pm config`. `resolveCommandWriteTargets(invocation)` answers with the places it
+writes to: none for a read, and `undefined` for a command nobody declares.
+
+```ts
+import { readCommandInvocation, resolveCommandWriteTargets } from "@unbrained/pm-cli/sdk";
+
+const invocation = readCommandInvocation(["workspace", "config", "--policy", "strict", "set", "governance-preset"]);
+resolveCommandWriteTargets(invocation!); // [{ kind: "tracker" }]
+```
+
+`isProjectMutatingInvocation(argv)` is the short form for a yes or no. The
+declaration follows the handler, not the name of a flag. `gc --dry-run` is a read,
+but `workspace snapshot delete` and `assurance put` accept the flag and write all
+the same, so they stay writes. A refusal names `--dry-run` where it helps.
+
+A command nobody declares counts as a write, also one of a package. A package
+says that a command only reads with `read_only: true` or with `read_output`:
+
+```ts
+api.registerCommand({ name: "fleet report", read_only: true, run: report });
+api.registerExporter("fleet", exportFleet, { read_only: true });
+```
+
+`runRegisteredCommandForTest` fails when a command that declares `read_only`
+changed a tracker file. Migration: up to 2026.12.29 an older pm ran every command
+of a package in a pinned project. Add the declaration to the commands that only
+read; without it they need the project's own pm.
+
+The CLI judges an invocation twice: by the typed arguments before it loads, and
+again by the operands and options the handler receives, after every extension
+override. The second answer decides.
+
+### What an older pm leaves out beside a read
+
+A read in such a project changes no item, history, setting or package state. pm
+leaves out what it would do on its own beside the command: it runs no pending
+package migration and names them in the warning
+`extension_migrations_left_pending:<layer>:<package>:<id>`, it creates no missing
+history stream, and it selects no item format. The project's own pm does all of this with its next command. Caches
+that every read refreshes are kept up to date.
 
 ## Host-environment fault boundary
 

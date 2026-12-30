@@ -44,7 +44,7 @@ import {
 } from "../item/item-format.js";
 import { resolveItemTypeRegistry, toDefaultFolder } from "../item/type-registry.js";
 import { effectiveItemFormatVersion, requiredItemFormatVersion } from "../item/item-format-version.js";
-import { assertTrackerItemFormatGuard } from "../../sdk/environment/project-runtime-compatibility.js";
+import { assertTrackerItemFormatGuard } from "../../sdk/environment/project-runtime-pins.js";
 import { acquireLockLease, type LockLease } from "../lock/lock.js";
 import { isFileMissingError, writeFileAtomic } from "../fs/fs-utils.js";
 import { isUtf8 } from "node:buffer";

@@ -61,6 +61,8 @@ export interface ExtensionCommandHelpDescriptor {
   family: PmCommandCapabilityFamily;
   /** Whether the package declared structured read output, which admits the read-output host controls. */
   read_output_declared?: boolean;
+  /** Whether the package declared that the command only reads. */
+  read_only?: true;
   /** Value that configures or reports source for this contract. */
   source?: {
     layer: "global" | "project";
@@ -415,6 +417,7 @@ function collectExtensionDefinitionsByCommand(
       tier: definition.tier ?? "standard",
       family: definition.family ?? "extensions",
       ...(definition.read_output === undefined ? {} : { read_output_declared: true }),
+      ...(definition.read_only === true ? { read_only: true } : {}),
       source: {
         layer: definition.layer,
         name: definition.name,

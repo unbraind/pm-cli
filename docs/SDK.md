@@ -4118,6 +4118,11 @@ api.registerCommand({
 });
 ```
 
+A command that only reads but returns no rows declares `read_only: true`
+instead. Without either declaration a pm that is older than the project's pin
+counts the command as a write and refuses it there; see
+[what counts as a write](SDK_RUNTIME_BOUNDARIES.md#what-counts-as-a-write).
+
 The handler must return a structured object. Each declared path must contain
 an array or object map; paths may be nested, unique and non-overlapping. Use
 `row_keys: []` for a singleton result. Activation snapshots the declaration,

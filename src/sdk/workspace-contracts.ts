@@ -54,6 +54,8 @@ export interface WorkspaceExtensionCommandContract {
   tier: "core" | "standard" | "full" | "internal";
   /** Capability family declared by the extension. */
   family: PmCommandCapabilityFamily;
+  /** Present when the extension declares that the command only reads. */
+  readOnly?: true;
 }
 
 /** Project resolved custom-field definitions into the public workspace shape. */
@@ -88,5 +90,6 @@ export function buildWorkspaceExtensionCommandContracts(
     description: definition.description,
     tier: definition.tier ?? "standard",
     family: definition.family ?? "extensions",
+    ...(definition.read_only === true ? { readOnly: true as const } : {}),
   }));
 }

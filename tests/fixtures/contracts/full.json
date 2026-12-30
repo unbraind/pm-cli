@@ -27620,7 +27620,7 @@
       "owned_states": [],
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [
-        "sdk/environment/project-runtime-compatibility.ts"
+        "sdk/environment/project-runtime-judgement.ts"
       ],
       "stability": "provisional"
     },
@@ -27637,7 +27637,7 @@
       "owned_states": [],
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [
-        "sdk/environment/project-runtime-compatibility.ts"
+        "sdk/environment/project-runtime-pins.ts"
       ],
       "stability": "provisional"
     },
@@ -27654,7 +27654,7 @@
       "owned_states": [],
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [
-        "sdk/environment/project-runtime-compatibility.ts"
+        "sdk/environment/project-runtime-judgement.ts"
       ],
       "stability": "provisional"
     },
@@ -27671,7 +27671,7 @@
       "owned_states": [],
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [
-        "sdk/environment/project-runtime-compatibility.ts"
+        "sdk/environment/project-runtime-judgement.ts"
       ],
       "stability": "provisional"
     },

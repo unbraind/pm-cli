@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Command } from "commander";
@@ -2292,6 +2292,22 @@ describe("CLI main bootstrap helper coverage", () => {
       reason: "cannot migrate",
     });
     expect(migrations[4].runtime_definition.run).toHaveBeenCalledWith(expect.objectContaining({ id: "migration-005" }));
+    await rm(pmRoot, { recursive: true, force: true });
+  });
+
+  it("names the migrations it leaves pending in a tracker this pm must not change (pm-cqbh53)", async () => {
+    const pmRoot = await mkdtemp(path.join(os.tmpdir(), "pm-main-migrations-left-"));
+    const run = vi.fn();
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const migration = (id: string, status: string) => ({ layer: "project", name: "probe", definition: { id, status }, runtime_definition: { run } });
+    expect(await _testOnly.executeRegisteredRuntimeMigrations([migration("a", "pending"), migration("b", "pending"), migration("c", "applied")] as never, pmRoot, true)).toEqual([]);
+    expect(stderr.mock.calls.map(([text]) => String(text)).join("")).toContain("warning:extension_migrations_left_pending:project:probe:a,project:probe:b: this pm is not the version the project pins");
+    stderr.mockClear();
+    expect(await _testOnly.executeRegisteredRuntimeMigrations([migration("c", "applied")] as never, pmRoot, true)).toEqual([]);
+    expect(stderr).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    expect(await readdir(pmRoot)).toEqual([]);
+    stderr.mockRestore();
     await rm(pmRoot, { recursive: true, force: true });
   });
 
