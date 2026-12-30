@@ -343,11 +343,17 @@ function detectUnexpectedTopLevelKeys(
   return warnings;
 }
 
+/** The folder a tool call runs in, and the tracker it selects from there. */
+function resolveToolTracker(args: Record<string, unknown>): { cwd: string; pmRoot: string } {
+  const cwd = typeof args.cwd === "string" ? args.cwd : process.cwd();
+  return { cwd, pmRoot: resolvePmRoot(cwd, typeof args.path === "string" ? args.path : undefined) };
+}
+
 const HANDLERS: Record<string, ToolHandler> = {
   pm_run: (args) => runMcpAction(args as PmActionInput),
   pm_discover: async (args) => {
     // Discovery runs no action, and it reads the contracts of the workspace all the same.
-    admitTracker(resolvePmRoot(typeof args.cwd === "string" ? args.cwd : process.cwd(), typeof args.path === "string" ? args.path : undefined), { writes: false });
+    admitTracker(resolveToolTracker(args).pmRoot, { writes: false });
     const surface = await resolveMcpToolSurface(TOOLS, args);
     const cursorIntegrityKey = resolveMcpDiscoveryCursorIntegrityKey();
     const discoveryOptions = parsePmToolDiscoveryOptions(args);
@@ -382,11 +388,7 @@ const HANDLERS: Record<string, ToolHandler> = {
     const upsertKey =
       args.upsertKey === undefined ? undefined : readRequiredString(args, "upsertKey");
     const controls = parseAtomicMutationControls(args);
-    const cwd = typeof args.cwd === "string" ? args.cwd : process.cwd();
-    const pmRoot = resolvePmRoot(
-      cwd,
-      typeof args.path === "string" ? args.path : undefined,
-    );
+    const { pmRoot } = resolveToolTracker(args);
     admitTracker(pmRoot, { writes: args.dryRun !== true, previewOption: "dryRun: true" });
     const extensionScope = { cwd: typeof args.cwd === "string" ? args.cwd : undefined, path: pmRoot, noExtensions: args.noExtensions === true };
     const plan = await runWithActiveExtensions(extensionScope, () =>
@@ -473,11 +475,7 @@ async function collectMutationGuardWarnings(
   if (toolName !== "pm_mutate" && !isMutationAction(action ?? "")) {
     return [];
   }
-  const cwd = typeof args.cwd === "string" ? args.cwd : process.cwd();
-  const pmRoot = resolvePmRoot(
-    cwd,
-    typeof args.path === "string" ? args.path : undefined,
-  );
+  const { pmRoot } = resolveToolTracker(args);
   if (!(await pathExists(getSettingsPath(pmRoot)))) {
     return [];
   }
@@ -758,11 +756,7 @@ async function handleToolCall(
       // affected; decoding at the MCP boundary normalizes the agent path while
       // leaving normal text untouched.
       const args = await normalizeWorkspaceToolArguments(name, requestedArgs);
-      const cwd = typeof args.cwd === "string" ? args.cwd : process.cwd();
-      const pmRoot = resolvePmRoot(
-        cwd,
-        typeof args.path === "string" ? args.path : undefined,
-      );
+      const { cwd, pmRoot } = resolveToolTracker(args);
       const workspaceSettings = (await pathExists(getSettingsPath(pmRoot)))
         ? await readSettings(pmRoot) : undefined;
       const workspaceIdentity = workspaceSettings?.agent_identity;
