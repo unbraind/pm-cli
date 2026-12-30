@@ -24,7 +24,7 @@ import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { withHostEnvironmentBoundary } from "./environment/host-environment-errors.js";
 import { acquireCoordinatorLease, WORKSPACE_TRANSACTION_LOCK_ID } from "./transactions/journal-store.js";
-import { describePackageLink, isPackageLink, readPackageLink, restorePackageLinks, type WorkspaceSnapshotLink } from "./extension/snapshot-links.js";
+import { arePackageLinks, describePackageLink, readPackageLink, restorePackageLinks, type WorkspaceSnapshotLink } from "./extension/snapshot-links.js";
 
 /** Current content-addressed workspace snapshot manifest schema identifier. */
 export const SNAPSHOT_SCHEMA =
@@ -658,7 +658,7 @@ export async function inspectWorkspaceSnapshot(
     manifest.schema !== SNAPSHOT_SCHEMA ||
     manifest.fingerprint !== fingerprint ||
     // A restore writes at these paths.
-    !(manifest.package_links ?? []).every(isPackageLink)
+    !arePackageLinks(manifest.package_links)
   ) {
     throw new PmCliError(
       `Snapshot manifest identity mismatch: ${target}`,

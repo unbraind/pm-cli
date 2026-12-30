@@ -83,9 +83,9 @@ describe("workspace snapshots", () => {
       // A restore writes below the folders a manifest names, so a damaged one is refused.
       const stored = path.join(pmPath, "runtime", "workspace-snapshots", "objects", manifest.fingerprint, "manifest.json");
       const damaged = [null, {}, { path: 1 }, { path: "extensions/probe" }, { path: "extensions/../node_modules/@unbrained/pm-cli" }, { path: "extensions/..\\x/node_modules/@unbrained/pm-cli" }, { path: "schema/x", target: "y" }, { path: "extensions/probe/x" }, ...[1, "", "/etc", "..", "../../schema", "..\\..\\schema"].map((target) => ({ path: "extensions/probe/x", target }))];
-      for (const entry of damaged) {
-        await writeFile(stored, JSON.stringify({ ...manifest, package_links: [entry] }));
-        await expect(restoreWorkspaceSnapshotWithRecovery(pmPath, "linked", { force: true }), JSON.stringify(entry)).rejects.toMatchObject({ context: { code: "workspace_snapshot_manifest_mismatch" } });
+      for (const links of [...damaged.map((entry) => [entry]), "extensions/probe", {}]) {
+        await writeFile(stored, JSON.stringify({ ...manifest, package_links: links }));
+        await expect(restoreWorkspaceSnapshotWithRecovery(pmPath, "linked", { force: true }), JSON.stringify(links)).rejects.toMatchObject({ context: { code: "workspace_snapshot_manifest_mismatch" } });
       }
 
       // The pm of the install can be gone; its files stay as they are where a package brought its own.

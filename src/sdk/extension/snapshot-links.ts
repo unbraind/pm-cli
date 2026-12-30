@@ -29,14 +29,19 @@ function packageFolderOf(entry: string): string | undefined {
   return isPlain && root === "extensions" && name !== undefined && rest.length > 0 ? `${root}/${name}` : undefined;
 }
 
-/** Whether a value is a link a snapshot can hold; a restore writes at its path, so a damaged manifest must not pass. */
-export function isPackageLink(link: unknown): link is WorkspaceSnapshotLink {
+/** Whether a value is a link a snapshot can hold. */
+function isPackageLink(link: unknown): link is WorkspaceSnapshotLink {
   const { path: entry, target } = (link ?? {}) as Partial<Record<keyof WorkspaceSnapshotLink, unknown>>;
   const folder = typeof entry === "string" ? packageFolderOf(entry) : undefined;
   if (folder === undefined) return false;
   if (target === undefined) return entry === `${folder}/${PM_LINK}`;
   return typeof target === "string" && target !== "" && !path.isAbsolute(target) && !target.includes("\\")
     && path.posix.join(path.posix.dirname(entry as string), target).startsWith(`${folder}/`);
+}
+
+/** Whether the links of a stored manifest are intact; a restore writes at their paths, so a damaged one must not pass. */
+export function arePackageLinks(links: unknown): boolean {
+  return links === undefined || (Array.isArray(links) && links.every(isPackageLink));
 }
 
 /** Whether the link to pm leads to a pm, or to nothing because the pm of the install is gone; a restore repairs that. */
