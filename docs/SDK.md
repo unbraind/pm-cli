@@ -1449,6 +1449,10 @@ const context = await pm.context({ limit: "10" });
 await pm.run("test", { id: "pm-example", options: { run: true } });
 ```
 
+`run()` takes the operands of a package command by the names its contract
+publishes, or all of them in order as `args`; see
+[Operands of package commands](MCP_CAPABILITY_SURFACES.md#operands-of-package-commands).
+
 Mutation convenience methods default to compact changed-field output for agent
 efficiency. Pass `fullChangedFields: true` alongside the command options when an
 embedded SDK consumer needs the full `changed_fields` array.

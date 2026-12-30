@@ -369,3 +369,20 @@ describe("a schema field that stores status", () => {
     });
   });
 });
+
+describe("a schema field that stores the item type (pm-unset-type-crash)", () => {
+  it("cannot be unset by an update, alone, beside a value, with a reopen, or in bulk", async () => {
+    await withTempPmPath(async (context) => {
+      const { client, id } = await workspace(context);
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "kind", metadata_key: "type", type: "string", commands: ["create", "update", "update_many"] }] }));
+      const refusal = { message: expect.stringContaining("stores type: every item holds one"), context: { code: "invalid_argument_value", reason: "schema_field_type_unset", field: "type" } };
+      for (const update of [{ unset: ["kind"] }, { unset: ["kind"], kind: "Issue" }, { unset: ["kind"], status: "in_progress", title: "Renamed" }]) {
+        await expect(client.update(id, update as never)).rejects.toMatchObject(refusal);
+        await expect(runUpdateMany({ list: { ids: id }, update, dryRun: true } as never, { path: context.pmPath })).rejects.toMatchObject(refusal);
+      }
+      expect((await client.get(id)).item).toMatchObject({ title: "Work", type: "Task", status: "open" });
+      await client.update(id, { kind: "Issue" } as never);
+      expect((await client.get(id)).item).toMatchObject({ type: "Issue" });
+    });
+  });
+});

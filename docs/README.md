@@ -47,7 +47,7 @@ pm guide release --json
 - [Repository Testing](https://github.com/unbraind/pm-cli/blob/main/docs/REPOSITORY_TESTING.md) - this repository's own local checks, CI layout, coverage governance and release gates (repository-only, excluded from npm).
 - [Faithful Package Acceptance](PACKAGE_GATE_ACCEPTANCE.md) - self-isolating package gates, independent Git snapshots, native diagnostics and isolated timing admission.
 - [Completion Portability and Bounded Replication Checks](VALIDATION_PORTABILITY.md) - literal Bash choices across versions and locales, and semantic Git diff collection.
-- [Build and Release Acceptance](BUILD_AND_RELEASE_ACCEPTANCE.md) - complete-build leases and cross-platform registry installation controls.
+- [Build and Release Acceptance](https://github.com/unbraind/pm-cli/blob/main/docs/BUILD_AND_RELEASE_ACCEPTANCE.md) (repository-only, excluded from npm) - complete-build leases and cross-platform registry installation controls.
 - [Security Governance](SECURITY_GOVERNANCE.md) - vulnerability reporting, review discipline, property fuzzing, and OpenSSF limitations.
 - [Architecture](ARCHITECTURE.md) - contributor internals: storage, mutation flow, search, extensions, and command contracts.
 - [Noun–Verb CLI Grammar](CLI_GRAMMAR.md) - accepted command architecture, exhaustive destination census, hidden aliases, and the surface-growth gate.
@@ -123,7 +123,7 @@ Additional SDK, operations, and generated contracts:
 - [Lifecycle Commands and Ownership](LIFECYCLE_COMMANDS.md) - canonical bulk commands, ownership compositions, and SDK/MCP migration.
 - [SDK Lifecycle](SDK_LIFECYCLE.md) - lifecycle primitives and package integration.
 - [SDK Runtime Boundaries](SDK_RUNTIME_BOUNDARIES.md) - runtime ownership and import boundaries.
-- [Sentry Contract Epochs](SENTRY_CONTRACT_EPOCHS.md) - diagnostic compatibility and release epochs.
+- [Sentry Contract Epochs](https://github.com/unbraind/pm-cli/blob/main/docs/SENTRY_CONTRACT_EPOCHS.md) (repository-only, excluded from npm) - diagnostic compatibility and release epochs.
 - [Generated Agent Command Surface](generated/AGENT_COMMAND_SURFACE.md) - command routing inventory.
 - [Generated Flag Lexicon Budgets](https://github.com/unbraind/pm-cli/blob/main/docs/generated/FLAG_LEXICON_BUDGETS.md) (repository-only, excluded from npm; `listPmFlagLexicon()` returns the same inventory) - flag vocabulary and budget inventory.
 

@@ -198,6 +198,12 @@ const RAW_TOOLS: ToolDefinition[] = [
           type: "object",
           description: "Underlying pm command options using camelCase keys.",
         },
+        args: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Operands of a package command, in order. Instead, give each by its name: pm contracts --command \"<command>\" --full lists the inputs of one action.",
+        },
         fullChangedFields: {
           type: "boolean",
           description:

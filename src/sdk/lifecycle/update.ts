@@ -454,12 +454,13 @@ function parseUpdateUnsetTargets(
       return definition;
     },
   });
-  if (targets.metadataKeys.has("status")) {
-    const required = "Name the status the item should have instead of unsetting the field that stores it.";
-    throw new PmCliError("Cannot unset a schema field that stores status: every item holds one. No changes were made.", EXIT_CODE.USAGE, {
+  const held = (["status", "type"] as const).find((field) => targets.metadataKeys.has(field));
+  if (held !== undefined) {
+    const required = `Name the ${held} the item should have instead of unsetting the field that stores it.`;
+    throw new PmCliError(`Cannot unset a schema field that stores ${held}: every item holds one. No changes were made.`, EXIT_CODE.USAGE, {
       code: "invalid_argument_value",
-      reason: "schema_field_status_unset",
-      field: "status",
+      reason: `schema_field_${held}_unset`,
+      field: held,
       required,
       nextSteps: [required],
     });

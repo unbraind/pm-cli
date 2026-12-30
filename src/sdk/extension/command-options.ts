@@ -1203,6 +1203,18 @@ function isDirectHostOptionKey(key: string): boolean {
   return DIRECT_HOST_OPTION_KEYS.has(key) || DIRECT_HOST_OPTION_KEYS.has(toLooseOptionKey(key.replace(/^-{1,2}/u, "")));
 }
 
+/**
+ * Whether a direct call can mean an option of a command by a name: one the command
+ * declares, in any spelling, one of the host, or, on a native path, any name, since
+ * the native contract owns the names an extension does not declare there.
+ */
+export function isDirectOptionName(name: string, declaredDefinitions: ReadonlyArray<LooseCommandFlagDefinition>, policy: DirectExtensionOptionPolicy): boolean {
+  if (policy.undeclaredKeys === "pass" || isDirectHostOptionKey(name)) return true;
+  const index = indexDeclaredOptionSpellings([...declaredDefinitions]);
+  const { spelling } = resolveNegatedBooleanSpelling(index, name, true, "");
+  return spelling !== name || resolveDeclaredOptionSpelling(index, spelling) !== undefined;
+}
+
 /** Render a direct caller's option key as the dashed flag an unknown-option refusal names (`typoKey` -> `--typo-key`). */
 function toDashedOptionFlag(key: string): string {
   return `--${key

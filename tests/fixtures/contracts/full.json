@@ -43878,6 +43878,13 @@
             ],
             "type": "string"
           },
+          "args": {
+            "description": "Operands of a package command, in order. Instead, give each by its name: pm contracts --command \"<command>\" --full lists the inputs of one action.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "author": {
             "description": "Optional mutation author override. Otherwise pm uses PM_AUTHOR, project settings, or detected harness identity.",
             "type": "string"

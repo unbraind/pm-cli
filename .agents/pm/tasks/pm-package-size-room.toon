@@ -1,0 +1,22 @@
+id: pm-package-size-room
+title: Make lasting room below the size limit of the npm package
+description: "On 2026-12-30 two pull requests in a row stopped at the limit of 20,000,000 bytes, and small lists of files had to leave the package each time; about 5 KB are left. The bundles hold much of the code twice: dist/cli-bundle/chunks for the CLI and focused-chunks for the SDK entries, together about 7 MB, with dist/sdk/*.js as a third form of 3 MB for the ./cli entry and package commands."
+type: Task
+status: open
+priority: 2
+tags[4]: artifact,npm,package-size,release
+created_at: "2026-12-30T07:13:14.227Z"
+updated_at: "2026-12-30T07:13:14.227Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "The CLI and the SDK entries share their common chunks, or it is recorded with numbers why they cannot; the package is at least 500 KB below the unchanged limit; start-up and import cost stay within their budgets; every published entry imports from a clean install"
+parent: pm-998juj
+risk: medium
+confidence: medium
+expected_result: An ordinary change does not meet the limit
+actual_result: Every change of a few KB does
+dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
+  pm-998juj,implements,"2026-12-30T07:13:14.227Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1940,discovered_from,"2026-12-30T07:13:14.227Z","harness:claude-code","cli:create:dep",detected
+  pm-package-build-scripts,related,"2026-12-30T07:13:14.227Z","harness:claude-code","cli:create:dep",detected
+body: ""
