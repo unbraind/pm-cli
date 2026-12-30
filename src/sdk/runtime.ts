@@ -239,6 +239,7 @@ import { DISPATCH_NATIVE_HANDLER_RUNS, READ_CALLED_BY_PROGRAM } from "./read-out
 import { SDK_ACTION_HANDLERS } from "./runtime/actions.js";
 import type { ActiveExtensionRuntime,ExtensionActivationResult,McpActionDispatchContext } from "./runtime/context.js";
 import { getOwnHandler,readRequiredString } from "./runtime/context.js";
+import { publishReadOnlyDeclaration } from "../core/extensions/command-visibility-tier.js";
 import { runWithTrackerProtection } from "../core/store/tracker-protection.js";
 import { admitActionWrites, admitPackageWrites, admitTracker } from "./runtime/pin-admission.js";
 import { runWithRuntimeWarnings } from "./environment/runtime-warnings.js";
@@ -3308,7 +3309,7 @@ async function dispatchActiveExtensionAction(
     commandPath,
     policy,
   );
-  admitPackageWrites({ command: commandPath, args: input.operands, options: handlerOptions, pmRoot: active.pmRoot, path: global.path, packageHandler: { readOnly: registration?.read_only === true } });
+  admitPackageWrites({ command: commandPath, args: input.operands, options: handlerOptions, pmRoot: active.pmRoot, path: global.path, packageHandler: { readOnly: registration !== undefined && publishReadOnlyDeclaration(registration).read_only === true } });
   const handlerResult = await runActiveCommandHandler({
     command: commandPath,
     args: input.operands,

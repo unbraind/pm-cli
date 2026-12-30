@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[3]: "area:cli","area:sdk",runtime-compatibility
 created_at: "2026-12-28T10:20:44.301Z"
-updated_at: "2026-12-30T03:28:26.486Z"
+updated_at: "2026-12-30T16:47:36.618Z"
 closed_at: "2026-12-30T02:35:14.150Z"
 completed_at: "2026-12-30T02:35:14.150Z"
 author: "harness:claude-code"
@@ -36,8 +36,6 @@ files[16]:
   - path: src/cli/runtime-compatibility-boundary.ts
     scope: project
     note: classifier and its caller
-  - path: src/cli/runtime/command-target-compatibility.ts
-    scope: project
   - path: src/cli/runtime/typed-invocation-projects.ts
     scope: project
   - path: src/core/extensions/command-visibility-tier.ts
@@ -47,6 +45,8 @@ files[16]:
   - path: src/sdk/cli-contracts/command-invocation.ts
     scope: project
   - path: src/sdk/cli-contracts/command-write-contracts.ts
+    scope: project
+  - path: src/sdk/environment/dispatched-writes.ts
     scope: project
   - path: src/sdk/environment/project-runtime-compatibility.ts
     scope: project

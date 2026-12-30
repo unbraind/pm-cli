@@ -3,19 +3,24 @@
  *
  * Says which command a call of an action runs. An action gives as named parameters
  * what a command line gives as words, and the declarations of what a command writes
- * read those words (pm-mcp-version-pin).
+ * read those words (pm-mcp-version-pin). Each reading here is the one of the handler:
+ * most handlers take their options from one record and ignore the same name beside it.
  */
 import { defaultConfigScope } from "../../core/config/positional-value.js";
+import { LIFECYCLE_CLI_ONLY_KEYS } from "../cli-contracts/lifecycle-alias-contracts.js";
 import { resolveDispatchedLifecycleAction, selectedLifecycleActions } from "../extension/lifecycle-action.js";
 import { readRuntimeString, readRuntimeTarget } from "../runtime-input.js";
+import { statsCommandOptionsFromRuntime } from "../runtime-stats-options.js";
 import { resolveFilesActionRoute } from "./files-route.js";
+
+type ParameterRecord = Record<string, unknown>;
 
 /** What the dispatcher hands to the handler of an action. */
 export interface ActionCall {
   /** Parameters beside the options, as the caller gave them. */
-  args: Readonly<Record<string, unknown>>;
+  args: ParameterRecord;
   /** Options as the handler receives them. */
-  options: Readonly<Record<string, unknown>>;
+  options: ParameterRecord;
 }
 
 /** The command line an action call stands for. */
@@ -25,101 +30,112 @@ export interface ActionCommand {
   /** Its operands, in the order of the command line. */
   operands: string[];
   /** Its options by handler key. */
-  options: Record<string, unknown>;
+  options: ParameterRecord;
   /** The command with the verb it runs, for messages. */
   name: string;
 }
 
-/** Reads the first of the named parameters that is given. */
-type ReadParameter = (...keys: string[]) => string | undefined;
-
-/** The words of one action: more of its name, and the operands. The first operand is its verb, when it has one. */
-interface ActionWords {
+/** Where one action differs from a command of the same name that reads nothing but its options. */
+interface ActionReading {
   command?: string;
-  operands: Array<string | undefined>;
+  operands?: Array<string | undefined>;
+  options?: ParameterRecord;
   verb?: string;
 }
 
-/** Actions whose handler reads one record, with the options over the parameters beside them. Every other handler reads the parameters first. */
-const OPTIONS_FIRST: ReadonlySet<string> = new Set(["assurance", "graph", "merge", "workspace"]);
-
-/** The action of a package command: a flag that selects it stands beside the target, and else the target names it. */
-function packageWords({ args, options }: ActionCall): ActionWords {
-  const target = readRuntimeTarget(args, options);
-  const verb = resolveDispatchedLifecycleAction(target, options);
-  const byFlag = verb === undefined || selectedLifecycleActions(options).length > 0;
-  return { command: "package", operands: [verb, byFlag ? target : undefined], verb };
+/** A text parameter of a handler that looks beside the options first. */
+function readBesideFirst({ args, options }: ActionCall, key: string): string | undefined {
+  return readRuntimeString(args, key) ?? readRuntimeString(options, key);
 }
 
-/** An action with a verb and nothing behind it that decides what is written. */
-const withVerb = (read: ReadParameter): ActionWords => {
-  const verb = read("subcommand");
+/** The switches a handler turns on from either place, over the options it receives. */
+function withEitherSwitch({ args, options }: ActionCall, ...keys: string[]): ParameterRecord {
+  return { ...options, ...Object.fromEntries(keys.map((key) => [key, args[key] === true || options[key] === true ? true : undefined])) };
+}
+
+/** An action whose handler reads its verb beside the options first. */
+const readVerb = (call: ActionCall): ActionReading => {
+  const verb = readBesideFirst(call, "subcommand");
   return { operands: [verb], verb };
 };
 
-/** The words of the actions whose operands decide what is written, or where. */
-const ACTION_WORDS: Readonly<Record<string, (read: ReadParameter, call: ActionCall) => ActionWords>> = {
-  assurance: (read) => {
-    const verb = read("subcommand") ?? read("assuranceAction") ?? read("operation");
-    return { operands: [verb], verb };
-  },
-  config: (read) => {
-    const [key, verb] = [read("key"), read("configAction") ?? read("action")];
-    return { operands: [read("scope") ?? defaultConfigScope(key), verb, key], verb };
-  },
-  extension: (_, call) => packageWords(call),
-  files: (_, { options }) => ({ command: { discover: "files discover", link: "files", lookup: "files lookup" }[resolveFilesActionRoute(options)], operands: [] }),
-  "files-discover": () => ({ command: "files discover", operands: [] }),
-  "files-lookup": () => ({ command: "files lookup", operands: [] }),
-  focus: (_, { args }) => ({ operands: [readRuntimeString(args, "id")] }),
-  init: (_, { args }) => ({ operands: [readRuntimeString(args, "prefix")] }),
-  install: (_, { args, options }) => ({ operands: [readRuntimeTarget(args, options)] }),
-  "item-reopen": () => ({ command: "item reopen", operands: [] }),
-  merge: (read) => {
-    const verb = read("subcommand");
-    return { operands: [verb, read("artifact"), read("basePath"), read("oursPath")], verb };
-  },
-  package: (_, call) => packageWords(call),
-  plan: withVerb,
-  profile: withVerb,
-  schema: withVerb,
-  workspace: (read) => {
-    const verb = read("snapshotAction") ?? read("snapshot_action");
-    return { command: `workspace ${read("subcommand")}`, operands: [verb], verb };
-  },
-};
-
-/**
- * One parameter as an option of the command. A switch beside the options is none a
- * handler reads, so it can add a write but never takes one away. A document stays
- * readable for the declaration that looks into it.
- */
-function optionValue(value: unknown, isOption: boolean): unknown {
-  if (value === true && !isOption) return "true";
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? JSON.stringify(value) : value;
+/** The options a package command reads: `scope` selects the global folder as well as the switch, and only the CLI writes `output`. */
+function packageOptions({ options }: ActionCall): ParameterRecord {
+  const read = Object.fromEntries(Object.entries(options).filter(([key]) => !LIFECYCLE_CLI_ONLY_KEYS.has(key)));
+  return options.scope === "global" ? { ...read, global: true } : read;
 }
 
-/** Whether a key only repeats an option in snake case. The handler reads the option, which the dispatcher set from both. */
-function repeatsOption(key: string, options: Readonly<Record<string, unknown>>): boolean {
-  const camelCase = key.replaceAll(/_([a-z])/gu, (_, letter: string) => letter.toUpperCase());
-  return camelCase !== key && Object.hasOwn(options, camelCase);
+/** A package command: a flag that selects its action stands beside the target, and else the target names it. */
+const readPackageCommand = (call: ActionCall): ActionReading => {
+  const target = readRuntimeTarget(call.args, call.options);
+  const verb = resolveDispatchedLifecycleAction(target, call.options);
+  // Without an action the handler refuses the call, so its target says nothing about a write.
+  const operand = verb !== undefined && selectedLifecycleActions(call.options).length > 0 ? target : undefined;
+  return { command: "package", operands: [verb, operand], options: packageOptions(call), verb };
+};
+
+/** A package command that is an action of its own. */
+const readTarget = (call: ActionCall): ActionReading => ({ operands: [readRuntimeTarget(call.args, call.options)], options: packageOptions(call) });
+
+/** The merge driver writes to `outputPath`, whose flag is `--output`, and without one to its own side. */
+const readMerge = (input: ParameterRecord): ActionReading => {
+  const verb = readRuntimeString(input, "subcommand");
+  const output = readRuntimeString(input, "outputPath") ?? readRuntimeString(input, "output");
+  return { operands: [verb, ...["artifact", "basePath", "oursPath"].map((key) => readRuntimeString(input, key))], options: { ...input, output }, verb };
+};
+
+const readWorkspace = (input: ParameterRecord): ActionReading => {
+  const verb = readRuntimeString(input, "snapshotAction") ?? readRuntimeString(input, "snapshot_action");
+  return { command: `workspace ${readRuntimeString(input, "subcommand")}`, operands: [verb], options: input, verb };
+};
+
+/** A handler that reads one record, with the options over the parameters beside them. */
+const merged = (read: (input: ParameterRecord) => ActionReading) => ({ args, options }: ActionCall): ActionReading => read({ ...args, ...options });
+
+/** The actions that read more than their options, or run under another name. */
+const ACTION_READINGS: Readonly<Record<string, (call: ActionCall) => ActionReading>> = {
+  assurance: merged((input) => {
+    const verb = ["subcommand", "assuranceAction", "operation"].map((key) => readRuntimeString(input, key)).find((value) => value !== undefined);
+    return { operands: [verb], options: input, verb };
+  }),
+  config: (call) => {
+    const key = readBesideFirst(call, "key");
+    const verb = readBesideFirst(call, "configAction") ?? readRuntimeString(call.options, "action");
+    return { operands: [readBesideFirst(call, "scope") ?? defaultConfigScope(key), verb, key], verb };
+  },
+  extension: readPackageCommand,
+  files: ({ options }) => ({ command: { discover: "files discover", link: "files", lookup: "files lookup" }[resolveFilesActionRoute(options)] }),
+  "files-discover": () => ({ command: "files discover" }),
+  "files-lookup": () => ({ command: "files lookup" }),
+  focus: (call) => ({ operands: [readRuntimeString(call.args, "id")], options: withEitherSwitch(call, "clear") }),
+  graph: merged((input) => ({ options: input })),
+  init: ({ args }) => ({ operands: [readRuntimeString(args, "prefix")] }),
+  install: readTarget,
+  "item-reopen": () => ({ command: "item reopen" }),
+  merge: merged(readMerge),
+  package: readPackageCommand,
+  plan: readVerb,
+  profile: readVerb,
+  schema: (call) => ({ ...readVerb(call), options: withEitherSwitch(call, "apply", "infer") }),
+  // The command line gives a measurement inside a document.
+  stats: ({ options }) => ({ options: { analytics: JSON.stringify({ observe: statsCommandOptionsFromRuntime(options).observe }) } }),
+  upgrade: readTarget,
+  workspace: merged(readWorkspace),
+};
+
+/** Leave out a second spelling in snake case of an option that is there; the dispatcher read it, and the handler does not. */
+function withoutTwins(options: ParameterRecord): ParameterRecord {
+  const camelCase = (key: string) => key.replaceAll(/_([a-z])/gu, (_, letter: string) => letter.toUpperCase());
+  return Object.fromEntries(Object.entries(options).filter(([key]) => camelCase(key) === key || !Object.hasOwn(options, camelCase(key))));
 }
 
 /** The command line a call of an action stands for. */
 export function describeActionCommand(action: string, call: ActionCall): ActionCommand {
-  const { args, options } = call;
-  const sources = OPTIONS_FIRST.has(action) ? [options, args] : [args, options];
-  const read: ReadParameter = (...keys) => keys.flatMap((key) => sources.map((source) => readRuntimeString(source, key))).find((value) => value !== undefined);
-  const { command = action, operands, verb } = ACTION_WORDS[action]?.(read, call) ?? { operands: [] };
-  const given = Object.entries({ ...args, ...options })
-    .filter(([key]) => !["action", "cwd", "options", "path"].includes(key) && !repeatsOption(key, options))
-    .map(([key, value]) => [key, optionValue(value, Object.hasOwn(options, key))]);
-  // The merge driver writes to `outputPath`, whose flag is `--output`.
-  const output = action === "merge" ? read("outputPath") ?? read("output") : undefined;
+  const { command = action, operands = [], options = call.options, verb } = ACTION_READINGS[action]?.(call) ?? {};
   return {
     command,
     operands: operands.filter((operand) => operand !== undefined),
-    options: { ...Object.fromEntries(given), ...(output === undefined ? {} : { output }) },
+    options: withoutTwins(options),
     name: verb === undefined ? command : `${command} ${verb}`,
   };
 }

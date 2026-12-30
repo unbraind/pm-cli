@@ -26,6 +26,7 @@ const trackerOf = (project: string) => path.join(project, ".agents", "pm");
 const PROBE = `export default { activate(api) {
   const write = ({ sdk }) => sdk.client.create({ type: "Task", title: "from the package" });
   api.registerCommand({ name: "probe declared", description: "Report", read_only: true, run: () => ({ ok: true }) });
+  api.registerCommand({ name: "probe rows", description: "Rows", read_output: { row_keys: ["items"] }, run: () => ({ items: [] }) });
   api.registerCommand({ name: "probe undeclared", description: "Report", run: () => ({ ok: true }) });
   api.registerCommand({ name: "probe untrue", description: "Report", read_only: true, run: write });
 } };
@@ -118,7 +119,7 @@ const WRITES: Readonly<Record<string, Call[]>> = {
   restore: [{ id: "t-one", target: "1" }],
   schema: [{ subcommand: "add-type", name: "Hello" }],
   "start-task": [{ id: "t-one" }],
-  stats: [{ options: { analytics: { observe: [{ name: "x" }] } } }],
+  stats: [{ options: { observe: ["latency=1"] } }],
   test: [{ id: "t-one", options: { add: ["command=node -v"] } }],
   "test-all": [{}],
   update: [{ id: "t-one", options: { title: "x" } }],
@@ -134,7 +135,7 @@ const READS: Readonly<Record<string, Call[]>> = {
   aggregate: [{ options: { groupBy: "status" } }],
   assurance: [{ subcommand: "list", options: { kind: "gate" } }],
   comments: [{ id: "t-one" }],
-  config: [{ scope: "project", configAction: "get", key: "id-prefix" }],
+  config: [{ scope: "project", configAction: "get", key: "id-prefix" }, { scope: "project", options: { action: "get", key: "id-prefix" } }],
   context: [{}],
   contracts: [{ options: { summary: true } }],
   delete: [{ id: "t-one", options: { dryRun: true } }, { id: "t-one", dryRun: true }, { id: "t-one", options: { dry_run: true } }],
@@ -155,7 +156,8 @@ const READS: Readonly<Record<string, Call[]>> = {
   list: [{}],
   next: [{}],
   notes: [{ id: "t-one" }],
-  package: [{ options: { explore: true } }, { target: "catalog" }],
+  // The client returns a description; only the command line writes it to a file.
+  package: [{ options: { explore: true } }, { target: "catalog" }, { target: "probe", options: { describe: true, output: "description.json" } }],
   profile: [{ subcommand: "list" }, { subcommand: "apply", name: "agile", options: { dryRun: true } }],
   schema: [{ subcommand: "list" }],
   search: [{ query: "First" }],
@@ -251,6 +253,7 @@ describe("an SDK client of an older pm in a pinned project", () => {
     const before = await filesOf(pinned);
     const client = new PmClient({ pmRoot: trackerOf(pinned), cwd: pinned });
     await expect(client.run("probe-declared" as never)).resolves.toMatchObject({ ok: true });
+    await expect(client.run("probe-rows" as never)).resolves.toMatchObject({ items: [] });
     await expect(client.run("probe-undeclared" as never)).rejects.toMatchObject(refusal);
     await expect(client.run("probe-untrue" as never)).rejects.toMatchObject(refusal);
     expect(await filesOf(pinned)).toEqual(before);
@@ -279,6 +282,7 @@ describe("the MCP server of an older pm in a pinned project", () => {
     const calls: Array<[string, Call]> = [
       ["pm_get", { id: "t-one" }],
       ["pm_list", {}],
+      ["pm_discover", { query: "list" }],
       ["pm_mutate", { dryRun: true, mutations: [{ op: "update", id: "t-two", options: { title: "x" } }] }],
     ];
     for (const [tool, args] of calls) {

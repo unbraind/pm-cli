@@ -112,6 +112,24 @@ describe("extension install copy containment", () => {
     expect(await Promise.all(["absolute/tool.js", "lib/named", "itself/lib/tool.js"].map((name) => readFile(path.join(installed, name), "utf8")))).toEqual(["tool\n", "tool\n", "tool\n"]);
   });
 
+  it.runIf(process.platform !== "win32")("keeps a link whose target the copy does not hold", async () => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "pm-extension-copy-partial-")));
+    tempRoots.push(root);
+    const [source, destination] = [path.join(root, "source"), path.join(root, "installed")];
+    await mkdir(source);
+    await writeFile(path.join(source, "left-out"), "x");
+    await symlink(path.join(source, "left-out"), path.join(source, "kept"));
+    await symlink(path.join(source, "missing"), path.join(source, "dangling"));
+    // As with another spelling of an excluded name, where the file system ignores case: the filter lets it pass.
+    const partial = async (...args: Parameters<typeof cp>) => {
+      await cp(...args);
+      await rm(path.join(destination, "left-out"));
+    };
+    await _testOnly.copyExtensionDirectoryWithoutSelfNesting(source, destination, partial as typeof cp);
+    expect(await readFile(path.join(destination, "kept"), "utf8")).toBe("x");
+    expect(await readlink(path.join(destination, "dangling"))).toBe("missing");
+  });
+
   it.runIf(process.platform !== "win32")("keeps every link as it is through the backup of an install and its rollback", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "pm-extension-backup-links-"));
     tempRoots.push(root);

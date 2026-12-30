@@ -192,6 +192,9 @@ const copyKeepingInnerLinks = async (
     if (path.isAbsolute(text) && path.normalize(text) !== text) continue;
     const target = path.isAbsolute(text) ? await locateInPackage(source, text) : path.resolve(path.dirname(link), text);
     if (target === undefined || !isPathWithinDirectory(source, target) || !includes(target)) continue;
+    // A name can lead to something the copy left out in another spelling, where the file system ignores case.
+    const inCopy = path.join(destination, path.relative(source, target));
+    if (await fs.lstat(target).then(() => true, () => false) && !(await fs.lstat(inCopy).then(() => true, () => false))) continue;
     const copied = path.join(destination, path.relative(source, link));
     await fs.rm(copied);
     // The copy has the shape of the source, so a relative link means the same in it as it stands.

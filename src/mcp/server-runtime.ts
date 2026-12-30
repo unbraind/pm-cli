@@ -348,6 +348,8 @@ function detectUnexpectedTopLevelKeys(
 const HANDLERS: Record<string, ToolHandler> = {
   pm_run: (args) => runMcpAction(args as PmActionInput),
   pm_discover: async (args) => {
+    // Discovery runs no action, and it reads the contracts of the workspace all the same.
+    admitTracker(resolvePmRoot(typeof args.cwd === "string" ? args.cwd : process.cwd(), typeof args.path === "string" ? args.path : undefined), { writes: false });
     const surface = await resolveMcpToolSurface(TOOLS, args);
     const cursorIntegrityKey = resolveMcpDiscoveryCursorIntegrityKey();
     const discoveryOptions = parsePmToolDiscoveryOptions(args);
