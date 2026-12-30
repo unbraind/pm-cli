@@ -21,6 +21,10 @@
 
 - Windows: a delete-pending lock read counts as an expired lock, so a bounded wait refuses with stale_lock_requires_override instead of waiting ([pm-rv1syq](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-rv1syq.toon))
 
+### Security
+
+- Adopt tar 8.2.3 and minimatch 11.0.25+ for GHSA-q375-c72j-q2hj and GHSA-p9q2-3w37-w9wr before they block the 2026-12-30 cut ([pm-advisories-2026-12-30](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/chores/pm-advisories-2026-12-30.toon))
+
 ## 2026.12.29 - 2026-12-29
 
 ### Changed (SDK contract)

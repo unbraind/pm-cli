@@ -1,0 +1,52 @@
+id: pm-advisories-2026-12-30
+title: Adopt tar 8.2.3 and minimatch 11.0.25+ for GHSA-q375-c72j-q2hj and GHSA-p9q2-3w37-w9wr before they block the 2026-12-30 cut
+description: "Two advisories were published on 2026-12-30 between 00:37Z and 00:41Z. The dependency advisory gate refuses tar 8.1.12 and minimatch 11.0.10 in the lockfile, so main can release nothing until both move."
+type: Chore
+status: closed
+priority: 0
+tags[4]: "area:release",dependencies,security,supply-chain
+created_at: "2026-12-30T01:59:16.862Z"
+updated_at: "2026-12-30T02:11:03.254Z"
+closed_at: "2026-12-30T01:59:25.688Z"
+completed_at: "2026-12-30T01:59:25.688Z"
+author: "harness:claude-code"
+estimated_minutes: 40
+acceptance_criteria: "The advisory gate passes on the lockfile; tar resolves to 8.2.3 in pnpm-lock.yaml and runtime-dependencies.json, minimatch to 11.0.25 or later; the installer and archive specs pass; no cooldown exclusion is needed"
+parent: pm-qwoy
+risk: low
+confidence: 95
+resolution: tar is pinned to 8.2.3 and the minimatch override floor is 11.0.25; the lockfile holds minimatch 11.0.30. docs/DEVELOPMENT_DEPENDENCY_SECURITY.md records both advisories and why tar skips 8.2.1.
+expected_result: "The dependency advisory gate accepts the lockfile, so main can release again"
+actual_result: The gate passes; 886 specs of the installer and the archive reader pass with tar 8.2.3; the package artifact and cooldown gates pass
+dependencies[4]{id,kind,created_at,author,source_kind,author_source}:
+  pm-6ixn,implements,"2026-12-30T01:59:16.862Z","harness:claude-code","cli:create:dep",detected
+  pm-tejw3p,related,"2026-12-30T01:59:16.862Z","harness:claude-code","cli:create:dep",detected
+  pm-tiwlde,related,"2026-12-30T01:59:16.862Z","harness:claude-code","cli:create:dep",detected
+  pm-ifrtau,related,"2026-12-30T02:05:32.049Z","harness:claude-code","cli:update:dep",detected
+comments[2]{created_at,author,text}:
+  "2026-12-30T01:59:16.862Z","harness:claude-code","Duplicate check on 2026-12-30: searched for both advisory ids, tar and minimatch in all statuses. pm-tejw3p and pm-tiwlde are the earlier advisories of the same packages."
+  "2026-12-30T02:11:03.254Z","harness:claude-code","The override floor of brace-expansion rises from 5.0.12 to 5.1.6 in the same change: minimatch 11.0.30 declares ^5.1.6, and the older floor kept the lockfile below it. pm-ifrtau now names this record among the waivers it replaces before 2027-03-30."
+files[4]:
+  - path: pnpm-workspace.yaml
+    scope: project
+    note: minimatch override floor
+  - path: package.json
+    scope: project
+    note: tar pin
+  - path: runtime-dependencies.json
+    scope: project
+    note: runtime lock
+  - path: pnpm-lock.yaml
+    scope: project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/release/dependency-advisories/gate.mjs,project,240,"harness:claude-code","2026-12-30T01:59:16.862Z",local_mutation,fix/advisories-2026-12-30
+docs[1]{path,scope}:
+  docs/DEVELOPMENT_DEPENDENCY_SECURITY.md,project
+close_reason: Both dependencies moved to fixed versions and the advisory gate passes
+escape_class: scanner_finding
+gate_evidence:
+  disposition: explicit_waiver
+  owner: pm-advisories-2026-12-30
+  waiver_reason: "No gate changed. The dependency advisory gate already refused both versions (tar 8.1.12 and minimatch 11.0.10) within an hour and a half of publication, and it passes with the new versions. The evidence vocabulary has no disposition for an existing gate that held; pm-ifrtau adds one."
+  waiver_expires_at: "2027-03-30T00:00:00.000Z"
+body: "GHSA-q375-c72j-q2hj (low): tar up to 8.2.0 packs a path with a Windows drive root although preservePaths is off. tar is a runtime dependency. pm uses only Parser and extract (src/sdk/extension/install-sources.ts), never the packer, so no released version is affected.\n\nGHSA-p9q2-3w37-w9wr (medium): minimatch 11 before 11.0.25 compiles some patterns in more than linear time. Only ESLint and Stryker use it here.\n\ntar moves to 8.2.3 and not to the first fixed 8.2.1: from 8.2.0 on it creates new files with O_EXCL, which on Windows follows a link that leads to nothing and creates its target. 8.2.3 leaves the flag out there. This was read from the difference of the published packages."
