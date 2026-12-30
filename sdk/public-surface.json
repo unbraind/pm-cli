@@ -4027,13 +4027,15 @@
     {
       "changes": [
         "signature ./sdk:HistoryRepairResult",
+        "signature ./sdk:HistoryStreamPolicyManyParams",
+        "signature ./sdk:HistoryStreamPolicyParams",
         "signature ./sdk:RestoreResult",
         "signature ./sdk/core:RestoreResult",
         "signature ./sdk/runtime:HistoryRepairResult",
         "signature ./sdk/runtime:RestoreResult"
       ],
-      "package_version": "2026.12.29",
-      "reason": "HistoryRepairResult and RestoreResult gain the optional workspace_documents, present only for the id _workspace; every existing field keeps its type (pm-gh1944)"
+      "package_version": "2026.12.30",
+      "reason": "HistoryRepairResult and RestoreResult gain the optional workspace_documents, present only for the id _workspace (pm-gh1944); HistoryStreamPolicyParams and HistoryStreamPolicyManyParams gain the optional isPreview (pm-flat-preview-writes); every existing field keeps its type"
     }
   ],
   "entrypoints": {
@@ -11904,13 +11906,13 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "HistoryStreamPolicyManyParams",
-          "signature": "export interface HistoryStreamPolicyManyParams { pmRoot: string; settings: PmSettings; itemIds: string[]; commandLabel: string; }"
+          "signature": "export interface HistoryStreamPolicyManyParams { isPreview?: boolean; pmRoot: string; settings: PmSettings; itemIds: string[]; commandLabel: string; }"
         },
         {
           "classification": "advanced_export",
           "kind": "interface",
           "name": "HistoryStreamPolicyParams",
-          "signature": "export interface HistoryStreamPolicyParams { pmRoot: string; settings: PmSettings; itemId: string; commandLabel: string; }"
+          "signature": "export interface HistoryStreamPolicyParams { isPreview?: boolean; pmRoot: string; settings: PmSettings; itemId: string; commandLabel: string; }"
         },
         {
           "classification": "advanced_export",

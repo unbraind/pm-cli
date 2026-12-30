@@ -3532,6 +3532,24 @@ function lifecycleReadOutputOptions(action: string, args: Record<string, unknown
   return (action === "package" || action === "extension") && target !== undefined ? { ...options, target } : options;
 }
 
+/**
+ * Refuse a call that would write something else than it asks for: an unknown or
+ * misplaced option, a bulk selection wider than its filters, or a preview its command
+ * does not have. The checks are loaded only for the actions they judge.
+ */
+async function admitNativeAction(action: string, args: Record<string, unknown>, options: Record<string, unknown>, pmPath: string | undefined): Promise<void> {
+  if (["create", "update", "update-many", "close-many"].includes(action)) {
+    const { assertBulkSelection, assertNativeMutationOptions, assertNativeUpdateManyOptions } = await import("./runtime/mutation-admission.js");
+    if (action === "create" || action === "update") await assertNativeMutationOptions(action, args, options, pmPath, HOISTED_ACTION_OPTION_KEYS[action]!);
+    else if (action === "update-many") await assertNativeUpdateManyOptions(args, options, pmPath);
+    else await assertBulkSelection("close-many", args, options, pmPath);
+  }
+  if (options.dryRun === true) {
+    const { assertPreviewIsHonoured } = await import("./runtime/preview-admission.js");
+    assertPreviewIsHonoured(action, { ...args, ...options });
+  }
+}
+
 /** Normalize transport options, dispatch the SDK or extension action, and finalize read projections. Detached attestations return complete proof data without lossy projection. */
 /** Admit native mutations lazily, then dispatch through the core or extension handler. */
 async function dispatchAction(
@@ -3547,14 +3565,7 @@ async function dispatchAction(
   Reflect.set(options, DISPATCH_NATIVE_HANDLER_RUNS, handler !== undefined);
   // An agent reads an MCP answer; every other caller of the dispatcher is a program, whose reads are not cut unasked.
   if (!isMcpMutationTransportInput(args)) Reflect.set(options, READ_CALLED_BY_PROGRAM, true);
-  if (action === "create" || action === "update") {
-    const { assertNativeMutationOptions } = await import("./runtime/mutation-admission.js");
-    await assertNativeMutationOptions(action, args, options, global.path, HOISTED_ACTION_OPTION_KEYS[action]!);
-  }
-  if (action === "update-many") {
-    const { assertNativeUpdateManyOptions } = await import("./runtime/mutation-admission.js");
-    await assertNativeUpdateManyOptions(args, options, global.path);
-  }
+  if (handler !== undefined) await admitNativeAction(action, args, options, global.path);
   const extensionCommand = handler ? undefined : resolveActiveExtensionActionCommand(action, activeExtensions);
   const readCommand = extensionCommand === undefined ? action : `extension:${extensionCommand}`;
   validateReadOutputOptions(readCommand, lifecycleReadOutputOptions(action, args, options));

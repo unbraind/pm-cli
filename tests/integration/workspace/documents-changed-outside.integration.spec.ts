@@ -1,7 +1,8 @@
 /** Settling a workspace document that was changed outside pm (GH-1944). */
-import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as fsUtils from "../../../src/core/fs/fs-utils.js";
 import * as historyModule from "../../../src/core/history/history.js";
 import { appendWorkspaceAuditEvent, getWorkspaceHistoryPath, inspectWorkspaceHistoryState, writeWorkspaceJsonWithHistory } from "../../../src/core/history/workspace-history.js";
 import { clearSettingsReadCache } from "../../../src/core/store/settings-read-cache.js";
@@ -116,6 +117,8 @@ describe("a workspace document changed outside pm", () => {
     ["schema/policies.json", { version: 1, enforcement: "advise", policies: [] }, { version: 1, enforcement: "advise", policies: "none" }, { version: 1, enforcement: "refuse", policies: [] }],
     ["improvement-ledger.json", { format_version: 1, observations: [] }, { format_version: 1, observations: {} }, undefined],
     ["templates/example.json", { name: "example", created_at: "2026-01-01T00:00:00.000Z", updated_at: "2026-01-01T00:00:00.000Z", options: { title: "x" } }, { name: "example", options: [] }, undefined],
+    ["schema/fields.json", { fields: [] }, { fields: "none" }, undefined],
+    ["schema/workflows.json", { workflow: {} }, [], undefined],
     ["extension-migrations.json", { version: 1, updated_at: "", entries: [] }, null, undefined],
     ["assurance.json", { version: 1, measurements: [], assertions: [], gates: [], bundles: [] }, { version: 9 }, undefined],
   ])("is judged by the reader of %s", async (documentPath, valid, invalid, edited) => {
@@ -210,6 +213,74 @@ describe("a workspace document changed outside pm", () => {
       expect(await readFile(file, "utf8")).toBe(before);
       await release();
       expect((await runRestore("_workspace", "1", {}, global)).changed_fields).toEqual(["settings.json"]);
+    });
+  });
+
+  it("is left out with a byte order mark, and a policy file above the limit of its reader", async () => {
+    await withTracker(async ({ pmPath, file, global }) => {
+      await writeFile(file, `\ufeff${JSON.stringify({ author_default: "x" })}`);
+      const policies = path.join(pmPath, "schema", "policies.json");
+      await mkdir(path.dirname(policies), { recursive: true });
+      await writeWorkspaceJsonWithHistory({ ...common(pmPath), filePath: policies, raw: '{"version":1,"enforcement":"advise","policies":[]}' });
+      await writeFile(policies, `{"version":1,"enforcement":"refuse","policies":[]}${" ".repeat(1_048_576)}`);
+      expect((await runHistoryRepair("_workspace", {}, global)).workspace_documents).toEqual({ documents: [], missing: [], unusable: ["schema/policies.json", "settings.json"] });
+    });
+  });
+
+  it("comes back in a size its reader takes", async () => {
+    await withTracker(async ({ pmPath, global }) => {
+      const file = path.join(pmPath, "schema", "policies.json");
+      await mkdir(path.dirname(file), { recursive: true });
+      const raw = JSON.stringify({ version: 1, enforcement: "advise", policies: Array.from({ length: 120 }, (_, index) => ({ id: `p${index}`, authors: Array.from({ length: 64 }, (_name, author) => `${author}`.padEnd(120, "a")) })) });
+      await writeWorkspaceJsonWithHistory({ ...common(pmPath), filePath: file, raw });
+      await rm(file);
+      await runRestore("_workspace", "3", {}, global);
+      expect((await readFile(file, "utf8")).trim()).toBe(raw);
+      expect(Buffer.byteLength(JSON.stringify(JSON.parse(raw), null, 2))).toBeGreaterThan(1_000_000);
+    });
+  });
+
+  it("comes back as settings.json when that file is gone", async () => {
+    await withTracker(async ({ file, global, stored }) => {
+      await rm(file);
+      expect((await runRestore("_workspace", "2", {}, global)).changed_fields).toEqual(["settings.json"]);
+      expect(await stored()).toMatchObject({ author_default: "second" });
+      await expect(runRestore("pm-none", "1", {}, { path: path.join(path.dirname(file), "elsewhere") })).rejects.toThrow("Tracker is not initialized");
+    });
+  });
+
+  it("keeps a readable history when only a part of the event could be written", async () => {
+    await withTracker(async ({ pmPath, global, edit, events }) => {
+      await edit({ author_default: "by hand" });
+      const before = await events();
+      const probe = await open(getWorkspaceHistoryPath(pmPath), "r");
+      const handles = Object.getPrototypeOf(probe) as typeof probe;
+      await probe.close();
+      const { writeFile: writeWhole } = handles;
+      vi.spyOn(handles, "writeFile").mockImplementation(async function (this: typeof probe, data, ...rest) {
+        if (!String(data).includes('"op":"history_repair"')) return writeWhole.call(this, data, ...rest);
+        await this.write(String(data).slice(0, 20));
+        throw new Error("ENOSPC");
+      });
+      await expect(runHistoryRepair("_workspace", {}, global)).rejects.toThrow("ENOSPC");
+      vi.restoreAllMocks();
+      expect(await events()).toEqual(before);
+      expect((await runHistoryRepair("_workspace", {}, global)).changed).toBe(true);
+      expect((await inspectWorkspaceHistoryState(pmPath)).ok).toBe(true);
+    });
+  });
+
+  it("names the documents a failed restore could not put back", async () => {
+    await withTracker(async ({ file, global, edit }) => {
+      await edit({ author_default: "by hand" });
+      const write = fsUtils.writeFileAtomic;
+      let writes = 0;
+      vi.spyOn(fsUtils, "writeFileAtomic").mockImplementation(async (...args) => {
+        if (args[0] === file && (writes += 1) > 1) throw new Error("disk full");
+        return write(...args);
+      });
+      vi.spyOn(historyModule, "appendHistoryEntry").mockRejectedValueOnce(new Error("no space for the event"));
+      await expect(runRestore("_workspace", "1", {}, global)).rejects.toThrow("no space for the event. These documents could not be put back: settings.json.");
     });
   });
 

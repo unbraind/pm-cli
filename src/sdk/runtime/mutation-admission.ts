@@ -8,6 +8,8 @@ import { levenshteinDistanceWithinLimit } from "../../core/shared/levenshtein.js
 import { declaredMutationOptionKeys, OUTPUT_OPTION_KEYS } from "../cli-contracts/mutation-option-keys.js";
 import { LIST_COMMANDER_STRING_OPTION_CONTRACTS } from "../cli-contracts/commander-types.js";
 import { LIST_FILTER_FLAG_CONTRACTS } from "../cli-contracts/flag-contracts.js";
+import { BULK_FLAG_FILTERS, BULK_VALUE_FILTERS, isActiveFlag } from "../query/bulk-filters.js";
+import { LIST_BOOLEAN_FILTER_KEYS, LIST_VALUE_FILTER_KEYS } from "../query/list-filter-shared.js";
 import { isMcpMutationTransportInput, isRuntimeRecord, UPDATE_MANY_FLAT_CONTROL_KEYS } from "../runtime-input.js";
 
 /** Refuse a key with a bounded nearest-name hint and an explicit no-write guarantee. */
@@ -28,6 +30,9 @@ function assertOptionsRecord(rawOptions: unknown): asserts rawOptions is Record<
     throw new PmCliError("Mutation options must be an object. No changes were made.", 2, { code: "invalid_argument_value", changed: false });
   }
 }
+
+/** The two actions that change every item of a selection. */
+type BulkAction = "close-many" | "update-many";
 
 type RuntimeFieldAdmissionCommand = "create" | "update" | "update_many" | "list";
 
@@ -86,12 +91,12 @@ const LIST_COMMAND_ONLY_KEYS = new Map([
 const PLANNER_CLEARED_LIST_KEYS = ["compact", "brief", "fields", "includeBody", "full"];
 
 /** Refuse a cleared projection key that a runtime schema field reads as its list filter: the filter would not be applied. */
-async function refuseClearedRuntimeFilters(list: Record<string, unknown>, pmRoot: string | undefined): Promise<void> {
+async function refuseClearedRuntimeFilters(action: BulkAction, list: Record<string, unknown>, pmRoot: string | undefined): Promise<void> {
   const cleared = PLANNER_CLEARED_LIST_KEYS.filter((key) => Object.hasOwn(list, key));
   if (cleared.length === 0) return;
   const runtime = await runtimeFieldOptionReader("list", pmRoot);
   for (const key of cleared) {
-    if (runtime.reads(key)) refuseUnread(`update-many "list.${key}" is not read beside this selection.`, `list.${key}`, "The bulk selection clears this list option, so the schema field's filter under that name is not applied; select the rows another way.");
+    if (runtime.reads(key)) refuseUnread(`${action} "list.${key}" is not read beside this selection.`, `list.${key}`, "The bulk selection clears this list option, so the schema field's filter under that name is not applied; select the rows another way.");
   }
 }
 
@@ -130,13 +135,42 @@ function updateManyFieldKeys(): Set<string> {
  * A container that is present but no record would be read as absent: an unfiltered selection, or
  * no nested fields. A null is left to the typed-null rule, which names it.
  */
-function assertBulkContainers(options: Record<string, unknown>): void {
+function assertBulkContainers(action: BulkAction, options: Record<string, unknown>): void {
   for (const container of ["list", "update"]) {
     const value = options[container];
     if (value !== undefined && value !== null && !isRuntimeRecord(value)) {
-      refuseUnread(`update-many "${container}" must be an object.`, container, `Pass ${container} as an object, or omit it.`, "invalid_mutation_option_value");
+      refuseUnread(`${action} "${container}" must be an object.`, container, `Pass ${container} as an object, or omit it.`, "invalid_mutation_option_value");
     }
   }
+}
+
+/** What a filter takes: a switch, a switch the option types of the SDK allow as text, one text or number, or a list of ids. */
+type FilterKind = "boolean" | "flag" | "text" | "list";
+
+/** Whether the selection reads a value. */
+const FILTER_READERS: Readonly<Record<FilterKind, (value: unknown) => boolean>> = {
+  boolean: (value) => typeof value === "boolean",
+  flag: (value) => typeof value === "boolean" || value === "true" || value === "false",
+  // A text of separators holds no value, for example a status filter of ",".
+  text: (value) => (typeof value === "string" && /[^\s,]/u.test(value)) || (typeof value === "number" && Number.isFinite(value)),
+  list: () => true,
+};
+const FILTER_ADVICE: Readonly<Record<FilterKind, string>> = { boolean: "true, or leave it out", flag: "true, or leave it out", text: "one text", list: "a list of ids" };
+
+/** Refuse a filter value the selection would drop; ids are judged where they are read. */
+function assertFilterValue(action: BulkAction, key: string, value: unknown, kind: FilterKind): void {
+  if (value === undefined || value === null || FILTER_READERS[kind](value)) return;
+  refuseUnread(`${action} cannot read the value of "${key}".`, key, `Pass ${key} as ${FILTER_ADVICE[kind]}.`, "bulk_filter_unreadable");
+}
+
+/** What an outer filter of a bulk action takes. */
+const outerFilterKind = (key: string): FilterKind => (key === "ids" ? "list" : BULK_FLAG_FILTERS.includes(key) ? "flag" : "text");
+
+/** Refuse a list record with a value nobody reads, or with a second statement about the status. */
+function assertListValues(action: BulkAction, list: Record<string, unknown>, outerKeys: Set<string>): void {
+  if (list.lifecycleBucket !== undefined && outerKeys.has("filterStatus")) refuseUnread(`${action} does not read "list.lifecycleBucket" beside filterStatus.`, "list.lifecycleBucket", "State the status selection once.");
+  for (const key of LIST_VALUE_FILTER_KEYS) assertFilterValue(action, `list.${key}`, list[key], key === "ids" ? "list" : "text");
+  for (const key of LIST_BOOLEAN_FILTER_KEYS) assertFilterValue(action, `list.${key}`, list[key], "boolean");
 }
 
 /**
@@ -146,19 +180,47 @@ function assertBulkContainers(options: Record<string, unknown>): void {
  * selector, or an option only a list command applies, would otherwise be carried unread
  * and widen the write to every row the remaining selectors match.
  */
-async function assertListRecord(list: Record<string, unknown>, outerKeys: Set<string>, pmRoot: string | undefined): Promise<void> {
-  if (Object.hasOwn(list, "id")) refuseKey("update-many list", "id", new Set(["ids"]));
-  // The planner overwrites the list record's status with filterStatus, so no schema field can claim this key.
-  if (Object.hasOwn(list, "status")) refuseUnread('update-many "list.status" is not read beside this selection.', "list.status", LIST_COMMAND_ONLY_KEYS.get("status")!);
+async function assertListRecord(action: BulkAction, list: Record<string, unknown>, outerKeys: Set<string>, pmRoot: string | undefined): Promise<void> {
+  if (Object.hasOwn(list, "id")) refuseKey(`${action} list`, "id", new Set(["ids"]));
+  // The planner of update-many overwrites the list record's status with filterStatus, so no schema field can claim this key; close-many reads it.
+  if (Object.hasOwn(list, "status") && (action === "update-many" || outerKeys.has("filterStatus"))) refuseUnread(`${action} "list.status" is not read beside this selection.`, "list.status", LIST_COMMAND_ONLY_KEYS.get("status")!);
+  assertListValues(action, list, outerKeys);
   const flat = [...outerKeys].find((key) => FLAT_SELECTION_KEYS.has(key));
-  if (flat !== undefined) refuseUnread(`update-many "${flat}" is not read beside this selection.`, flat, `Put the selection inside list, or drop the list record; a flat "${flat}" beside it is not read.`);
-  await refuseClearedRuntimeFilters(list, pmRoot);
+  if (flat !== undefined) refuseUnread(`${action} "${flat}" is not read beside this selection.`, flat, `Put the selection inside list, or drop the list record; a flat "${flat}" beside it is not read.`);
+  await refuseClearedRuntimeFilters(action, list, pmRoot);
   // A runtime schema field that shares one of the other names is that tracker's list filter and stays accepted.
-  await refuseUndeclaredKeys("update-many list", "list", Object.keys(list), listRecordKeys(), pmRoot, (key, allowed) => {
+  await refuseUndeclaredKeys(`${action} list`, "list", Object.keys(list).filter((key) => action === "update-many" || key !== "status"), listRecordKeys(), pmRoot, (key, allowed) => {
     const required = LIST_COMMAND_ONLY_KEYS.get(key);
-    if (required === undefined) refuseKey("update-many list", key, allowed);
-    refuseUnread(`update-many "list.${key}" is not read beside this selection.`, `list.${key}`, required);
+    if (required === undefined) refuseKey(`${action} list`, key, allowed);
+    refuseUnread(`${action} "list.${key}" is not read beside this selection.`, `list.${key}`, required);
   });
+}
+
+/** Everything that selects rows for a bulk action. */
+const SELECTION_KEYS = new Set([...BULK_VALUE_FILTERS, ...BULK_FLAG_FILTERS, "ids"]);
+const looksLikeFilter = (key: string): boolean => /^filter[A-Z_]/u.test(key);
+
+/**
+ * Refuse a bulk call whose selection would be wider than the caller asked for,
+ * because a filter in it narrows nothing: one beside `options`, one beside a `list`
+ * record, one whose value cannot be read, or an unknown one. Dropped silently, such
+ * a filter closed or changed every other match as well (pm-flat-preview-writes). A
+ * field of the workspace can start with "filter" too, so update-many asks its schema.
+ */
+export async function assertBulkSelection(action: BulkAction, args: Record<string, unknown>, options: Record<string, unknown>, pmRoot: string | undefined): Promise<void> {
+  const given = (source: Record<string, unknown>) => Object.keys(source).filter((key) => source[key] !== undefined && source[key] !== null);
+  const beside = given(args).find((key) => SELECTION_KEYS.has(key) || looksLikeFilter(key) || key === "list");
+  if (beside !== undefined) refuseUnread(`${action} does not read "${beside}" beside its options.`, beside, `Pass it as options.${beside}.`, "bulk_filter_outside_options");
+  assertBulkContainers(action, options);
+  const keys = given(options).filter((key) => SELECTION_KEYS.has(key) || looksLikeFilter(key));
+  // A flag that is off narrows nothing, so it may stand anywhere.
+  const active = new Set(keys.filter((key) => !BULK_FLAG_FILTERS.includes(key) || isActiveFlag(options[key])));
+  if (isRuntimeRecord(options.list)) await assertListRecord(action, options.list, active, pmRoot);
+  for (const key of keys.filter((name) => SELECTION_KEYS.has(name))) assertFilterValue(action, key, options[key], outerFilterKind(key));
+  const known = new Set(SELECTION_KEYS);
+  const unknown = keys.filter((key) => !known.has(key));
+  if (action === "close-many" || isRuntimeRecord(options.update)) for (const key of unknown) refuseKey(action, key, known);
+  await refuseUndeclaredKeys(action, "update_many", unknown, known, pmRoot);
 }
 
 /** Beside a nested update record an outer key selects rows, controls the run or states its attribution. */
@@ -177,13 +239,15 @@ function assertOuterKeysBesideNestedUpdate(outerKeys: Set<string>, controls: Set
  * there (`ids` does) in the flat payload or a nested `list` record, and a nested
  * `update` record carries every field, so beside it an outer key must select rows, control the
  * run or state its attribution. Only a runtime schema field declared for `update_many` is applied
- * by the bulk path, so only those are admitted. MCP retains its declared transport admission.
+ * by the bulk path, so only those are admitted. MCP retains its declared transport admission
+ * for the update fields; its selection is judged like any other.
  */
 export async function assertNativeUpdateManyOptions(
   args: Record<string, unknown>,
   options: Record<string, unknown>,
   pmRoot: string | undefined,
 ): Promise<void> {
+  await assertBulkSelection("update-many", args, options, pmRoot);
   if (isMcpMutationTransportInput(args)) return;
   const rawOptions = args.options;
   assertOptionsRecord(rawOptions);
@@ -191,12 +255,10 @@ export async function assertNativeUpdateManyOptions(
   const controls = new Set([...UPDATE_MANY_FLAT_CONTROL_KEYS, "author", "message", "force", "fullChangedFields", "idOnly", ...OUTPUT_OPTION_KEYS]);
   const everyOption = new Set([...fields, ...controls]);
   // A top-level force is not read by the bulk handler; it is refused with its options.force placement.
-  const topLevel = new Set(["action", "options", "path", "cwd", "author", "noExtensions", "no_extensions", "fullChangedFields", "idOnly", ...OUTPUT_OPTION_KEYS]);
+  const topLevel = new Set(["action", "options", "path", "cwd", "author", "noExtensions", "no_extensions", "fullChangedFields", "idOnly", "dryRun", "dry_run", ...OUTPUT_OPTION_KEYS]);
   for (const key of Object.keys(args)) if (!topLevel.has(key)) refuseKey("update-many", key, everyOption, everyOption.has(key));
   // Only output controls are read under a snake_case spelling; a selection key spelled that way would select nothing.
   const outerKeys = new Set([...Object.keys(rawOptions ?? {}), ...Object.keys(options)].map((key) => (OUTPUT_OPTION_KEYS.includes(camelKey(key)) ? camelKey(key) : key)));
-  assertBulkContainers(options);
-  if (isRuntimeRecord(options.list)) await assertListRecord(options.list, outerKeys, pmRoot);
   if (!isRuntimeRecord(options.update)) {
     await refuseUndeclaredKeys("update-many", "update_many", outerKeys, everyOption, pmRoot);
     return;

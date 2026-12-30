@@ -6,7 +6,7 @@ status: closed
 priority: 0
 tags[4]: contracts,data-loss,mcp,sdk
 created_at: "2026-12-30T11:31:18.353Z"
-updated_at: "2026-12-30T12:32:48.136Z"
+updated_at: "2026-12-30T13:37:09.366Z"
 closed_at: "2026-12-30T12:32:47.918Z"
 completed_at: "2026-12-30T12:32:47.918Z"
 author: "harness:claude-code"
@@ -21,15 +21,18 @@ expected_result: delete with a flat dryRun deletes nothing; close-many with a fi
 actual_result: "Checked for all actions with a preview in six spellings and for all 27 flag filters, over MCP and the SDK"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1944,discovered_from,"2026-12-30T11:31:18.353Z","harness:claude-code","cli:create:dep",detected
-notes[2]{created_at,author,text}:
+notes[3]{created_at,author,text}:
   "2026-12-30T12:16:34.422Z","harness:claude-code","First try: hoist every published flat parameter from the contract. Two reviews found calls that got through because only a part of the call was understood: a flat filterType admitted a close-many that had been refused, while a flat dry_run, a synonym or an unreadable value beside it was dropped. The rule that holds: this change may only turn a write into a preview, narrow a selection or refuse a call. Hoisting the other parameters stays with pm-yjjo4l."
   "2026-12-30T12:30:55.914Z","harness:claude-code","The last review asked to keep the old page of 20, the old refusal of a close-many with nothing but a content filter, and the old dependency check over items the filter excludes. Not followed: these come from the filter having been dropped, and a call now does what its filters say, as the CLI always did."
-files[6]{path,scope}:
+  "2026-12-30T13:37:09.366Z","harness:claude-code","The review of the pull request found previews that still wrote: assurance remove, workspace snapshot create, package activate and merge driver publish or accept dryRun and ignore it. The declarations of what a command writes (command-write-contracts) decide it now: a preview of a verb that writes all the same is refused. A delete preview created a missing history stream; it reports it instead. update-many had a thorough check of its selection already, which MCP skipped; both actions and both transports use it."
+files[8]{path,scope}:
   src/cli/register-mutation.ts,project
   src/mcp/server-runtime.ts,project
   src/sdk/query/bulk-filters.ts,project
   src/sdk/runtime-input.ts,project
   src/sdk/runtime/actions.ts,project
+  src/sdk/runtime/mutation-admission.ts,project
+  src/sdk/runtime/preview-admission.ts,project
   tests/integration/mcp/preview-and-bulk-selection.integration.spec.ts,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/integration/mcp/preview-and-bulk-selection.integration.spec.ts,project,"harness:claude-code","2026-12-30T12:16:33.792Z",local_mutation,fix/workspace-history-repair

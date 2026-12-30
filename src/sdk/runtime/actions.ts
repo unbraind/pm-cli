@@ -69,7 +69,6 @@ import { runMcpClaimAction,runMcpCloseAction,runMcpReleaseAction,runMcpReopenAct
 import {
   runPlan
 } from "../lifecycle/plan.js";
-import { assertBulkSelection } from "../query/bulk-filters.js";
 import { runRestore } from "../lifecycle/restore.js";
 import { buildPlanMutationReceipt } from "../lifecycle/plan-mutation-receipt.js";
 import { runUpdateMany } from "../lifecycle/update-many.js";
@@ -485,7 +484,6 @@ async function runMcpAppendAction(
 async function runMcpUpdateManyAction(
   ctx: McpActionDispatchContext,
 ): Promise<unknown> {
-  assertBulkSelection("update-many", ctx.args, ctx.options);
   const { changedFields, runnerOptions } = withMutationCompaction(
     ctx.args,
     ctx.options,
@@ -501,7 +499,6 @@ async function runMcpUpdateManyAction(
 async function runMcpCloseManyAction(
   ctx: McpActionDispatchContext,
 ): Promise<unknown> {
-  assertBulkSelection("close-many", ctx.args, ctx.options);
   const { changedFields, runnerOptions } = withMutationCompaction(
     ctx.args,
     ctx.options,

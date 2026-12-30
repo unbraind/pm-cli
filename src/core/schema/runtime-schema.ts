@@ -1084,7 +1084,8 @@ export function readFieldsFromSchemaFile(
   return undefined;
 }
 
-function readWorkflowFromSchemaFile(
+/** Read the lifecycle workflow of a schema file; undefined when it holds none in a known shape. */
+export function readWorkflowFromSchemaFile(
   parsed: unknown,
 ): RuntimeWorkflowDefinition | undefined {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {

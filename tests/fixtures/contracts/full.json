@@ -25398,7 +25398,6 @@
       "code": "invalid_argument_value",
       "emitting_commands": [
         "*",
-        "bulk-filters",
         "completion-time",
         "create",
         "next",
@@ -25434,12 +25433,12 @@
         "sdk/lifecycle/update.ts",
         "sdk/linked-artifacts.ts",
         "sdk/mutation-events.ts",
-        "sdk/query/bulk-filters.ts",
         "sdk/query/next.ts",
         "sdk/runtime-input.ts",
         "sdk/runtime.ts",
         "sdk/runtime/mutation-admission.ts",
         "sdk/runtime/mutation-value-validation.ts",
+        "sdk/runtime/preview-admission.ts",
         "sdk/runtime/schema-preview.ts",
         "sdk/test/run-phases.ts",
         "sdk/workspace.ts"

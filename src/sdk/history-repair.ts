@@ -1284,7 +1284,7 @@ export async function runHistoryRepairAll(
 
   const streams: HistoryRepairAllStreamResult[] = [];
   // A changed settings.json is taken over only by a repair that names it.
-  const repairWarnings: string[] = drift.workspaceStateMismatches.length > 0 ? ["history_workspace_documents_need_explicit_repair"] : [];
+  const repairWarnings: string[] = [drift.workspaceStateMismatches, drift.workspaceStateMissing, drift.workspaceStateUnreadable].some((documents) => documents.length > 0) ? ["history_workspace_documents_need_explicit_repair"] : [];
   const totals = { repaired: 0, skipped_clean: 0, failed: 0 };
   for (const driftedId of targetedIds) {
     try {

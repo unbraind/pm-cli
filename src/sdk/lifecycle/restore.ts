@@ -67,7 +67,8 @@ import type {
   ItemMetadata,
 } from "../../types/index.js";
 import type { WorkspaceDocumentChange } from "../../core/history/workspace-documents.js";
-import { WORKSPACE_HISTORY_ID } from "../../core/history/workspace-history.js";
+import { pathExists } from "../../core/fs/fs-utils.js";
+import { getWorkspaceHistoryPath, WORKSPACE_HISTORY_ID } from "../../core/history/workspace-history.js";
 import { restoreRecordedWorkspaceDocuments } from "../history/workspace-documents.js";
 import { redactOptionalIdentityCredentials } from "../../core/shared/url-credentials.js";
 
@@ -152,6 +153,12 @@ function replayCurrentDocument(history: HistoryEntry[]): ItemDocument {
     };
   }
   return canonicalDocument(replayToItemDocument(currentReplay));
+}
+
+/** Refuse a folder that is no tracker; the recorded workspace documents can bring back the very file that makes it one. */
+async function assertRestorableTracker(pmRoot: string, id: string): Promise<void> {
+  const restoresDocuments = id === WORKSPACE_HISTORY_ID && (await pathExists(getWorkspaceHistoryPath(pmRoot)));
+  if (!restoresDocuments) await assertInitializedTracker(pmRoot);
 }
 
 /** Resolve live or deleted history and enforce the current item's stream policy before restoring a historical version. */
@@ -329,7 +336,7 @@ export async function runRestore(
   global: GlobalOptions,
 ): Promise<RestoreResult> {
   const pmRoot = resolvePmRoot(process.cwd(), global.path);
-  await assertInitializedTracker(pmRoot);
+  await assertRestorableTracker(pmRoot, id);
 
   const settings = await readSettings(pmRoot);
   const typeRegistry = resolveItemTypeRegistry(

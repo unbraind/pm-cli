@@ -30,7 +30,7 @@ export { normalizeActionName };
 import { EXTENSION_ACTION_FLAG_SELECTORS, resolveDispatchedLifecycleAction } from "./extension/lifecycle-action.js";
 import { dispatchedLifecycleOptions } from "./read-output/surfaces.js";
 import type { PmToolAction } from "./cli-contracts/enum-contracts.js";
-import { BULK_FLAG_FILTERS, bulkContentFilters, isActiveFlag } from "./query/bulk-filters.js";
+import { BULK_FLAG_FILTERS, bulkContentFilters } from "./query/bulk-filters.js";
 import { canonicalLifecycleAliasOptions, LIFECYCLE_CLI_ONLY_KEYS, LIFECYCLE_UNALIASED_VERB_KEYS, lifecycleAliasPublishedKeys, lifecycleNestedOptionSupplied, lifecycleOptionSynonyms, snakeCaseOptionKey } from "./cli-contracts/lifecycle-alias-contracts.js";
 import type { GraphCommandOptions } from "./graph/run.js";
 import type { ListOptions } from "./query/list.js";
@@ -621,8 +621,8 @@ function asksForPreview(args: Readonly<Record<string, unknown>>, nested: Readonl
 }
 
 /** Give the handler the preview the caller asked for, where the contract of the action publishes one. */
-function withRequestedPreview(action: string | undefined, args: Record<string, unknown>, options: Record<string, unknown>): Record<string, unknown> {
-  const isPublished = action !== undefined && Object.hasOwn(PM_TOOL_ACTION_PARAMETER_CONTRACTS, action) && PM_TOOL_ACTION_PARAMETER_CONTRACTS[action as PmToolAction].optional?.includes("dryRun") === true;
+function withRequestedPreview(isNative: boolean, action: string | undefined, args: Record<string, unknown>, options: Record<string, unknown>): Record<string, unknown> {
+  const isPublished = isNative && action !== undefined && Object.hasOwn(PM_TOOL_ACTION_PARAMETER_CONTRACTS, action) && PM_TOOL_ACTION_PARAMETER_CONTRACTS[action as PmToolAction].optional?.includes("dryRun") === true;
   return isPublished && asksForPreview(args, asRecordClone(args.options)) ? { ...options, dryRun: true } : options;
 }
 
@@ -792,7 +792,7 @@ export function optionsWithAuthor(
   const options = foldAnnotationTextOperand(
     action,
     args,
-    withRequestedPreview(nativeAction ? action : undefined, args, camelCaseDeclaredOptions(
+    withRequestedPreview(nativeAction, action, args, camelCaseDeclaredOptions(
       action,
       normalizedActionOptions(args, action, hoistedTopLevel, baseOptions, nativeAction),
     )),
@@ -1021,7 +1021,7 @@ export function closeManyOptionsFromFlat(
   options: Record<string, unknown>,
 ): CloseManyCommandOptions {
   return {
-    status: readRuntimeString(options, "filterStatus"),
+    status: readRuntimeScalarString(options, "filterStatus"),
     list: isRuntimeRecord(options.list)
       ? normalizeBulkMutationListOptions(options.list)
       : mutationListOptions(options),
@@ -1056,6 +1056,7 @@ export function closeManyOptionsFromFlat(
 
 /** Flat update-many parameters that steer batching instead of item fields. */
 export const UPDATE_MANY_FLAT_CONTROL_KEYS = new Set([
+  ...BULK_FLAG_FILTERS,
   "filterStatus",
   "filterType",
   "filterTag",
@@ -1091,8 +1092,7 @@ export function updateManyUpdateOptionsFromFlat(
 ): Record<string, unknown> {
   const update: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(options)) {
-    // A flag filter selects; one that is off narrows nothing and is judged like any other name.
-    if (UPDATE_MANY_FLAT_CONTROL_KEYS.has(key) || (BULK_FLAG_FILTERS.includes(key) && isActiveFlag(value))) {
+    if (UPDATE_MANY_FLAT_CONTROL_KEYS.has(key)) {
       continue;
     }
     update[key] = value;

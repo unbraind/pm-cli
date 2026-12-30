@@ -1500,6 +1500,7 @@ export async function deleteItem(params: {
       settings: params.settings,
       itemId: located.id,
       commandLabel: "delete",
+      isPreview: params.dryRun === true,
     });
     const deletionTimestamp = nowIso();
     const tombstoneDocument =

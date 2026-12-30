@@ -111,10 +111,12 @@ win when both are present.
 
 A preview counts wherever the call asks for it: `dryRun` beside `action`, under
 `options`, or spelled `dry_run`, for every action that publishes it. Of two
-contradicting answers the one that writes nothing counts. `close-many` and
-`update-many` read their selection only under `options`; they refuse a filter
-that would narrow nothing, because it stands beside `options`, beside a complete
-`list`, or holds a value they cannot read. Up to 2026.12.30 such a `dryRun` or
+contradicting answers the one that writes nothing counts, and a verb that has no
+preview, such as `assurance remove`, refuses one instead of writing
+(`preview_not_available`). `close-many` and `update-many` read their selection
+only under `options`; they refuse a filter that would narrow nothing, because it
+is unknown, stands beside `options` or beside a `list`, or holds a value they
+cannot read. Up to 2026.12.30 such a `dryRun` or
 filter was dropped, so `delete` deleted and `close-many` closed every other match
 ([pm-flat-preview-writes](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-flat-preview-writes.toon));
 with an older pm, pass `options: { dryRun: true }`.

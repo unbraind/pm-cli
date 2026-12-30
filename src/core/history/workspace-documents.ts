@@ -5,6 +5,7 @@
  * document on disk into the history, or writes a recorded one back (GH-1944).
  */
 import fs from "node:fs/promises";
+import path from "node:path";
 import jsonPatch from "fast-json-patch";
 import { writeFileAtomic } from "../fs/fs-utils.js";
 import { acquireLock } from "../lock/lock.js";
@@ -34,8 +35,8 @@ export interface WorkspaceDocumentsReceipt {
   unusable: string[];
 }
 
-/** Whether pm can work with the value of a document. */
-export type DocumentCheck = (documentPath: string, value: unknown) => Promise<boolean>;
+/** Whether pm can work with a document of this value and size. */
+export type DocumentCheck = (documentPath: string, value: unknown, byteLength: number) => Promise<boolean>;
 
 /** Who changes the governed documents, and how long to wait for other writers. */
 export interface WorkspaceDocumentsOptions {
@@ -49,6 +50,8 @@ export interface WorkspaceDocumentsOptions {
   lockTtlSeconds: number;
   /** Maximum lock wait in milliseconds. */
   lockWaitMs: number;
+  /** Whether the tracker lets only an explicit override take a stale lock of its schema. */
+  forceRequiredForStaleLock: boolean;
 }
 
 /** Name the values that differ between two states of a document. */
@@ -62,13 +65,15 @@ function documentChange(documentPath: string, before: unknown, after: unknown): 
  * the order they take them: pm schema and pm profile hold theirs around both, and
  * the write itself takes the one of the stream.
  */
-const DOCUMENT_LOCKS = ["schema-types", "schema-statuses", "schema-fields", WORKSPACE_HISTORY_LOCK];
+const SCHEMA_LOCKS = ["schema-types", "schema-statuses", "schema-fields"];
 
 /** Run one step on the verified stream while no other writer of a governed document can act. */
 async function withWorkspaceState<Result>(options: WorkspaceDocumentsOptions, step: (state: VerifiedWorkspaceState) => Promise<Result>): Promise<Result> {
   const releases: Array<() => Promise<void>> = [];
   try {
-    for (const lock of DOCUMENT_LOCKS) releases.push(await acquireLock(options.pmRoot, lock, options.lockTtlSeconds, options.author, false, false, options.lockWaitMs));
+    const take = async (lock: string, forceRequired: boolean) => releases.push(await acquireLock(options.pmRoot, lock, options.lockTtlSeconds, options.author, false, forceRequired, options.lockWaitMs));
+    for (const lock of SCHEMA_LOCKS) await take(lock, options.forceRequiredForStaleLock);
+    await take(WORKSPACE_HISTORY_LOCK, false);
     return await step(await readVerifiedWorkspaceState(options.pmRoot));
   } finally {
     for (const release of releases.reverse()) await release();
@@ -86,10 +91,10 @@ async function compareWithDisk(pmRoot: string, recorded: Record<string, unknown>
         receipt.missing.push(documentPath);
         continue;
       }
-      // Bytes that are no UTF-8 would enter the history as replacement characters.
-      const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
+      // Bytes that are no UTF-8 would enter the history as replacement characters, and a byte order mark stays in the file, where no reader takes it.
+      const value = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)) as unknown;
       if (stableStringify(value) === stableStringify(recorded[documentPath])) continue;
-      if (!(await isUsable(documentPath, value))) {
+      if (!(await isUsable(documentPath, value, bytes.byteLength))) {
         receipt.unusable.push(documentPath);
         continue;
       }
@@ -156,7 +161,7 @@ export async function restoreWorkspaceDocuments<Target extends { historyIndex: n
         changes.push(documentChange(documentPath, isOnDisk ? documents[documentPath] : (current ?? null), recorded[documentPath]));
         if (isOnDisk) continue;
         written.push({ filePath: absolutePath, before });
-        await writeFileAtomic(absolutePath, `${JSON.stringify(recorded[documentPath], null, 2)}\n`);
+        await writeFileAtomic(absolutePath, serializeDocument(recorded[documentPath]));
       }
       if (changes.length > 0) {
         await appendHistoryEntry(getWorkspaceHistoryPath(options.pmRoot), createHistoryEntry({
@@ -170,11 +175,28 @@ export async function restoreWorkspaceDocuments<Target extends { historyIndex: n
         }));
       }
     } catch (error: unknown) {
-      for (const { filePath, before } of written) await (before === null ? fs.rm(filePath, { force: true }) : writeFileAtomic(filePath, before));
-      throw error;
+      throw await putFilesBack(written, error);
     }
     return { changes, filePaths: written.map(({ filePath }) => filePath), document, entries, target };
   });
+}
+
+/** Above this size a document is written without indentation, so that a reader with a limit of 1 MiB still takes it. */
+const INDENTED_BYTES = 1_000_000;
+
+/** Write a document as pm writes it, or compact when it is very large. */
+function serializeDocument(value: unknown): string {
+  const indented = `${JSON.stringify(value, null, 2)}\n`;
+  return Buffer.byteLength(indented) <= INDENTED_BYTES ? indented : `${JSON.stringify(value)}\n`;
+}
+
+/** Put every file back that a failed step has written, and return the error to report: the first one, with the files that could not be put back. */
+async function putFilesBack(written: ReadonlyArray<{ filePath: string; before: Buffer | null }>, cause: unknown): Promise<unknown> {
+  const failed: string[] = [];
+  for (const { filePath, before } of written) {
+    await (before === null ? fs.rm(filePath, { force: true }) : writeFileAtomic(filePath, before)).catch(() => failed.push(path.basename(filePath)));
+  }
+  return failed.length === 0 ? cause : new Error(`${cause instanceof Error ? cause.message : String(cause)}. These documents could not be put back: ${failed.join(", ")}.`, { cause });
 }
 
 /** The bytes of a file, or null when there is none. */

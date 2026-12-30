@@ -608,7 +608,8 @@ describe("mcp server branch residual coverage", () => {
     await runAction({
       action: "update-many",
       options: {
-        list: { status: "open" },
+        filterStatus: "open",
+        list: { type: "Task" },
         update: { priority: 2 },
         checkpoint: true,
       },
@@ -616,7 +617,7 @@ describe("mcp server branch residual coverage", () => {
     await runAction({
       action: "close-many",
       reason: "bulk-close",
-      options: { list: { status: "open" } },
+      options: { filterStatus: "open", list: { type: "Task" } },
     });
 
     await expect(

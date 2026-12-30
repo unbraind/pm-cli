@@ -10,6 +10,8 @@ import { historyVersionOffset } from "../../core/history/version-address.js";
 import { adoptWorkspaceDocuments, restoreWorkspaceDocuments } from "../../core/history/workspace-documents.js";
 import { WORKSPACE_HISTORY_ID } from "../../core/history/workspace-history.js";
 import { parseWorkflowPolicyDocument } from "../../core/policy/workflow-policy.js";
+import { MAX_WORKFLOW_POLICY_BYTES } from "../../core/policy/workflow-policy-store.js";
+import { readFieldsFromSchemaFile, readStatusesFromSchemaFile, readTypeDefinitionsFromSchemaFile, readWorkflowFromSchemaFile } from "../../core/schema/runtime-schema.js";
 import { hasActiveItemRevisionScope } from "../../core/store/item-mutation-precondition.js";
 import { parseImprovementLedgerDocument } from "../improvement-ledger-validation.js";
 import { expectHashRequiresMutationError } from "../lifecycle/item-revision.js";
@@ -36,6 +38,7 @@ function stepOptions({ pmRoot, settings, author, message }: WorkspaceDocumentsRe
     message: message?.trim() ? message : undefined,
     lockTtlSeconds: settings.locks.ttl_seconds,
     lockWaitMs: settings.locks.wait_ms,
+    forceRequiredForStaleLock: settings.governance.force_required_for_stale_lock,
   };
 }
 
@@ -49,10 +52,19 @@ const DOCUMENT_CHECKS: Readonly<Record<string, (value: unknown) => unknown>> = {
   "assurance.json": async (value) => (await import("../governance/assurance.js")).validateAssuranceDocument(value as never),
 };
 
-/** Whether the reader of a document accepts the value. */
-async function isUsable(documentPath: string, value: unknown): Promise<boolean> {
+/** The schema files, whose reader ignores one without its list. */
+const SCHEMA_READERS: Readonly<Record<string, (value: unknown) => unknown>> = {
+  "schema/types.json": readTypeDefinitionsFromSchemaFile,
+  "schema/statuses.json": readStatusesFromSchemaFile,
+  "schema/fields.json": readFieldsFromSchemaFile,
+  "schema/workflows.json": readWorkflowFromSchemaFile,
+};
+
+/** Whether the reader of a document accepts the value, and the size it has on disk. */
+async function isUsable(documentPath: string, value: unknown, byteLength: number): Promise<boolean> {
   try {
-    if (typeof value !== "object" || value === null) return false;
+    if (typeof value !== "object" || value === null || (documentPath === "schema/policies.json" && byteLength > MAX_WORKFLOW_POLICY_BYTES)) return false;
+    if (Object.hasOwn(SCHEMA_READERS, documentPath)) return SCHEMA_READERS[documentPath]!(value) !== undefined;
     const template = /^templates\/([^/]+)\.json$/u.exec(documentPath)?.[1];
     if (template !== undefined) (await import("../templates.js")).parseStoredTemplateDocument(JSON.stringify(value), template);
     await DOCUMENT_CHECKS[documentPath]?.(value);

@@ -1,6 +1,6 @@
 /** A preview never writes and a bulk change never reaches more than its filters allow, however the call spells them (pm-flat-preview-writes). */
 import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { handleRequest } from "../../../src/mcp/server.js";
@@ -71,6 +71,53 @@ describe("a preview", () => {
   });
 });
 
+describe("a preview its command does not have", () => {
+  it.each([
+    ["assurance", { subcommand: "remove", kind: "gate", targetId: "x" }],
+    ["assurance", { subcommand: "apply", preset: "x" }],
+    ["workspace", { subcommand: "snapshot", snapshotAction: "create" }],
+    ["workspace", { subcommand: "snapshot", snapshotAction: "delete", target: "x" }],
+    ["package", { target: "x", options: { activate: true } }],
+    ["merge", { subcommand: "driver" }],
+  ])("is refused for %s %j", async (action, input) => {
+    await withTempPmPath(async (context) => {
+      const before = await trackerContent(context.pmPath);
+      expect((await call(context, { action, ...input, options: { ...(input as { options?: object }).options, dryRun: true } })).refusal).toBe("preview_not_available");
+      expect(await trackerContent(context.pmPath)).toBe(before);
+    });
+  });
+
+  it("is judged by the verb that runs, not by the name of a package", async () => {
+    await withTempPmPath(async (context) => {
+      const folder = path.join(context.tempRoot, "init");
+      await mkdir(folder);
+      await writeFile(path.join(folder, "manifest.json"), JSON.stringify({ name: "init", version: "1.0.0", entry: "./index.mjs", capabilities: [] }));
+      await writeFile(path.join(folder, "index.mjs"), "export function activate() {}");
+      const before = await trackerContent(context.pmPath);
+      const { refusal, text } = await call(context, { action: "package-install", target: folder, options: { dryRun: true } });
+      expect([refusal, text]).toEqual([undefined, expect.stringContaining("init")]);
+      expect(await trackerContent(context.pmPath)).toBe(before);
+    });
+  });
+
+  it("creates no missing history for a preview of delete", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "without a history" });
+      await rm(path.join(context.pmPath, "history", `${id}.jsonl`));
+      const before = await trackerContent(context.pmPath);
+      expect((await call(context, { action: "delete", id, dryRun: true })).result).toMatchObject({ dry_run: true });
+      expect(await trackerContent(context.pmPath)).toBe(before);
+    });
+  });
+
+  it("stays allowed for a verb that only reads", async () => {
+    await withTempPmPath(async (context) => {
+      expect((await call(context, { action: "assurance", subcommand: "list", kind: "gate", options: { dryRun: true } })).refusal).toBeUndefined();
+      expect((await call(context, { action: "workspace", subcommand: "position", options: { dryRun: true } })).refusal).toBeUndefined();
+    });
+  });
+});
+
 describe("the selection of a bulk change", () => {
   it("is narrowed by every published filter", async () => {
     await withTempPmPath(async (context) => {
@@ -93,7 +140,10 @@ describe("the selection of a bulk change", () => {
       // The status stands beside a list, and a flag that is off is in nobody's way.
       const beside = await call(context, { action: "close-many", options: { filterStatus: "open", filterHasNotes: false, list: { type: "Task" }, reason: "x", dryRun: true } });
       expect(beside.result?.matched_count).toBe(1);
-      expect((await call(context, { action: "close-many", options: { rollback: "no-such-checkpoint", filterHasNotes: false } })).refusal).not.toBe("bulk_filter_displaced");
+      expect((await call(context, { action: "close-many", options: { rollback: "no-such-checkpoint", filterHasNotes: false } })).refusal).toMatch(/not found/iu);
+      const nested = await Promise.all(["open", "in_progress"].map((status) => call(context, { action: "close-many", options: { list: { type: "Task", status }, reason: "x", dryRun: true } })));
+      expect(nested.map(({ result }) => result?.matched_count)).toEqual([1, 0]);
+      expect((await call(context, { action: "close-many", options: { filterType: "Task", list: null, reason: "x", dryRun: true } })).result?.matched_count).toBe(1);
     });
   });
 
@@ -103,8 +153,17 @@ describe("the selection of a bulk change", () => {
     ["update-many", { filterHasNotes: true, options: { filterType: "Task", priority: 0 } }, "bulk_filter_outside_options"],
     ["close-many", { options: { filterType: "Task", filterHasNotes: "yes" } }, "bulk_filter_unreadable"],
     ["close-many", { options: { filterType: "Task", filterTag: ["release"] } }, "bulk_filter_unreadable"],
-    ["close-many", { options: { filterHasNotes: true, list: { type: "Task" } } }, "bulk_filter_displaced"],
-    ["update-many", { options: { filterHasNotes: true, rollback: "checkpoint" } }, "bulk_filter_displaced"],
+    ["close-many", { options: { filterType: "Task", filterStatus: " " } }, "bulk_filter_unreadable"],
+    ["close-many", { options: { filterHasNotes: true, list: { type: "Task" } } }, "unknown_mutation_option"],
+    ["close-many", { options: { ids: ["x"], list: { type: "Task" } } }, "unknown_mutation_option"],
+    ["close-many", { options: { filterStatus: "open", list: { type: "Task", status: "open" } } }, "unknown_mutation_option"],
+    ["close-many", { options: { filterStatus: "," } }, "bulk_filter_unreadable"],
+    ["close-many", { options: { list: { type: "Task", filterReviewerMissing: "true" } } }, "bulk_filter_unreadable"],
+    ["close-many", { options: { list: { type: "Task", tag: ["release"] } } }, "bulk_filter_unreadable"],
+    ["update-many", { options: { filterStatus: "open", list: { type: "Task", lifecycleBucket: "in_progress" }, update: { priority: 0 } } }, "unknown_mutation_option"],
+    ["close-many", { options: { list: "Task" } }, "invalid_mutation_option_value"],
+    ["update-many", { options: { list: { type: "Task", status: "open" }, update: { priority: 0 } } }, "unknown_mutation_option"],
+    ["close-many", { options: { filterHasNotes: true, rollback: "checkpoint" } }, "Rollback mode does not accept filter options"],
   ])("refuses %s with %j", async (action, input, reason) => {
     await withTempPmPath(async (context) => {
       createTestItemId(context, { title: "stays" });
@@ -114,12 +173,29 @@ describe("the selection of a bulk change", () => {
     });
   });
 
-  it.each(["filterHasNote", "filterEstimateMissing"])("refuses the unknown filter %s of an SDK caller", async (filter) => {
+  it.each([
+    ["close-many", "filterHasNote", { reason: "x" }],
+    ["close-many", "filterEstimateMissing", { reason: "x" }],
+    ["update-many", "filterHasNote", { priority: 0 }],
+    ["update-many", "filterHasNote", { update: { priority: 0 } }],
+  ])("refuses for %s the unknown filter %s beside %j", async (action, filter, options) => {
     await withTempPmPath(async (context) => {
       createTestItemId(context, { title: "stays" });
       const before = await trackerContent(context.pmPath);
-      await expect(runAction({ action: "close-many", path: context.pmPath, noExtensions: true, options: { filterType: "Task", reason: "x", [filter]: true } })).rejects.toMatchObject({ context: { reason: "bulk_filter_unknown", field: filter } });
+      await expect(runAction({ action, path: context.pmPath, noExtensions: true, options: { filterType: "Task", [filter]: true, ...options } })).rejects.toMatchObject({ context: { reason: "unknown_mutation_option", field: filter } });
       expect(await trackerContent(context.pmPath)).toBe(before);
+    });
+  });
+
+  it("is read the same from a typed SDK call", async () => {
+    await withTempPmPath(async (context) => {
+      createTestItemId(context, { title: "bare" });
+      const count = async (input: Record<string, unknown>) => ((await runAction({ action: "update-many", path: context.pmPath, noExtensions: true, ...input })) as { matched_count: number; dry_run: boolean });
+      for (const input of [{ dryRun: true }, { dry_run: true }, {}]) {
+        const nested = Object.keys(input).length === 0 ? { dryRun: true } : {};
+        expect(await count({ ...input, options: { filterType: "Task", filterHasNotes: true, priority: 0, ...nested } })).toMatchObject({ matched_count: 0, dry_run: true });
+        expect(await count({ ...input, options: { filterType: "Task", filterHasNotes: false, update: { priority: 0 }, ...nested } })).toMatchObject({ matched_count: 1, dry_run: true });
+      }
     });
   });
 

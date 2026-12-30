@@ -15,6 +15,8 @@ import type { PmSettings } from "../../types/index.js";
 
 /** Inputs for applying the history stream policy to one item before a mutation writes its history. */
 export interface HistoryStreamPolicyParams {
+  /** Whether the command only previews: a missing stream is then reported instead of created. */
+  isPreview?: boolean;
   /** Tracker storage root that owns the item and its history stream. */
   pmRoot: string;
   /** Resolved settings that carry the history stream policy. */
@@ -27,6 +29,8 @@ export interface HistoryStreamPolicyParams {
 
 /** Inputs for applying the history stream policy to several items in one mutation. */
 export interface HistoryStreamPolicyManyParams {
+  /** Whether the command only previews: a missing stream is then reported instead of created. */
+  isPreview?: boolean;
   /** Tracker storage root that owns the items and their history streams. */
   pmRoot: string;
   /** Resolved settings that carry the history stream policy. */
@@ -129,6 +133,7 @@ export async function enforceHistoryStreamPolicyForItem(
     settings: params.settings,
     itemIds: [params.itemId],
     commandLabel: params.commandLabel,
+    isPreview: params.isPreview,
   });
 }
 
@@ -163,7 +168,7 @@ export async function enforceHistoryStreamPolicyForItems(
       throw strictMissingStreamError(itemId, params.commandLabel);
     }
     // An older pm that reads a pinned project reports the gap and leaves it (pm-cqbh53).
-    if (isTrackerProtected(params.pmRoot)) {
+    if (params.isPreview === true || isTrackerProtected(params.pmRoot)) {
       warnings.push(`history_stream_missing:${itemId}`);
       continue;
     }

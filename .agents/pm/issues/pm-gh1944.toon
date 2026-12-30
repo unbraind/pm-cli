@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[5]: agent-ux,"area:cli","gh:1944",settings,workspace-history
 created_at: "2026-12-30T09:49:57.941Z"
-updated_at: "2026-12-30T12:32:46.298Z"
+updated_at: "2026-12-30T13:37:10.194Z"
 closed_at: "2026-12-30T12:32:46.089Z"
 completed_at: "2026-12-30T12:32:46.089Z"
 author: "harness:claude-code"
@@ -19,12 +19,13 @@ severity: medium
 resolution: "pm history repair _workspace records the documents on disk as one appended event, pm restore _workspace writes recorded ones back; the refusal, validate and health name them"
 expected_result: "Every state an editor leaves behind can be settled with pm, without a rewrite of the history"
 actual_result: "The edit of the report is settled either way over CLI, SDK and MCP, the next settings change goes through, and no item called _workspace appears"
-notes[5]{created_at,author,text}:
+notes[6]{created_at,author,text}:
   "2026-12-30T10:32:24.477Z","harness:claude-code","Way chosen: no new command. pm history repair _workspace takes the documents on disk into the history as one audited event, as it already does for an item whose file differs from its history; --dry-run lists the changed keys first and the message holds the reason. pm restore _workspace <version> writes a recorded document back. The refusal, validate --fix-hints and history _workspace --verify name both. The core has the two steps already (reconcileWorkspaceJsonHistory, restoreWorkspaceJsonFromHistory); no command reaches them."
   "2026-12-30T10:58:31.054Z","harness:claude-code","Found on the way: pm restore _workspace 1 reported success, created an item called _workspace of the type Chore in the list of the project and left settings.json as it was. The stream of the governed documents belongs to no item now, not even to one that bears its name, so a repair no longer reconciles it with such an item either."
   "2026-12-30T10:58:32.026Z","harness:claude-code","The refusal names the restore with the time of the last event, not with a version number: a number is ambiguous after an old compaction, the time never is. pm history repair --all leaves a changed document alone and says so, because settings hold policies and nobody has looked at the change. The preview names JSON Pointers and no values, since settings can hold secrets. A lost settings.json needs pm init first, then the restore; both were tried."
   "2026-12-30T11:35:02.903Z","harness:claude-code","The review named thirteen points, all fixed and covered: a flat dryRun of history-repair was dropped (its own item, pm-flat-preview-writes); the commands of the refusal name the tracker; an item called _WORKSPACE keeps its own stream; the version is chosen in the stream read under the lock, and a compaction takes the same lock; a restore records a document an edit has already put back; a version that cannot be reconstructed is refused; policies, assurance and the improvement ledger are judged by their own readers; a restore is not blocked by the automatic item_format pin; health keeps this remedy beside a bulk repair; an old item called _workspace no longer stops a compaction; --expect-hash is refused; history_index counts from one; the empty JSON Pointer stands for the whole document."
   "2026-12-30T12:32:41.694Z","harness:claude-code","Two more points of the last review: a document whose bytes are no UTF-8 is left out instead of being recorded with replacement characters, and a restore or repair takes the locks of pm schema and pm profile, so neither writes back what it read before. Not followed: a policy registry just below the 1 MiB limit that somebody wrote without line breaks would exceed it when it is written back with them; pm itself always writes them."
+  "2026-12-30T13:37:10.194Z","harness:claude-code","Not followed from the last review: a restore that is paused beyond the lifetime of its lock, and one in the middle of pm schema rename-type. Every audited write of these documents has both, pm config set included; a fence for all of them would be its own change."
 files[10]{path,scope}:
   src/cli/register-history-maintenance.ts,project
   src/core/diagnostics/remediation.ts,project
