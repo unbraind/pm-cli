@@ -113,6 +113,12 @@ win when both are present. Up to 2026.12.31 these five actions and the last four
 ([pm-flat-read-parameters](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-flat-read-parameters.toon));
 with an older pm, pass them under `options`.
 
+A call selects its tracker with `path`, or `cwd`, beside its `action`. When `options` name another tracker, a
+native action is refused before it reads or writes (`tracker_selection_misplaced`). Up to 2026.12.31 such a value was
+ignored, so `delete` with `options: { path }` deleted in the tracker the call would have used without it
+([pm-nested-tracker-path](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-nested-tracker-path.toon)).
+The options of a package command belong to its package, and `create` and `update` refuse a field the project does not have.
+
 A preview counts wherever the call asks for it: `dryRun` beside `action`, under
 `options`, or spelled `dry_run`, for every action that publishes it. Of two
 contradicting answers the one that writes nothing counts, and a verb that has no

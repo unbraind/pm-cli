@@ -1,12 +1,14 @@
 id: pm-nested-tracker-path
-title: "A tracker path below options is ignored without a word, so an SDK or MCP call reads or writes another tracker than it names"
-description: "Verified on the published 2026.12.31: runAction with action list, path A and options.path B lists A, and with no path at the top the default tracker. The tracker is resolved from the top of a call alone, and the MCP warning about unknown options counts path below options as declared, so it says nothing. A write goes to the wrong tracker the same way, such as validate with pruneMissing. Found by the review of pm-flat-read-parameters."
+title: "A tracker path below options is ignored without a word, so close and delete over the SDK or MCP act on another tracker than the call names"
+description: "Verified on the published 2026.12.31: with the options path of tracker B, runAction reads, comments, closes and deletes in tracker A, the one the call would use without it. The tracker is resolved from the top of a call alone, and the MCP warning about unknown options counts path below options as declared, so nobody is told. Worktrees of one project hold items of the same ids, so such a call finds its item in the wrong copy. Only create and update refuse the option, as an unknown field. Found by the review of pm-flat-read-parameters."
 type: Issue
-status: open
-priority: 2
+status: in_progress
+priority: 1
 tags[4]: agent-ux,"area:mcp","area:sdk",data-loss
 created_at: "2026-12-31T12:11:34.421Z"
-updated_at: "2026-12-31T12:11:34.421Z"
+updated_at: "2026-12-31T12:29:05.167Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#cc329a006645a52acc0e8c2e"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "A call whose options name a tracker other than the one it would use is refused before it reads or writes, or uses that tracker; both spellings of the path are covered; the MCP warning names a path that has no effect; actions that have a path option of their own keep it"
@@ -20,4 +22,14 @@ actual_result: "The items of A, without a warning"
 affected_version: 2026.12.31
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-flat-read-parameters,discovered_from,"2026-12-31T12:11:34.421Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-31T12:29:02.572Z","harness:claude-code","Decision: refuse, not follow. A path below options that decided the tracker would give one call two places to select it, and the extensions of the call are already activated for the first. No action has a path or cwd option of its own, so the rule needs no list of exceptions; create and update keep judging their options themselves, because a project can have a field called path, and the options of a package command belong to its package. A value that leads to the tracker of the call anyway, in whatever spelling, stays allowed, as such calls work today."
+files[3]{path,scope}:
+  src/sdk/runtime.ts,project
+  src/sdk/runtime/tracker-admission.ts,project
+  tests/unit/sdk/environment/nested-tracker-selection.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/environment/nested-tracker-selection.spec.ts,project,"harness:claude-code","2026-12-31T12:29:05.137Z",local_mutation,fix/nested-tracker-path
+docs[1]{path,scope}:
+  docs/SDK_ACTION_CONFORMANCE.md,project
 body: ""

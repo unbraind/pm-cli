@@ -1,0 +1,62 @@
+/**
+ * pm-nested-tracker-path: a call selects its tracker beside its action. Below
+ * options, path and cwd had no effect, so a delete that named one tracker
+ * deleted in another.
+ */
+import { mkdir, readdir, symlink } from "node:fs/promises";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SDK_ACTION_HANDLERS } from "../../../../src/sdk/runtime/actions.js";
+import { PmClient } from "../../../../src/sdk/index.js";
+import { runAction } from "../../../../src/sdk/runtime.js";
+import { withTempDir } from "../../../helpers/temp.js";
+
+/** Two folders with a tracker each, which hold an item of the same id, as two worktrees of a project do. */
+async function withTwoTrackers(run: (trackers: Record<"here" | "there", { cwd: string; pmRoot: string }>, root: string) => Promise<void>): Promise<void> {
+  await withTempDir("pm-nested-tracker-", async (root) => {
+    const make = async (name: string): Promise<{ cwd: string; pmRoot: string }> => {
+      const cwd = path.join(root, name);
+      await mkdir(cwd);
+      const pmRoot = path.join(cwd, ".agents", "pm");
+      const client = new PmClient({ cwd, pmRoot, noExtensions: true });
+      await client.run("init", { prefix: "t" });
+      await client.create({ id: "t-one", type: "Task", title: name });
+      return { cwd, pmRoot };
+    };
+    await run({ here: await make("here"), there: await make("there") }, root);
+  });
+}
+
+describe("a tracker named below options (pm-nested-tracker-path)", () => {
+  // The variable selects the tracker of every call, whatever its folder.
+  beforeEach(() => vi.stubEnv("PM_PATH", undefined));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("refuses every native action before it reads or writes, and leaves both trackers alone", async () => {
+    await withTwoTrackers(async ({ here, there }) => {
+      const recorded = async (pmRoot: string): Promise<unknown> => [await readdir(path.join(pmRoot, "tasks")), (await new PmClient({ pmRoot, noExtensions: true }).run("history", { id: "t-one" }))];
+      const before = await Promise.all([here, there].map(({ pmRoot }) => recorded(pmRoot)));
+      for (const action of Object.keys(SDK_ACTION_HANDLERS)) {
+        for (const options of [{ path: there.pmRoot }, { cwd: there.cwd }]) {
+          const call = runAction({ action, id: "t-one", noExtensions: true, cwd: here.cwd, options } as never);
+          if (action === "create" || action === "update") await expect(call, action).rejects.toMatchObject({ context: { changed: false } });
+          else await expect(call, action).rejects.toMatchObject({ exitCode: 2, context: { reason: "tracker_selection_misplaced", field: `options.${Object.keys(options)[0]}` } });
+        }
+      }
+      expect(await Promise.all([here, there].map(({ pmRoot }) => recorded(pmRoot)))).toEqual(before);
+    });
+  });
+
+  it("lets a call name the tracker it works on once more, in any spelling, and a path at the top decide", async () => {
+    await withTwoTrackers(async ({ here, there }, root) => {
+      await symlink(here.cwd, path.join(root, "link"), process.platform === "win32" ? "junction" : "dir");
+      const title = async (call: Record<string, unknown>): Promise<unknown> => ((await runAction({ action: "get", id: "t-one", noExtensions: true, ...call } as never)) as { item: { title: string } }).item.title;
+      for (const options of [{ path: here.pmRoot }, { path: ".agents/pm" }, { cwd: "." }, { cwd: here.cwd }, { path: path.join(root, "link", ".agents", "pm") }, { path: " " }, { path: 7 }]) {
+        expect(await title({ cwd: here.cwd, options }), JSON.stringify(options)).toBe("here");
+      }
+      // The folder selects nothing where the path does.
+      expect(await title({ cwd: here.cwd, path: there.pmRoot, options: { cwd: here.cwd } })).toBe("there");
+      await expect(title({ path: there.pmRoot, options: { path: here.pmRoot } })).rejects.toMatchObject({ context: { reason: "tracker_selection_misplaced" } });
+    });
+  });
+});

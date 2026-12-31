@@ -242,6 +242,7 @@ import { getOwnHandler,readRequiredString } from "./runtime/context.js";
 import { publishReadOnlyDeclaration } from "../core/extensions/command-visibility-tier.js";
 import { runWithTrackerProtection } from "../core/store/tracker-protection.js";
 import { admitActionWrites, admitPackageWrites, admitTracker } from "./runtime/pin-admission.js";
+import { assertTrackerIsSelected } from "./runtime/tracker-admission.js";
 import { runWithRuntimeWarnings } from "./environment/runtime-warnings.js";
 import {
   type RunSchemaEvolutionMigrationOptions,
@@ -3441,6 +3442,10 @@ async function runProtectedAction(args: PmActionInput): Promise<unknown> {
   // pins process.cwd() (inside the serialized slot) for the built-in handler.
   const explicitCwd = readString(resolved.args, "cwd");
   const resolutionCwd = explicitCwd === undefined ? process.cwd() : path.resolve(explicitCwd);
+  // A package command has options of its own names.
+  if (getOwnHandler(SDK_ACTION_HANDLERS, resolved.action) !== undefined) {
+    assertTrackerIsSelected(resolved.action, resolved.args, { cwd: resolutionCwd, path: global.path });
+  }
   if (resolved.action === "init") {
     (global as GlobalOptions & { [key: symbol]: unknown })[
       INIT_INVOCATION_CWD
