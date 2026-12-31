@@ -273,7 +273,10 @@ describe("the files a directory install copies (GH-1883)", () => {
       // What the extension bundles is copied, so only the dependencies of the package are missing.
       await write(source, { "package.json": { ...PACKAGE, dependencies: { a: "1" } }, "extensions/demo/package.json": { dependencies: { b: "1" }, bundleDependencies: ["b"] }, "extensions/demo/node_modules/b/index.js": "" });
       const extension = path.join(source, "extensions", "demo");
-      expect((await prepareExtensionInstall(local(extension, source), path.join(root, "target"), "project", undefined, npm)).plan.skipped_dependencies).toEqual(["a"]);
+      const ownTree = (await prepareExtensionInstall(local(extension, source), path.join(root, "target"), "project", undefined, npm)).plan;
+      expect(ownTree.skipped_dependencies).toEqual(["a"]);
+      // An archive keeps the tree of the extension as well, so it brings nothing either.
+      expect(describeSkippedDependencies({ ...ownTree, packed_alternative: plain.packed_alternative })).toEqual([`${above} ship what it imports among the files of the extension.`]);
       // Used where it is, or in the tracker of its own package, the extension still finds them above it.
       for (const destination of [extension, path.join(source, ".agents", "pm", "extensions", "demo")]) {
         expect((await prepareExtensionInstall(local(extension, source), destination, "project", undefined, npm)).plan, destination).not.toHaveProperty("skipped_dependencies");

@@ -323,11 +323,11 @@ export function describeSkippedDependencies(plan: ExtensionInstallPlan | undefin
 /** Why a directory install left dependencies out, and what brings them. */
 function skippedDependencyReason(plan: ExtensionInstallPlan): string {
   const archive = "npm pack the package and install the archive, which installs all but peer dependencies";
-  // An archive without a file the extension starts from does not work, and one brings nothing that only the extension declares.
+  // An archive without a file the extension starts from does not work. One brings nothing that only the extension declares.
   const packed = plan.packed_alternative !== undefined && plan.whole_directory?.reason !== "required_files";
-  // A tree of its own, beside the extension, is left out like that of any other directory.
+  // A tree of its own, beside the extension, is left out like that of any other directory. One that is copied stays the only one, from an archive as well.
   if (plan.package_directory !== undefined && plan.copy.excluded_dependency_trees === 0) {
-    return `a directory install copies the folder of the extension and not the node_modules of the package above it; ${packed ? archive : "ship what it imports among the files of the extension"}`;
+    return `a directory install copies the folder of the extension and not the node_modules of the package above it; ${packed && plan.copy.skips_dependencies ? archive : "ship what it imports among the files of the extension"}`;
   }
   if (plan.copy.copy_scope === "nested_filtered_snapshot") return "an install into the package's own directory never copies node_modules";
   return `a directory install leaves out node_modules; ${plan.copy.npm_pack !== undefined && packed && plan.package_directory === undefined ? `${archive}, or declare bundleDependencies` : "declare bundleDependencies to copy it"}`;

@@ -619,7 +619,8 @@ function buildAggregateFilters(params: {
     status_values: params.status,
     type: params.options.type ?? null,
     tag: params.options.tag ?? null,
-    priority: params.options.priority ?? null,
+    // A tool call can give a number, and the echo is text.
+    priority: params.options.priority === undefined ? null : String(params.options.priority),
     deadline_before: params.options.deadlineBefore ?? null,
     deadline_after: params.options.deadlineAfter ?? null,
     assignee: params.options.assignee ?? null,

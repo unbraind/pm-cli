@@ -115,17 +115,17 @@ with an older pm, pass them under `options`.
 
 A call selects its tracker with `path`, or `cwd`, beside its `action`. When `options` name the tracker of another
 project, a native action is refused before it reads or writes items (`tracker_selection_misplaced`), unless the project has
-a field of that name. A `path` at the top decides alone, so `cwd` below `options` says nothing beside it. Up to 2026.12.31 such a value was
+a field of that name which the action takes. Beside a `path` at the top, `cwd` below `options` says nothing. Up to 2026.12.31 such a value was
 ignored, so `delete` with `options: { path }` deleted in the tracker the call would have used without it
 ([pm-nested-tracker-path](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-nested-tracker-path.toon)).
-`events` reads the tracker its options name, the report of `merge` the repository of their `cwd`, and `init` finds its
+`events` reads the tracker its options name, from both places joined, the report of `merge` the repository of their `cwd`, and `init` finds its
 folder itself. The options of a package command belong to its package.
 
 A preview counts wherever the call asks for it: `dryRun` beside `action`, under
 `options`, or spelled `dry_run`, for every native action that changes the tracker. Of two
 contradicting answers the one that writes nothing counts, and a call that has no
 preview, such as `assurance remove` or `graph` with `saveBaseline`, refuses one instead of writing
-(`preview_not_available`; `create` and `update` called from the SDK name `dryRun` as an unknown option). `config`, telemetry
+(`preview_not_available`; `create` and `update` called from the SDK name `dryRun` as an unknown option, unless the project has such a field). `config`, telemetry
 and the graph cache are not covered yet
 ([pm-preview-outside-tracker](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-preview-outside-tracker.toon)). `close-many` and `update-many` read their selection
 only under `options`; they refuse a filter that would narrow nothing, because it

@@ -58,6 +58,7 @@ import {
 } from "../history-redact.js";
 import { runHistoryAttest } from "../history/attestation-command.js";
 import { runInit } from "../init.js";
+import { snakeCaseOptionKey } from "../cli-contracts/lifecycle-alias-contracts.js";
 import { runLearnings } from "../learnings.js";
 import { runAppend } from "../lifecycle/append.js";
 import { runCloseMany } from "../lifecycle/close-many.js";
@@ -110,6 +111,7 @@ import {
   closeManyOptionsFromFlat,
   graphOptionsFromFlat,
   isMcpMutationTransportInput,
+  isRuntimeRecord,
   optionsOverArguments,
   parseRuntimeInteger as parseMcpInteger,
   readRuntimeString as readString,
@@ -349,9 +351,16 @@ function runMcpConfigAction(ctx: McpActionDispatchContext): Promise<unknown> {
 }
 
 /** Normalize activity projection options before invoking the SDK activity reader. */
-/** Give the two selectors of a contracts call that have a name of their own in tool schemas to the handler, whose own names win. */
-function contractsOptions({ contractAction, activeOnly, ...options }: Record<string, unknown>): Record<string, unknown> {
-  return { ...options, action: options.action ?? contractAction, runtimeOnly: options.runtimeOnly ?? activeOnly };
+/**
+ * Give the two selectors of a contracts call that have a name of their own in tool schemas to the handler. What stands
+ * below options wins under either name, and the name the handler reads wins in the same place.
+ */
+function contractsOptions(ctx: McpActionDispatchContext): Record<string, unknown> {
+  const { contractAction, activeOnly, ...options } = ctx.options;
+  const nested = isRuntimeRecord(ctx.args.options) ? ctx.args.options : {};
+  const isNested = (key: string): boolean => nested[key] !== undefined || nested[snakeCaseOptionKey(key)] !== undefined;
+  const runtimeOnly = isNested("activeOnly") && !isNested("runtimeOnly") ? activeOnly : (options.runtimeOnly ?? activeOnly);
+  return { ...options, action: options.action ?? contractAction, runtimeOnly };
 }
 
 function runMcpActivityAction(ctx: McpActionDispatchContext): Promise<unknown> {
@@ -668,7 +677,7 @@ const SDK_ACTION_HANDLERS: Record<string, McpActionHandler> = {
     }),
   health: runMcpHealthAction,
   assurance: (ctx) => runAssuranceDispatch(ctx.args, ctx.options, ctx.global),
-  contracts: (ctx) => runContracts(contractsOptions(ctx.options), ctx.global),
+  contracts: (ctx) => runContracts(contractsOptions(ctx), ctx.global),
   config: runMcpConfigAction,
   activity: runMcpActivityAction,
   aggregate: (ctx) => runAggregate(ctx.options, ctx.global),

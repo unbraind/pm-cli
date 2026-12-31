@@ -242,7 +242,7 @@ import { getOwnHandler,readRequiredString } from "./runtime/context.js";
 import { publishReadOnlyDeclaration } from "../core/extensions/command-visibility-tier.js";
 import { runWithTrackerProtection } from "../core/store/tracker-protection.js";
 import { admitActionWrites, admitPackageWrites, admitTracker } from "./runtime/pin-admission.js";
-import { assertTrackerIsSelected } from "./runtime/tracker-admission.js";
+import { findMisplacedTrackers, refuseMisplacedTrackers } from "./runtime/tracker-admission.js";
 import { runWithRuntimeWarnings } from "./environment/runtime-warnings.js";
 import {
   type RunSchemaEvolutionMigrationOptions,
@@ -3460,7 +3460,8 @@ async function runProtectedAction(args: PmActionInput): Promise<unknown> {
   const { expectHash, dispatchArgs } = splitExpectHashInput(resolved.args);
   const dispatch = async (activeExtensions: ActiveExtensionRuntime | null): Promise<unknown> => {
     // Judged from the folder the request named, before a guard reads an item. A package command has options of its own names.
-    if (getOwnHandler(SDK_ACTION_HANDLERS, resolved.action) !== undefined) await assertTrackerIsSelected(resolved.action, dispatchArgs, { cwd: resolutionCwd, path: global.path });
+    const misplaced = getOwnHandler(SDK_ACTION_HANDLERS, resolved.action) === undefined ? [] : findMisplacedTrackers(resolved.action, dispatchArgs, { cwd: resolutionCwd, path: global.path });
+    if (misplaced.length > 0) await refuseMisplacedTrackers(resolved.action, misplaced, resolvePmRoot(resolutionCwd, global.path));
     // An undefined guard behaves like an omitted one: dispatch the stripped arguments either way.
     if (expectHash === undefined) return dispatchAction(resolved.action, dispatchArgs, global, activeExtensions);
     const { dispatchWithExpectedItemRevisions } = await import("./lifecycle/item-revision.js");
@@ -3581,11 +3582,12 @@ async function admitNativeAction(action: string, args: Record<string, unknown>, 
 
 /**
  * Whether a call asks for a preview that its handler has to be judged by. The options hold the answer where the action
- * publishes one. Where it publishes none, only a plain `true` asks, because a project can have a field of that name, and
- * `config` has previews of its own (pm-preview-outside-tracker).
+ * publishes one. Where it publishes none, only `true` asks, as a word or not, because a project can have a field of that
+ * name, and `config` has previews of its own (pm-preview-outside-tracker).
  */
 function needsPreviewAdmission(action: string, args: Record<string, unknown>, options: Record<string, unknown>): boolean {
-  return options.dryRun === true || (action !== "config" && [args, asRecordClone(args.options)].some((source) => source.dryRun === true || source.dry_run === true));
+  // The options are the copy dispatch took, so the caller's own record is not read again.
+  return options.dryRun === true || (action !== "config" && [args.dryRun, args.dry_run, options.dryRun, options.dry_run].some((value) => value === true || value === "true"));
 }
 
 /** Refuse a preview that the handler would answer with a write to the project. The check is loaded only for a call that asks for one. */

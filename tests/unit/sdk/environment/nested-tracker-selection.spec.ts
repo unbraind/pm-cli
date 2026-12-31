@@ -59,6 +59,21 @@ describe("a tracker named below options (pm-nested-tracker-path)", () => {
       await writeFile(path.join(here.pmRoot, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "cwd", type: "string", commands: ["list", "create", "update"] }] }));
       expect(await list({ cwd: there.cwd })).toBe(0);
       await expect(list({ path: there.pmRoot })).rejects.toMatchObject({ context: { reason: "tracker_selection_misplaced" } });
+      // An action that takes no field of the project deletes nothing because one of a list is called cwd.
+      await expect(runAction({ action: "delete", id: "t-one", noExtensions: true, cwd: here.cwd, options: { cwd: there.cwd } } as never)).rejects.toMatchObject({ context: { reason: "tracker_selection_misplaced" } });
+      expect(await readdir(path.join(here.pmRoot, "tasks"))).toEqual(["t-one.toon"]);
+    });
+  });
+
+  it("waits for nothing before it copies the options, so a preview stays one", async () => {
+    await withTwoTrackers(async ({ here }) => {
+      for (const more of [{}, { path: here.pmRoot }]) {
+        const options: Record<string, unknown> = { dryRun: true, ...more };
+        const deletion = PmClient.forActiveExtensionHost({ pmRoot: here.pmRoot }).run("delete", { id: "t-one", options } as never);
+        options.dryRun = false;
+        await deletion;
+        expect(await readdir(path.join(here.pmRoot, "tasks")), JSON.stringify(more)).toEqual(["t-one.toon"]);
+      }
     });
   });
 
@@ -88,6 +103,11 @@ describe("a tracker named below options (pm-nested-tracker-path)", () => {
       } finally {
         process.chdir(previous);
       }
+      // A relative path starts in the folder beside it.
+      const custom = path.join(root, "custom");
+      await mkdir(custom);
+      await new PmClient({ cwd: custom, pmRoot: path.join(custom, "tracker"), noExtensions: true }).run("init", { prefix: "t" });
+      await expect(title({ cwd: here.cwd, options: { cwd: custom, path: "tracker" } })).rejects.toMatchObject({ context: { reason: "tracker_selection_misplaced" } });
       // A guard on the revision of an item reads none before that.
       await expect(runAction({ action: "delete", id: "t-none", expectHash: "0".repeat(64), noExtensions: true, cwd: here.cwd, options: { path: there.pmRoot } } as never)).rejects.toMatchObject({ context: { reason: "tracker_selection_misplaced" } });
       // The folder selects nothing where the path does.

@@ -84,7 +84,7 @@ describe("the reads that take their parameters from options (pm-flat-read-parame
       const read = async (call: Record<string, unknown>): Promise<Record<string, unknown>> => (await runAction({ path: context.pmPath, noExtensions: true, ...call } as never)) as Record<string, unknown>;
       for (const priority of [0, "0"]) {
         expect(await read({ action: "list", priority })).toMatchObject({ total: 1 });
-        expect(await read({ action: "aggregate", groupBy: "priority", priority })).toMatchObject({ totals: { items_considered: 1 } });
+        expect(await read({ action: "aggregate", groupBy: "priority", priority })).toMatchObject({ totals: { items_considered: 1 }, filters: { priority: "0" } });
       }
       const changed = async (field: unknown): Promise<unknown[]> => ((await read({ action: "history", id, field })).diff as Array<{ changed_fields: string[] }>).map((row) => row.changed_fields);
       expect(await changed("status")).toEqual([["status"], ["status"]]);
@@ -95,6 +95,8 @@ describe("the reads that take their parameters from options (pm-flat-read-parame
       }
       // The names the handler reads itself win.
       expect(await read({ action: "contracts", flagsOnly: true, contractAction: "get", activeOnly: true, options: { action: "list", runtimeOnly: false } })).toMatchObject({ selected: { action: "list", runtime_only: false } });
+      // What stands below options wins, under either name.
+      expect(await read({ action: "contracts", flagsOnly: true, runtimeOnly: false, options: { action: "list", active_only: true } })).toMatchObject({ selected: { action: "list", runtime_only: true } });
       // An explicit undefined below options removes no flat value, also where a handler joins the two itself.
       expect(await read({ action: "events", limit: 1, options: { limit: undefined } })).toMatchObject({ count: 1 });
     });
@@ -108,7 +110,7 @@ describe("the reads that take their parameters from options (pm-flat-read-parame
       }
       // So does every other call that writes and publishes no preview.
       const id = createTestItemId(context, { title: "Unchanged" });
-      for (const write of [{ action: "graph", subcommand: "audit", saveBaseline: true }, { action: "comments", id, add: "Not stored" }, { action: "claim", id }]) {
+      for (const write of [{ action: "graph", subcommand: "audit", saveBaseline: true }, { action: "graph", subcommand: "audit", saveBaseline: true, options: { dry_run: "true" } }, { action: "comments", id, add: "Not stored" }, { action: "claim", id }]) {
         await expect(runAction({ ...write, dryRun: true, path: context.pmPath, noExtensions: true } as never), write.action).rejects.toMatchObject({ context: { reason: "preview_not_available" } });
       }
       expect(await runAction({ action: "comments", id, dryRun: true, path: context.pmPath, noExtensions: true } as never)).toMatchObject({ comments: [] });
@@ -120,13 +122,16 @@ describe("the reads that take their parameters from options (pm-flat-read-parame
       let reads = 0;
       const changing = { action: "graph", subcommand: "audit", saveBaseline: true, path: context.pmPath, noExtensions: true, get dryRun() { return reads++ === 0; } };
       await expect(runAction(changing as never)).rejects.toMatchObject({ context: { reason: "preview_not_available" } });
+      let nestedReads = 0;
+      const nestedChanging = { action: "comments", id, path: context.pmPath, noExtensions: true, options: { add: "Not stored", get dry_run() { return nestedReads++ === 0; } } };
+      await expect(runAction(nestedChanging as never)).rejects.toMatchObject({ context: { reason: "preview_not_available" } });
       // An output mode can turn on what the handler skips, so the preview is judged after it.
       await expect(runAction({ action: "health", dryRun: true, options: { refreshVectors: true, skipVectors: true, outputInclude: "full" }, path: context.pmPath, noExtensions: true } as never)).rejects.toMatchObject({ context: { reason: "preview_not_available" } });
       // Admission and handler join the call and its options alike, so neither reads another verb than the other.
       const snapshot = { action: "workspace", subcommand: "snapshot", path: context.pmPath, noExtensions: true };
       await runAction({ ...snapshot, snapshotAction: "create", name: "baseline" } as never);
       const inspected = { ...snapshot, snapshotAction: "delete", target: "baseline", dryRun: true };
-      await runAction({ ...inspected, options: { snapshotAction: undefined, snapshot_action: "inspect" } } as never).catch(() => undefined);
+      expect(await runAction({ ...inspected, options: { snapshotAction: undefined, snapshot_action: "inspect" } } as never)).toMatchObject({ fingerprint: expect.any(String), files: expect.arrayContaining(["settings.json"]) });
       await expect(runAction({ ...inspected, options: { snapshotAction: undefined } } as never)).rejects.toMatchObject({ context: { reason: "preview_not_available" } });
       expect(JSON.stringify(await runAction({ ...snapshot, snapshotAction: "list" } as never))).toContain("baseline");
       // A read itself is its own preview.
