@@ -317,7 +317,7 @@ function isDevelopmentEntry(segments: readonly string[]): boolean {
 /** The limit that the next published file would exceed. */
 function reachedLimit(plan: ExtensionCopyPlan, depth: number): "depth_limit" | "entry_limit" | undefined {
   if (depth > plan.max_depth) return "depth_limit";
-  return plan.scanned_entries >= plan.max_entries ? "entry_limit" : undefined;
+  return plan.scanned_entries - plan.excluded_entries >= plan.max_entries ? "entry_limit" : undefined;
 }
 
 /** The size of a file; undefined for one that is gone or is no file. */
@@ -338,6 +338,7 @@ async function planPublishedCopy(sourceDirectory: string, destinationDirectory: 
     const candidate = path.join(source, ...segments);
     // What the destination never takes, such as a tracker with thousands of items, does not count toward the limits.
     if (!includesExtensionCopyPath(source, plan.destination_directory, candidate, plan.copy_scope === "nested_filtered_snapshot")) {
+      plan.scanned_entries += 1;
       plan.excluded_entries += 1;
       continue;
     }

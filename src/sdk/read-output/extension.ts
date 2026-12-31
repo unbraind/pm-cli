@@ -90,13 +90,18 @@ export function resolveDeclaredContinuation(command: string): DeclaredContinuati
   return definition?.continuation === undefined ? undefined : { path: definition.row_keys[0]!, rowField: definition.continuation.row_field };
 }
 
+/** What an intent receipt says of a page whose rows a budget withheld; it stands on whole pages too. */
+const WITHHELD_FOR_INTENT: ReadonlySet<unknown> = new Set(["recursive_budget_compaction", "budget_row_compaction", "budget_receipt_only"]);
+
 /**
- * Whether pm cut or selected this page for a budget before, by the receipts it leaves on a
- * page. Such a page names its own way on, also for lists beside the declared one, so it
- * gets no cursor from a declaration. Only the presence of a receipt counts.
+ * Whether pm withheld rows of this page for a budget before, by the receipts it leaves.
+ * Such a page names its own way on, also for lists beside the declared one, so it gets no
+ * cursor from a declaration. The page is payload, so no getter in it runs.
  */
 export function carriesBudgetReceipt(page: object): boolean {
-  return Object.hasOwn(page, "output_budget_truncation") || Object.hasOwn(page, "context_intent");
+  if (Object.hasOwn(page, "output_budget_truncation")) return true;
+  const intent: unknown = Object.getOwnPropertyDescriptor(page, "context_intent")?.value;
+  return typeof intent === "object" && intent !== null && WITHHELD_FOR_INTENT.has(Object.getOwnPropertyDescriptor(intent, "degradation")?.value);
 }
 
 /** The cursor a declared row field holds: a string with content, which no earlier read shortened, or a whole number. */

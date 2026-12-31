@@ -10,6 +10,7 @@ import { formatOutput } from "../../../../src/core/output/output.js";
 import { attachReadOutputContracts } from "../../../../src/sdk/context-intent-contracts.js";
 import { applyReadOutputDimensions, resolveReadOutputSurface, validateReadOutputOptions } from "../../../../src/sdk/read-output-contracts.js";
 import { decodeQueryCursorEnvelope, encodeQueryCursor } from "../../../../src/sdk/pagination.js";
+import { carriesBudgetReceipt } from "../../../../src/sdk/read-output/extension.js";
 import { createExtensionTestHarness } from "../../../../src/sdk/testing.js";
 import { activateSyntheticExtensions } from "../../../helpers/extensions.js";
 
@@ -247,6 +248,12 @@ describe("a declared continuation beside other parts of a page", () => {
     for (const receipt of [{ output_budget_truncation: { compacted_row_paths: ["side"] } }, { context_intent: { degradation: "budget_row_compaction" } }]) {
       expect(deliver("demo rows", { outputLimit: 1 }, { rows, side: [1], ...receipt })).not.toHaveProperty("next_cursor");
     }
+    // An intent receipt stands on whole pages too, and a command can have a value of that name.
+    for (const context_intent of [null, "x"]) expect(deliver("demo rows", { outputLimit: 1 }, { rows, context_intent }).next_cursor).toBe("a");
+    const withheld = (degradation: unknown): boolean => carriesBudgetReceipt({ context_intent: { degradation } });
+    expect(["recursive_budget_compaction", "budget_row_compaction", "budget_receipt_only"].map(withheld)).toEqual([true, true, true]);
+    expect(["bounded_fields_and_rows", "bounded_ranked_rows", "bounded_sections", "standard_item", "none", undefined].map(withheld)).toEqual([false, false, false, false, false, false]);
+    expect(carriesBudgetReceipt(Object.defineProperty({}, "context_intent", { get: () => { throw new Error("no getter runs"); } }))).toBe(false);
     let reads = 0;
     const moving = Object.defineProperty([undefined, rows[1]], 0, { get: () => rows[reads++ % 2], enumerable: true });
     expect(deliver("demo rows", { outputLimit: 1 }, { rows: moving })).not.toHaveProperty("next_cursor");

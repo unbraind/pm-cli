@@ -216,6 +216,7 @@ describe("the files a directory install copies (GH-1883)", () => {
       expect(plan.copy).toMatchObject({ files: 5, directories: 3, excluded_entries: 1, largest_directories: [{ path: "lib", entries: 2 }, { path: "docs", entries: 1 }], npm_pack: { left_out: [".agents", "package.json"] } });
       await expect(prepareExtensionInstall(local(source), target, "project", { maxEntries: 2 }, listing(answering(files)))).rejects.toThrow("stopped at 2 entries");
       await expect(prepareExtensionInstall(local(source), target, "project", { maxDepth: 2 }, listing(answering(files)))).rejects.toThrow("stopped at 2 directory levels");
+      expect((await prepareExtensionInstall(local(source), target, "project", { maxEntries: 5, maxDepth: 3 }, listing(answering(files.slice(0, 5))))).plan.copy).toMatchObject({ files: 5, scanned_entries: 5, complete: true });
       // More unpublished files than the limit are no obstacle any more.
       expect((await prepareExtensionInstall(local(source), target, "project", { maxEntries: 3 }, listing(answering(["manifest.json", "index.mjs"])))).plan.copy).toMatchObject({ files: 2, complete: true });
       // An install into the package's own directory leaves out .agents, whatever npm publishes.
@@ -225,7 +226,7 @@ describe("the files a directory install copies (GH-1883)", () => {
       // A tracker in the package's directory neither fills the limit nor is too deep for it.
       const tracker = Array.from({ length: 50 }, (_, index) => `.agents/pm/issues/deep/${index}.toon`);
       const beside = await prepareExtensionInstall(local(source), inside, "project", { maxEntries: 5, maxDepth: 3 }, listing(answering([...tracker, ...files.filter((file) => file !== "gone.js")])));
-      expect(beside.plan.copy).toMatchObject({ files: 5, scanned_entries: 5, excluded_entries: 50, complete: true });
+      expect(beside.plan.copy).toMatchObject({ files: 5, scanned_entries: 55, excluded_entries: 50, complete: true });
       await copyExtensionDirectoryForInstall(source, inside, undefined, true, nested.published);
       expect(await tree(inside)).toEqual(["docs/x/y.md", "index.mjs", "lib/a.js", "lib/b.js", "manifest.json"]);
     });
