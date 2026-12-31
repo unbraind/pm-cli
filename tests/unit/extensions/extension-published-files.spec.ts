@@ -244,7 +244,7 @@ describe("the files a directory install copies (GH-1883)", () => {
       await write(source, { "node_modules/a/index.js": "" });
       expect((await prepareExtensionInstall(local(source), path.join(root, "target"), "project", undefined, npm)).plan).toMatchObject({ copy: { excluded_dependency_trees: 1, skips_dependencies: false }, skipped_dependencies: ["a"] });
       const unbundled = (await prepareExtensionInstall(local(source), path.join(root, "target"), "project", undefined, npm)).plan;
-      expect(describeSkippedDependencies(unbundled)).toEqual(["extension_dependencies_not_copied:a: a directory install leaves out node_modules; npm pack the package and install the archive, which installs all but peer dependencies, or declare bundleDependencies."]);
+      expect(describeSkippedDependencies(unbundled)).toEqual(["extension_dependencies_not_copied:a: a directory install leaves out node_modules; npm pack the package and install the archive, which installs those of the package root except its peers, or declare bundleDependencies."]);
       // An archive install brings the dependencies of the package root, and none that only the extension below it declares.
       await write(source, { "package.json": PACKAGE, "extensions/demo/package.json": { dependencies: { a: "1" } }, "extensions/demo/manifest.json": MANIFEST, "extensions/demo/index.mjs": "", "extensions/demo/node_modules/a/index.js": "" });
       const below = (await prepareExtensionInstall(local(path.join(source, "extensions", "demo"), source), path.join(root, "target"), "project", undefined, listing(answering(["extensions/demo/manifest.json", "extensions/demo/index.mjs", "extensions/demo/package.json"])))).plan;

@@ -309,7 +309,7 @@ export function describeSkippedDependencies(plan: ExtensionInstallPlan | undefin
   if (plan?.skipped_dependencies === undefined) return [];
   const reason = plan.copy.copy_scope === "nested_filtered_snapshot" ? "an install into the package's own directory never copies node_modules"
     : plan.copy.npm_pack === undefined || plan.packed_alternative === undefined ? "a directory install leaves out node_modules; declare bundleDependencies to copy it"
-    : "a directory install leaves out node_modules; npm pack the package and install the archive, which installs all but peer dependencies, or declare bundleDependencies";
+    : "a directory install leaves out node_modules; npm pack the package and install the archive, which installs those of the package root except its peers, or declare bundleDependencies";
   return [`extension_dependencies_not_copied:${plan.skipped_dependencies.join(",")}: ${reason}.`];
 }
 

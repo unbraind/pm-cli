@@ -17,9 +17,9 @@ A local directory whose `package.json` has a name and a version installs the
 files `npm pack` would publish: the `files` list and npm's ignore files
 apply, no package script runs, and the managed copy holds the files
 its archive gives. Two things stay different: an archive install runs npm for the runtime
-dependencies other than peers, and it removes `devDependencies` from the copied `package.json`. Where a
-directory install leaves runtime dependencies out, the plan offers the archive in
-`packed_alternative` ([pm-gh1883](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1883.toon);
+dependencies of the package root other than peers, and it removes `devDependencies` from the
+copied `package.json`. Where the package root has such dependencies, the plan offers the archive in
+`packed_alternative`; it does not bring those that only an extension folder below it declares ([pm-gh1883](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1883.toon);
 tracker record excluded from npm). `copy.npm_pack` is present then and names
 the top-level entries that are `left_out`. Only the
 published files count toward the scan limits. If the extension does not activate, the

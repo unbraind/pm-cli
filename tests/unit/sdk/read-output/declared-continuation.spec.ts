@@ -259,7 +259,15 @@ describe("a declared continuation beside other parts of a page", () => {
     // A resumed page drops repeated metadata, but not what says that rows are missing.
     const after = encodeQueryCursor("demo", "x", 0);
     expect(deliver("demo rows", { outputLimit: 1, after }, { rows }).next_cursor).toBe("a");
-    expect(deliver("demo rows", { outputLimit: 1, after }, { rows, context_intent: { degradation: "budget_row_compaction" } })).not.toHaveProperty("next_cursor");
+    const context_intent = {
+      command: "next", intent: "execute", source: "core", included_field_groups: ["recommended"], token_budget: 600, declared_token_budget: 1_200, token_budget_override: -600,
+      estimated_tokens: 562, within_budget: true, degradation: "budget_row_compaction", declaration_feasible: true, result_omitted: false,
+    };
+    for (const options of [{ outputLimit: 1 }, { outputLimit: 1, after }]) {
+      const page = deliver("demo rows", options, { rows, context_intent: { ...context_intent } });
+      expect(page).toMatchObject({ rows: [{ id: "a" }], has_more: true });
+      expect(page).not.toHaveProperty("next_cursor");
+    }
     let reads = 0;
     const moving = Object.defineProperty([undefined, rows[1]], 0, { get: () => rows[reads++ % 2], enumerable: true });
     expect(deliver("demo rows", { outputLimit: 1 }, { rows: moving })).not.toHaveProperty("next_cursor");
