@@ -1030,9 +1030,9 @@ describe("GitHub workflow contract", () => {
     const aggregate = parse(nightlyWorkflow).jobs.coverage;
     const download = aggregate.steps.find((step: { name?: string }) => step.name === "Download coverage shard reports");
     expect(download.with).toMatchObject({ pattern: "nightly-coverage-blob-*", "merge-multiple": true, path: ".vitest-reports" });
-    expect(declared["timeout-minutes"]).toBe(20);
+    // The slowest macOS runs were cancelled at 20 minutes with every test passing so far; the other platforms finish in 15 (pm-macos-nightly-limit).
+    expect(declared["timeout-minutes"]).toBe("${{ matrix.os == 'macos-latest' && 35 || 20 }}");
     expectContainsAll(platformJob, [
-      "timeout-minutes: 20",
       "node scripts/run-tests.mjs coverage-shard --",
       "run: pnpm test",
     ]);

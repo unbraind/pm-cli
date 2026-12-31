@@ -11,7 +11,9 @@ import {
   findSecretRuleMatches,
   isNumericMetadataKey,
   keepSecretMatchDecodedSource,
+  mayNameCredential,
   parsesAsJson,
+  rulesThatMayReport,
   secretMatchDecodedSource,
   structuredKeyShape,
   type SecretNormalizationKind,
@@ -317,18 +319,26 @@ interface PayloadEntry {
 interface ScanCache {
   readonly entries: WeakMap<object, readonly PayloadEntry[]>;
   readonly names: Map<string, readonly RuleMatch[]>;
-  /** Interned location identities, keyed by parent identity and entry position; the root is 0. */
-  readonly locations: Map<string, number>;
+  /** The identity of each location's first entry; its other entries follow in order. */
+  readonly locations: Map<number, number>;
+  /** Identities given out so far; the root has 0. */
+  identities: number;
+  /** Whether some property name of the payload can name a credential, without which no member is judged by its name. */
+  namesCredential: boolean;
   /** Whether findings report locations, so a text match is also located inside the JSON document its string holds. */
   readonly locate: boolean;
 }
 
+const NO_MATCHES: readonly RuleMatch[] = [];
+
 /** Every rule that matches `value` on its own text, in inventory order. */
-function ruleMatches(value: string): RuleMatch[] {
+function ruleMatches(value: string): readonly RuleMatch[] {
+  const rules = rulesThatMayReport(value, SECRET_RULES);
+  if (rules.length === 0) return NO_MATCHES;
   const matches: RuleMatch[] = [];
   // One decode node per judged string, so its escaped JSON strings are decoded once for every rule (pm-rzojed).
   const decoded = createSecretDecodedText(value);
-  for (const rule of SECRET_RULES) {
+  for (const rule of rules) {
     const match = preflightRuleMatch(rule, value, decoded);
     if (match) matches.push({ rule, match });
   }
@@ -341,6 +351,7 @@ function nameMatches(name: string, cache: ScanCache): readonly RuleMatch[] {
   if (matches === undefined) {
     matches = ruleMatches(name);
     cache.names.set(name, matches);
+    cache.namesCredential ||= mayNameCredential(name);
   }
   return matches;
 }
@@ -445,9 +456,11 @@ function scanStringLeaves(payload: unknown, cache: ScanCache): LocatedFinding[] 
       findings.push(...leafFindings(value, step, cache));
     } else if (typeof value === "object" && value !== null && !seen.has(value)) {
       seen.add(value);
-      const children = ownEntries(value, cache).map((entry) => ({
+      const entries = ownEntries(value, cache);
+      const first = firstEntryIdentity(cache, identity, entries);
+      const children = entries.map((entry) => ({
         entry,
-        step: { value: entry.value, path: `${path}${entry.segment}`, location: `${location}${entry.locator}`, identity: locate(cache, identity, entry) },
+        step: { value: entry.value, path: `${path}${entry.segment}`, location: `${location}${entry.locator}`, identity: first + entry.position },
       }));
       for (const { entry, step: child } of children) {
         for (const match of entry.nameMatches) {
@@ -566,15 +579,19 @@ function createTextLocator(leaf: string): (match: SecretRuleMatch) => string {
 /** The identity of the payload root. */
 const ROOT_LOCATION = 0;
 
-/** The interned identity of `entry` under the location `parent`, shared by both passes of one scan. */
-function locate(cache: ScanCache, parent: number, entry: PayloadEntry): number {
-  const key = `${parent}:${entry.position}`;
-  let identity = cache.locations.get(key);
-  if (identity === undefined) {
-    identity = cache.locations.size + 1;
-    cache.locations.set(key, identity);
+/**
+ * The identity of the first entry under the location `parent`; an entry's own identity
+ * is this one plus its position. A location holds one value, whose entries are read once,
+ * so both passes of a scan give an entry the same identity and no other entry has it.
+ */
+function firstEntryIdentity(cache: ScanCache, parent: number, entries: readonly PayloadEntry[]): number {
+  let first = cache.locations.get(parent);
+  if (first === undefined) {
+    first = cache.identities + 1;
+    cache.identities += entries.length;
+    cache.locations.set(parent, first);
   }
-  return identity;
+  return first;
 }
 
 /**
@@ -637,12 +654,15 @@ function nameSpellings(name: string): string[] {
   return [...new Set([name, keyWords(name), ...suffixSplits])];
 }
 
+const NO_KEY_SHAPES: ReadonlyArray<undefined> = KEY_NAMED_RULES.map(() => undefined);
+
 /**
  * Each key-named rule's reading of one property name: the strongest shape any
  * of its spellings reads as, so splitting never loses a key the name already
  * spells (`passPhrase`, `APIkey`).
  */
-function memberKeyShapes(name: string): Array<"exact" | "prefixed" | undefined> {
+function memberKeyShapes(name: string): ReadonlyArray<"exact" | "prefixed" | undefined> {
+  if (!mayNameCredential(name)) return NO_KEY_SHAPES;
   const spellings = nameSpellings(name);
   return KEY_NAMED_RULES.map((rule) => {
     const shapes = spellings.map((spelling) => structuredKeyShape(rule, spelling));
@@ -666,10 +686,11 @@ const NO_JUDGMENTS: readonly LeafJudgment[] = KEY_NAMED_RULES.map(() => undefine
 /** The child steps of an array or object, with the key context each child inherits. */
 function memberChildSteps(value: object, { path, location, identity, contexts }: MemberStep, cache: ScanCache): MemberStep[] {
   const entries = ownEntries(value, cache);
+  const first = firstEntryIdentity(cache, identity, entries);
   if (Array.isArray(value)) {
     const judgments = contexts.map(({ named, exact }): LeafJudgment => (exact ? "lenient" : named ? "compact" : undefined));
     return entries.map((entry) => ({
-      value: entry.value, path: `${path}${entry.segment}`, location: `${location}${entry.locator}`, identity: locate(cache, identity, entry), contexts, judgments, bound: false,
+      value: entry.value, path: `${path}${entry.segment}`, location: `${location}${entry.locator}`, identity: first + entry.position, contexts, judgments, bound: false,
     }));
   }
   return entries.map((entry) => {
@@ -679,7 +700,7 @@ function memberChildSteps(value: object, { path, location, identity, contexts }:
       value: child,
       path: `${path}${segment}`,
       location: `${location}${entry.locator}`,
-      identity: locate(cache, identity, entry),
+      identity: first + entry.position,
       bound: isNumericMetadataKey(name),
       contexts: contexts.map((context, index) => (SCALAR_KEY_RULES[index] ? context : {
         named: context.named || shapes[index] !== undefined,
@@ -714,6 +735,8 @@ function isJudgedScalar(value: unknown): value is string | number | bigint {
  */
 function scanPayloadMembers(payload: unknown, cache: ScanCache): LocatedFinding[] {
   const findings: LocatedFinding[] = [];
+  // The string pass read every property name, and only a name makes a member judged.
+  if (!cache.namesCredential) return findings;
   // Revisit a shared object only under a context it has not been judged in;
   // each rule has three context states, so an object is visited a bounded
   // number of times and cycles terminate.
@@ -758,7 +781,7 @@ function scanPayloadMembers(payload: unknown, cache: ScanCache): LocatedFinding[
 export function scanMutationSecrets(payload: unknown, options: ScanMutationSecretsOptions = {}): SecretGuardFinding[] {
   const reported = new Map<string, SecretGuardFinding>();
   const locate = options.locations === true;
-  const cache: ScanCache = { entries: new WeakMap(), names: new Map(), locations: new Map(), locate };
+  const cache: ScanCache = { entries: new WeakMap(), names: new Map(), locations: new Map(), identities: 0, namesCredential: false, locate };
   const findings: SecretGuardFinding[] = [];
   for (const { finding, identity, location } of [...scanStringLeaves(payload, cache), ...scanPayloadMembers(payload, cache)]) {
     const key = `${finding.rule}\u0000${identity}\u0000${finding.property_name === true}`;

@@ -101,7 +101,9 @@ describe("package install dry run", () => {
       await fs.writeFile(path.join(source, "package.json"), JSON.stringify({ name: "plan-demo", version: "1.0.0", type: "module" }));
       const client = new PmClient({ pmRoot: context.pmPath });
       const result = await client.packageInstall(source, { project: true, dryRun: true });
-      expect(result.details).toMatchObject({ installed: false, activated: false, dry_run: true, install_plan: { source_mode: "directory", copy: { complete: true, files: 4 }, packed_alternative: { cwd: source, pack: { command: "npm", args: ["pack", "--ignore-scripts", "--json"] } } } });
+      expect(result.details).toMatchObject({ installed: false, activated: false, dry_run: true, install_plan: { source_mode: "directory", copy: { complete: true, files: 4, npm_pack: { left_out: [] } } } });
+      // The directory install takes the files of the archive, so packing first gains nothing.
+      expect(result.details.install_plan).not.toHaveProperty("packed_alternative");
       const destination = result.details.install_plan!.copy.destination_directory;
       for (const command of [["package", "install"], ["extension", "install"], ["install"], ["package", "--install"]]) {
         const planned = context.runCli([...command, source, "--project", "--dry-run", "--json"], { expectJson: true });
@@ -134,7 +136,11 @@ describe("package install dry run", () => {
       expect(installed.ok, JSON.stringify(installed)).toBe(true);
       expect(installed.details).toMatchObject({ install_plan: { copy: { files: 4, complete: true } } });
       expect(await fs.readFile(path.join(destination, "dist", "artifact"), "utf8")).toBe("artifact");
-      const alternative = result.details.install_plan!.packed_alternative!;
+      // A directory that is copied as it is names the packed route.
+      const whole = await client.packageInstall(source, { project: true, dryRun: true, copyPlan: { skipDependencies: false } });
+      expect(whole.details.install_plan).toMatchObject({ copy: { files: 4 }, packed_alternative: { cwd: source, pack: { command: "npm", args: ["pack", "--ignore-scripts", "--json"] } } });
+      expect(whole.details.install_plan!.copy).not.toHaveProperty("npm_pack");
+      const alternative = whole.details.install_plan!.packed_alternative!;
       expect(alternative.pack.command).toBe("npm");
       const packed = spawnSync(resolveNpmCommandName(), alternative.pack.args, { cwd: alternative.cwd, encoding: "utf8", shell: shouldRunNpmCommandInShell(), env: { ...process.env, npm_config_cache: path.join(context.tempRoot, "npm-cache") } });
       expect(packed.status, packed.error?.message ?? packed.stderr).toBe(0);

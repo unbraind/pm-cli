@@ -536,6 +536,9 @@ export const SECRET_RULES = [
 /** The inventory's own rule objects, whose shortest finding is known (see SHORTEST_FINDING). */
 const INVENTORY_RULES: ReadonlySet<SecretRule> = new Set<SecretRule>(SECRET_RULES);
 
+/** The words that end the name of every key-named rule: `api_key` ends with `key`, `_authToken` with `token`. */
+const CREDENTIAL_WORDS = "password|passphrase|secret|token|key|passwd|pwd";
+
 /**
  * What a text holds when a key of one of the words can name a value in it: a word with a
  * separator behind it, after an optional quote and white space, or in a text with a tag a
@@ -543,13 +546,25 @@ const INVENTORY_RULES: ReadonlySet<SecretRule> = new Set<SecretRule>(SECRET_RULE
  * time; three characters of it already count.
  */
 function namesKey(words: string): (text: string) => boolean {
-  const assigned = new RegExp(String.raw`(?:${words})(?:["']?(?:\s{0,2}[:=]|\s{3}))`, "i");
-  const tagged = new RegExp(String.raw`(?:${words})[\s>]`, "i");
+  const assigned = new RegExp(assignedKey(words), "i");
+  const tagged = new RegExp(taggedKey(words), "i");
   return (text) => assigned.test(text) || (text.includes("<") && tagged.test(text));
 }
 
-/** Whether a text holds the first two numbers of a private address. */
-const holdsPrivateNetwork = (text: string): boolean => /(?:10|172|192)\.\d/u.test(text);
+/** One of the words with a separator behind it. */
+function assignedKey(words: string): string {
+  return String.raw`(?:${words})(?:["']?(?:\s{0,2}[:=]|\s{3}))`;
+}
+
+/** One of the words where a tag can end its name. */
+function taggedKey(words: string): string {
+  return String.raw`(?:${words})[\s>]`;
+}
+
+/** The first two numbers of a private address. */
+const PRIVATE_NETWORK = String.raw`(?:10|172|192)\.\d`;
+const PRIVATE_NETWORK_PATTERN = new RegExp(PRIVATE_NETWORK, "u");
+const holdsPrivateNetwork = (text: string): boolean => PRIVATE_NETWORK_PATTERN.test(text);
 
 /**
  * What a text has to hold before a reading of a rule can match in it, for the rules
@@ -565,12 +580,75 @@ const RULE_PRECONDITIONS: ReadonlyMap<string, (text: string) => boolean> = new M
   ["user_at_private_host", holdsPrivateNetwork],
   ["password_assignment", namesKey(PASSWORD_KEYS)],
   ["high_entropy_assignment", namesKey(HIGH_ENTROPY_KEYS)],
-  ["credential_key_assignment", namesKey("password|passphrase|secret|token|key|passwd|pwd")],
+  ["credential_key_assignment", namesKey(CREDENTIAL_WORDS)],
 ]);
 
 /** Whether a rule can report anything in a text as it stands (see RULE_PRECONDITIONS). */
 function mayReport(rule: SecretRule, content: string): boolean {
   return !INVENTORY_RULES.has(rule) || RULE_PRECONDITIONS.get(rule.mutationRule)?.(content) !== false;
+}
+
+/** Any credential word with a separator behind it, which every key-named rule needs outside a tag. */
+const ASSIGNED_CREDENTIAL = assignedKey(CREDENTIAL_WORDS);
+
+/**
+ * What every match of an inventory rule holds in the text it is found in, for each rule
+ * but the home path, whose views rewrite the text first. One test of all of them tells
+ * that a text holds no finding, where asking each rule costs the same for a word as for
+ * a paragraph, so a payload of many short texts took far longer than the same content in
+ * one (pm-gh1932). A spec holds each hint against the matches of its rule. Rules that
+ * share a hint make the common test shorter.
+ */
+const RULE_HINTS: Readonly<Record<Exclude<(typeof SECRET_RULES)[number]["mutationRule"], "absolute_home_path">, string>> = {
+  private_key: "-----BEGIN ",
+  github_token: String.raw`\bgh[opsru]_|\bgithub_pat_`,
+  npm_token: String.raw`\bnpm_`,
+  aws_access_key: String.raw`\b(?:AKIA|ASIA)`,
+  google_api_key: String.raw`\bAIza`,
+  slack_token: String.raw`\bxox[baprs]-`,
+  anthropic_api_key: String.raw`\bsk-`,
+  openai_api_key: String.raw`\bsk-`,
+  gitlab_token: String.raw`\bglpat-`,
+  jwt_like_token: String.raw`\beyJ`,
+  npm_auth_token_assignment: ASSIGNED_CREDENTIAL,
+  sentry_user_token: String.raw`\bsntry[us]_`,
+  sentry_org_token: String.raw`\bsntry[us]_`,
+  private_ip: PRIVATE_NETWORK,
+  private_ssh_target: PRIVATE_NETWORK,
+  sshpass_inline_password: String.raw`\bsshpass\s`,
+  password_assignment: ASSIGNED_CREDENTIAL,
+  user_at_private_host: PRIVATE_NETWORK,
+  high_entropy_assignment: ASSIGNED_CREDENTIAL,
+  credential_key_assignment: ASSIGNED_CREDENTIAL,
+};
+
+/** Any hint, in either case, which only lets more texts through to the rules. */
+const ANY_RULE_HINT = new RegExp([...new Set(Object.values(RULE_HINTS))].join("|"), "i");
+/** A credential word a tag can end, in a text that holds a tag. */
+const TAGGED_CREDENTIAL = new RegExp(taggedKey(CREDENTIAL_WORDS), "i");
+/** What the views of a home path can rewrite in a text without a backslash. */
+const REWRITTEN_BY_VIEW = /[%\u0080-\uffff]/;
+const HOME_PATH_RULES: readonly SecretRule[] = SECRET_RULES.filter((rule) => rule.mutationRule === "absolute_home_path");
+const NO_RULES: readonly SecretRule[] = [];
+
+/**
+ * The rules of a list that can report anything in a text, its escaped JSON strings
+ * included. Only the inventory's own list is shortened: the hints say nothing about any
+ * other rule. A text with a backslash is left to every rule, because a string literal in
+ * it can decode to any other text.
+ */
+export function rulesThatMayReport<Rule extends SecretRule>(text: string, rules: readonly Rule[]): readonly Rule[] {
+  if ((rules as readonly SecretRule[]) !== SECRET_RULES) return rules;
+  if (text.includes("\\") || ANY_RULE_HINT.test(text) || (text.includes("<") && TAGGED_CREDENTIAL.test(text))) return rules;
+  return (REWRITTEN_BY_VIEW.test(text) || HOME_FOLDER.test(text) ? HOME_PATH_RULES : NO_RULES) as readonly Rule[];
+}
+
+const CREDENTIAL_WORD = new RegExp(CREDENTIAL_WORDS, "i");
+
+/** Whether a key-named rule can read a property name, or a spelling of it with `_` between its words, as one of its keys. */
+export function mayNameCredential(name: string): boolean {
+  // The rules read the name as JSON, where an escape can add a letter (a tab reads as `\t`).
+  return CREDENTIAL_WORD.test(JSON.stringify(name));
 }
 
 /**
@@ -3300,4 +3378,4 @@ export function acceptsSecretMatch(rule: SecretRule, match: RegExpMatchArray): b
 }
 
 /** Internal scanners exposed for unit tests only; not part of any public surface. */
-export const _testOnly = { leadingReferencesEnd, parsesAsJson, repeatsKey, confirmsNumbers };
+export const _testOnly = { leadingReferencesEnd, parsesAsJson, repeatsKey, confirmsNumbers, RULE_HINTS };

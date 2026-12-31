@@ -2,19 +2,41 @@ id: pm-db6kl1
 title: "An extension command bound to a native action inherits a native read surface by its first path word: a files export exporter bound to list admits --output-limit it never applies"
 description: "A custom extension path bound to a native SDK action resolves to a native read surface by its first path word (files export -> files), so universal output controls are admitted on a command whose extension handler never applies them."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: correctness,extensions,read-output,sdk
 created_at: "2026-12-04T07:19:26.776Z"
-updated_at: "2026-12-04T07:30:37.038Z"
+updated_at: "2026-12-30T23:03:59.679Z"
+closed_at: "2026-12-30T23:03:58.806Z"
+completed_at: "2026-12-30T23:03:58.806Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "resolveReadOutputSurface never resolves a custom extension path to a native surface by path prefix, whatever action it is bound to; A spec registers registerExporter('files', h, { action: 'list' }) and asserts the CLI and validateReadOutputOptions refuse --output-limit on files export with the owner named; Native SDK runAction list dispatch is unchanged"
 parent: pm-doxj
 risk: medium
 confidence: high
-expected_result: "pm files export --output-limit 1, for an exporter bound to the list action, is refused with read_output_surface_unsupported and names the owning extension, as a custom path bound to its own action is"
-actual_result: "The path resolves to the native files read surface by its first word, so the output limit is admitted and never applied to the exporter's output"
+resolution: "The surface of a path of two words depends on whether an extension handler runs it, not on its first word or its bound action"
+expected_result: files export of an exporter bound to list refuses --output-limit and names the extension
+actual_result: "The package test harness and validateReadOutputOptions refuse with read_output_surface_unsupported, PmClient.run names the owner"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1814,discovered_from,"2026-12-04T07:19:26.776Z","harness:claude-code","cli:create:dep",detected
+notes[1]{created_at,author,text}:
+  "2026-12-30T22:36:42.883Z","harness:claude-code","What was affected, measured on the published 2026.12.30 with an exporter `files` bound to the action `list`:\n\n- The package test harness ran `files export` with `outputLimit: 1` and returned all rows without a refusal. It now refuses with `read_output_surface_unsupported`, as `validateReadOutputOptions` does.\n- `PmClient.run(\"files export\")` was refused before, but with \"files-export is not a read surface\". It now names the extension that owns the command.\n- The CLI cannot reach the path: a native command keeps the paths below it (`extension_command_collision ... core command preserved`), so `pm files export` runs `pm files <id>` and answers that the item does not exist. That is the same as before.\n- An exporter bound to no native action was refused before as well.\n\nThe rule asks whether an extension handler runs the path, and no longer which action it is bound to. `files lookup` and `files discover` keep their surface when a package replaces them."
+files[3]{path,scope,note}:
+  src/sdk/read-output/extension.ts,project,custom package paths
+  src/sdk/read-output/surfaces.ts,project,native subcommands
+  tests/unit/sdk/read-output/declared-continuation.spec.ts,project,SDK and package test
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/read-output/declared-continuation.spec.ts,project,"harness:claude-code","2026-12-30T22:10:34.327Z",local_mutation,feat/package-author-reads-and-installs
+docs[1]{path,scope,note}:
+  docs/READ_OUTPUT_CONTRACTS.md,project,surface of a package path
+close_reason: A package path no longer inherits the read surface of a native command
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-db6kl1
+  gate_id: package-path-read-surface
+  negative_control: "With the rule switched off, both specs about the surface of a package path fail; on 2026.12.30 the package test harness runs files export with outputLimit 1 without a refusal"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/read-output/declared-continuation.spec.ts
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: "Found by Codex review round 27 of PR #1815 (pm-gh1814) and confirmed in the code; it predates that PR.\n\nAn extension command whose path starts with a native read surface's name, and which is bound to a native SDK action, inherits that surface. Example: registerExporter(\"files\", handler, { action: \"list\" }) creates the custom path `files export`. resolveExtensionOutputCommand drops the registration because its action is native (a guard added in #1454). resolveNativeReadOutputSurface then takes the first path word, `files`, and resolves the read surface `files`. So `pm files export --output-limit 1` is admitted as a read of the native files surface, although the exporter handler runs, and the limit is never applied to the exporter's output.\n\nA custom path bound to an action of its own is not affected: its registration is found, it declares no read_output, and it is refused with read_output_surface_unsupported.\n\nThe fix belongs in surface resolution. A custom extension path that dispatch hands to an extension handler must never resolve to a native surface by its first word. Judge it as the extension command it is: refuse it, or use its own read_output when it declares one, whatever action it is bound to. Native SDK dispatch of the bound action (runAction list) is unchanged."

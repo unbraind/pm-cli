@@ -2,11 +2,13 @@ id: pm-gh1932
 title: "GH-1932: scanMutationSecrets takes far longer for an object than for the same content as one text"
 description: "The secret check of a payload pays a fixed cost for every text in it, even for a short one such as open. An object with 16 texts takes many times as long as its JSON as one text, so a package that checks every item of a large tracker waits for seconds."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[4]: "gh:1932",performance,sdk,secret-guard
 created_at: "2026-12-28T23:46:59.596Z"
-updated_at: "2026-12-28T23:47:10.915Z"
+updated_at: "2026-12-30T23:03:56.269Z"
+closed_at: "2026-12-30T23:03:55.442Z"
+completed_at: "2026-12-30T23:03:55.442Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: "The time for an object is at most three times that of its JSON as one text, measured with the example of the report; the findings, their order, paths and locations are the same as before on the whole test corpus and on generated payloads; a benchmark or a cost test keeps the ratio"
@@ -14,12 +16,28 @@ parent: pm-doxj
 risk: medium
 confidence: 85
 severity: medium
-expected_result: "The cost follows the amount of text, not the number of texts"
-actual_result: "Each text costs about 0.13 ms, so an object takes about 15 times as long"
+resolution: One pattern of what each rule's matches always hold decides whether a text is given to the rules; the pass over member names runs only when a name can name a credential
+expected_result: "At most three times the time of the same content as one text, with the same findings"
+actual_result: "18 to 32 ms for 1,000 objects instead of 370 to 430 ms, about 2.4 times one text; no difference in 263,121 compared payloads"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-3fbj1f,related,"2026-12-28T23:46:59.596Z","harness:claude-code","cli:create:dep",detected
-notes[1]{created_at,author,text}:
+notes[2]{created_at,author,text}:
   "2026-12-28T23:47:10.915Z","harness:claude-code","Reproduced on the build of 2026-12-29 with the example of the report: 1,131 to 1,572 ms for the objects, 97 to 107 ms for one text each, 555 to 696 ms for the word open checked 16,000 times. So more than half of the cost is a fixed price per text."
-files[1]{path,scope,note}:
+  "2026-12-30T21:58:45.583Z","harness:claude-code","Measured with the example of the report on one machine: 1,000 objects took 370 to 430 ms and now take 18 to 32 ms; the same items as one JSON text each took 22 ms and now take 7 to 9 ms. The ratio fell from about 18 to about 2.4.\n\nWhat changed:\n\n- Every match of a rule holds a fixed piece of text (`RULE_HINTS` in `src/core/shared/secret-rules.ts`). One pattern of all hints decides whether a text needs the rules at all. The home path rule has no hint, because its views rewrite the text first: a text with `%`, a character outside ASCII or a home folder still goes to that rule, and a text with a backslash goes to every rule.\n- The hints belong to the inventory's own list. Any other list of rules is scanned in full, so a rule that is added without a hint is never skipped.\n- The member pass runs only when some property name can name a credential, and an entry's identity is a number instead of a string key.\n\nProof of equal findings: the build of this branch against the published 2026.12.30, with rules, order, paths and locations compared on 16,005 real history entries and 247,116 generated payloads, of which 6,877 have findings. No difference. The published build needed 28.7 s for a third of them, the new one 3.1 s."
+files[4]{path,scope,note}:
+  src/core/shared/secret-rules.ts,project,hints of the rules
   src/sdk/mutation-guard.ts,project,walk and rules
+  tests/unit/sdk/security/secret-guard-oversized-values.spec.ts,project,fixtures the rules are asked about
+  tests/unit/sdk/security/secret-guard-preconditions.spec.ts,project,hints against the findings of each rule
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/security/secret-guard-preconditions.spec.ts tests/unit/sdk/security/secret-guard-oversized-values.spec.ts,project,"harness:claude-code","2026-12-30T21:58:46.849Z",local_mutation,feat/package-author-reads-and-installs
+close_reason: Checking an object for secrets costs about as much as checking its text
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1932
+  gate_id: secret-guard-preconditions
+  negative_control: "With every rule asked of every text, the cost spec counts far more pattern runs than four per text"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/security/secret-guard-preconditions.spec.ts
+  hosted_checks[2]: Gates (static),Gates (coverage)
 body: "Filed from GH-1932: https://github.com/unbraind/pm-cli/issues/1932\n\n## Observed\n\nThe report measured 2,000 to 2,200 ms for 1,000 items with 16 texts each, and 135 ms for the same items as one JSON text each. The cost is about 0.13 ms per text, also for `open`.\n\n## Where\n\n`scanMutationSecrets` in `src/sdk/mutation-guard.ts` walks the payload and runs the text rules on each string and on each property name.\n\n## Direction\n\n- Skip the rules that a short text cannot satisfy, by the length and characters each rule needs.\n- Scanning one joined text first is only safe as a filter if it can never miss what the walk finds. A member rule depends on the property name next to its value, a text can be escaped in JSON, and a finding can end at the border of a text. The faster path has to prove equal findings on the corpus of the secret guard before it decides anything.\n\n## Until then\n\nA caller can scan `JSON.stringify(item)` as a hint, but not as a replacement for the check of the object."

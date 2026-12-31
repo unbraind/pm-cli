@@ -28,6 +28,7 @@ import {
 } from "../../sdk/read-output-contracts.js";
 import { readOutputPositionalRowPaths } from "../../sdk/read-output/positional-rows.js";
 import { resolveFinalizedRowPaths } from "../../sdk/read-output/row-command.js";
+import { carriesBudgetReceipt, resolveDeclaredContinuation } from "../../sdk/read-output/extension.js";
 import { READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION, readOutputProducerCursorSource } from "../../sdk/read-output/provenance.js";
 import { resolvePmHistoryOperation } from "../../sdk/cli-contracts/command-aliases.js";
 import { GET_FACET_ROOTS } from "../../sdk/query/get-facet-roots.js";
@@ -984,7 +985,8 @@ function formatEffectiveOutput(
   const { command, cliInvocation, commandOptions, format } = resolveOutputEncoding(options, defaultFormat);
   const overrideChangedPagedRows = commandOverrideChangedPagedRows(commandOptions);
   // Taken before the service runs: a service may reorder the page in place and return it.
-  const producerRows = hasActiveResultReplacingHooks() ? snapshotPagedRows(effectiveResult) : undefined;
+  const paged = hasActiveResultReplacingHooks() ? resolvePagedRows(command) : undefined;
+  const producerRows = paged && snapshotPagedRows(effectiveResult, paged);
   const resolvedCommandOptions = {
     ...commandOptions,
     resolvedOutputFormat: format,
@@ -1025,7 +1027,7 @@ function formatEffectiveOutput(
     });
   }
   const outputResult = service.result;
-  const pageReplaced = overrideChangedPagedRows || hookChangedPagedRows(producerRows, outputResult, commandOptions);
+  const pageReplaced = overrideChangedPagedRows || hookChangedPagedRows(producerRows, outputResult, commandOptions, paged);
   propagateContextUsageServingReceipt(effectiveResult, outputResult);
   const projectedOutputResult = projectLinkedTestReply(command, outputResult, {
     lean: options.lean === true,
@@ -1197,7 +1199,8 @@ export function formatOutput(result: unknown, options: OutputOptions): string {
   // Taken before the override runs: an override may reorder the page in place
   // and return it. With no hook registered nothing can, and the page renders
   // without its row identities being read (CodeRabbit review of PR #1869).
-  const producerRows = hasActiveResultReplacingHooks() ? snapshotPagedRows(result) : undefined;
+  const paged = hasActiveResultReplacingHooks() ? resolvePagedRows(options.command ?? getActiveCommandContext()?.command) : undefined;
+  const producerRows = paged && snapshotPagedRows(result, paged);
   const commandOverride = runActiveCommandOverride(result);
   const suppressedOutput = isHostOutputSuppressed(commandOverride.result)
     ? commandOverride.result
@@ -1218,8 +1221,23 @@ export function formatOutput(result: unknown, options: OutputOptions): string {
     nativeOutput,
     options,
     resolveDefaultOutputFormat(options),
-    (commandOptions) => hookChangedPagedRows(producerRows, commandOverride.result, commandOptions),
+    (commandOptions) => hookChangedPagedRows(producerRows, commandOverride.result, commandOptions, paged),
   );
+}
+
+/** The rows a cursor positions on a command's page: those its declared continuation pages, or the `items` of a native command. */
+interface PagedRows {
+  /** Property names that lead to the collection. */
+  readonly path: readonly string[];
+  /** The declared row field; undefined where a row is named by its own `id`. */
+  readonly rowField?: string;
+}
+
+/** Which rows a hook must leave as they are for the page to keep its cursor (GH-1913). */
+function resolvePagedRows(command: string | undefined): PagedRows {
+  // Resolved as the read layer resolves it, so both read one declaration whatever the spelling of the command is.
+  const declared = resolveDeclaredContinuation(resolveReadOutputSurface(command ?? "") ?? "");
+  return declared === undefined ? { path: ["items"] } : { path: declared.path.split("."), rowField: declared.rowField };
 }
 
 /** What a producer cursor positions on a page: its `items` row identities in order, and the cursor itself. */
@@ -1236,7 +1254,7 @@ interface PagedRowSnapshot {
  * cursor positions the rows is decided where they are compared (Codex review
  * round 34 of PR #1869).
  */
-function snapshotPagedRows(page: unknown): PagedRowSnapshot {
+function snapshotPagedRows(page: unknown, paged: PagedRows): PagedRowSnapshot {
   // A proxy answers through traps that may disagree with its descriptors, so
   // nothing read from it says what serialization delivers: it is
   // unverifiable, and none of its traps runs (Greptile review of PR #1869).
@@ -1247,13 +1265,16 @@ function snapshotPagedRows(page: unknown): PagedRowSnapshot {
   // an accessor or a proxy cannot be compared without running it: it is
   // unverifiable, and the page counts as changed (Codex review rounds 14 and
   // 33 of PR #1869).
+  // A page an earlier budget cut gets no cursor from a declaration, also when a hook removes the receipt that says so.
+  if (paged.rowField !== undefined && carriesBudgetReceipt(record)) return { rows: [], cursor: undefined, unreadable: true };
   const cursorSlot = snapshotDataSlot(record, "next_cursor");
-  const itemsSlot = snapshotDataSlot(record, "items");
+  let itemsSlot: ReturnType<typeof snapshotDataSlot> = { value: record };
+  for (const name of paged.path) if (itemsSlot.accessor !== true) itemsSlot = snapshotDataSlot(itemsSlot.value, name);
   if (cursorSlot.accessor === true || itemsSlot.accessor === true) return { rows: [], cursor: undefined, unreadable: true };
   const items = itemsSlot.value;
   const rows: unknown[] = [];
   // Indexed reads into a host-owned array: a payload array may carry its own `map` (CodeRabbit review of PR #1869).
-  if (Array.isArray(items)) for (let index = 0; index < items.length; index += 1) rows.push(snapshotRowId(items, index));
+  if (Array.isArray(items)) for (let index = 0; index < items.length; index += 1) rows.push(snapshotRowId(items, index, paged.rowField));
   return { rows, cursor: cursorSlot.value };
 }
 
@@ -1276,12 +1297,16 @@ function snapshotDataSlot(owner: unknown, key: string): { value?: unknown; acces
  * as a value no other snapshot holds, so a comparison that needs it counts the
  * page as changed; one that does not leaves it unread.
  */
-function snapshotRowId(items: readonly unknown[], index: number): unknown {
+function snapshotRowId(items: readonly unknown[], index: number, rowField: string | undefined): unknown {
   const row = snapshotDataSlot(items, String(index));
   // A hole is unverifiable too: serialization, the cut and the rebase read an
   // array index through its prototype, which this snapshot never reads
   // (Greptile review of PR #1869).
   if (!("value" in row)) return Symbol("unverifiable row");
+  if (rowField !== undefined) {
+    const field = snapshotDataSlot(row.value, rowField);
+    return { row: row.value, cursor: field.accessor === true ? Symbol("unverifiable cursor field") : field.value } satisfies DeclaredRow;
+  }
   const own = snapshotDataSlot(row.value, "id");
   if (own.accessor === true) return Symbol("unverifiable row id");
   if (typeof own.value === "string") return own.value;
@@ -1293,6 +1318,23 @@ function snapshotRowId(items: readonly unknown[], index: number): unknown {
 }
 
 /**
+ * A row of a declared continuation with the value of its cursor field. The same row object
+ * with the same value is the row the command returned, whatever else a hook wrote into it,
+ * so the cursor after it is right by construction and no content has to be compared.
+ */
+interface DeclaredRow {
+  readonly row: unknown;
+  readonly cursor: unknown;
+}
+
+/** Whether a delivered row is the one the command returned, with the cursor it had. A row that could not be read is a symbol, and equals none. */
+function isSameDeclaredRow(before: unknown, after: unknown): boolean {
+  if (typeof before === "symbol" || typeof after === "symbol") return false;
+  const [producer, delivered] = [before as DeclaredRow, after as DeclaredRow];
+  return producer.row === delivered.row && producer.cursor === delivered.cursor;
+}
+
+/**
  * Whether a hook changed what a producer cursor positions: the delivered
  * `items` no longer carry the producer's row identities in the producer's
  * order, or the page carries another cursor. A hook that returns a structured
@@ -1300,19 +1342,21 @@ function snapshotRowId(items: readonly unknown[], index: number): unknown {
  * page in place is caught, because the producer's side was copied before it
  * ran (Codex review rounds 5-8, Greptile review round 9 of PR #1869).
  */
-function hookChangedPagedRows(producer: PagedRowSnapshot | undefined, delivered: unknown, commandOptions: Record<string, unknown>): boolean {
-  if (producer === undefined) return false;
-  const after = snapshotPagedRows(delivered);
+function hookChangedPagedRows(producer: PagedRowSnapshot | undefined, delivered: unknown, commandOptions: Record<string, unknown>, paged: PagedRows | undefined): boolean {
+  if (producer === undefined || paged === undefined) return false;
+  const after = snapshotPagedRows(delivered, paged);
   if (producer.unreadable === true || after.unreadable === true) return true;
   if (after.cursor !== producer.cursor) return true;
   // Row identities count only where the read layer may rebase a producer
   // cursor onto them, the page's own or the one a terminal page continued
   // from; a hook that adds a cursor still differs from the page (CodeRabbit
-  // review, Codex review round 27 of PR #1869).
-  if (typeof readOutputProducerCursorSource({ next_cursor: producer.cursor }, commandOptions) !== "string") return false;
+  // review, Codex review round 27 of PR #1869). A declared continuation is
+  // rebased without a cursor of the page.
+  if (paged.rowField === undefined && typeof readOutputProducerCursorSource({ next_cursor: producer.cursor }, commandOptions) !== "string") return false;
+  const isSameRow = paged.rowField === undefined ? Object.is : isSameDeclaredRow;
   return (
     after.rows.length !== producer.rows.length ||
-    producer.rows.some((id, index) => id !== after.rows[index])
+    producer.rows.some((row, index) => !isSameRow(row, after.rows[index]))
   );
 }
 

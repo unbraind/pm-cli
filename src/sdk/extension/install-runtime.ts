@@ -5,6 +5,7 @@
  */
 import { withHostEnvironmentBoundary } from "../../core/fs/host-environment-errors.js";
 import { includesExtensionCopyPath } from "./copy-scope.js";
+import type { PublishedFiles } from "./published-files.js";
 import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -222,6 +223,28 @@ const copyKeepingInnerLinks = async (
   }
 };
 
+/**
+ * Copy the files npm publishes, each to the path npm lists. A file that is gone by now
+ * fails the copy, as the install would otherwise replace a working extension with an
+ * incomplete one.
+ */
+const copyPublishedFiles = async (
+  source: string,
+  destination: string,
+  published: PublishedFiles,
+  includes: (sourcePath: string) => boolean,
+): Promise<void> => {
+  await fs.mkdir(destination, { recursive: true });
+  for (const file of published.files) {
+    const segments = file.split("/");
+    const candidate = path.join(source, ...segments);
+    if (!includes(candidate)) continue;
+    const target = path.join(destination, ...segments);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.copyFile(candidate, target);
+  }
+};
+
 /** Copy an extension without recursively copying a destination nested below its source. */
 export const copyExtensionDirectoryWithoutSelfNesting = async (
   sourceDirectory: string,
@@ -229,6 +252,7 @@ export const copyExtensionDirectoryWithoutSelfNesting = async (
   copyDirectory: typeof fs.cp,
   temporaryDirectory = os.tmpdir(),
   skipDependencies?: boolean,
+  published?: PublishedFiles,
 ): Promise<void> => withHostEnvironmentBoundary("extension_install_copy", async () => {
   const resolvedSource = path.resolve(sourceDirectory);
   const canonicalSource = await fs
@@ -237,6 +261,12 @@ export const copyExtensionDirectoryWithoutSelfNesting = async (
   const canonicalDestination =
     await resolveCanonicalExtensionInstallDestination(destinationDirectory);
   if (canonicalSource === canonicalDestination) {
+    return;
+  }
+  if (published !== undefined) {
+    const nested = isPathWithinDirectory(canonicalSource, canonicalDestination);
+    await copyPublishedFiles(canonicalSource, destinationDirectory, published, (candidate) =>
+      includesExtensionCopyPath(canonicalSource, canonicalDestination, candidate, nested));
     return;
   }
   if (!isPathWithinDirectory(canonicalSource, canonicalDestination)) {
@@ -281,12 +311,13 @@ export const copyExtensionDirectoryWithoutSelfNesting = async (
   }
 });
 
-/** Copy one extension directory with bounded transient-race retries. `skipDependencies` leaves out `node_modules`. */
+/** Copy one extension directory with bounded transient-race retries. `skipDependencies` leaves out `node_modules`; `published` takes only the files npm publishes. */
 export const copyExtensionDirectoryForInstall = async (
   sourceDirectory: string,
   destinationDirectory: string,
   copyDirectory: typeof fs.cp = fs.cp,
   skipDependencies?: boolean,
+  published?: PublishedFiles,
 ): Promise<void> => {
   for (
     let attempt = 1;
@@ -302,6 +333,7 @@ export const copyExtensionDirectoryForInstall = async (
           copyDirectory,
           undefined,
           skipDependencies,
+          published,
         );
       });
       return;

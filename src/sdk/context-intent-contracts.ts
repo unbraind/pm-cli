@@ -6,7 +6,7 @@
  */
 import { isSwitchOff, leavesRowFormToDefault } from "./query/row-form.js";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { attachExtensionReadOutputRows, nativeHandlerRuns, readOutputPageIsNative, resolveExtensionOutputCommand } from "./read-output/extension.js";
+import { attachExtensionReadOutputRows, carriesBudgetReceipt, nativeHandlerRuns, readOutputPageIsNative, resolveExtensionOutputCommand, resolveExtensionReadOutput } from "./read-output/extension.js";
 import { quoteCommandArg, renderPmCommand } from "./command-line.js";
 import { attachOutputOmissionReceipt } from "./output-projection.js";
 import { resolvePmHistoryOperation } from "./cli-contracts/command-aliases.js";
@@ -1216,8 +1216,12 @@ function collapseContinuationMetadata(
   const fingerprint =
     decodeContextIntentCursor(options.after)?.fingerprint ?? "opaque_cursor";
   const projected = { ...result };
+  // A command that declares its continuation goes on through its collection, whatever that is called, and the
+  // declaration tells the limits of this page where the rows are. A receipt of withheld rows still has to be seen there.
+  const declared = resolveExtensionReadOutput(command)?.read_output;
+  const kept = new Set(declared?.continuation === undefined ? [] : [...(carriesBudgetReceipt(result) ? ["context_intent"] : []), "row_contract", ...declared.row_keys.map((path) => path.split(".", 1)[0]!)]);
   for (const key of CONTINUATION_METADATA_KEYS) {
-    delete projected[key];
+    if (!kept.has(key)) delete projected[key];
   }
   // A last page says so explicitly, so has_more is present on every resumed page (GH-1854).
   projected.has_more = result.has_more === true || typeof result.next_cursor === "string";

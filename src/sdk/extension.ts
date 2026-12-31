@@ -102,7 +102,8 @@ import { parseExploreManageFields, projectExploreManageRows } from "./extension/
 import { isRegistryNpmSource } from "./extension/npm-spec.js";
 import { runExtensionMigrateAction } from "./extension/migrations.js";
 import { buildBundledInstallReceipt } from "./extension/install-receipts.js";
-import { buildExtensionInstallPlan, describeSkippedDependencies, withDependencyPolicy, type ExtensionInstallPlan, type ExtensionCopyPlanOptions } from "./extension/install-plan.js";
+import type { PublishedFiles } from "./extension/published-files.js";
+import { describeLeftOutFiles, describeSkippedDependencies, describeWholeDirectory, prepareExtensionInstall, withDependencyPolicy, type ExtensionInstallPlan, type ExtensionCopyPlanOptions } from "./extension/install-plan.js";
 import { inspectExtensionAuthorManifestAtPmRoot } from "./extension/author-manifest.js";
 import {
   IMPLICIT_EXTENSION_ACTIONS,
@@ -2123,6 +2124,8 @@ interface ExtensionInstallUnderLockInput {
   installSource: ReturnType<typeof parseExtensionInstallSource>;
   resolvedSource: Awaited<ReturnType<typeof resolveInstallSource>>;
   installPlan?: ExtensionInstallPlan;
+  /** The files npm publishes from a local directory; without them the directory is copied as it is. */
+  published?: PublishedFiles;
 }
 
 /** Preserve original install time and only advance update time when source content changed. */
@@ -2213,6 +2216,7 @@ const persistExtensionInstall = async (
       destinationDirectory,
       undefined,
       input.installPlan?.copy.skips_dependencies,
+      input.published,
     );
   }
   await ensureExtensionModuleTypeMarker(destinationDirectory);
@@ -2336,7 +2340,7 @@ const performExtensionInstallUnderLock = async (
       persisted.settings,
       persisted.managedState,
     );
-    warnings.push(...refreshedInstalled.warnings, ...describeSkippedDependencies(input.installPlan));
+    warnings.push(...refreshedInstalled.warnings, ...describeSkippedDependencies(input.installPlan), ...describeWholeDirectory(input.installPlan));
     const runtimeProbe = await probeRuntimeCommandPathsForInstall(
       resolvedRoots.pm_root,
       path.dirname(resolvedRoots.selected_root),
@@ -2370,6 +2374,7 @@ const performExtensionInstallUnderLock = async (
       commandSummary,
       installedItemTypeDefinitions,
     );
+    if (!activation.activated) warnings.push(...describeLeftOutFiles(input.installPlan));
     const contributionInventory =
       runtimeProbe.contribution_inventories[
         normalizeExtensionNameForMatch(validated.manifest.name)
@@ -2497,9 +2502,9 @@ const runSingleExtensionInstall = async (
     const destinationDirectoryName = normalizeManagedDirectoryName(
       validated.manifest.name,
     );
-    const installPlan = ctx.options.dryRun === true || (installSource.kind === "local" && bundledAliasName === null)
-      ? await buildExtensionInstallPlan(resolvedSource, path.join(resolvedRoots.selected_root, destinationDirectoryName), ctx.scope, bundledAliasName === null ? ctx.options.copyPlan : withDependencyPolicy(ctx.options.copyPlan, false))
-      : undefined;
+    const { plan: installPlan, published } = ctx.options.dryRun === true || (installSource.kind === "local" && bundledAliasName === null)
+      ? await prepareExtensionInstall(resolvedSource, path.join(resolvedRoots.selected_root, destinationDirectoryName), ctx.scope, bundledAliasName === null ? ctx.options.copyPlan : withDependencyPolicy(ctx.options.copyPlan, false))
+      : {};
     if (ctx.options.dryRun === true) {
       return ctx.withResult({
         dry_run: true, installed: false, activated: false,
@@ -2520,6 +2525,7 @@ const runSingleExtensionInstall = async (
           installSource,
           resolvedSource,
           installPlan,
+          published,
         }),
     );
   } finally {

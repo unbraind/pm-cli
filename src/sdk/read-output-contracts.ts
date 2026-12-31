@@ -13,7 +13,7 @@ import { resolvePmHistoryOperation } from "./cli-contracts/command-aliases.js";
 import { hasActiveResultReplacingHooks } from "../core/extensions/index.js";
 import { isNativeExtensionOutputCommand } from "../core/extensions/read-output-contract.js";
 import { resolveFilesActionRoute } from "./runtime/files-route.js";
-import { isActiveImportExportCommand, nativeHandlerRuns, readOutputPageIsNative, resolveExtensionCommandOwner, resolveExtensionOutputCommand } from "./read-output/extension.js";
+import { carriesBudgetReceipt, declaredCursorValue, declaresReadOnlyCommand, isActiveImportExportCommand, nativeHandlerRuns, readOutputPageIsNative, resolveDeclaredContinuation, resolveExtensionCommandOwner, resolveExtensionOutputCommand, runsCustomExtensionPath, type DeclaredContinuation } from "./read-output/extension.js";
 import {
   BEHAVIOR_PRESERVING_MIGRATION_HINTS,
   LEGACY_FLAGS_BY_COMMAND,
@@ -102,6 +102,7 @@ import {
   CLI_HANDLER_READ_OPTIONS,
   READ_CALLED_BY_PROGRAM,
   READ_OUTPUT_INVOCATION_PROVENANCE,
+  READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION,
   readOutputProducerCursorSource,
   type PmReadOutputInvocationProvenance,
 } from "./read-output/provenance.js";
@@ -704,6 +705,7 @@ export function resolveReadOutputSurface(
   );
   const extension = resolveExtensionOutputCommand(normalizedCommand);
   if (extension !== undefined) return extension.read_output === undefined ? undefined : `extension:${extension.command}`;
+  if (runsCustomExtensionPath(normalizedCommand, options)) return undefined;
   return resolveNativeReadOutputSurface(normalizedCommand, options);
 }
 
@@ -3350,9 +3352,9 @@ const REISSUE_REPRODUCIBLE_READ_SURFACES: ReadonlySet<PmReadOutputSurface> = new
 /**
  * Whether a reissue with a larger output limit is known to return the cut
  * page's rows again. Only when all of these hold:
- * - the native handler produced the page: an extension command, or a handler
- *   that replaced a native one, may write as it reads, and the host cannot
- *   tell;
+ * - the native handler produced the page, or an extension command that declares
+ *   `read_only: true` beside `read_output`: any other extension handler may
+ *   write as it reads, and the host cannot tell;
  * - no result-replacing hook (a command-result override or an `output_format`
  *   service) is active: a hook may return other rows on the rerun, and
  *   comparing identities can only judge the rows of this run (CodeRabbit
@@ -3369,8 +3371,8 @@ function readReissueIsVouched(
   options: Readonly<Record<string, unknown>>,
   nativeHandler: boolean,
 ): boolean {
-  if (!nativeHandler || hasActiveResultReplacingHooks()) return false;
-  const reproducible = REISSUE_REPRODUCIBLE_READ_SURFACES.has(command) || (command === "activity" && typeof options.after === "string");
+  if (hasActiveResultReplacingHooks() || !(nativeHandler || declaresReadOnlyCommand(command))) return false;
+  const reproducible = !nativeHandler || REISSUE_REPRODUCIBLE_READ_SURFACES.has(command) || (command === "activity" && typeof options.after === "string");
   return reproducible && resolveReadOutputPassHooks(options)?.selectsByBoundedDelivery !== true;
 }
 
@@ -3435,6 +3437,10 @@ function settleOutputLimitedProducerCursor(
       return undefined;
     }
   }
+  if (rebaseDeclaredCursor(projected, state)) {
+    invalidateInheritedOutputContinuation(projected, "producer_cursor");
+    return undefined;
+  }
   // Any cursor the page still offers, whatever its representation (an
   // extension's own offset token, `aggregate`'s group key), would skip the
   // rows this cut withheld. The budget pass reads this decision from the state.
@@ -3470,6 +3476,49 @@ function settleOutputLimitedProducerCursor(
   return reissueLimit;
 }
 
+/**
+ * Continue a cut page of a command that declares how it continues: the cursor after a
+ * row is the declared field of that row, so the last row the page keeps names it, on any
+ * page and without the producer's own cursor. The row is read from the page before
+ * projection, which may leave the field out. A row without a usable value leaves the
+ * page as an undeclared one (GH-1913).
+ */
+function rebaseDeclaredCursor(projected: Record<string, unknown>, state: ReadOutputContinuationState): boolean {
+  const { declaredContinuation: declared, continuedPath, producer } = state;
+  if (declared === undefined || (continuedPath !== undefined && continuedPath !== declared.path)) return false;
+  if (carriesBudgetReceipt(producer)) return false;
+  // The cursor continues this collection alone, so a cut anywhere else has to name its own way on.
+  const cut = readOutputCutPaths(projected, state.rowsBefore);
+  if (cut.length !== 1 || cut[0] !== declared.path) return false;
+  const kept = declaredRows(projected, declared.path);
+  if (kept.length === 0) return false;
+  const cursor = ownRowCursor(declaredRows(producer, declared.path), state.continuedOffset + kept.length - 1, declared.rowField);
+  if (cursor === undefined) return false;
+  projected.next_cursor = cursor;
+  return true;
+}
+
+/**
+ * The cursor in a row's own field. A position behind a getter was read by the limit already
+ * and can hold another row now, so it is not read again. A field that is not enumerable is
+ * no part of the delivered data, and one that throws holds no cursor, as the page can still
+ * render.
+ */
+function ownRowCursor(rows: readonly unknown[], index: number, field: string): string | undefined {
+  try {
+    const row: unknown = Object.getOwnPropertyDescriptor(rows, index)?.value;
+    return isRecord(row) && Object.prototype.propertyIsEnumerable.call(row, field) ? declaredCursorValue(row[field]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The rows of the collection a declaration names; an object map has no order a cursor could follow. */
+function declaredRows(page: Record<string, unknown>, path: string): readonly unknown[] {
+  const value = readOutputRowCollections(page).find((collection) => collection.path === path)?.value;
+  return Array.isArray(value) ? value : [];
+}
+
 /** How a row ceiling left the producer cursor: still exact, rebased onto the withheld rows, or unable to continue there. */
 type ProducerCursorRebase = "not_needed" | "rebased" | "impossible";
 
@@ -3500,6 +3549,10 @@ interface ReadOutputContinuationState {
   nativeHandler: boolean;
   /** The collection the output cursor that served this page sliced, if one did. */
   continuedPath: string | undefined;
+  /** Rows of that collection that earlier pages delivered; zero on a page no cursor served. */
+  continuedOffset: number;
+  /** How the command says it continues after a row, unless a hook changed the rows. */
+  declaredContinuation: DeclaredContinuation | undefined;
   /** Every collection path the row contract declared before any ceiling, resolved or not. */
   declaredPaths: readonly string[];
   /**
@@ -3593,6 +3646,8 @@ function captureReadOutputContinuationState(
     censusFromBudgetCopy: true,
     nativeHandler: readOutputPageIsNative(command, options),
     continuedPath: cursor?.path,
+    continuedOffset: cursor?.offset ?? 0,
+    declaredContinuation: Reflect.get(options, READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION) === true ? undefined : resolveDeclaredContinuation(command),
     declaredPaths: [],
     inheritedCompanionPaths: () => (companionPaths ??= inheritedCompanionPaths(source)),
   };

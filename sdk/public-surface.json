@@ -1,6 +1,6 @@
 {
   "aggregate_completeness": {
-    "covered_symbols": 2237,
+    "covered_symbols": 2238,
     "excluded": [
       {
         "name": "_testOnlyCliContracts",
@@ -8,7 +8,7 @@
       }
     ],
     "missing": [],
-    "required_symbols": 2238
+    "required_symbols": 2239
   },
   "breaking_acknowledgements": [
     {
@@ -4048,6 +4048,16 @@
       ],
       "package_version": "2026.12.30",
       "reason": "pm-mcp-version-pin: only additions. PmClientOptions gains the optional onRuntimeWarning, and ProjectRuntimeCompatibilityWarning is exported beside it; a client without the listener behaves as before, except that an older pm no longer writes to a project that pins a newer one"
+    },
+    {
+      "changes": [
+        "signature ./sdk:ExtensionCommandReadOutput",
+        "signature ./sdk:ExtensionCopyPlan",
+        "signature ./sdk:ExtensionInstallPlan",
+        "signature ./sdk/authoring:ExtensionCommandReadOutput"
+      ],
+      "package_version": "2026.12.30",
+      "reason": "Optional fields only: read_output.continuation, copy.npm_pack and install_plan.whole_directory. Existing declarations and readers keep their types (pm-gh1913, pm-gh1883)."
     }
   ],
   "entrypoints": {
@@ -9908,7 +9918,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "ExtensionCommandReadOutput",
-          "signature": "export interface ExtensionCommandReadOutput { row_keys: readonly string[]; }"
+          "signature": "export interface ExtensionCommandReadOutput { row_keys: readonly string[]; continuation?: ExtensionReadContinuation; }"
         },
         {
           "classification": "supported",
@@ -9938,7 +9948,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ExtensionCopyPlan",
-          "signature": "export interface ExtensionCopyPlan { copy_scope: \"directory_snapshot\" | \"nested_filtered_snapshot\" | \"in_place\"; source_directory: string; destination_directory: string; files: number; bytes: number; directories: number; symlinks: number; other_entries: number; scanned_entries: number; excluded_entries: number; development_entries: number; complete: boolean; stop_reason: \"complete\" | \"entry_limit\" | \"depth_limit\"; max_entries: number; max_depth: number; skips_dependencies: boolean; excluded_dependency_trees: number; largest_directories: { path: string; entries: number; }[]; }"
+          "signature": "export interface ExtensionCopyPlan { copy_scope: \"directory_snapshot\" | \"nested_filtered_snapshot\" | \"in_place\"; source_directory: string; destination_directory: string; files: number; bytes: number; directories: number; symlinks: number; other_entries: number; scanned_entries: number; excluded_entries: number; development_entries: number; complete: boolean; stop_reason: \"complete\" | \"entry_limit\" | \"depth_limit\"; max_entries: number; max_depth: number; skips_dependencies: boolean; excluded_dependency_trees: number; largest_directories: { path: string; entries: number; }[]; npm_pack?: { left_out: string[]; }; }"
         },
         {
           "classification": "advanced_export",
@@ -10034,7 +10044,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ExtensionInstallPlan",
-          "signature": "export interface ExtensionInstallPlan { source_mode: \"directory\" | \"archive\" | \"npm\" | \"github\"; archive_bytes?: number; copy: ExtensionCopyPlan; skipped_dependencies?: string[]; packed_alternative?: { cwd: string; pack: { command: \"npm\"; args: string[]; }; install: { command: \"pm\"; args: string[]; }; archive_argument: \"pack_result[0].filename\"; }; }"
+          "signature": "export interface ExtensionInstallPlan { source_mode: \"directory\" | \"archive\" | \"npm\" | \"github\"; archive_bytes?: number; copy: ExtensionCopyPlan; skipped_dependencies?: string[]; whole_directory?: { reason: \"npm_unavailable\" | \"required_files\"; files: string[]; }; packed_alternative?: { cwd: string; pack: { command: \"npm\"; args: string[]; }; install: { command: \"pm\"; args: string[]; }; archive_argument: \"pack_result[0].filename\"; }; }"
         },
         {
           "classification": "advanced_export",
@@ -10257,6 +10267,12 @@
           "kind": "interface",
           "name": "ExtensionProvenanceMetadata",
           "signature": "export interface ExtensionProvenanceMetadata { source?: string; signature?: string; attestation?: string; verified?: boolean; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ExtensionReadContinuation",
+          "signature": "export interface ExtensionReadContinuation { option: string; row_field: string; }"
         },
         {
           "classification": "supported",
@@ -26312,7 +26328,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "ExtensionCommandReadOutput",
-          "signature": "export interface ExtensionCommandReadOutput { row_keys: readonly string[]; }"
+          "signature": "export interface ExtensionCommandReadOutput { row_keys: readonly string[]; continuation?: ExtensionReadContinuation; }"
         },
         {
           "classification": "supported",
@@ -26517,6 +26533,12 @@
           "kind": "interface",
           "name": "ExtensionProvenanceMetadata",
           "signature": "export interface ExtensionProvenanceMetadata { source?: string; signature?: string; attestation?: string; verified?: boolean; }"
+        },
+        {
+          "classification": "supported",
+          "kind": "interface",
+          "name": "ExtensionReadContinuation",
+          "signature": "export interface ExtensionReadContinuation { option: string; row_field: string; }"
         },
         {
           "classification": "supported",
