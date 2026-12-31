@@ -23,12 +23,14 @@ export interface MultiValueFilterOptions {
  * before loading tracker data instead of silently matching an unintended scope.
  */
 export function parseMultiValueFilter(
-  raw: string | undefined,
+  value: string | number | undefined,
   options: MultiValueFilterOptions,
 ): string[] | undefined {
-  if (raw === undefined) {
+  if (value === undefined) {
     return undefined;
   }
+  // Tool schemas let a priority be a number (pm-flat-read-parameters).
+  const raw = String(value);
   const decoded: string[] = [];
   let current = "";
   for (let index = 0; index < raw.length; index += 1) {

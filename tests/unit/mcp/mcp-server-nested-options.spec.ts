@@ -327,6 +327,9 @@ describe("mcp nested option-key validation (pm-upi0)", () => {
     expect(detect("pm_run", "deps", { options: { max_depth: 2 } })).toEqual([]);
     expect(detect("pm_run", "comments", { options: { if_absent: true } })).toEqual([]);
     expect(detect("pm_run", "graph", { options: { max_depth: 2 } })).toHaveLength(1);
+    // Every read takes its output controls in both spellings, and a write takes none.
+    for (const action of ["history", "list"]) expect(detect("pm_run", action, { options: { output_limit: 1, output_row_contract: true } })).toEqual([]);
+    expect(detect("pm_run", "history", { options: { output_limits: 1 } })).toHaveLength(1);
     // Mutation projection keys stay legal inside options for mutation actions.
     expect(
       detect("pm_update", "update", {

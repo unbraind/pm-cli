@@ -4065,6 +4065,17 @@
       ],
       "package_version": "2026.12.31",
       "reason": "pm-nested-extension-dependencies: ExtensionInstallPlan gains the optional package_directory, present only for an extension below the root of its package; every existing field keeps its type"
+    },
+    {
+      "changes": [
+        "signature ./sdk:computeHistoryDiff",
+        "signature ./sdk:HistoryCommandOptions",
+        "signature ./sdk:parseMultiValueFilter",
+        "signature ./sdk/query:HistoryCommandOptions",
+        "signature ./sdk/query:parseMultiValueFilter"
+      ],
+      "package_version": "2026.12.31",
+      "reason": "pm-flat-read-parameters: only wider inputs. HistoryCommandOptions.field and the field of computeHistoryDiff also take a list of names, as the tool schema already declares, and parseMultiValueFilter also takes a number; each value accepted before means the same"
     }
   ],
   "entrypoints": {
@@ -7195,7 +7206,7 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "computeHistoryDiff",
-          "signature": "(fullEntries: HistoryEntry[], options?: { windowStartIndex?: number; field?: string; }) => HistoryDiffValueEntry[] | calls: (fullEntries: HistoryEntry[], options?: { windowStartIndex?: number; field?: string; }) => HistoryDiffValueEntry[]"
+          "signature": "(fullEntries: HistoryEntry[], options?: { windowStartIndex?: number; field?: string | readonly string[]; }) => HistoryDiffValueEntry[] | calls: (fullEntries: HistoryEntry[], options?: { windowStartIndex?: number; field?: string | readonly string[]; }) => HistoryDiffValueEntry[]"
         },
         {
           "classification": "supported",
@@ -11653,7 +11664,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "HistoryCommandOptions",
-          "signature": "export interface HistoryCommandOptions { limit?: string; order?: \"oldest_first\" | \"newest_first\"; diff?: boolean; field?: string; verify?: boolean; compact?: boolean; provenance?: boolean; provenanceSummary?: boolean; harness?: string | readonly string[]; agentInstance?: string | readonly string[]; provenanceFilter?: string | readonly string[]; }"
+          "signature": "export interface HistoryCommandOptions { limit?: string; order?: \"oldest_first\" | \"newest_first\"; diff?: boolean; field?: string | readonly string[]; verify?: boolean; compact?: boolean; provenance?: boolean; provenanceSummary?: boolean; harness?: string | readonly string[]; agentInstance?: string | readonly string[]; provenanceFilter?: string | readonly string[]; }"
         },
         {
           "classification": "advanced_export",
@@ -15259,7 +15270,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "parseMultiValueFilter",
-          "signature": "(raw: string | undefined, options: MultiValueFilterOptions) => string[] | undefined | calls: (raw: string | undefined, options: MultiValueFilterOptions) => string[] | undefined"
+          "signature": "(value: string | number | undefined, options: MultiValueFilterOptions) => string[] | undefined | calls: (value: string | number | undefined, options: MultiValueFilterOptions) => string[] | undefined"
         },
         {
           "classification": "contract_data",
@@ -37051,7 +37062,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "HistoryCommandOptions",
-          "signature": "export interface HistoryCommandOptions { limit?: string; order?: \"oldest_first\" | \"newest_first\"; diff?: boolean; field?: string; verify?: boolean; compact?: boolean; provenance?: boolean; provenanceSummary?: boolean; harness?: string | readonly string[]; agentInstance?: string | readonly string[]; provenanceFilter?: string | readonly string[]; }"
+          "signature": "export interface HistoryCommandOptions { limit?: string; order?: \"oldest_first\" | \"newest_first\"; diff?: boolean; field?: string | readonly string[]; verify?: boolean; compact?: boolean; provenance?: boolean; provenanceSummary?: boolean; harness?: string | readonly string[]; agentInstance?: string | readonly string[]; provenanceFilter?: string | readonly string[]; }"
         },
         {
           "classification": "supported",
@@ -37507,7 +37518,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "parseMultiValueFilter",
-          "signature": "(raw: string | undefined, options: MultiValueFilterOptions) => string[] | undefined | calls: (raw: string | undefined, options: MultiValueFilterOptions) => string[] | undefined"
+          "signature": "(value: string | number | undefined, options: MultiValueFilterOptions) => string[] | undefined | calls: (value: string | number | undefined, options: MultiValueFilterOptions) => string[] | undefined"
         },
         {
           "classification": "supported",

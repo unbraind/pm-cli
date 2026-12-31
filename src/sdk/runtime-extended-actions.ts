@@ -17,6 +17,7 @@ import { runMergeReceiptEvidenceReport } from "./merge/receipts.js";
 import { runScopedMergeReceiptReport } from "./merge/tracker-report.js";
 import { listMutationEvents } from "./mutation-events.js";
 import {
+  optionsOverArguments,
   parseRuntimeInteger,
   readRuntimeString,
   readRuntimeStringArray,
@@ -53,7 +54,7 @@ export interface RuntimeExtendedActionContext {
 function mergedInput(
   context: RuntimeExtendedActionContext,
 ): Record<string, unknown> {
-  const input = { ...context.args, ...context.options };
+  const input = optionsOverArguments(context.args, context.options);
   return transferMutationStdinTokenPolicy(context.options, input);
 }
 

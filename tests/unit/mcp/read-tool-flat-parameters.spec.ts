@@ -10,10 +10,11 @@ const READ_ACTIONS = ["context", "get", "list", "next", "search"] as const;
 /** Reads whose handler takes every parameter from its options (pm-flat-read-parameters). */
 const OPTION_READS = ["activity", "aggregate", "contracts", "deps", "duplicates", "health", "history", "stats", "validate"] as const;
 /**
- * Actions that still drop a declared flat parameter, owned by pm-yjjo4l. Most of them write, and their admission,
- * synonyms and handlers have to read one canonical call first. An action may only leave this list.
+ * Actions that do not hand every declared flat parameter to their options, owned by pm-yjjo4l. The handlers of some,
+ * such as focus and events, read the call itself. Most of them write, and their admission, synonyms and handlers have
+ * to read one canonical call first. An action may only leave this list.
  */
-const STILL_DROPPING = [
+const NOT_HANDED_ON = [
   "assurance", "claim", "close", "close-many", "close-task", "config", "copy", "create", "delete", "eval", "event", "events", "focus", "gc", "graph",
   "history-author-acknowledge", "history-compact", "history-redact", "history-repair", "append", "init", "install", "item-reopen", "meet", "merge", "pause-task", "plan",
   "profile", "release", "remind", "restore", "schema", "start-task", "telemetry", "test-all", "update", "update-many", "upgrade", "workspace",
@@ -75,12 +76,45 @@ describe("the reads that take their parameters from options (pm-flat-read-parame
     });
   });
 
-  it("names every other action that drops one, so none is added unseen", () => {
-    const dropping = Object.entries(PM_TOOL_ACTION_PARAMETER_CONTRACTS)
+  it("reads numbers and lists as the tool schemas allow them, and the selectors of contracts", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Declared types", priority: "0" });
+      createTestItemId(context, { title: "Other", priority: "3" });
+      for (const change of [["--priority", "1"], ["--status", "in_progress"], ["--title", "Renamed"], ["--priority", "0"]]) expect(context.runCli(["update", id, ...change, "--json"]).code).toBe(0);
+      const read = async (call: Record<string, unknown>): Promise<Record<string, unknown>> => (await runAction({ path: context.pmPath, noExtensions: true, ...call } as never)) as Record<string, unknown>;
+      for (const priority of [0, "0"]) {
+        expect(await read({ action: "list", priority })).toMatchObject({ total: 1 });
+        expect(await read({ action: "aggregate", groupBy: "priority", priority })).toMatchObject({ totals: { items_considered: 1 } });
+      }
+      const changed = async (field: unknown): Promise<unknown[]> => ((await read({ action: "history", id, field })).diff as Array<{ changed_fields: string[] }>).map((row) => row.changed_fields);
+      expect(await changed("status")).toEqual([["status"], ["status"]]);
+      expect(await changed(["status"])).toEqual(await changed("status"));
+      expect(await changed(["title", "priority"])).toEqual(expect.arrayContaining([["priority", "title"], ["priority"], ["title"]]));
+      for (const form of [{ contractAction: "list", activeOnly: true }, { options: { contract_action: "list", active_only: true } }]) {
+        expect(await read({ action: "contracts", flagsOnly: true, ...form })).toMatchObject({ selected: { action: "list", runtime_only: true } });
+      }
+      // An explicit undefined below options removes no flat value, also where a handler joins the two itself.
+      expect(await read({ action: "events", limit: 1, options: { limit: undefined } })).toMatchObject({ count: 1 });
+    });
+  });
+
+  it("refuses a preview of a read that writes with another parameter, wherever the preview is asked for", async () => {
+    await withTempPmPath(async (context) => {
+      const call = { action: "stats", observe: ["latency=1"], path: context.pmPath, noExtensions: true };
+      for (const preview of [{ dryRun: true }, { options: { dryRun: true } }, { options: { dry_run: true } }]) {
+        await expect(runAction({ ...call, ...preview } as never), JSON.stringify(preview)).rejects.toMatchObject({ context: { reason: "preview_not_available" } });
+      }
+      // A read itself is its own preview.
+      expect(await runAction({ action: "stats", dryRun: true, path: context.pmPath, noExtensions: true } as never)).toHaveProperty("totals");
+    });
+  });
+
+  it("names every other action that does not hand on each one, so none is added unseen", () => {
+    const incomplete = Object.entries(PM_TOOL_ACTION_PARAMETER_CONTRACTS)
       .filter(([action]) => !Object.hasOwn(SDK_ACTION_ALIASES, action) && !["extension", "package"].includes(action))
       .filter(([action, { optional = [] }]) => optional.some((key) => !["id", "query", "keywords", "text"].includes(key) && !handsOn(action, key)))
       .map(([action]) => action);
-    expect(dropping.sort()).toEqual([...STILL_DROPPING].sort());
+    expect(incomplete.sort()).toEqual([...NOT_HANDED_ON].sort());
   });
 });
 

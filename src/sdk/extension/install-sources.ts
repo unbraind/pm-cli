@@ -1242,35 +1242,17 @@ async function extractLocalPackageArchive(
   }
 }
 
-/** The folder of the unpacked package that npm linked a dependency to, as it does for a local one, or undefined for any other entry. */
-async function linkedPackageFolder(
-  entry: string,
-  packageRoot: string,
-): Promise<string | undefined> {
-  if (!(await fs.lstat(entry)).isSymbolicLink()) return undefined;
-  const [target, root] = await Promise.all([
-    fs.realpath(entry),
-    fs.realpath(packageRoot),
-  ]);
-  const inPackage = isPathWithinDirectory(root, target);
-  return inPackage && (await fs.stat(target)).isDirectory() ? target : undefined;
-}
-
-/** Put the files of the package's own folders in place of the links npm made to them. */
-async function replaceLinkedPackages(
-  packageRoot: string,
-  folder: string,
-): Promise<void> {
+/** Put the files in place of the links npm made to local dependencies, which lie in the unpacked package. */
+async function replaceLinkedPackages(folder: string): Promise<void> {
   for (const name of await fs.readdir(folder)) {
     const entry = path.join(folder, name);
     if (name.startsWith("@")) {
-      await replaceLinkedPackages(packageRoot, entry);
-      continue;
+      await replaceLinkedPackages(entry);
+    } else if ((await fs.lstat(entry)).isSymbolicLink()) {
+      const linked = await fs.realpath(entry);
+      await fs.rm(entry, { recursive: true });
+      await fs.cp(linked, entry, { recursive: true, verbatimSymlinks: true });
     }
-    const linked = await linkedPackageFolder(entry, packageRoot);
-    if (linked === undefined) continue;
-    await fs.rm(entry, { recursive: true });
-    await fs.cp(linked, entry, { recursive: true, verbatimSymlinks: true });
   }
 }
 
@@ -1304,7 +1286,7 @@ async function bringDependencies(
     recursive: true,
     force: true,
   });
-  await replaceLinkedPackages(packageRoot, installed);
+  await replaceLinkedPackages(installed);
   await fs.rename(installed, own);
 }
 

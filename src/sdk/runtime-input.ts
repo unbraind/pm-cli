@@ -369,8 +369,8 @@ export const HOISTED_ACTION_OPTION_KEYS: Readonly<Record<string, readonly string
 /**
  * Reads whose handler takes every parameter from its options. Each one it
  * declares counts at the top of a call and as a nested snake_case spelling as
- * well; before, both were dropped without a word, so a history with a limit of
- * 1 returned ten entries (pm-yjjo4l).
+ * well; before, nearly all of them were dropped there without a word, so a
+ * history with a limit of 1 returned every entry (pm-flat-read-parameters).
  */
 const OPTION_READ_ACTIONS = [
   "activity",
@@ -499,16 +499,22 @@ const CAMEL_CASE_NORMALIZED_ACTIONS: ReadonlySet<string> = new Set([
   "test",
 ]);
 
-/**
- * The declared parameters of an action that dispatch also reads in their
- * snake_case spelling below `options`, each with that spelling. The MCP warning
- * about unknown options reads the same list, so it calls none of them ineffective.
- */
-export function renamedOptionSpellings(action: string | undefined): Array<[snakeKey: string, key: string]> {
+/** The declared parameters of an action that dispatch also reads in their snake_case spelling below `options`, each with that spelling. */
+function renamedOptionSpellings(action: string | undefined): Array<[snakeKey: string, key: string]> {
   if (action === undefined || !CAMEL_CASE_NORMALIZED_ACTIONS.has(action)) return [];
   return PM_TOOL_ACTION_PARAMETER_CONTRACTS[action as PmToolAction].optional!
     .map((key): [string, string] => [snakeCaseOptionKey(key), key])
     .filter(([snakeKey, key]) => snakeKey !== key);
+}
+
+/**
+ * The snake_case spellings below `options` that a call of this action honours:
+ * those dispatch renames, and those of the read-output controls it declares.
+ * The MCP warning about unknown options asks here, so it calls none of them ineffective.
+ */
+export function honouredOptionSpellings(action: string, declared: readonly string[]): string[] {
+  const controls: ReadonlySet<string> = new Set(UNIVERSAL_READ_OUTPUT_OPTION_KEYS);
+  return [...renamedOptionSpellings(action).map(([spelling]) => spelling), ...declared.filter((key) => controls.has(key)).map(snakeCaseOptionKey)];
 }
 
 /**
@@ -651,10 +657,20 @@ function asksForPreview(args: Readonly<Record<string, unknown>>, nested: Readonl
   return [args, nested].some((source) => ["dryRun", "dry_run"].some((key) => source[key] !== undefined && source[key] !== null && source[key] !== false && source[key] !== "false"));
 }
 
-/** Give the handler the preview the caller asked for, where the contract of the action publishes one. */
+/** Join the arguments of a call with its options, which win where they hold a value; an explicit undefined is none. */
+export function optionsOverArguments(args: Readonly<Record<string, unknown>>, options: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const undefinedKeys = Object.keys(options).filter((key) => options[key] === undefined && args[key] !== undefined);
+  return { ...args, ...options, ...Object.fromEntries(undefinedKeys.map((key) => [key, args[key]])) };
+}
+
+/**
+ * Give the handler the preview the caller asked for, where the contract of the
+ * action publishes one. A read gets it as well, so that one which writes with
+ * another parameter, such as the observation of stats, refuses it.
+ */
 function withRequestedPreview(isNative: boolean, action: string | undefined, args: Record<string, unknown>, options: Record<string, unknown>): Record<string, unknown> {
   const isPublished = isNative && action !== undefined && Object.hasOwn(PM_TOOL_ACTION_PARAMETER_CONTRACTS, action) && PM_TOOL_ACTION_PARAMETER_CONTRACTS[action as PmToolAction].optional?.includes("dryRun") === true;
-  return isPublished && asksForPreview(args, asRecordClone(args.options)) ? { ...options, dryRun: true } : options;
+  return (isPublished || (isNative && OPTION_READ_ACTIONS.some((read) => read === action))) && asksForPreview(args, asRecordClone(args.options)) ? { ...options, dryRun: true } : options;
 }
 
 /** Resolve the explicit or lifecycle-assignee author accepted by MCP actions. */

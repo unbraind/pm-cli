@@ -108,8 +108,8 @@ accept every optional parameter their action contract declares either flat or
 under `options`. The runtime derives the flat-to-options mapping from
 `PM_TOOL_ACTION_PARAMETER_CONTRACTS`, so a declared argument such as `for`,
 `depth`, `limit`, or `tokenBudget` is never silently ignored; nested `options`
-win when both are present. Up to 2026.12.31 these five actions and the last four tools read their parameters only under
-`options`, so the action `history` with a flat `limit` of 1 returned ten entries
+win when both are present. Up to 2026.12.31 these five actions and the last four tools read nearly all of their parameters only under
+`options`, so the action `history` with a flat `limit` of 1 returned every entry
 ([pm-flat-read-parameters](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-flat-read-parameters.toon));
 with an older pm, pass them under `options`.
 

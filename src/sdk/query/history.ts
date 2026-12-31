@@ -58,8 +58,8 @@ export interface HistoryCommandOptions {
   order?: "oldest_first" | "newest_first";
   /** Value that configures or reports diff for this contract. */
   diff?: boolean;
-  /** Restrict --diff to a single field's before/after transitions (implies --diff). */
-  field?: string;
+  /** Restrict --diff to the before/after transitions of a single field, or of several (implies --diff). */
+  field?: string | readonly string[];
   /** Value that configures or reports verify for this contract. */
   verify?: boolean;
   /** Value that configures or reports compact for this contract. */

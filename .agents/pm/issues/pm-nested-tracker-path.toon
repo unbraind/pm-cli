@@ -1,0 +1,23 @@
+id: pm-nested-tracker-path
+title: "A tracker path below options is ignored without a word, so an SDK or MCP call reads or writes another tracker than it names"
+description: "Verified on the published 2026.12.31: runAction with action list, path A and options.path B lists A, and with no path at the top the default tracker. The tracker is resolved from the top of a call alone, and the MCP warning about unknown options counts path below options as declared, so it says nothing. A write goes to the wrong tracker the same way, such as validate with pruneMissing. Found by the review of pm-flat-read-parameters."
+type: Issue
+status: open
+priority: 2
+tags[4]: agent-ux,"area:mcp","area:sdk",data-loss
+created_at: "2026-12-31T12:11:34.421Z"
+updated_at: "2026-12-31T12:11:34.421Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A call whose options name a tracker other than the one it would use is refused before it reads or writes, or uses that tracker; both spellings of the path are covered; the MCP warning names a path that has no effect; actions that have a path option of their own keep it"
+parent: pm-5k4v
+risk: medium
+confidence: high
+severity: high
+repro_steps: "Create two trackers A and B and call runAction with action list, path A and options.path B"
+expected_result: "The items of B, or a refusal that says where the path belongs"
+actual_result: "The items of A, without a warning"
+affected_version: 2026.12.31
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-flat-read-parameters,discovered_from,"2026-12-31T12:11:34.421Z","harness:claude-code","cli:create:dep",detected
+body: ""

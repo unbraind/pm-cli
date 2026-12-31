@@ -110,6 +110,7 @@ import {
   closeManyOptionsFromFlat,
   graphOptionsFromFlat,
   isMcpMutationTransportInput,
+  optionsOverArguments,
   parseRuntimeInteger as parseMcpInteger,
   readRuntimeString as readString,
   readRuntimeTarget,
@@ -348,6 +349,15 @@ function runMcpConfigAction(ctx: McpActionDispatchContext): Promise<unknown> {
 }
 
 /** Normalize activity projection options before invoking the SDK activity reader. */
+/** Give the two selectors of a contracts call that have a name of their own in tool schemas to the handler as it reads them. */
+function contractsOptions({ contractAction, activeOnly, ...options }: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...options,
+    ...(contractAction === undefined ? {} : { action: contractAction }),
+    ...(activeOnly === true ? { runtimeOnly: true } : {}),
+  };
+}
+
 function runMcpActivityAction(ctx: McpActionDispatchContext): Promise<unknown> {
   const options = ctx.options as ActivityCommandOptions & { full?: unknown };
   return runActivity(normalizeActivityProjectionOptions(options), ctx.global);
@@ -548,7 +558,7 @@ async function runMcpRestoreAction(
 
 /** Dispatch the graph action merging flat MCP parameters onto runner options. */
 function runMcpGraphAction(ctx: McpActionDispatchContext): Promise<unknown> {
-  const merged = { ...ctx.args, ...ctx.options };
+  const merged = optionsOverArguments(ctx.args, ctx.options);
   return runGraph(
     readRequiredString(merged, "subcommand"),
     readString(merged, "id") ?? ctx.id,
@@ -564,7 +574,7 @@ function runMcpHistoryAuthorAcknowledgeAction(
 ): Promise<unknown> {
   return acknowledgeUnknownAuthorHistoryEventsFromTransport(
     resolvePmRoot(process.cwd(), ctx.global.path),
-    { ...ctx.args, ...ctx.options },
+    optionsOverArguments(ctx.args, ctx.options),
   );
 }
 
@@ -662,7 +672,7 @@ const SDK_ACTION_HANDLERS: Record<string, McpActionHandler> = {
     }),
   health: runMcpHealthAction,
   assurance: (ctx) => runAssuranceDispatch(ctx.args, ctx.options, ctx.global),
-  contracts: (ctx) => runContracts(ctx.options, ctx.global),
+  contracts: (ctx) => runContracts(contractsOptions(ctx.options), ctx.global),
   config: runMcpConfigAction,
   activity: runMcpActivityAction,
   aggregate: (ctx) => runAggregate(ctx.options, ctx.global),
