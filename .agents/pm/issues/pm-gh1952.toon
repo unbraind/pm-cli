@@ -1,0 +1,33 @@
+id: pm-gh1952
+title: "GH-1952: Every list opens the history of each deleted item, so it slows down with the age of a project"
+description: "Reported in GH-1952 against 2026.12.30, a regression of GH-1933 in PR 1935. A complete list takes every history without an item file for a candidate and reads the end of each one, on every call. A tracker with 700 deleted and 4 live items needs 107 to 144 ms instead of 6 to 10 ms; pm-brief's tests ran over their limit of 45 minutes."
+type: Issue
+status: in_progress
+priority: 1
+tags[4]: "area:sdk","gh:1952",performance,scale
+created_at: "2026-12-31T11:09:18.292Z"
+updated_at: "2026-12-31T11:42:58.696Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#cc329a006645a52acc0e8c2e"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "A list of a tracker whose missing items are all deleted opens no history file; an item of an unregistered type is still named with its folder and count, also beside deleted items; a stale copy of a deleted item in an unknown folder is not reported; a folder nobody can list is reported only while an item that is not deleted is still missing; the reproduction of the issue shows no growth with the number of deleted items"
+parent: pm-9rxu
+risk: medium
+confidence: high
+severity: high
+repro_steps: "Create and delete 300 items over PmClient, then call listAllComplete and count the opened history files"
+expected_result: None is opened
+actual_result: "One for each deleted item, on every call"
+affected_version: 2026.12.30
+regression: true
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1933,discovered_from,"2026-12-31T11:09:18.292Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-31T11:42:58.696Z","harness:claude-code","Files first, histories afterwards. Real trackers on this machine have 7 to 34 folders besides the items and the walk takes 0.3 to 2 ms, so it needs no memory between calls. The folders listed to find the items without a file are used again by the walk, so each folder is listed once; that also ends a race, because an item created between two listings of a known folder was reported as one of an unknown type. Evidence: 62,727 random trackers with links, closed folders, stale copies, torn histories and ids in two spellings give the same result as the old search. The reproduction of the issue on the published 2026.12.31 opens 0, 100 and 300 histories per list for 0, 100 and 300 deleted items (5, 10 and 17 ms) and on this branch none (5, 4 and 4 ms)."
+files[2]{path,scope}:
+  src/core/store/unregistered-items.ts,project
+  tests/unit/core/store/unregistered-items.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/core/store/unregistered-items.spec.ts,project,"harness:claude-code","2026-12-31T11:42:55.425Z",local_mutation,fix/due-today-and-list-cost
+body: ""

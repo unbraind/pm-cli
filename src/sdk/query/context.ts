@@ -2526,11 +2526,10 @@ async function buildContextAgenda(
       limit: String(runtime.limit),
     },
     global,
-    // A subtree fills its agenda with rows it can show. In a whole tracker, terminal items use up rows.
-    subtreeIds && ((item) => subtreeIds.has(item.id.trim().toLowerCase()) && !isTerminal(item.status)),
+    // Only items that can be shown take up rows, or the closed work of today would take the place of the open one.
+    (item) => !isTerminal(item.status) && (subtreeIds === undefined || subtreeIds.has(item.id.trim().toLowerCase())),
   );
-  const fullAgendaEvents = agenda.events.filter((event) => !isTerminal(event.item_status));
-  const agendaEvents: ContextAgendaEvent[] = fullAgendaEvents.map((event) => {
+  const agendaEvents: ContextAgendaEvent[] = agenda.events.map((event) => {
     if (!listedFocusIds.has(event.item_id)) {
       return event;
     }
@@ -2554,7 +2553,7 @@ async function buildContextAgenda(
   return {
     agenda,
     agendaEvents,
-    agendaSummary: summarizeAgenda(fullAgendaEvents),
+    agendaSummary: summarizeAgenda(agenda.events),
   };
 }
 

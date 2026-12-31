@@ -53,15 +53,15 @@ export type CalendarOutputFormat = (typeof CALENDAR_OUTPUT_VALUES)[number];
 export interface CalendarOptions {
   /** Value that configures or reports view for this contract. */
   view?: string;
-  /** Value that configures or reports date for this contract. */
+  /** The day whose day, week or month is shown, or the start of an agenda. */
   date?: string;
-  /** Value that configures or reports from for this contract. */
+  /** The start of an agenda. Without it, or a date, an agenda starts at the beginning of the current UTC day. */
   from?: string;
-  /** Value that configures or reports to for this contract. */
+  /** The end of an agenda, which itself is not part of it. */
   to?: string;
-  /** Value that configures or reports past for this contract. */
+  /** Include what lies before the current UTC day. */
   past?: boolean;
-  /** Value that configures or reports full period for this contract. */
+  /** Show the whole day, week or month, also the days of it before the current UTC day. */
   fullPeriod?: boolean;
   /** Value that configures or reports limit for this contract. */
   limit?: string;
@@ -494,14 +494,15 @@ function buildRecurringEventWindow(
   nowValue: string,
   lookbackDays: number | undefined,
   lookaheadDays: number | undefined,
+  lookaheadFrom: string,
 ): { start: string; end: string } {
   const windowStart =
     start ??
-    addUtcDays(nowValue, -(lookbackDays ?? DEFAULT_RECURRENCE_LOOKBACK_DAYS));
+    addUtcDays(startOfUtcDay(nowValue), -(lookbackDays ?? DEFAULT_RECURRENCE_LOOKBACK_DAYS));
   const windowEnd =
     end ??
     addUtcDays(
-      start ?? nowValue,
+      lookaheadFrom,
       lookaheadDays ?? DEFAULT_RECURRENCE_LOOKAHEAD_DAYS,
     );
   return {
@@ -828,6 +829,12 @@ function resolveCalendarBoundaryInput(
   return resolveIsoOrRelative(raw, new Date(nowValue), fieldLabel);
 }
 
+/**
+ * Resolve the window of a view. Without a start of its own it begins with the
+ * current UTC day and not with the moment of the call: a deadline without a
+ * time is midnight, so work would otherwise leave the calendar for the whole
+ * day on which it is due (GH-1953).
+ */
 function buildRange(
   view: CalendarView,
   options: CalendarOptions,
@@ -839,6 +846,8 @@ function buildRange(
   periodStart?: string;
   periodEnd?: string;
   fullPeriod: boolean;
+  /** Where the days counted ahead for recurring events begin, so they reach as far as from the moment of the call. */
+  lookaheadFrom: string;
 } {
   const anchor = options.date
     ? resolveCalendarBoundaryInput(options.date, nowValue, "--date")
@@ -933,9 +942,10 @@ function buildAgendaRange(
   }
   return {
     anchor,
-    start: from ?? (options.date ? anchor : includePast ? undefined : nowValue),
+    start: from ?? (options.date ? anchor : includePast ? undefined : startOfUtcDay(nowValue)),
     end: to,
     fullPeriod: false,
+    lookaheadFrom: from ?? anchor,
   };
 }
 
@@ -950,11 +960,12 @@ function buildFixedPeriodRange(
   const fullPeriod = includePast || fullPeriodRequested;
   return {
     anchor,
-    start: fullPeriod ? periodStart : maxTimestamp(periodStart, nowValue),
+    start: fullPeriod ? periodStart : maxTimestamp(periodStart, startOfUtcDay(nowValue)),
     end: periodEnd,
     periodStart,
     periodEnd,
     fullPeriod,
+    lookaheadFrom: anchor,
   };
 }
 
@@ -1357,6 +1368,7 @@ async function readCalendarWindow(
     inputs.nowValue,
     inputs.recurrenceLookbackWindowDays,
     inputs.recurrenceLookaheadDays,
+    inputs.rangeBounds.lookaheadFrom,
   );
   const most = selection ? (inputs.limit ?? Number.POSITIVE_INFINITY) : Number.POSITIVE_INFINITY;
   const mostOccurrences = Math.min(inputs.occurrenceLimit ?? MAX_RECURRENCE_OCCURRENCES, most);

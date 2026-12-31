@@ -1217,12 +1217,13 @@ async function extractLocalPackageArchive(
       name?: unknown;
       version?: unknown;
     };
-    await installNpmPackageRuntimeDependencies(packageRoot);
+    const directory = await resolvePackageExtensionDirectory(
+      packageRoot,
+      archivePath,
+    );
+    await installExtensionRuntimeDependencies(packageRoot, directory);
     return {
-      directory: await resolvePackageExtensionDirectory(
-        packageRoot,
-        archivePath,
-      ),
+      directory,
       package:
         typeof packageJson.name === "string" ? packageJson.name : undefined,
       version:
@@ -1236,6 +1237,82 @@ async function extractLocalPackageArchive(
   } catch (error: unknown) {
     await fs.rm(tempRoot, { recursive: true, force: true });
     throw error;
+  }
+}
+
+/**
+ * The folder of the unpacked package that npm linked a dependency to, as it does for a local one, or undefined for any
+ * other entry. A link to another place below `node_modules` moves with it, and one to the running pm leads out of the package.
+ */
+async function linkedPackageFolder(
+  entry: string,
+  packageRoot: string,
+): Promise<string | undefined> {
+  if (!(await fs.lstat(entry)).isSymbolicLink()) return undefined;
+  const [target, root] = await Promise.all([
+    fs.realpath(entry),
+    fs.realpath(packageRoot),
+  ]);
+  const inPackage =
+    isPathWithinDirectory(root, target) &&
+    !isPathWithinDirectory(path.join(root, "node_modules"), target);
+  return inPackage && (await fs.stat(target)).isDirectory() ? target : undefined;
+}
+
+/** Put the files of the package's own folders in place of the links npm made to them. */
+async function replaceLinkedPackages(
+  packageRoot: string,
+  folder: string,
+): Promise<void> {
+  for (const name of await fs.readdir(folder)) {
+    const entry = path.join(folder, name);
+    if (name.startsWith("@")) {
+      await replaceLinkedPackages(packageRoot, entry);
+      continue;
+    }
+    const linked = await linkedPackageFolder(entry, packageRoot);
+    if (linked === undefined) continue;
+    await fs.rm(entry, { recursive: true });
+    await fs.cp(linked, entry, { recursive: true });
+  }
+}
+
+/** Move what a folder of packages does not hold yet into it, also below a scope and among the executables. */
+async function moveMissingPackages(from: string, to: string): Promise<void> {
+  await fs.mkdir(to, { recursive: true });
+  for (const name of await fs.readdir(from)) {
+    const source = path.join(from, name);
+    const target = path.join(to, name);
+    if (!(await pathExists(target))) await fs.rename(source, target);
+    else if (name.startsWith("@") || name === ".bin") {
+      await moveMissingPackages(source, target);
+    }
+  }
+}
+
+/**
+ * Install the runtime dependencies of an unpacked package where its extension finds them. npm puts them beside the
+ * manifest of the package, and an install copies only the directory of the extension. So for an extension in a folder
+ * below, they move into that folder (pm-nested-extension-dependencies). A package the extension brings itself stays,
+ * as Node would find it first, and one that npm only linked to a folder of the package comes as its files.
+ */
+async function installExtensionRuntimeDependencies(
+  packageRoot: string,
+  extensionDirectory: string,
+  npmRunner: typeof runNpmCommand = runNpmCommand,
+): Promise<void> {
+  await installNpmPackageRuntimeDependencies(packageRoot, npmRunner);
+  const installed = path.join(packageRoot, "node_modules");
+  if (
+    (await pathExists(installed)) &&
+    !(await areDirectoriesEquivalent(packageRoot, extensionDirectory))
+  ) {
+    // Before anything moves, because a link can lead to a package that would be gone by then.
+    await replaceLinkedPackages(packageRoot, installed);
+    await moveMissingPackages(
+      installed,
+      path.join(extensionDirectory, "node_modules"),
+    );
   }
 }
 
@@ -1704,6 +1781,7 @@ export const _testOnlyInstallSources = {
   extractLocalPackageArchive,
   validateLocalPackageArchiveEntry,
   installNpmPackageRuntimeDependencies,
+  installExtensionRuntimeDependencies,
   npmPackageNameFromSpec,
   parsePackedNpmPackage,
   resolveNpmSourceDirectoryWithRunner,

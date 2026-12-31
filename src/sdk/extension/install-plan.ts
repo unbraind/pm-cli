@@ -83,6 +83,8 @@ export interface ExtensionInstallPlan {
   copy: ExtensionCopyPlan;
   /** Declared runtime dependencies of a package whose `node_modules` this directory install leaves out. */
   skipped_dependencies?: string[];
+  /** The directory of the package, when the extension lies in a folder below it. */
+  package_directory?: string;
   /** Why a directory is copied as a whole although its package could be packed. */
   whole_directory?: {
     /** npm gave no list, or its list leaves out files the extension starts from. */
@@ -152,7 +154,7 @@ interface LocalDirectoryCopy {
   published?: PublishedFiles;
   /** The published files need runtime dependencies that npm would install beside an archive. */
   lacksDependencies?: boolean;
-  receipt: Pick<ExtensionInstallPlan, "skipped_dependencies" | "whole_directory">;
+  receipt: Pick<ExtensionInstallPlan, "skipped_dependencies" | "package_directory" | "whole_directory">;
 }
 
 /**
@@ -168,9 +170,14 @@ async function planLocalDirectoryCopy(packageRoot: string, directory: string, de
   const copy = published === undefined
     ? await planExtensionDirectoryCopy(directory, destination, copyOptions)
     : await planPublishedCopy(directory, destination, published, copyOptions);
-  // npm installs them beside the package.json of an archive, and an install copies the extension's own directory.
-  const lacksDependencies = published !== undefined && dependencies.archived && await areDirectoriesEquivalent(packageRoot, directory);
-  return { copy, published, lacksDependencies, receipt: { ...skippedRuntimeDependencies(copy, dependencies), ...wholeDirectoryReason(answer) } };
+  // Bundled ones are copied with the directory of the package, so an extension in a folder below lacks them as well.
+  const below = !(await areDirectoriesEquivalent(packageRoot, directory));
+  const lacksDependencies = dependencies.archived && (published !== undefined || (below && dependencies.bundled));
+  const leavesTree = copy.excluded_dependency_trees > 0 || (below && await pathExists(path.join(packageRoot, "node_modules")));
+  return {
+    copy, published, lacksDependencies,
+    receipt: { ...(leavesTree ? skippedRuntimeDependencies(dependencies) : {}), ...(below ? { package_directory: packageRoot } : {}), ...wholeDirectoryReason(answer) },
+  };
 }
 
 /** The commands that pack a package without its scripts and install the archive. */
@@ -278,10 +285,9 @@ async function readManifestDependencies(packageRoot: string): Promise<Dependency
   };
 }
 
-/** Name the runtime dependencies a directory copy leaves out; without an excluded tree there is none. */
-function skippedRuntimeDependencies(copy: ExtensionCopyPlan, dependencies: DependencyScope): Pick<ExtensionInstallPlan, "skipped_dependencies"> {
-  if (dependencies.runtime.length === 0 || copy.excluded_dependency_trees === 0) return {};
-  return { skipped_dependencies: dependencies.runtime };
+/** Name the runtime dependencies of a package whose installed tree a directory copy leaves out. */
+function skippedRuntimeDependencies({ runtime }: DependencyScope): Pick<ExtensionInstallPlan, "skipped_dependencies"> {
+  return runtime.length === 0 ? {} : { skipped_dependencies: runtime };
 }
 
 /** Warn when a package that npm could pack was copied as a directory, because its archive then holds other files. */
@@ -308,10 +314,19 @@ export function describeLeftOutFiles(plan: ExtensionInstallPlan | undefined): st
 /** Warn about declared runtime dependencies a directory install left out, naming the manifest change that ships them. */
 export function describeSkippedDependencies(plan: ExtensionInstallPlan | undefined): string[] {
   if (plan?.skipped_dependencies === undefined) return [];
-  const reason = plan.copy.copy_scope === "nested_filtered_snapshot" ? "an install into the package's own directory never copies node_modules"
-    : plan.copy.npm_pack === undefined || plan.packed_alternative === undefined ? "a directory install leaves out node_modules; declare bundleDependencies to copy it"
-    : "a directory install leaves out node_modules; npm pack the package and install the archive, which installs all but peer dependencies, or declare bundleDependencies";
-  return [`extension_dependencies_not_copied:${plan.skipped_dependencies.join(",")}: ${reason}.`];
+  return [`extension_dependencies_not_copied:${plan.skipped_dependencies.join(",")}: ${skippedDependencyReason(plan)}.`];
+}
+
+/** Why a directory install left dependencies out, and what brings them. */
+function skippedDependencyReason(plan: ExtensionInstallPlan): string {
+  const archive = "npm pack the package and install the archive, which installs all but peer dependencies";
+  const packed = plan.packed_alternative !== undefined;
+  // A tree of its own, beside the extension, is left out like that of any other directory.
+  if (plan.package_directory !== undefined && plan.copy.excluded_dependency_trees === 0) {
+    return `a directory install copies the folder of the extension and not the node_modules of the package above it; ${packed ? archive : "ship what it imports among the files of the extension"}`;
+  }
+  if (plan.copy.copy_scope === "nested_filtered_snapshot") return "an install into the package's own directory never copies node_modules";
+  return `a directory install leaves out node_modules; ${plan.copy.npm_pack !== undefined && packed ? `${archive}, or declare bundleDependencies` : "declare bundleDependencies to copy it"}`;
 }
 
 /** Whether a path is or lies in a conventional dependency, VCS, build or coverage directory. */

@@ -20,10 +20,17 @@ its archive gives ([pm-gh1883](https://github.com/unbraind/pm-cli/blob/main/.age
 tracker record excluded from npm). Two things stay different: an archive install runs npm for the
 runtime dependencies of the package other than peers, and when it has any, it removes
 `devDependencies` from the copied `package.json`. A plan that leaves such dependencies out offers the
-archive in `packed_alternative`, but not for an extension in a folder below the package root, which an
-archive install does not bring them to either
+archive in `packed_alternative`.
+
+An extension in a folder below the package root, such as `pm.extensions: ["extensions/demo"]`, gets the
+dependencies its package declares into the `node_modules` of its managed copy when it is installed from an
+archive or npm
 ([pm-nested-extension-dependencies](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-nested-extension-dependencies.toon);
-tracker record excluded from npm). `copy.npm_pack` is present then and names
+tracker record excluded from npm). What the folder of the extension brings in a `node_modules` of its own
+comes first. A directory install copies the folder of the extension alone: its plan names the package in
+`package_directory` and the dependencies it leaves behind in `skipped_dependencies`.
+
+For the files of a package, `copy.npm_pack` is present then and names
 the top-level entries that are `left_out`. Only the
 published files count toward the scan limits. If the extension does not activate, the
 install names those entries in `extension_unpublished_files_left_out`.

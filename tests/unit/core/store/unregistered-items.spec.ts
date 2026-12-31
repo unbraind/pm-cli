@@ -1,4 +1,4 @@
-import fs, { readdir } from "node:fs/promises";
+import fs, { open, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { serializeItemDocument } from "../../../../src/core/item/item-format.js";
@@ -15,7 +15,7 @@ import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...original, readdir: vi.fn(original.readdir) };
+  return { ...original, open: vi.fn(original.open), readFile: vi.fn(original.readFile), readdir: vi.fn(original.readdir) };
 });
 const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
 
@@ -188,6 +188,61 @@ describe("items of a type that is not registered (GH-1933)", () => {
       // Without the histories nobody knows whether an item is missing.
       vi.mocked(readdir).mockRejectedValue(Object.assign(new Error("denied"), { code: "EACCES" }));
       expect(await findUnregisteredItems(root, TYPES)).toEqual({ folders: [], unreadable_folders: ["history"], item_files: [] });
+    });
+  });
+
+  it("opens the history of an item only when a file of it lies in an unknown folder (GH-1952)", async () => {
+    await withTempDir("pm-unregistered-", async (root) => {
+      const deleted = Array.from({ length: 200 }, (_, index) => `t-${index}`);
+      await write(root, {
+        "tasks/t-live.toon": item("t-live", "Task"),
+        "history/t-live.jsonl": '{"op":"create"}\n',
+        "closed/x": "",
+        ...Object.fromEntries(deleted.map((id) => [`history/${id}.jsonl`, '{"op":"create"}\n{"op":"delete"}\n'])),
+      });
+      const opened = (): string[] => [...vi.mocked(open).mock.calls, ...vi.mocked(readFile).mock.calls]
+        .map(([file]) => path.relative(root, String(file)).split(path.sep).join("/")).filter((file) => file.startsWith("history/"));
+      const search = async (types: Record<string, string> = TYPES): Promise<{ scan: Awaited<ReturnType<typeof findUnregisteredItems>>; histories: string[]; listed: number }> => {
+        for (const spy of [open, readFile, readdir]) vi.mocked(spy).mockClear();
+        const scan = await findUnregisteredItems(root, types);
+        return { scan, histories: opened(), listed: vi.mocked(readdir).mock.calls.length };
+      };
+      const none = { folders: [], unreadable_folders: [], item_files: [] };
+      // The folders are the tracker itself, the histories, the tasks and the closed one, each listed once.
+      expect(await search()).toEqual({ scan: none, histories: [], listed: 4 });
+
+      // A stale copy of a deleted item takes a look at its own history, and is none.
+      await write(root, { "plants/t-7.toon": item("t-7") });
+      expect(await search()).toEqual({ scan: none, histories: ["history/t-7.jsonl"], listed: 5 });
+      // The live item is left out once its type is not known, and it is the only one.
+      expect((await search({ Plant: "plants" })).scan).toEqual({ ...none, folders: [{ folder: "tasks", item_count: 1, item_type: "Task" }], item_files: ["tasks/t-live.toon"] });
+
+      // A folder nobody can list can hold an item only while one is missing, and only the histories tell.
+      vi.mocked(readdir).mockImplementation((async (...args: Parameters<typeof readdir>) => {
+        if (path.basename(String(args[0])) === "closed") throw Object.assign(new Error("denied"), { code: "EACCES" });
+        return actual.readdir(...args);
+      }) as unknown as typeof readdir);
+      const closed = await search();
+      expect(closed.scan).toEqual(none);
+      expect(new Set(closed.histories)).toEqual(new Set(deleted.map((id) => `history/${id}.jsonl`)));
+      await write(root, { "history/t-0.jsonl": '{"op":"create"}\n' });
+      const missing = await search();
+      expect(missing.scan).toEqual({ ...none, unreadable_folders: ["closed"] });
+      // One missing item settles it.
+      expect(missing.histories.length).toBeLessThan(deleted.length);
+    });
+  });
+
+  it("does not take an item that is created during the search for one of an unknown type", async () => {
+    await withTempDir("pm-unregistered-", async (root) => {
+      await write(root, { "history/t-1.jsonl": '{"op":"create"}\n', "tasks/note.txt": "" });
+      vi.mocked(readdir).mockImplementation((async (...args: Parameters<typeof readdir>) => {
+        const entries = await actual.readdir(...args);
+        // Its file appears right after its folder was listed.
+        if (path.basename(String(args[0])) === "tasks") await write(root, { "tasks/t-1.toon": item("t-1", "Task") });
+        return entries;
+      }) as unknown as typeof readdir);
+      expect(await findUnregisteredItems(root, TYPES)).toEqual({ folders: [], unreadable_folders: [], item_files: [] });
     });
   });
 

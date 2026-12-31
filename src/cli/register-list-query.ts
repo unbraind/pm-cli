@@ -1230,13 +1230,13 @@ export function registerListQueryCommands(
       )
       .option(
         "--from <value>",
-        "Agenda lower bound (ISO/date string or relative)",
+        "Agenda start (ISO/date or relative; default: today)",
       )
       .option(
         "--to <value>",
         "Agenda upper bound (ISO/date string or relative)",
       )
-      .option("--past", "Include past agenda entries in bounded windows")
+      .option("--past", "Include entries before today")
       .option("--type <value>", "Filter by item type")
       .option("--tag <value>", "Filter by tag")
       .option("--priority <value>", "Filter by priority")
