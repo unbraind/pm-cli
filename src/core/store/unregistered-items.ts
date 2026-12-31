@@ -130,17 +130,26 @@ async function endsWithDeletion(historyPath: string): Promise<boolean> {
 interface AbsentItems {
   ids: ReadonlySet<string>;
   ownerOf: FileOwner;
-  /** The folders listed to find them, so the search lists none of these again. */
-  listings: ReadonlyMap<string, FolderListing>;
+  /** The folders listed to find them, so the search lists none of these again. One that failed is not among them. */
+  listings: ReadonlyMap<string, Dirent[]>;
+}
+
+/** The items with a file in one of some folders. */
+async function itemsHeld(root: string, folders: ReadonlySet<string>, ownerOf: FileOwner): Promise<ReadonlySet<string | undefined>> {
+  const names = await Promise.all([...folders].map(async (folder) => {
+    const directory = path.join(root, folder);
+    return filesOf(directory, await listFolder(directory));
+  }));
+  return new Set(names.flatMap((files) => files ?? []).map(ownerOf));
 }
 
 /** The items the histories name and no known folder holds; undefined when nobody can list the histories. */
 async function listAbsentItems(root: string, knownFolders: ReadonlySet<string>): Promise<AbsentItems | undefined> {
-  const listings = new Map<string, FolderListing>();
+  const listings = new Map<string, Dirent[]>();
   const [histories, ...known] = await Promise.all([HISTORY_FOLDER, ...knownFolders].map(async (folder) => {
     const directory = path.join(root, folder);
     const listing = await listFolder(directory);
-    listings.set(folder, listing);
+    if (typeof listing !== "string") listings.set(folder, listing);
     return filesOf(directory, listing);
   }));
   if (histories === undefined) return undefined;
@@ -260,13 +269,15 @@ export async function findUnregisteredItems(
   if (absent === undefined) return { folders: [], unreadable_folders: [HISTORY_FOLDER], item_files: [] };
   const { files, unreadable } = await locateItems(root, absent);
   const leftOut = await withoutDeleted(root, [...files.keys()]);
+  // An item can be created during the search, and a known folder can be reached by another name as well.
+  const held = leftOut.size > 0 ? await itemsHeld(root, knownFolders, absent.ownerOf) : new Set();
   // Whoever reads the items of a known folder reports that it cannot be listed.
   const closed = unreadable.filter((folder) => !knownFolders.has(folder));
   const sought = closed.length > 0 && (await withoutDeleted(root, [...absent.ids].filter((id) => !files.has(id)), 1)).size > 0;
   // A type is the same whatever the case of its letters, as in the registry.
   const folderOfType = new Map(Object.entries(typeToFolder).map(([type, folder]) => [type.toLowerCase(), folder]));
   const folders = new Map<string, UnregisteredItemFolder>();
-  const found = [...files].filter(([id]) => leftOut.has(id)).sort(([, left], [, right]) => left.localeCompare(right));
+  const found = [...files].filter(([id]) => leftOut.has(id) && !held.has(id)).sort(([, left], [, right]) => left.localeCompare(right));
   for (const [id, file] of found) {
     const folder = path.posix.dirname(file);
     const described = folders.get(folder) ?? { folder, item_count: 0 };

@@ -1217,11 +1217,13 @@ async function extractLocalPackageArchive(
       name?: unknown;
       version?: unknown;
     };
+    // An extension can come with a dependency of the package, so npm runs before it is looked for.
+    await installNpmPackageRuntimeDependencies(packageRoot);
     const directory = await resolvePackageExtensionDirectory(
       packageRoot,
       archivePath,
     );
-    await installExtensionRuntimeDependencies(packageRoot, directory);
+    await bringDependencies(packageRoot, directory);
     return {
       directory,
       package:
@@ -1240,10 +1242,7 @@ async function extractLocalPackageArchive(
   }
 }
 
-/**
- * The folder of the unpacked package that npm linked a dependency to, as it does for a local one, or undefined for any
- * other entry. A link to another place below `node_modules` moves with it, and one to the running pm leads out of the package.
- */
+/** The folder of the unpacked package that npm linked a dependency to, as it does for a local one, or undefined for any other entry. */
 async function linkedPackageFolder(
   entry: string,
   packageRoot: string,
@@ -1253,9 +1252,7 @@ async function linkedPackageFolder(
     fs.realpath(entry),
     fs.realpath(packageRoot),
   ]);
-  const inPackage =
-    isPathWithinDirectory(root, target) &&
-    !isPathWithinDirectory(path.join(root, "node_modules"), target);
+  const inPackage = isPathWithinDirectory(root, target);
   return inPackage && (await fs.stat(target)).isDirectory() ? target : undefined;
 }
 
@@ -1273,47 +1270,42 @@ async function replaceLinkedPackages(
     const linked = await linkedPackageFolder(entry, packageRoot);
     if (linked === undefined) continue;
     await fs.rm(entry, { recursive: true });
-    await fs.cp(linked, entry, { recursive: true });
+    await fs.cp(linked, entry, { recursive: true, verbatimSymlinks: true });
   }
 }
 
-/** Move what a folder of packages does not hold yet into it, also below a scope and among the executables. */
-async function moveMissingPackages(from: string, to: string): Promise<void> {
-  await fs.mkdir(to, { recursive: true });
-  for (const name of await fs.readdir(from)) {
-    const source = path.join(from, name);
-    const target = path.join(to, name);
-    if (!(await pathExists(target))) await fs.rename(source, target);
-    else if (name.startsWith("@") || name === ".bin") {
-      await moveMissingPackages(source, target);
-    }
-  }
+/** Whether a path is a directory. */
+async function isDirectory(candidate: string): Promise<boolean> {
+  return fs.stat(candidate).then((stat) => stat.isDirectory(), () => false);
 }
 
 /**
- * Install the runtime dependencies of an unpacked package where its extension finds them. npm puts them beside the
- * manifest of the package, and an install copies only the directory of the extension. So for an extension in a folder
- * below, they move into that folder (pm-nested-extension-dependencies). A package the extension brings itself stays,
- * as Node would find it first, and one that npm only linked to a folder of the package comes as its files.
+ * Bring the installed dependencies of an unpacked package to its extension. npm puts them beside the manifest of the
+ * package, and an install copies only the directory of the extension. So for an extension in a folder below, they move
+ * into that folder (pm-nested-extension-dependencies). One that brings a `node_modules` of its own keeps it as it is,
+ * because the packages of two trees can need different versions of a third. A link to a folder of the package becomes
+ * its files, and the link to the running pm is made anew where the extension is installed.
  */
-async function installExtensionRuntimeDependencies(
+async function bringDependencies(
   packageRoot: string,
   extensionDirectory: string,
-  npmRunner: typeof runNpmCommand = runNpmCommand,
 ): Promise<void> {
-  await installNpmPackageRuntimeDependencies(packageRoot, npmRunner);
   const installed = path.join(packageRoot, "node_modules");
+  const own = path.join(extensionDirectory, "node_modules");
+  // For an extension at the root both are the same. One that is an installed package itself stays where it is.
   if (
-    (await pathExists(installed)) &&
-    !(await areDirectoriesEquivalent(packageRoot, extensionDirectory))
+    isPathWithinDirectory(installed, extensionDirectory) ||
+    (await pathExists(own)) ||
+    !(await isDirectory(installed))
   ) {
-    // Before anything moves, because a link can lead to a package that would be gone by then.
-    await replaceLinkedPackages(packageRoot, installed);
-    await moveMissingPackages(
-      installed,
-      path.join(extensionDirectory, "node_modules"),
-    );
+    return;
   }
+  await fs.rm(path.join(installed, ...PM_CLI_PACKAGE_NAME.split("/")), {
+    recursive: true,
+    force: true,
+  });
+  await replaceLinkedPackages(packageRoot, installed);
+  await fs.rename(installed, own);
 }
 
 async function installNpmPackageRuntimeDependencies(
@@ -1371,6 +1363,8 @@ async function installNpmPackageRuntimeDependencies(
           "--package-lock=false",
           "--no-save",
           "--omit=peer",
+          // The layout every npm has by default. Links into a store would lead back to this temporary folder on Windows.
+          "--install-strategy=hoisted",
           "--",
         ],
         packageRoot,
@@ -1781,7 +1775,7 @@ export const _testOnlyInstallSources = {
   extractLocalPackageArchive,
   validateLocalPackageArchiveEntry,
   installNpmPackageRuntimeDependencies,
-  installExtensionRuntimeDependencies,
+  bringDependencies,
   npmPackageNameFromSpec,
   parsePackedNpmPackage,
   resolveNpmSourceDirectoryWithRunner,

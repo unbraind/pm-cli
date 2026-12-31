@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, readlink, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { create as createTar } from "tar";
 import { describe, expect, it } from "vitest";
@@ -59,65 +59,70 @@ describe("the dependencies of a package whose extension lies below its root (pm-
     });
   }, 120_000);
 
-  it("move beside the extension, where a package it brings itself stays", async () => {
+  it("stay where they are for an extension that brings its own, is a dependency itself, or has none", async () => {
     await withTempDir("pm-nested-dependencies-", async (root) => {
       const extension = path.join(root, "extensions", "demo");
-      await write(root, {
-        "package.json": { name: "demo", version: "1.0.0", dependencies: { a: "1", "@scope/b": "1", "@scope/own": "1" } },
-        "extensions/demo/node_modules/@scope/own/index.js": "own",
-        "extensions/demo/node_modules/a/index.js": "own",
-        "extensions/demo/node_modules/.bin/a": "own",
-      });
-      const calls: string[][] = [];
-      const npm = async (args: readonly string[], cwd?: string): Promise<string> => {
-        calls.push([...args]);
-        await write(cwd!, Object.fromEntries(["a/index.js", "a/lib/new.js", "@scope/b/index.js", "@scope/own/index.js", "@other/c/index.js", ".bin/a", ".bin/b"].map((file) => [`node_modules/${file}`, "installed"])));
-        return "";
-      };
-      const install = async (directory: string): Promise<void> => _testOnlyInstallSources.installExtensionRuntimeDependencies(root, directory, npm as never);
-      await install(extension);
-      const held = path.join(extension, "node_modules");
-      const files = (await readdir(held, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
-        .map((entry) => path.relative(held, path.join(entry.parentPath, entry.name)).split(path.sep).join("/")).sort();
-      expect(files).toEqual([".bin/a", ".bin/b", "@other/c/index.js", "@scope/b/index.js", "@scope/own/index.js", "a/index.js"]);
-      expect(await Promise.all(files.map((file) => readFile(path.join(held, file), "utf8")))).toEqual(["own", "installed", "installed", "installed", "own", "own"]);
-      // At the root of the package, they stay where npm puts them.
-      await install(root);
-      expect(calls[1]).toEqual(calls[0]);
-      expect(await readFile(path.join(root, "node_modules", "a", "index.js"), "utf8")).toBe("installed");
+      const list = async (): Promise<string[]> => (await readdir(root, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
+        .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join("/")).sort();
+      await write(root, { "extensions/demo/manifest.json": "{}" });
+      await _testOnlyInstallSources.bringDependencies(root, extension);
+      expect(await list()).toEqual(["extensions/demo/manifest.json"]);
+      // A package can hold a file of that name.
+      await write(root, { node_modules: "a file" });
+      await _testOnlyInstallSources.bringDependencies(root, extension);
+      expect(await readFile(path.join(root, "node_modules"), "utf8")).toBe("a file");
+      await rm(path.join(root, "node_modules"));
+      // Two packages can need different versions of a third, so two trees are not mixed.
+      await write(root, { "node_modules/a/index.js": "2", "node_modules/b/index.js": "needs a 2", "extensions/demo/node_modules/a/index.js": "1" });
+      const files = await list();
+      for (const directory of [extension, root, path.join(root, "node_modules", "b")]) {
+        await _testOnlyInstallSources.bringDependencies(root, directory);
+        expect(await list(), directory).toEqual(files);
+      }
+      await rm(path.join(extension, "node_modules"), { recursive: true });
+      await _testOnlyInstallSources.bringDependencies(root, extension);
+      expect(await list()).toEqual(["extensions/demo/manifest.json", "extensions/demo/node_modules/a/index.js", "extensions/demo/node_modules/b/index.js"]);
     });
   });
 
-  it.runIf(process.platform !== "win32")("keep the links that move with them, and come as files where npm linked a folder of the package", async () => {
+  it("leave the link to the running pm behind, and come as files where npm linked a folder of the package", async () => {
     await withTempDir("pm-nested-dependencies-", async (root) => {
       const extension = path.join(root, "extensions", "demo");
       await write(root, {
-        "package.json": { name: "demo", version: "1.0.0", dependencies: { stored: "1", "@scope/local": "file:./vendor/local" } },
-        "extensions/demo/node_modules/@scope/own/index.js": "own",
-        "vendor/local/index.js": "local",
+        "extensions/demo/manifest.json": "{}",
+        "vendor/local/index.js": "local", "vendor/local/node_modules/tool/cli.js": "tool",
+        "host/index.js": "pm", "node_modules/.bin/keep": "", "node_modules/plain/cli.js": "plain",
       });
-      const npm = async (_args: readonly string[], cwd?: string): Promise<string> => {
-        await write(cwd!, { "node_modules/.store/stored/index.js": "stored", "node_modules/stored-bin/cli.js": "bin", "node_modules/.bin/keep": "" });
-        for (const [link, target] of [["stored", ".store/stored"], ["@scope/local", "../../vendor/local"], [".bin/cli", "../stored-bin/cli.js"]] as const) {
-          await mkdir(path.dirname(path.join(cwd!, "node_modules", link)), { recursive: true });
-          await symlink(target, path.join(cwd!, "node_modules", link));
-        }
-        return "";
+      const link = async (from: string, to: string): Promise<void> => {
+        await mkdir(path.dirname(path.join(root, from)), { recursive: true });
+        await symlink(process.platform === "win32" ? path.join(root, to) : path.relative(path.dirname(path.join(root, from)), path.join(root, to)), path.join(root, from), process.platform === "win32" ? "junction" : undefined);
       };
-      await _testOnlyInstallSources.installExtensionRuntimeDependencies(root, extension, npm as never);
+      await link("node_modules/@scope/local", "vendor/local");
+      await link("node_modules/@unbrained/pm-cli", "host");
+      const relative = process.platform === "win32" ? [] : [["node_modules/.bin/plain", "node_modules/plain/cli.js"], ["vendor/local/node_modules/.bin/tool", "vendor/local/node_modules/tool/cli.js"]] as const;
+      for (const [from, to] of relative) await link(from, to);
+      await _testOnlyInstallSources.bringDependencies(root, extension);
+      // What the links lead to is gone after an install.
+      await rm(path.join(root, "vendor"), { recursive: true });
       const held = path.join(extension, "node_modules");
-      expect(await Promise.all(["stored", ".bin/cli"].map((link) => readlink(path.join(held, link))))).toEqual([".store/stored", "../stored-bin/cli.js"]);
-      expect(await Promise.all(["stored/index.js", ".bin/cli", "@scope/local/index.js"].map((file) => readFile(path.join(held, file), "utf8")))).toEqual(["stored", "bin", "local"]);
-      await expect(readlink(path.join(held, "@scope", "local"))).rejects.toMatchObject({ code: "EINVAL" });
+      expect((await readdir(path.join(held, "@unbrained")))).toEqual([]);
+      expect(await readFile(path.join(held, "@scope", "local", "index.js"), "utf8")).toBe("local");
+      expect(await Promise.all(relative.map(([from]) => readFile(path.join(held, from.startsWith("vendor") ? "@scope/local/node_modules/.bin/tool" : ".bin/plain"), "utf8")))).toEqual(relative.length === 0 ? [] : ["plain", "tool"]);
     });
   });
 
-  it("take no step for a package that declares none", async () => {
-    await withTempDir("pm-nested-dependencies-", async (root) => {
-      await write(root, { "package.json": { name: "demo", version: "1.0.0" }, "extensions/demo/manifest.json": "{}" });
-      const extension = path.join(root, "extensions", "demo");
-      await _testOnlyInstallSources.installExtensionRuntimeDependencies(root, extension);
-      expect(await readdir(extension)).toEqual(["manifest.json"]);
+  it("can be the extension, which npm installs before it is looked for", async () => {
+    await withTempPmPath(async (context) => {
+      const source = path.join(context.tempRoot, "meta", "package");
+      await write(source, {
+        "package.json": { name: "meta", version: "1.0.0", dependencies: { "pm-demo-extension": "file:./vendor/extension" }, pm: { extensions: ["node_modules/pm-demo-extension"] } },
+        "vendor/extension/package.json": { name: "pm-demo-extension", version: "1.0.0", type: "module" },
+        "vendor/extension/manifest.json": { name: "meta", version: "1.0.0", entry: "./index.mjs", capabilities: ["commands"] },
+        "vendor/extension/index.mjs": "export default { activate(api) { api.registerCommand({ name: 'meta', description: 'Meta', run: () => ({ answer: 1 }) }); } };\n",
+      });
+      const archive = path.join(context.tempRoot, "meta.tgz");
+      await createTar({ cwd: path.dirname(source), file: archive, gzip: true }, ["package"]);
+      expect(await new PmClient({ pmRoot: context.pmPath }).packageInstall(archive, { project: true })).toMatchObject({ ok: true, details: { activated: true } });
     });
-  });
+  }, 60_000);
 });

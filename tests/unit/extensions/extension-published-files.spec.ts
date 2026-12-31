@@ -261,14 +261,20 @@ describe("the files a directory install copies (GH-1883)", () => {
         await write(source, { "package.json": { ...PACKAGE, ...manifest } });
         return (await prepareExtensionInstall(local(path.join(source, "extensions", "demo"), source), path.join(root, "target"), "project", undefined, listing(answering(["extensions/demo/manifest.json", "extensions/demo/index.mjs"])))).plan;
       };
-      for (const manifest of [{ dependencies: { a: "1" } }, { dependencies: { a: "1" }, bundleDependencies: ["a"] }]) {
-        const plan = await planBelow(manifest);
-        expect(plan).toMatchObject({ copy: { excluded_dependency_trees: 0 }, skipped_dependencies: ["a"], packed_alternative: { cwd: source } });
-        expect(describeSkippedDependencies(plan)).toEqual(packed);
-      }
+      const plain = await planBelow({ dependencies: { a: "1" } });
+      expect(plain).toMatchObject({ copy: { excluded_dependency_trees: 0 }, skipped_dependencies: ["a"], packed_alternative: { cwd: source } });
+      expect(describeSkippedDependencies(plain)).toEqual(packed);
       const peerBelow = await planBelow({ peerDependencies: { a: "1" } });
       expect(peerBelow).not.toHaveProperty("packed_alternative");
       expect(describeSkippedDependencies(peerBelow)).toEqual([`${above} ship what it imports among the files of the extension.`]);
+      // What the extension bundles is copied, so only the dependencies of the package are missing.
+      await write(source, { "package.json": { ...PACKAGE, dependencies: { a: "1" } }, "extensions/demo/package.json": { dependencies: { b: "1" }, bundleDependencies: ["b"] }, "extensions/demo/node_modules/b/index.js": "" });
+      const extension = path.join(source, "extensions", "demo");
+      expect((await prepareExtensionInstall(local(extension, source), path.join(root, "target"), "project", undefined, npm)).plan.skipped_dependencies).toEqual(["a"]);
+      // Used where it is, the extension still finds them above it.
+      const inPlace = (await prepareExtensionInstall(local(extension, source), extension, "project", undefined, npm)).plan;
+      expect(inPlace).toMatchObject({ copy: { copy_scope: "in_place" } });
+      expect(inPlace).not.toHaveProperty("skipped_dependencies");
       await fs.rm(path.join(source, "extensions"), { recursive: true });
       // npm installs no peers beside an archive, so the packed route would not help with one.
       await write(source, { "package.json": { ...PACKAGE, peerDependencies: { a: "1", "@unbrained/pm-cli": "1" } } });

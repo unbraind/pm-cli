@@ -170,13 +170,14 @@ async function planLocalDirectoryCopy(packageRoot: string, directory: string, de
   const copy = published === undefined
     ? await planExtensionDirectoryCopy(directory, destination, copyOptions)
     : await planPublishedCopy(directory, destination, published, copyOptions);
-  // Bundled ones are copied with the directory of the package, so an extension in a folder below lacks them as well.
+  const lacksDependencies = dependencies.archived && published !== undefined;
   const below = !(await areDirectoriesEquivalent(packageRoot, directory));
-  const lacksDependencies = dependencies.archived && (published !== undefined || (below && dependencies.bundled));
-  const leavesTree = copy.excluded_dependency_trees > 0 || (below && await pathExists(path.join(packageRoot, "node_modules")));
+  // An extension in a folder below also leaves the tree of its package behind, unless it is used where it is.
+  const leavesAbove = below && copy.copy_scope !== "in_place" && await pathExists(path.join(packageRoot, "node_modules"));
+  const skipped = copy.excluded_dependency_trees > 0 ? dependencies.runtime : leavesAbove ? dependencies.package : [];
   return {
     copy, published, lacksDependencies,
-    receipt: { ...(leavesTree ? skippedRuntimeDependencies(dependencies) : {}), ...(below ? { package_directory: packageRoot } : {}), ...wholeDirectoryReason(answer) },
+    receipt: { ...(skipped.length > 0 ? { skipped_dependencies: skipped } : {}), ...(below ? { package_directory: packageRoot } : {}), ...wholeDirectoryReason(answer) },
   };
 }
 
@@ -214,7 +215,7 @@ function prefersPackedArchive({ copy }: ExtensionInstallPlan, lacksDependencies:
  * Decide what a local directory install does with `node_modules`. Only a working directory holds a development tree: an
  * archive holds what npm packed, a repository what it tracks, and a retained rollback backup the dependencies that worked.
  */
-async function resolveDirectoryDependencyScope(packageRoot: string, directory: string, options: ExtensionCopyPlanOptions | undefined): Promise<DependencyScope> {
+async function resolveDirectoryDependencyScope(packageRoot: string, directory: string, options: ExtensionCopyPlanOptions | undefined): Promise<JoinedDependencyScope> {
   options?.signal?.throwIfAborted();
   const declared = await readPackageDependencyScope(packageRoot, directory);
   return options?.skipDependencies === false || isInstallBackup(await fs.realpath(directory)) ? { ...declared, bundled: true } : declared;
@@ -255,15 +256,21 @@ interface DependencyScope {
   runtime: string[];
 }
 
+/** The declarations of a package and of its extension joined, and those of the package alone. */
+interface JoinedDependencyScope extends DependencyScope {
+  /** What the package root declares. */
+  package: string[];
+}
+
 /** Whether a directory lies in the backup an install retains when it cannot restore the previous copy. */
 function isInstallBackup(directory: string): boolean {
   return path.resolve(directory).split(path.sep).some((segment) => segment.startsWith(".pm-extension-install-backup-"));
 }
 
 /** Join the dependency declarations of the package root and of an extension directory with its own manifest. */
-async function readPackageDependencyScope(packageRoot: string, directory: string): Promise<DependencyScope> {
+async function readPackageDependencyScope(packageRoot: string, directory: string): Promise<JoinedDependencyScope> {
   const scopes = await Promise.all([...new Set([packageRoot, directory].map((entry) => path.resolve(entry)))].map(readManifestDependencies));
-  return { bundled: scopes.some((scope) => scope.bundled), archived: scopes[0]!.archived, runtime: [...new Set(scopes.flatMap((scope) => scope.runtime))] };
+  return { bundled: scopes.some((scope) => scope.bundled), archived: scopes[0]!.archived, runtime: [...new Set(scopes.flatMap((scope) => scope.runtime))], package: scopes[0]!.runtime };
 }
 
 /** Read whether one manifest bundles its dependencies, and which runtime ones it declares. */
@@ -283,11 +290,6 @@ async function readManifestDependencies(packageRoot: string): Promise<Dependency
     archived: names(manifest.dependencies, manifest.optionalDependencies).length > 0,
     runtime: names(manifest.dependencies, manifest.optionalDependencies, manifest.peerDependencies),
   };
-}
-
-/** Name the runtime dependencies of a package whose installed tree a directory copy leaves out. */
-function skippedRuntimeDependencies({ runtime }: DependencyScope): Pick<ExtensionInstallPlan, "skipped_dependencies"> {
-  return runtime.length === 0 ? {} : { skipped_dependencies: runtime };
 }
 
 /** Warn when a package that npm could pack was copied as a directory, because its archive then holds other files. */

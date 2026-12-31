@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[3]: agent-ux,"area:extensions","area:packages"
 created_at: "2026-12-31T01:36:19.996Z"
-updated_at: "2026-12-31T11:43:00.128Z"
+updated_at: "2026-12-31T11:59:14.570Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#cc329a006645a52acc0e8c2e"
 author: "harness:claude-code"
@@ -20,8 +20,9 @@ expected_result: The extension activates like the same one at the package root
 actual_result: "activated: false, extension_load_failed; the managed copy has no dependencies"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1883,discovered_from,"2026-12-31T01:36:19.996Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-31T11:43:00.128Z","harness:claude-code","npm runs at the root of the package as before, and what it installed then moves into the folder of the extension, which is all an install copies. A package the extension brings itself stays. npm 12 links a file: dependency inside the package even with --install-links, so such a link is replaced by the files it leads to, before anything moves. Tried with semver, js-yaml and @babel/code-frame from the registry: activated, and the command uses all three; before, extension_load_failed. A directory install still copies the folder alone, and its plan now names the dependencies it leaves behind, which it did not when they lay above the extension."
+  "2026-12-31T11:59:14.570Z","harness:claude-code","After the first Codex review: two trees are not mixed any more. An extension that brings a node_modules of its own keeps it as it is, as before this change, because packages of two trees can need different versions of a third. npm runs before the extension is looked for, as before, because an extension can come with a dependency of the package. The link to the running pm stays behind and is made anew at the destination, and npm always installs in its hoisted layout, so no link into a store leads back to the temporary folder on Windows."
 files[5]{path,scope}:
   sdk/public-surface.json,project
   src/sdk/extension/install-plan.ts,project

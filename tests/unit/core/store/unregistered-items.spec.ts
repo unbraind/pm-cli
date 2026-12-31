@@ -246,6 +246,27 @@ describe("items of a type that is not registered (GH-1933)", () => {
     });
   });
 
+  it.runIf(process.platform !== "win32")("looks at a known folder again when its first listing failed or it has another name", async () => {
+    await withTempDir("pm-unregistered-", async (root) => {
+      await write(root, { "history/t-1.jsonl": "{}\n", "tasks/beds/t-1.toon": item("t-1", "Bed") });
+      let failures = 1;
+      vi.mocked(readdir).mockImplementation((async (...args: Parameters<typeof readdir>) => {
+        if (args[1] !== undefined && path.basename(String(args[0])) === "tasks" && failures-- > 0) throw Object.assign(new Error("gone"), { code: "ENOENT" });
+        return actual.readdir(...args);
+      }) as unknown as typeof readdir);
+      expect((await findUnregisteredItems(root, TYPES)).item_files).toEqual(["tasks/beds/t-1.toon"]);
+      // As where case does not matter, the walk finds the folder under a name the types do not use.
+      await fs.symlink("tasks", path.join(root, "Tasks"), "dir").catch(() => undefined);
+      await write(root, { "history/t-2.jsonl": "{}\n" });
+      vi.mocked(readdir).mockImplementation((async (...args: Parameters<typeof readdir>) => {
+        const entries = await actual.readdir(...args);
+        if (path.basename(String(args[0])) === "tasks") await write(root, { "tasks/t-2.toon": item("t-2", "Task") });
+        return entries;
+      }) as unknown as typeof readdir);
+      expect((await findUnregisteredItems(root, TYPES)).item_files).toEqual(["tasks/beds/t-1.toon"]);
+    });
+  });
+
   it("takes a deleted item for deleted after maintenance of its history, and a snapshot for no home of an item", async () => {
     await withTempPmPath(async (context) => {
       for (const id of ["pm-gone", "pm-lost"]) createTaskFixture(context, id, "Old");

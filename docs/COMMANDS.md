@@ -1431,7 +1431,7 @@ pm context --no-tags                    # omit tag arrays from every focus row
 pm context --format ndjson              # one focus-row object per line
 ```
 
-Without `--from` or `--date`, every calendar view and the agenda of `pm context` start at the beginning of the current UTC day, not at the moment of the call ([pm-gh1953](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1953.toon), repository-only, excluded from npm). A deadline without a time means the whole day, so work that is due today stays listed until the day is over, and so do the reminders and events of the morning; `now` in the answer tells which of them have passed. `--past` adds the days before today, and `--full-period` shows the whole week or month.
+An agenda without `--from` or `--date`, that of `pm context` included, and the day, week or month that holds today start at the beginning of the current UTC day, not at the moment of the call ([pm-gh1953](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1953.toon), repository-only, excluded from npm). A deadline without a time means the whole day, so work that is due today stays listed until the day is over, and so do the reminders and events of the morning; `now` in the answer tells which of them have passed. `--past` adds the days before today, and `--full-period` shows the whole week or month.
 
 `pm context --depth full` returns the comprehensive snapshot: every known section
 with no per-section row cap (overridable with an explicit `--limit`). `pm context

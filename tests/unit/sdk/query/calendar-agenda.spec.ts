@@ -310,6 +310,9 @@ describe("the day a calendar begins with (GH-1953)", () => {
       expect(await read({ recurrenceLookaheadDays: "2" })).toEqual(ahead);
       expect(await read({ recurrenceLookaheadDays: "2", recurrenceLookbackDays: "0", past: true })).toEqual(ahead);
       expect(await read({ from: "2026-12-31", recurrenceLookaheadDays: "2" })).toEqual(ahead.slice(0, 4));
+      // No days ahead still means the day from now on, and days back are counted from now.
+      for (const past of [false, true]) expect(await read({ recurrenceLookaheadDays: "0", recurrenceLookbackDays: "0", past })).toEqual(ahead.slice(0, 3));
+      expect(await read({ recurrenceLookaheadDays: "1", recurrenceLookbackDays: "1", past: true })).toEqual(["12-30T17:00 Late", ...ahead.slice(0, 3)]);
     });
   });
 
@@ -318,9 +321,11 @@ describe("the day a calendar begins with (GH-1953)", () => {
       const client = await createDays(context);
       for (const id of ["today", "morning"]) await client.close(id, "Done");
       vi.useFakeTimers({ now: new Date(NOON), toFake: ["Date"] });
-      const { agenda } = await runContext({ limit: "1" }, { path: context.pmPath });
-      expect(agenda.events.map(({ item_id: id }) => id)).toEqual([expect.stringMatching(/tomorrow$/u)]);
-      expect(agenda.summary).toMatchObject({ events: 1, deadlines: 1 });
+      for (const window of [{}, { from: "2026-12-31" }]) {
+        const { agenda } = await runContext({ limit: "1", ...window }, { path: context.pmPath });
+        expect(agenda.events.map(({ item_id: id }) => id)).toEqual([expect.stringMatching(/tomorrow$/u)]);
+        expect(agenda.summary).toMatchObject({ events: 1, deadlines: 1 });
+      }
     });
   });
 });

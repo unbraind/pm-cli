@@ -24,11 +24,11 @@ archive in `packed_alternative`.
 
 An extension in a folder below the package root, such as `pm.extensions: ["extensions/demo"]`, gets the
 dependencies its package declares into the `node_modules` of its managed copy when it is installed from an
-archive or npm
+archive or the npm registry
 ([pm-nested-extension-dependencies](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-nested-extension-dependencies.toon);
-tracker record excluded from npm). What the folder of the extension brings in a `node_modules` of its own
-comes first. A directory install copies the folder of the extension alone: its plan names the package in
-`package_directory` and the dependencies it leaves behind in `skipped_dependencies`.
+tracker record excluded from npm). A folder that brings a `node_modules` of its own keeps that one instead.
+A directory install, also of one named through npm (`npm:./local-package`), copies the folder of the extension
+alone: its plan names the package in `package_directory` and the dependencies it leaves behind in `skipped_dependencies`.
 
 For the files of a package, `copy.npm_pack` is present then and names
 the top-level entries that are `left_out`. Only the

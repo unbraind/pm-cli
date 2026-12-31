@@ -496,9 +496,11 @@ function buildRecurringEventWindow(
   lookaheadDays: number | undefined,
   lookaheadFrom: string,
 ): { start: string; end: string } {
-  const windowStart =
-    start ??
-    addUtcDays(startOfUtcDay(nowValue), -(lookbackDays ?? DEFAULT_RECURRENCE_LOOKBACK_DAYS));
+  // Where the window began while it started at the moment of the call. The days counted ahead still do.
+  const counted = start === undefined ? addUtcDays(nowValue, -(lookbackDays ?? DEFAULT_RECURRENCE_LOOKBACK_DAYS)) : lookaheadFrom;
+  // Without a start, the past reaches back at least to the beginning of today, which every other window shows.
+  const today = startOfUtcDay(nowValue);
+  const windowStart = start ?? (compareTimestampStrings(counted, today) < 0 ? counted : today);
   const windowEnd =
     end ??
     addUtcDays(
@@ -508,9 +510,9 @@ function buildRecurringEventWindow(
   return {
     start: windowStart,
     end:
-      compareTimestampStrings(windowEnd, windowStart) > 0
+      compareTimestampStrings(windowEnd, counted) > 0
         ? windowEnd
-        : addUtcDays(windowStart, 1),
+        : addUtcDays(counted, 1),
   };
 }
 
@@ -830,10 +832,11 @@ function resolveCalendarBoundaryInput(
 }
 
 /**
- * Resolve the window of a view. Without a start of its own it begins with the
- * current UTC day and not with the moment of the call: a deadline without a
- * time is midnight, so work would otherwise leave the calendar for the whole
- * day on which it is due (GH-1953).
+ * Resolve the window of a view. An agenda without a start of its own, and the
+ * day, week or month that holds today, begin with the current UTC day and not
+ * with the moment of the call: a deadline without a time is midnight, so work
+ * would otherwise leave the calendar for the whole day on which it is due
+ * (GH-1953).
  */
 function buildRange(
   view: CalendarView,
@@ -1414,9 +1417,11 @@ export async function runCalendar(
   global: GlobalOptions,
 ): Promise<CalendarResult> {
   const { inputs, recurringWindow, entries, filters, pmRoot, warnings } = await readCalendarWindow(options, global);
+  // recurringWindow says what this one is for, so a cursor of an earlier pm for the same window stays valid.
+  const { lookaheadFrom: _lookaheadFrom, ...range } = inputs.rangeBounds;
   const { rows, ...page } = paginateWindowQuery(entries, {
     command: "calendar", after: options.after, clock: inputs.nowValue, limit: inputs.limit,
-    query: { pmRoot, view: inputs.view, range: inputs.rangeBounds, filters: { ...filters, limit: undefined }, recurringWindow, occurrenceLimit: inputs.occurrenceLimit },
+    query: { pmRoot, view: inputs.view, range, filters: { ...filters, limit: undefined }, recurringWindow, occurrenceLimit: inputs.occurrenceLimit },
     identities: identifyCalendarEntries(entries),
   });
   const events = rows.map(({ at, source }) => source.row(at));

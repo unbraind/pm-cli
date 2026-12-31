@@ -12,7 +12,7 @@ pm cal --json --view agenda --include reminders,events
 
 The package owns presentation commands for deadline, reminder, and scheduled event views. Core pm still owns item metadata such as `deadline`, `reminders`, and `events`, plus create/update parsing for those fields.
 
-Without `--from` or `--date`, every view starts at the beginning of the current UTC day, so what is due today stays visible all day. `--past` adds the days before, and `--full-period` shows the whole week or month.
+An agenda without `--from` or `--date`, and the day, week or month that holds today, start at the beginning of the current UTC day, so what is due today stays visible all day. `--past` adds the days before, and `--full-period` shows the whole week or month.
 
 Runtime sources are authored in TypeScript and use only the public `@unbrained/pm-cli/sdk` surface.
 

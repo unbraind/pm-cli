@@ -6,12 +6,12 @@ status: in_progress
 priority: 1
 tags[4]: agent-ux,calendar,context-management,"gh:1953"
 created_at: "2026-12-31T11:09:26.634Z"
-updated_at: "2026-12-31T11:42:59.358Z"
+updated_at: "2026-12-31T11:59:13.638Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#cc329a006645a52acc0e8c2e"
 author: "harness:claude-code"
 estimated_minutes: 90
-acceptance_criteria: "Without a start of its own, every calendar view and the agenda of pm context starts at the beginning of the current UTC day; a period or date that was asked for keeps its bounds; recurring events are followed as far ahead as before; closed items take no row of the agenda of pm context from open ones; a spec with a fixed clock at noon covers each view and the agenda; the documentation names the rule"
+acceptance_criteria: "An agenda without a start of its own, that of pm context included, and the day, week or month that holds today start at the beginning of the current UTC day; --from, --date of an agenda and other periods keep their bounds; recurring events are followed as far ahead as before; closed items take no row of the agenda of pm context from open ones; a spec with a fixed clock at noon covers each view and the agenda; the documentation names the rule"
 parent: pm-mpbb
 risk: low
 confidence: high
