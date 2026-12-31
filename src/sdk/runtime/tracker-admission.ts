@@ -5,9 +5,8 @@
  * selects its tracker beside its action; below `options`, the same names had no effect,
  * and the call read or changed the wrong tracker without a word (pm-nested-tracker-path).
  */
-import { realpath } from "node:fs/promises";
 import path from "node:path";
-import { pathExists } from "../../core/fs/fs-utils.js";
+import { isSameFile, pathExists } from "../../core/fs/fs-utils.js";
 import { readRuntimeFieldOptionValue } from "../../core/schema/runtime-field-values.js";
 import { resolveRuntimeFieldRegistry } from "../../core/schema/runtime-schema.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
@@ -27,12 +26,15 @@ function readsPlace(action: string, args: Readonly<Record<string, unknown>>, opt
   return action === "merge" && verb === "report" && selector === "cwd" && readRuntimeString(args, "path") === undefined;
 }
 
-/** The root of another tracker than `selected` that a place leads to, or undefined for the same one and for a place without a tracker. */
-async function otherTracker(place: { cwd: string; path?: string }, selected: string): Promise<string | undefined> {
-  const root = resolvePmRoot(place.cwd, place.path);
-  if (root === selected || !(await pathExists(getSettingsPath(root)))) return undefined;
-  const [named, own] = await Promise.all([realpath(root), realpath(selected).catch(() => selected)]);
-  return named === own ? undefined : root;
+/** Whether a place leads to an existing tracker that is not the selected one. The value can be any text, and one that is no path leads nowhere. */
+async function leadsToAnotherTracker(place: { cwd: string; path?: string }, selected: string): Promise<boolean> {
+  let root: string;
+  try {
+    root = resolvePmRoot(place.cwd, place.path);
+  } catch {
+    return false;
+  }
+  return (await pathExists(getSettingsPath(root))) && !(await isSameFile(root, selected));
 }
 
 /** Whether the project has a field of this name, whose value or filter the option can be. */
@@ -52,7 +54,7 @@ export async function assertTrackerIsSelected(action: string, args: Readonly<Rec
     const place = selector === "path" ? { cwd: selected.cwd, path: value } : { cwd: path.resolve(selected.cwd, value) };
     // A folder says nothing where the call names its tracker.
     if (selector === "cwd" && readRuntimeString(args, "path") !== undefined) continue;
-    if ((await otherTracker(place, pmRoot)) === undefined || (await isProjectField(pmRoot, selector))) continue;
+    if (!(await leadsToAnotherTracker(place, pmRoot)) || (await isProjectField(pmRoot, selector))) continue;
     throw new PmCliError(`options.${selector} names another tracker than the one this call works on. No changes were made.`, EXIT_CODE.USAGE, {
       code: "invalid_argument_value",
       reason: "tracker_selection_misplaced",

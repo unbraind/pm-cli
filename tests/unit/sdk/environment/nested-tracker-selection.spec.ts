@@ -55,7 +55,7 @@ describe("a tracker named below options (pm-nested-tracker-path)", () => {
   it("lets the options of a call hold a field of the project, and a place without a tracker", async () => {
     await withTwoTrackers(async ({ here, there }) => {
       const list = async (options: Record<string, unknown>): Promise<unknown> => ((await runAction({ action: "list", noExtensions: true, cwd: here.cwd, options } as never)) as { total: number }).total;
-      for (const options of [{ path: "src/file.ts" }, { cwd: "/nowhere" }]) expect(await list(options), JSON.stringify(options)).toBe(1);
+      for (const options of [{ path: "src/file.ts" }, { cwd: "/nowhere" }, { cwd: "x".repeat(300) }, { path: "x".repeat(5000) }]) expect(await list(options), JSON.stringify(options)).toBe(1);
       await writeFile(path.join(here.pmRoot, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "cwd", type: "string", commands: ["list", "create", "update"] }] }));
       expect(await list({ cwd: there.cwd })).toBe(0);
       await expect(list({ path: there.pmRoot })).rejects.toMatchObject({ context: { reason: "tracker_selection_misplaced" } });
@@ -77,6 +77,19 @@ describe("a tracker named below options (pm-nested-tracker-path)", () => {
       for (const options of [{ path: here.pmRoot }, { path: ".agents/pm" }, { cwd: "." }, { cwd: here.cwd }, { path: path.join(root, "link", ".agents", "pm") }, { path: " " }, { path: 7 }]) {
         expect(await title({ cwd: here.cwd, options }), JSON.stringify(options)).toBe("here");
       }
+      // A relative folder is read once, from where the request came.
+      const previous = process.cwd();
+      process.chdir(root);
+      try {
+        for (const options of [{ path: ".agents/pm" }, { cwd: "." }]) expect(await title({ cwd: "here", options }), JSON.stringify(options)).toBe("here");
+        for (const options of [{ path: "../there/.agents/pm" }, { cwd: "../there" }]) {
+          await expect(title({ cwd: "here", options }), JSON.stringify(options)).rejects.toMatchObject({ context: { reason: "tracker_selection_misplaced" } });
+        }
+      } finally {
+        process.chdir(previous);
+      }
+      // A guard on the revision of an item reads none before that.
+      await expect(runAction({ action: "delete", id: "t-none", expectHash: "0".repeat(64), noExtensions: true, cwd: here.cwd, options: { path: there.pmRoot } } as never)).rejects.toMatchObject({ context: { reason: "tracker_selection_misplaced" } });
       // The folder selects nothing where the path does.
       expect(await title({ cwd: here.cwd, path: there.pmRoot, options: { cwd: here.cwd } })).toBe("there");
       await expect(title({ path: there.pmRoot, options: { path: here.pmRoot } })).rejects.toMatchObject({ context: { reason: "tracker_selection_misplaced" } });

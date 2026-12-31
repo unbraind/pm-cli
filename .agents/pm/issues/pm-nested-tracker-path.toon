@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[4]: agent-ux,"area:mcp","area:sdk",data-loss
 created_at: "2026-12-31T12:11:34.421Z"
-updated_at: "2026-12-31T13:15:18.077Z"
+updated_at: "2026-12-31T14:12:52.133Z"
 closed_at: "2026-12-31T12:49:34.173Z"
 completed_at: "2026-12-31T12:49:34.173Z"
 author: "harness:claude-code"
@@ -23,10 +23,11 @@ actual_result: "Every other native action refuses such a call over the SDK and t
 affected_version: 2026.12.31
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-flat-read-parameters,discovered_from,"2026-12-31T12:11:34.421Z","harness:claude-code","cli:create:dep",detected
-comments[3]{created_at,author,text}:
+comments[4]{created_at,author,text}:
   "2026-12-31T12:29:02.572Z","harness:claude-code","Decision: refuse, not follow. A path below options that decided the tracker would give one call two places to select it, and the extensions of the call are already activated for the first. No action has a path or cwd option of its own, so the rule needs no list of exceptions; create and update keep judging their options themselves, because a project can have a field called path, and the options of a package command belong to its package. A value that leads to the tracker of the call anyway, in whatever spelling, stays allowed, as such calls work today."
   "2026-12-31T12:49:29.338Z","harness:claude-code","Two handlers honour a place below options and keep it: events reads the tracker its options name, and the report of merge the repository of their cwd."
   "2026-12-31T13:15:18.077Z","harness:claude-code","Changed after the last review: the check refuses only the tracker of another project. A list can filter by a field called cwd or path, and init finds its folder in several options, so refusing whatever differs broke calls that work. create and update are judged as well now, because a tool of the MCP server only warns about an option it does not know."
+  "2026-12-31T14:12:52.132Z","harness:claude-code","Two more rules after the last review: the place is judged from the folder the request named, once, because a relative cwd was resolved a second time inside itself, and before a revision guard reads an item. Two paths are the same tracker when they are the same folder on disk, also through a mount."
 files[3]{path,scope}:
   src/sdk/runtime.ts,project
   src/sdk/runtime/tracker-admission.ts,project

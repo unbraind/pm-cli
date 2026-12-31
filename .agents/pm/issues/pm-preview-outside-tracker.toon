@@ -1,15 +1,15 @@
 id: pm-preview-outside-tracker
-title: "A preview of a command that changes only settings of the user, telemetry or the graph cache is dropped, and the command changes them"
+title: "A preview of config, of telemetry and of the graph index beside the options is dropped, and the command changes what it was asked to preview"
 description: "Verified on the published 2026.12.31 in a sandbox: runAction with action graph, subcommand index, clear and dryRun deletes runtime/graph-cache.json, and config set of a key of the user with dryRun stores the value. The check for a preview asks for the project files a command writes, and these are left out there on purpose, because an older pm may change them in a pinned project. telemetry clear and flush read no dryRun either. Found by the review of pm-flat-read-parameters."
 type: Issue
 status: open
 priority: 2
 tags[3]: agent-ux,"area:mcp","area:sdk"
 created_at: "2026-12-31T13:15:06.382Z"
-updated_at: "2026-12-31T13:15:06.382Z"
+updated_at: "2026-12-31T14:12:51.446Z"
 author: "harness:claude-code"
 estimated_minutes: 90
-acceptance_criteria: "A preview of config for a key of the user, of telemetry clear and flush and of graph index with clear or rebuild changes nothing and is refused with preview_not_available, over the SDK, the MCP server and the command line; the check of the version pin stays as it is; a spec tries each of them"
+acceptance_criteria: "A preview of config, for the project and for the user, of telemetry clear and flush and of graph index with clear or rebuild changes nothing and is refused with preview_not_available, over the SDK, the MCP server and the command line; the preview policies of the identity vocabulary stay available in every spelling its handler reads, and no other key passes with one; the check of the version pin stays as it is; a spec tries each of them"
 parent: pm-5k4v
 risk: low
 confidence: high
@@ -20,4 +20,6 @@ actual_result: The cache is deleted
 affected_version: 2026.12.31
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-flat-read-parameters,discovered_from,"2026-12-31T13:15:06.382Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-31T14:12:51.446Z","harness:claude-code","config belongs here as a whole: its vocabulary key reads preview policies in several spellings, also from the positional value, while every other key ignores the policy and writes. Judging it from the outside let one through or refused a genuine preview, so the handler has to say whether a call writes. Until then config behaves as in 2026.12.31: dryRun below options is refused, and beside them it is dropped."
 body: ""

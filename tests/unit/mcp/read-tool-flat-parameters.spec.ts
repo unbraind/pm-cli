@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PM_TOOL_ACTION_PARAMETER_CONTRACTS } from "../../../src/sdk/cli-contracts/tool-schema.js";
 import { SDK_ACTION_ALIASES } from "../../../src/sdk/runtime-action-aliases.js";
-import { optionsWithAuthor } from "../../../src/sdk/runtime-input.js";
+import { markMcpMutationTransportInput, optionsWithAuthor } from "../../../src/sdk/runtime-input.js";
 import { runAction } from "../../../src/sdk/runtime.js";
 import { createTestItemId } from "../../helpers/itemFactory.js";
 import { withTempPmPath } from "../../helpers/withTempPmPath.js";
@@ -112,9 +112,14 @@ describe("the reads that take their parameters from options (pm-flat-read-parame
         await expect(runAction({ ...write, dryRun: true, path: context.pmPath, noExtensions: true } as never), write.action).rejects.toMatchObject({ context: { reason: "preview_not_available" } });
       }
       expect(await runAction({ action: "comments", id, dryRun: true, path: context.pmPath, noExtensions: true } as never)).toMatchObject({ comments: [] });
-      // The vocabulary of agent identities has a preview of its own, and a field called dry_run is none.
+      // The vocabulary of agent identities has a preview of its own, and neither a field called dry_run nor its text asks for one.
       expect(await runAction({ action: "config", configAction: "set", key: "agent-identity-vocabulary", dryRun: true, options: { policy: "preview-add", value: "Legacy MCP=codex" }, path: context.pmPath, noExtensions: true } as never)).toMatchObject({ changed: false });
       expect(optionsWithAuthor({ dryRun: true }, "list")).not.toHaveProperty("dryRun");
+      expect(await runAction(markMcpMutationTransportInput({ action: "update", id, options: { dryRun: "staging", title: "Renamed" }, path: context.pmPath, noExtensions: true }) as never)).toMatchObject({ id });
+      // The wish is read once, so it cannot change before the write.
+      let reads = 0;
+      const changing = { action: "graph", subcommand: "audit", saveBaseline: true, path: context.pmPath, noExtensions: true, get dryRun() { return reads++ === 0; } };
+      await expect(runAction(changing as never)).rejects.toMatchObject({ context: { reason: "preview_not_available" } });
       // An output mode can turn on what the handler skips, so the preview is judged after it.
       await expect(runAction({ action: "health", dryRun: true, options: { refreshVectors: true, skipVectors: true, outputInclude: "full" }, path: context.pmPath, noExtensions: true } as never)).rejects.toMatchObject({ context: { reason: "preview_not_available" } });
       // Admission and handler join the call and its options alike, so neither reads another verb than the other.

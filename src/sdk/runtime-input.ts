@@ -653,7 +653,7 @@ export function normalizeMcpOptionsArrays(
  * `dry_run` was dropped, and the call wrote (pm-flat-preview-writes). Of two
  * contradicting answers the one that writes nothing counts.
  */
-export function asksForPreview(args: Readonly<Record<string, unknown>>): boolean {
+function asksForPreview(args: Readonly<Record<string, unknown>>): boolean {
   return [args, asRecordClone(args.options)].some((source) => ["dryRun", "dry_run"].some((key) => source[key] !== undefined && source[key] !== null && source[key] !== false && source[key] !== "false"));
 }
 
