@@ -215,6 +215,8 @@ describe("the files a directory install copies (GH-1883)", () => {
       await fs.rm(path.join(source, "dist"), { recursive: true });
       expect(plan.copy).toMatchObject({ files: 5, directories: 3, excluded_entries: 1, largest_directories: [{ path: "lib", entries: 2 }, { path: "docs", entries: 1 }], npm_pack: { left_out: [".agents", "package.json"] } });
       await expect(prepareExtensionInstall(local(source), target, "project", { maxEntries: 2 }, listing(answering(files)))).rejects.toThrow("stopped at 2 entries");
+      // A listed file that is gone was looked up, so it counts toward the limit.
+      await expect(prepareExtensionInstall(local(source), target, "project", { maxEntries: 3 }, listing(answering(["manifest.json", "index.mjs", "gone.js", "gone-too.js"])))).rejects.toThrow("stopped at 3 entries");
       await expect(prepareExtensionInstall(local(source), target, "project", { maxDepth: 2 }, listing(answering(files)))).rejects.toThrow("stopped at 2 directory levels");
       expect((await prepareExtensionInstall(local(source), target, "project", { maxEntries: 5, maxDepth: 3 }, listing(answering(files.slice(0, 5))))).plan.copy).toMatchObject({ files: 5, scanned_entries: 5, complete: true });
       // More unpublished files than the limit are no obstacle any more.
@@ -244,9 +246,9 @@ describe("the files a directory install copies (GH-1883)", () => {
       await write(source, { "node_modules/a/index.js": "" });
       expect((await prepareExtensionInstall(local(source), path.join(root, "target"), "project", undefined, npm)).plan).toMatchObject({ copy: { excluded_dependency_trees: 1, skips_dependencies: false }, skipped_dependencies: ["a"] });
       const unbundled = (await prepareExtensionInstall(local(source), path.join(root, "target"), "project", undefined, npm)).plan;
-      expect(describeSkippedDependencies(unbundled)).toEqual(["extension_dependencies_not_copied:a: a directory install leaves out node_modules; npm pack the package and install the archive, which installs those of the package root except its peers, or declare bundleDependencies."]);
-      // An archive install brings the dependencies of the package root, and none that only the extension below it declares.
-      await write(source, { "package.json": PACKAGE, "extensions/demo/package.json": { dependencies: { a: "1" } }, "extensions/demo/manifest.json": MANIFEST, "extensions/demo/index.mjs": "", "extensions/demo/node_modules/a/index.js": "" });
+      expect(describeSkippedDependencies(unbundled)).toEqual(["extension_dependencies_not_copied:a: a directory install leaves out node_modules; npm pack the package and install the archive, which installs all but peer dependencies, or declare bundleDependencies."]);
+      // An archive install puts them beside the package.json of the package, where an extension in a folder below does not get them.
+      await write(source, { "package.json": { ...PACKAGE, dependencies: { a: "1" } }, "extensions/demo/package.json": { dependencies: { a: "1" } }, "extensions/demo/manifest.json": MANIFEST, "extensions/demo/index.mjs": "", "extensions/demo/node_modules/a/index.js": "" });
       const below = (await prepareExtensionInstall(local(path.join(source, "extensions", "demo"), source), path.join(root, "target"), "project", undefined, listing(answering(["extensions/demo/manifest.json", "extensions/demo/index.mjs", "extensions/demo/package.json"])))).plan;
       expect(below).toMatchObject({ copy: { files: 3 }, skipped_dependencies: ["a"] });
       expect(below).not.toHaveProperty("packed_alternative");

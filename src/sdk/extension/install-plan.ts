@@ -168,7 +168,8 @@ async function planLocalDirectoryCopy(packageRoot: string, directory: string, de
   const copy = published === undefined
     ? await planExtensionDirectoryCopy(directory, destination, copyOptions)
     : await planPublishedCopy(directory, destination, published, copyOptions);
-  const lacksDependencies = published !== undefined && dependencies.archived;
+  // npm installs them beside the package.json of an archive, and an install copies the extension's own directory.
+  const lacksDependencies = published !== undefined && dependencies.archived && await areDirectoriesEquivalent(packageRoot, directory);
   return { copy, published, lacksDependencies, receipt: { ...skippedRuntimeDependencies(copy, dependencies), ...wholeDirectoryReason(answer) } };
 }
 
@@ -241,7 +242,7 @@ function manifestKeys(value: unknown): string[] {
 interface DependencyScope {
   /** The package or the caller keeps `node_modules`. */
   bundled: boolean;
-  /** An archive install brings some of them: npm installs those of the package root but its peers. */
+  /** The package root declares some that npm installs beside an archive, which it does for all but peers. */
   archived: boolean;
   /** Declared runtime dependencies, without the pm host that every install links. */
   runtime: string[];
@@ -309,7 +310,7 @@ export function describeSkippedDependencies(plan: ExtensionInstallPlan | undefin
   if (plan?.skipped_dependencies === undefined) return [];
   const reason = plan.copy.copy_scope === "nested_filtered_snapshot" ? "an install into the package's own directory never copies node_modules"
     : plan.copy.npm_pack === undefined || plan.packed_alternative === undefined ? "a directory install leaves out node_modules; declare bundleDependencies to copy it"
-    : "a directory install leaves out node_modules; npm pack the package and install the archive, which installs those of the package root except its peers, or declare bundleDependencies";
+    : "a directory install leaves out node_modules; npm pack the package and install the archive, which installs all but peer dependencies, or declare bundleDependencies";
   return [`extension_dependencies_not_copied:${plan.skipped_dependencies.join(",")}: ${reason}.`];
 }
 
@@ -319,9 +320,9 @@ function isDevelopmentEntry(segments: readonly string[]): boolean {
 }
 
 /** The limit that the next published file would exceed. */
-function reachedLimit(plan: ExtensionCopyPlan, depth: number): "depth_limit" | "entry_limit" | undefined {
+function reachedLimit(plan: ExtensionCopyPlan, depth: number, counted: number): "depth_limit" | "entry_limit" | undefined {
   if (depth > plan.max_depth) return "depth_limit";
-  return plan.scanned_entries - plan.excluded_entries >= plan.max_entries ? "entry_limit" : undefined;
+  return counted >= plan.max_entries ? "entry_limit" : undefined;
 }
 
 /** The size of a file; undefined for one that is gone or is no file. */
@@ -336,6 +337,7 @@ async function planPublishedCopy(sourceDirectory: string, destinationDirectory: 
   const source = plan.source_directory;
   const topLevel = new Map<string, number>();
   const folders = new Set<string>();
+  let refused = 0;
   for (const file of published.files) {
     options.signal?.throwIfAborted();
     const segments = file.split("/");
@@ -344,9 +346,10 @@ async function planPublishedCopy(sourceDirectory: string, destinationDirectory: 
     if (!includesExtensionCopyPath(source, plan.destination_directory, candidate, plan.copy_scope === "nested_filtered_snapshot")) {
       plan.scanned_entries += 1;
       plan.excluded_entries += 1;
+      refused += 1;
       continue;
     }
-    const reached = reachedLimit(plan, segments.length);
+    const reached = reachedLimit(plan, segments.length, plan.scanned_entries - refused);
     if (reached !== undefined) {
       plan.complete = false;
       plan.stop_reason = reached;

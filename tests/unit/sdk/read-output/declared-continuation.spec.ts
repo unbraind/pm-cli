@@ -253,7 +253,8 @@ describe("a declared continuation beside other parts of a page", () => {
     const withheld = (degradation: unknown): boolean => carriesBudgetReceipt({ context_intent: { degradation } });
     expect(["recursive_budget_compaction", "budget_row_compaction", "budget_receipt_only"].map(withheld)).toEqual([true, true, true]);
     expect(["bounded_fields_and_rows", "bounded_ranked_rows", "bounded_sections", "standard_item", "none", undefined].map(withheld)).toEqual([false, false, false, false, false, false]);
-    expect(carriesBudgetReceipt(Object.defineProperty({}, "context_intent", { get: () => { throw new Error("no getter runs"); } }))).toBe(false);
+    expect(carriesBudgetReceipt(Object.defineProperty({}, "context_intent", { get: () => { throw new Error("no getter runs"); } }))).toBe(true);
+    expect(carriesBudgetReceipt({})).toBe(false);
     const unreadable = new Proxy({}, { getOwnPropertyDescriptor: () => { throw new Error("no trap runs"); } });
     expect(carriesBudgetReceipt({ context_intent: unreadable })).toBe(true);
     // A resumed page drops repeated metadata, but not what says that rows are missing.

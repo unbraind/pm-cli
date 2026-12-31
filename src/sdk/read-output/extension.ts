@@ -101,9 +101,10 @@ const WITHHELD_FOR_INTENT: ReadonlySet<unknown> = new Set(["recursive_budget_com
  */
 export function carriesBudgetReceipt(page: object): boolean {
   if (Object.hasOwn(page, "output_budget_truncation")) return true;
-  const intent: unknown = Object.getOwnPropertyDescriptor(page, "context_intent")?.value;
-  // What a proxy says cannot be read without running it, so it counts as a cut.
-  if (types.isProxy(intent)) return true;
+  const slot = Object.getOwnPropertyDescriptor(page, "context_intent");
+  const intent: unknown = slot?.value;
+  // What a getter or a proxy says cannot be read without running it, so it counts as a cut.
+  if (slot?.get !== undefined || types.isProxy(intent)) return true;
   return typeof intent === "object" && intent !== null && WITHHELD_FOR_INTENT.has(Object.getOwnPropertyDescriptor(intent, "degradation")?.value);
 }
 

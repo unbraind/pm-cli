@@ -16,10 +16,13 @@ the copy policy.
 A local directory whose `package.json` has a name and a version installs the
 files `npm pack` would publish: the `files` list and npm's ignore files
 apply, no package script runs, and the managed copy holds the files
-its archive gives. Two things stay different: an archive install runs npm for the runtime
-dependencies of the package root other than peers, and it removes `devDependencies` from the
-copied `package.json`. Where the package root has such dependencies, the plan offers the archive in
-`packed_alternative`; it does not bring those that only an extension folder below it declares ([pm-gh1883](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1883.toon);
+its archive gives ([pm-gh1883](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1883.toon);
+tracker record excluded from npm). Two things stay different: an archive install runs npm for the
+runtime dependencies of the package other than peers, and when it has any, it removes
+`devDependencies` from the copied `package.json`. A plan that leaves such dependencies out offers the
+archive in `packed_alternative`, but not for an extension in a folder below the package root, which an
+archive install does not bring them to either
+([pm-nested-extension-dependencies](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-nested-extension-dependencies.toon);
 tracker record excluded from npm). `copy.npm_pack` is present then and names
 the top-level entries that are `left_out`. Only the
 published files count toward the scan limits. If the extension does not activate, the
