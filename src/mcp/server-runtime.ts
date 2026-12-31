@@ -61,6 +61,7 @@ import {
   isRuntimeRecord,
   lifecycleAliasHonouredOptionKeys,
   markMcpMutationTransportInput,
+  renamedOptionSpellings,
 } from "../sdk/runtime-input.js";
 import { attachOutputTokenAccounting } from "../sdk/output-token-accounting.js";
 import {
@@ -533,7 +534,7 @@ function detectUnexpectedOptionKeys(
   }
   // A lifecycle alias also honours snake_case spellings, its family's selectors and the keys of the verb it
   // dispatches after caller overrides (pm-yjjo4l).
-  const declaredSet = new Set([...declared, ...declared.filter((key) => key === "dryRun").map(() => "dry_run"), ...lifecycleAliasHonouredOptionKeys(action, args, options as Record<string, unknown>)]);
+  const declaredSet = new Set([...declared, ...declared.filter((key) => key === "dryRun").map(() => "dry_run"), ...renamedOptionSpellings(action).map(([spelling]) => spelling), ...lifecycleAliasHonouredOptionKeys(action, args, options as Record<string, unknown>)]);
   const workspaceFields = schema && (action === "create" || action === "update")
     ? resolveRuntimeFieldRegistry(schema).command_to_fields.get(action) ?? [] : [];
   const warnings: string[] = [];

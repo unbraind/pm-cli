@@ -102,12 +102,16 @@ effective `filters.limit`, and `warnings` carries
 `limit_overridden_by_intent:--limit <requested>-><effective>`. The same applies
 to `context`, `list`, and `search` intents.
 
-MCP read tools (`pm_context`, `pm_get`, `pm_list`, `pm_next`, `pm_search`)
+MCP read tools (`pm_context`, `pm_get`, `pm_list`, `pm_next`, `pm_search`, `pm_contracts`,
+`pm_deps`, `pm_health`, `pm_validate`) and the `pm_run` actions `activity`, `aggregate`, `duplicates`, `history` and `stats`
 accept every optional parameter their action contract declares either flat or
 under `options`. The runtime derives the flat-to-options mapping from
 `PM_TOOL_ACTION_PARAMETER_CONTRACTS`, so a declared argument such as `for`,
 `depth`, `limit`, or `tokenBudget` is never silently ignored; nested `options`
-win when both are present.
+win when both are present. Up to 2026.12.31 these five actions and the last four tools read their parameters only under
+`options`, so the action `history` with a flat `limit` of 1 returned ten entries
+([pm-flat-read-parameters](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-flat-read-parameters.toon));
+with an older pm, pass them under `options`.
 
 A preview counts wherever the call asks for it: `dryRun` beside `action`, under
 `options`, or spelled `dry_run`, for every action that publishes it. Of two

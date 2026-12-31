@@ -1,0 +1,36 @@
+id: pm-flat-read-parameters
+title: "Nine read actions ignore every declared parameter that is not below options: history over MCP with a limit of 1 returns ten entries"
+description: "A tranche of pm-yjjo4l. The actions activity, aggregate, contracts, deps, duplicates, health, history, stats and validate publish their parameters at the top of a call, and their handlers read only options. Four of them are MCP tools of their own (pm_contracts, pm_deps, pm_health, pm_validate), the others are reached through pm_run. Probed on the published 2026.12.31: flat values changed nothing for 60 parameters that have an effect below options. A nested snake_case spelling, such as provenance_summary, was dropped as well."
+type: Issue
+status: in_progress
+priority: 1
+tags[4]: agent-ux,"area:mcp",contracts,parity
+created_at: "2026-12-31T11:52:20.779Z"
+updated_at: "2026-12-31T11:54:03.325Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#cc329a006645a52acc0e8c2e"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "Each declared parameter of the nine reads has the same effect flat, below options and there in snake_case; an explicit undefined below options never removes a flat value; the MCP warning calls no spelling unknown that dispatch reads; in a project pinned to a newer pm, a read that a flat parameter turns into a write is refused like the nested one; a spec names every action that still drops a declared flat parameter and fails when one is added"
+parent: pm-yjjo4l
+risk: medium
+confidence: high
+severity: high
+repro_steps: "Call pm_run with action history, an item that has more than one entry and a flat limit of 1"
+expected_result: One entry
+actual_result: "Ten entries, without a warning"
+affected_version: 2026.12.31
+comments[1]{created_at,author,text}:
+  "2026-12-31T11:53:40.596Z","harness:claude-code","Measured over the real MCP transport with the full profile, published 2026.12.31 against this branch, each call once flat and once below options. Published: 1114 and 454 bytes for history with a limit of 1, 272 and 606 for stats by priority, 513 and 545 for deps as a graph, 9472 bytes for pm_validate with checkMetadata and counts. Here both forms give the same bytes in every case, and pm_validate 1019. The handlers of the nine actions read nothing but options, so the values join them in the one place where the other reads already do; actions that write stay with pm-yjjo4l, because their admission, synonyms and handlers each read the raw call. A spec names the 39 actions that still drop a declared parameter, and an action may only leave that list."
+files[5]{path,scope}:
+  src/mcp/server-runtime.ts,project
+  src/sdk/runtime-input.ts,project
+  tests/unit/mcp/mcp-server-nested-options.spec.ts,project
+  tests/unit/mcp/read-tool-flat-parameters.spec.ts,project
+  tests/unit/sdk/environment/pinned-clients.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/mcp/read-tool-flat-parameters.spec.ts tests/unit/mcp/mcp-server-nested-options.spec.ts tests/unit/sdk/environment/pinned-clients.spec.ts,project,"harness:claude-code","2026-12-31T11:54:03.281Z",local_mutation,fix/flat-read-parameters
+docs[2]{path,scope}:
+  docs/MCP_OPTION_CONFORMANCE.md,project
+  docs/SDK_ACTION_CONFORMANCE.md,project
+body: ""

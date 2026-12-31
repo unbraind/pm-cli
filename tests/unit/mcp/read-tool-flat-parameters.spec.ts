@@ -1,11 +1,97 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PM_TOOL_ACTION_PARAMETER_CONTRACTS } from "../../../src/sdk/cli-contracts/tool-schema.js";
+import { SDK_ACTION_ALIASES } from "../../../src/sdk/runtime-action-aliases.js";
 import { optionsWithAuthor } from "../../../src/sdk/runtime-input.js";
 import { runAction } from "../../../src/sdk/runtime.js";
 import { createTestItemId } from "../../helpers/itemFactory.js";
 import { withTempPmPath } from "../../helpers/withTempPmPath.js";
 
 const READ_ACTIONS = ["context", "get", "list", "next", "search"] as const;
+/** Reads whose handler takes every parameter from its options (pm-flat-read-parameters). */
+const OPTION_READS = ["activity", "aggregate", "contracts", "deps", "duplicates", "health", "history", "stats", "validate"] as const;
+/**
+ * Actions that still drop a declared flat parameter, owned by pm-yjjo4l. Most of them write, and their admission,
+ * synonyms and handlers have to read one canonical call first. An action may only leave this list.
+ */
+const STILL_DROPPING = [
+  "assurance", "claim", "close", "close-many", "close-task", "config", "copy", "create", "delete", "eval", "event", "events", "focus", "gc", "graph",
+  "history-author-acknowledge", "history-compact", "history-redact", "history-repair", "append", "init", "install", "item-reopen", "meet", "merge", "pause-task", "plan",
+  "profile", "release", "remind", "restore", "schema", "start-task", "telemetry", "test-all", "update", "update-many", "upgrade", "workspace",
+];
+const spelledSnake = (key: string): string => key.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`);
+
+describe("the reads that take their parameters from options (pm-flat-read-parameters)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each(OPTION_READS)("gives the %s handler every declared parameter from each place and spelling", (action) => {
+    const declared = PM_TOOL_ACTION_PARAMETER_CONTRACTS[action].optional!;
+    expect(declared.length).toBeGreaterThan(0);
+    // A preview is asked for with true alone, in every place (pm-flat-preview-writes).
+    for (const key of declared.filter((name) => name !== "dryRun")) {
+      const nested = optionsWithAuthor({ options: { [key]: "value" } }, action);
+      expect(nested, key).toHaveProperty(key, "value");
+      expect(optionsWithAuthor({ [key]: "value" }, action), key).toEqual(nested);
+      expect(optionsWithAuthor({ [key]: "flat", options: { [spelledSnake(key)]: "value" } }, action), key).toEqual(nested);
+      expect(optionsWithAuthor({ [key]: "value", options: { [key]: undefined } }, action), key).toHaveProperty(key, "value");
+    }
+  });
+
+  it("answers a flat parameter like a nested one, and not like a call without it", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Flat reads" });
+      const other = createTestItemId(context, { title: "Another" });
+      for (const priority of ["1", "3", "0"]) expect(context.runCli(["update", id, "--priority", priority, "--json"]).code).toBe(0);
+      vi.useFakeTimers({ now: Date.now() + 60_000, toFake: ["Date"] });
+      const read = async (call: Record<string, unknown>): Promise<unknown> => runAction({ path: context.pmPath, noExtensions: true, ...call } as never);
+      for (const [action, parameters, operand] of [
+        ["history", { limit: 1 }, { id }],
+        ["history", { provenanceSummary: true }, { id }],
+        ["activity", { id: other }, {}],
+        ["activity", { limit: 1, raw: true }, {}],
+        ["aggregate", { groupBy: "priority" }, {}],
+        ["contracts", { command: "list", flagsOnly: true }, {}],
+        ["deps", { format: "graph" }, { id }],
+        ["duplicates", { exhaustive: true }, {}],
+        ["health", { skipDrift: true, skipIntegrity: true, skipVectors: true }, {}],
+        ["stats", { byPriority: true }, {}],
+        ["validate", { checkMetadata: true, counts: true }, {}],
+      ] as const) {
+        const label = `${action} ${Object.keys(parameters).join(" ")}`;
+        const nested = await read({ action, ...operand, options: parameters });
+        expect(await read({ action, ...operand, ...parameters }), label).toEqual(nested);
+        const snake = Object.fromEntries(Object.entries(parameters).map(([key, value]) => [spelledSnake(key), value]));
+        expect(await read({ action, ...operand, options: snake }), label).toEqual(nested);
+        expect(await read({ action, ...operand }), label).not.toEqual(nested);
+      }
+    });
+  });
+
+  it("runs the repair a flat parameter asks for, and lets a preview stop it", async () => {
+    await withTempPmPath(async (context) => {
+      const call = { action: "validate", checkMetadata: true, autoFix: true, path: context.pmPath, noExtensions: true };
+      expect(await runAction(call as never)).toMatchObject({ fixes: { auto_fix: true, mode: "apply" } });
+      expect(await runAction({ ...call, dryRun: true } as never)).toMatchObject({ fixes: { auto_fix: true, mode: "dry_run" } });
+      expect(await runAction({ ...call, options: { autoFix: false } } as never)).not.toHaveProperty("fixes");
+    });
+  });
+
+  it("names every other action that drops one, so none is added unseen", () => {
+    const dropping = Object.entries(PM_TOOL_ACTION_PARAMETER_CONTRACTS)
+      .filter(([action]) => !Object.hasOwn(SDK_ACTION_ALIASES, action) && !["extension", "package"].includes(action))
+      .filter(([action, { optional = [] }]) => optional.some((key) => !["id", "query", "keywords", "text"].includes(key) && !handsOn(action, key)))
+      .map(([action]) => action);
+    expect(dropping.sort()).toEqual([...STILL_DROPPING].sort());
+  });
+});
+
+/** Whether dispatch hands a flat parameter on, or refuses it. */
+function handsOn(action: string, key: string): boolean {
+  try {
+    return key in optionsWithAuthor({ id: "x", [key]: "1" }, action);
+  } catch {
+    return true;
+  }
+}
 
 describe("MCP read tools read every declared flat parameter (pm-hke9z7)", () => {
   it.each(READ_ACTIONS)("hoists every optional %s contract parameter from flat arguments", (action) => {
