@@ -2,13 +2,13 @@ id: pm-gh1953
 title: "GH-1953: Work that is due today is missing from the calendar and from the agenda of pm context"
 description: "Reported in GH-1953 against 2026.12.30, found in pm-web. A deadline without a time is midnight UTC and the default window starts at the moment of the call, so work leaves the calendar, and the agenda of pm context, for the whole day on which it is due. The month view is always empty on the last day of a month. The same holds for a reminder of the morning and for an event under way."
 type: Issue
-status: in_progress
+status: closed
 priority: 1
 tags[4]: agent-ux,calendar,context-management,"gh:1953"
 created_at: "2026-12-31T11:09:26.634Z"
-updated_at: "2026-12-31T11:59:13.638Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#cc329a006645a52acc0e8c2e"
+updated_at: "2026-12-31T12:14:04.652Z"
+closed_at: "2026-12-31T12:14:01.139Z"
+completed_at: "2026-12-31T12:14:01.139Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "An agenda without a start of its own, that of pm context included, and the day, week or month that holds today start at the beginning of the current UTC day; --from, --date of an agenda and other periods keep their bounds; recurring events are followed as far ahead as before; closed items take no row of the agenda of pm context from open ones; a spec with a fixed clock at noon covers each view and the agenda; the documentation names the rule"
@@ -17,8 +17,9 @@ risk: low
 confidence: high
 severity: high
 repro_steps: "Create a Task with today's date as deadline after 00:00 UTC and run pm calendar --view day, pm calendar and pm context"
-expected_result: The task is listed under today
-actual_result: The day view is empty and the agendas start with tomorrow
+resolution: "An agenda without a start of its own, and the day, week or month that holds today, begin with the current UTC day; closed items take no row of the agenda of pm context"
+expected_result: Every view and the agenda of pm context list what is due today
+actual_result: "The reproduction of the issue lists the item in all four views and in pm context, at any time of the day"
 affected_version: 2026.12.30
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1898,related,"2026-12-31T11:42:57.622Z","harness:claude-code","cli:update:dep",detected
@@ -39,4 +40,13 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
 docs[2]{path,scope}:
   docs/COMMANDS.md,project
   packages/pm-calendar/README.md,project
+close_reason: Work that is due today stays on the calendar and on the agenda of pm context until the day is over
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1953
+  gate_id: calendar-begins-with-today
+  negative_control: At noon of 2026-12-31 the day and month views of 2026.12.31 are empty and both agendas begin with tomorrow
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/query/calendar-agenda.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: ""

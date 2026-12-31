@@ -252,7 +252,8 @@ describe("the files a directory install copies (GH-1883)", () => {
       const below = (await prepareExtensionInstall(local(path.join(source, "extensions", "demo"), source), path.join(root, "target"), "project", undefined, listing(answering(["extensions/demo/manifest.json", "extensions/demo/index.mjs", "extensions/demo/package.json"])))).plan;
       expect(below).toMatchObject({ copy: { files: 3 }, skipped_dependencies: ["a"], package_directory: source, packed_alternative: { cwd: source } });
       expect(clean).not.toHaveProperty("package_directory");
-      expect(describeSkippedDependencies(below)).toEqual(describeSkippedDependencies(unbundled));
+      // An archive brings what the package declares, and not what only the extension does.
+      expect(describeSkippedDependencies(below)).toEqual(["extension_dependencies_not_copied:a: a directory install leaves out node_modules; declare bundleDependencies to copy it."]);
       // Without a tree of its own, only the tree of the package above it is there, bundled or not, and no directory install copies that.
       await fs.rm(path.join(source, "extensions", "demo", "node_modules"), { recursive: true });
       const above = "extension_dependencies_not_copied:a: a directory install copies the folder of the extension and not the node_modules of the package above it;";
@@ -264,6 +265,8 @@ describe("the files a directory install copies (GH-1883)", () => {
       const plain = await planBelow({ dependencies: { a: "1" } });
       expect(plain).toMatchObject({ copy: { excluded_dependency_trees: 0 }, skipped_dependencies: ["a"], packed_alternative: { cwd: source } });
       expect(describeSkippedDependencies(plain)).toEqual(packed);
+      expect(describeSkippedDependencies({ ...plain, whole_directory: { reason: "required_files", files: ["index.mjs"] } })).toEqual([`${above} ship what it imports among the files of the extension.`]);
+      expect((await planBelow({ dependencies: { a: "1" }, peerDependencies: { a: "1" } })).skipped_dependencies).toEqual(["a"]);
       const peerBelow = await planBelow({ peerDependencies: { a: "1" } });
       expect(peerBelow).not.toHaveProperty("packed_alternative");
       expect(describeSkippedDependencies(peerBelow)).toEqual([`${above} ship what it imports among the files of the extension.`]);

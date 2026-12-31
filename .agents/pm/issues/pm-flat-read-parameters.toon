@@ -2,13 +2,13 @@ id: pm-flat-read-parameters
 title: "Nine read actions ignore every declared parameter that is not below options: history over MCP with a limit of 1 returns ten entries"
 description: "A tranche of pm-yjjo4l. The actions activity, aggregate, contracts, deps, duplicates, health, history, stats and validate publish their parameters at the top of a call, and their handlers read only options. Four of them are MCP tools of their own (pm_contracts, pm_deps, pm_health, pm_validate), the others are reached through pm_run. Probed on the published 2026.12.31: flat values changed nothing for 60 parameters that have an effect below options. A nested snake_case spelling, such as provenance_summary, was dropped as well."
 type: Issue
-status: in_progress
+status: closed
 priority: 1
 tags[4]: agent-ux,"area:mcp",contracts,parity
 created_at: "2026-12-31T11:52:20.779Z"
-updated_at: "2026-12-31T12:11:40.971Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#cc329a006645a52acc0e8c2e"
+updated_at: "2026-12-31T12:14:06.082Z"
+closed_at: "2026-12-31T12:14:02.961Z"
+completed_at: "2026-12-31T12:14:02.961Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "Each declared parameter of the nine reads has the same effect flat, below options and there in snake_case; an explicit undefined below options never removes a flat value; the MCP warning calls no spelling unknown that dispatch reads; in a project pinned to a newer pm, a read that a flat parameter turns into a write is refused like the nested one; a spec names every action that still drops a declared flat parameter and fails when one is added"
@@ -17,8 +17,9 @@ risk: medium
 confidence: high
 severity: high
 repro_steps: "Call pm_run with action history, an item that has more than one entry and a flat limit of 1"
-expected_result: One entry
-actual_result: "Ten entries, without a warning"
+resolution: "The parameters of activity, aggregate, contracts, deps, duplicates, health, history, stats and validate join their options flat and in snake_case; a preview of a read that writes is refused in every spelling"
+expected_result: Every declared parameter has the same effect flat and below options
+actual_result: "Both forms give the same bytes over the real MCP transport for each action tried, and pm_validate with counts 1019 bytes where the published build gives 9472"
 affected_version: 2026.12.31
 comments[2]{created_at,author,text}:
   "2026-12-31T11:53:40.596Z","harness:claude-code","Measured over the real MCP transport with the full profile, published 2026.12.31 against this branch, each call once flat and once below options. Published: 1114 and 454 bytes for history with a limit of 1, 272 and 606 for stats by priority, 513 and 545 for deps as a graph, 9472 bytes for pm_validate with checkMetadata and counts. Here both forms give the same bytes in every case, and pm_validate 1019. The handlers of the nine actions read nothing but options, so the values join them in the one place where the other reads already do; actions that write stay with pm-yjjo4l, because their admission, synonyms and handlers each read the raw call. A spec names the 39 actions that still drop a declared parameter, and an action may only leave that list."
@@ -40,4 +41,13 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
 docs[2]{path,scope}:
   docs/MCP_OPTION_CONFORMANCE.md,project
   docs/SDK_ACTION_CONFORMANCE.md,project
+close_reason: Nine reads take their parameters wherever a call puts them
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-flat-read-parameters
+  gate_id: flat-read-parameters
+  negative_control: On 2026.12.31 the flat form of history with a limit of 1 answers 1114 bytes and the nested one 454; the parity spec fails for each of the nine actions
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/mcp/read-tool-flat-parameters.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: ""

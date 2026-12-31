@@ -1244,20 +1244,22 @@ async function extractLocalPackageArchive(
 
 /** Put the files in place of the links npm made to local dependencies, which lie in the unpacked package. */
 async function replaceLinkedPackages(folder: string): Promise<void> {
-  for (const name of await fs.readdir(folder)) {
-    const entry = path.join(folder, name);
-    if (name.startsWith("@")) {
+  for (const found of await fs.readdir(folder, { withFileTypes: true })) {
+    const entry = path.join(folder, found.name);
+    if (found.isDirectory() && found.name.startsWith("@")) {
       await replaceLinkedPackages(entry);
-    } else if ((await fs.lstat(entry)).isSymbolicLink()) {
-      const linked = await fs.realpath(entry);
-      await fs.rm(entry, { recursive: true });
-      await fs.cp(linked, entry, { recursive: true, verbatimSymlinks: true });
     }
+    if (!found.isSymbolicLink()) continue;
+    // An optional one that is missing leaves a link to nothing, and a package can link itself. Both stay as they are.
+    const linked = await fs.realpath(entry).catch(() => undefined);
+    if (linked === undefined || isPathWithinDirectory(linked, await fs.realpath(folder))) continue;
+    await fs.rm(entry, { recursive: true });
+    await fs.cp(linked, entry, { recursive: true, verbatimSymlinks: true });
   }
 }
 
 /** Whether a path is a directory. */
-async function isDirectory(candidate: string): Promise<boolean> {
+export async function isDirectory(candidate: string): Promise<boolean> {
   return fs.stat(candidate).then((stat) => stat.isDirectory(), () => false);
 }
 

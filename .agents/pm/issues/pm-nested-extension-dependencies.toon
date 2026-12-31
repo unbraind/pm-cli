@@ -2,13 +2,13 @@ id: pm-nested-extension-dependencies
 title: A package whose extension lies below its root loses its runtime dependencies when it is installed from an archive or npm
 description: "An archive or npm install runs npm at the package root and then copies only the selected extension directory, so an extension in a folder below cannot import the dependencies its package declares and does not activate."
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[3]: agent-ux,"area:extensions","area:packages"
 created_at: "2026-12-31T01:36:19.996Z"
-updated_at: "2026-12-31T11:59:14.570Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#cc329a006645a52acc0e8c2e"
+updated_at: "2026-12-31T12:14:05.351Z"
+closed_at: "2026-12-31T12:14:01.998Z"
+completed_at: "2026-12-31T12:14:01.998Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: An extension below the package root can import the declared runtime dependencies of its package after an archive install and after an npm install; A package whose extension is its root installs as before; A spec installs both layouts from a real archive and activates them
@@ -16,8 +16,9 @@ parent: pm-ugqx
 risk: medium
 confidence: high
 severity: medium
+resolution: "After npm ran at the root of an unpacked package, its node_modules moves into the folder of the extension, unless that brings its own; the plan of a directory install names what it leaves behind"
 expected_result: The extension activates like the same one at the package root
-actual_result: "activated: false, extension_load_failed; the managed copy has no dependencies"
+actual_result: "Packages with local dependencies and with semver, js-yaml and @babel/code-frame from the registry activate in both layouts, from an archive and through npm"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1883,discovered_from,"2026-12-31T01:36:19.996Z","harness:claude-code","cli:create:dep",detected
 comments[2]{created_at,author,text}:
@@ -33,4 +34,13 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/extensions/nested-extension-dependencies.spec.ts tests/unit/extensions/extension-published-files.spec.ts,project,"harness:claude-code","2026-12-31T11:42:57.004Z",local_mutation,fix/due-today-and-list-cost
 docs[1]{path,scope}:
   docs/PACKAGE_EVIDENCE.md,project
+close_reason: An extension below the root of its package gets the dependencies of the package
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-nested-extension-dependencies
+  gate_id: nested-extension-dependencies
+  negative_control: "On 2026.12.31 the archive with the extension below its root answers activated false with extension_load_failed, and the one with the extension at its root activates"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/extensions/nested-extension-dependencies.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: "## Reproduction on the published 2026.12.30\n\nTwo packages with the same extension code, which imports `semver`, and `dependencies: { \"semver\": \"7.8.6\" }` in the `package.json` of the package:\n\n- `flat-demo`: the extension is the package root. `pm package install ./flat-demo-1.0.0.tgz --project` answers `activated: true`, and `semver` is in the managed copy.\n- `nested-demo`: `pm.extensions: [\"extensions/demo\"]`. The same install answers `activated: false` with `extension_load_failed`; the managed copy holds only the link to pm in its `node_modules`.\n\n## Cause\n\nThe archive is unpacked, npm installs the dependencies at the package root, and then only the selected extension directory is copied (`resolveInstallSource` in `src/sdk/extension/install-sources.ts`, `persistExtensionInstall` in `src/sdk/extension.ts`). npm sources take the same way.\n\n## Direction\n\nEither the managed copy gets the dependency tree of the package root beside the extension, or the install refuses such a package and says that its dependencies have to be bundled below the extension. The first keeps published packages working.\n\nFound by the CodeRabbit review of the pull request for GH-1883."

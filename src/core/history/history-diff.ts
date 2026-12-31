@@ -99,6 +99,12 @@ function readFieldValue(doc: ReplayDocument, field: string): unknown {
   return doc.metadata[field];
 }
 
+/** The names of the fields an entry changed, from its patch paths (and from: paths for move/copy), in order. */
+function changedFieldNames(entry: HistoryEntry): string[] {
+  const paths = entry.patch.flatMap(({ path, from }) => (from === undefined ? [path] : [path, from]));
+  return [...new Set(paths.map(patchPathToChangedField))].sort((a, b) => a.localeCompare(b));
+}
+
 // ---------------------------------------------------------------------------
 // Main export
 // ---------------------------------------------------------------------------
@@ -147,17 +153,7 @@ export function computeHistoryDiff(
       afterDoc = beforeDoc;
     }
 
-    // Collect changed field names from patch paths (and from: paths for move/copy).
-    const changedFieldSet = new Set<string>();
-    for (const patchOp of entry.patch) {
-      changedFieldSet.add(patchPathToChangedField(patchOp.path));
-      if (patchOp.from !== undefined) {
-        changedFieldSet.add(patchPathToChangedField(patchOp.from));
-      }
-    }
-    const sortedFields = [...changedFieldSet].sort((a, b) =>
-      a.localeCompare(b),
-    );
+    const sortedFields = changedFieldNames(entry);
 
     // Only emit entries in the display window.
     if (p >= windowStartIndex) {

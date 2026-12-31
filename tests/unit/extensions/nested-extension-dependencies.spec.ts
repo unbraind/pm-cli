@@ -99,6 +99,10 @@ describe("the dependencies of a package whose extension lies below its root (pm-
       };
       await link("node_modules/@scope/local", "vendor/local");
       await link("node_modules/@unbrained/pm-cli", "host");
+      // npm leaves a link to nothing for an optional folder that is missing, and one to the root for the package itself.
+      await link("node_modules/missing", "vendor/missing");
+      await link("node_modules/itself", ".");
+      await write(root, { "node_modules/@README": "a file" });
       const relative = process.platform === "win32" ? [] : [["node_modules/.bin/plain", "node_modules/plain/cli.js"], ["vendor/local/node_modules/.bin/tool", "vendor/local/node_modules/tool/cli.js"]] as const;
       for (const [from, to] of relative) await link(from, to);
       await _testOnlyInstallSources.bringDependencies(root, extension);
@@ -106,6 +110,7 @@ describe("the dependencies of a package whose extension lies below its root (pm-
       await rm(path.join(root, "vendor"), { recursive: true });
       const held = path.join(extension, "node_modules");
       expect((await readdir(path.join(held, "@unbrained")))).toEqual([]);
+      expect((await readdir(held)).sort()).toEqual([".bin", "@README", "@scope", "@unbrained", "itself", "missing", "plain"].sort());
       expect(await readFile(path.join(held, "@scope", "local", "index.js"), "utf8")).toBe("local");
       expect(await Promise.all(relative.map(([from]) => readFile(path.join(held, from.startsWith("vendor") ? "@scope/local/node_modules/.bin/tool" : ".bin/plain"), "utf8")))).toEqual(relative.length === 0 ? [] : ["plain", "tool"]);
     });

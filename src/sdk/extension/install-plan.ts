@@ -8,7 +8,7 @@ import { EXIT_CODE } from "../../core/shared/constants.js";
 import { includesExtensionCopyPath } from "./copy-scope.js";
 import { resolveCanonicalExtensionInstallDestination } from "./install-runtime.js";
 import { pathExists, readOptionalRegularFile } from "../../core/fs/fs-utils.js";
-import { areDirectoriesEquivalent, type ResolvedInstallSource } from "./install-sources.js";
+import { areDirectoriesEquivalent, isDirectory, type ResolvedInstallSource } from "./install-sources.js";
 import { listPublishedFiles, type PublishedFiles, type PublishedFilesAnswer } from "./published-files.js";
 
 /** Limits filesystem enumeration independently of the size of the source tree. */
@@ -173,7 +173,7 @@ async function planLocalDirectoryCopy(packageRoot: string, directory: string, de
   const lacksDependencies = dependencies.archived && published !== undefined;
   const below = !(await areDirectoriesEquivalent(packageRoot, directory));
   // An extension in a folder below also leaves the tree of its package behind, unless it is used where it is.
-  const leavesAbove = below && copy.copy_scope !== "in_place" && await pathExists(path.join(packageRoot, "node_modules"));
+  const leavesAbove = below && copy.copy_scope !== "in_place" && await isDirectory(path.join(packageRoot, "node_modules"));
   const skipped = copy.excluded_dependency_trees > 0 ? dependencies.runtime : leavesAbove ? dependencies.package : [];
   return {
     copy, published, lacksDependencies,
@@ -270,7 +270,7 @@ function isInstallBackup(directory: string): boolean {
 /** Join the dependency declarations of the package root and of an extension directory with its own manifest. */
 async function readPackageDependencyScope(packageRoot: string, directory: string): Promise<JoinedDependencyScope> {
   const scopes = await Promise.all([...new Set([packageRoot, directory].map((entry) => path.resolve(entry)))].map(readManifestDependencies));
-  return { bundled: scopes.some((scope) => scope.bundled), archived: scopes[0]!.archived, runtime: [...new Set(scopes.flatMap((scope) => scope.runtime))], package: scopes[0]!.runtime };
+  return { bundled: scopes.some((scope) => scope.bundled), archived: scopes[0]!.archived, runtime: [...new Set(scopes.flatMap((scope) => scope.runtime))], package: [...new Set(scopes[0]!.runtime)] };
 }
 
 /** Read whether one manifest bundles its dependencies, and which runtime ones it declares. */
@@ -322,13 +322,14 @@ export function describeSkippedDependencies(plan: ExtensionInstallPlan | undefin
 /** Why a directory install left dependencies out, and what brings them. */
 function skippedDependencyReason(plan: ExtensionInstallPlan): string {
   const archive = "npm pack the package and install the archive, which installs all but peer dependencies";
-  const packed = plan.packed_alternative !== undefined;
+  // An archive without a file the extension starts from does not work, and one brings nothing that only the extension declares.
+  const packed = plan.packed_alternative !== undefined && plan.whole_directory?.reason !== "required_files";
   // A tree of its own, beside the extension, is left out like that of any other directory.
   if (plan.package_directory !== undefined && plan.copy.excluded_dependency_trees === 0) {
     return `a directory install copies the folder of the extension and not the node_modules of the package above it; ${packed ? archive : "ship what it imports among the files of the extension"}`;
   }
   if (plan.copy.copy_scope === "nested_filtered_snapshot") return "an install into the package's own directory never copies node_modules";
-  return `a directory install leaves out node_modules; ${plan.copy.npm_pack !== undefined && packed ? `${archive}, or declare bundleDependencies` : "declare bundleDependencies to copy it"}`;
+  return `a directory install leaves out node_modules; ${plan.copy.npm_pack !== undefined && packed && plan.package_directory === undefined ? `${archive}, or declare bundleDependencies` : "declare bundleDependencies to copy it"}`;
 }
 
 /** Whether a path is or lies in a conventional dependency, VCS, build or coverage directory. */
