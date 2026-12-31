@@ -3,6 +3,7 @@
  * options, path and cwd had no effect, so a delete that named one tracker
  * deleted in another.
  */
+import { execFileSync } from "node:child_process";
 import { mkdir, readdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -31,7 +32,10 @@ async function withTwoTrackers(run: (trackers: Record<"here" | "there", { cwd: s
 describe("a tracker named below options (pm-nested-tracker-path)", () => {
   // The variable selects the tracker of every call, whatever its folder.
   beforeEach(() => vi.stubEnv("PM_PATH", undefined));
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  });
 
   it("refuses every native action before it reads or writes, and leaves both trackers alone", async () => {
     await withTwoTrackers(async ({ here, there }) => {
@@ -65,8 +69,8 @@ describe("a tracker named below options (pm-nested-tracker-path)", () => {
     });
   });
 
-  it("waits for nothing before it copies the options, so a preview stays one", async () => {
-    await withTwoTrackers(async ({ here }) => {
+  it("keeps a call as it came, whatever the caller changes while it runs", async () => {
+    await withTwoTrackers(async ({ here, there }) => {
       for (const more of [{}, { path: here.pmRoot }]) {
         const options: Record<string, unknown> = { dryRun: true, ...more };
         const deletion = PmClient.forActiveExtensionHost({ pmRoot: here.pmRoot }).run("delete", { id: "t-one", options } as never);
@@ -74,6 +78,35 @@ describe("a tracker named below options (pm-nested-tracker-path)", () => {
         await deletion;
         expect(await readdir(path.join(here.pmRoot, "tasks")), JSON.stringify(more)).toEqual(["t-one.toon"]);
       }
+      // A field of the project is looked up while the call waits, and each option is read once.
+      await writeFile(path.join(here.pmRoot, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "cwd", type: "string", commands: ["create", "update"] }] }));
+      const client = PmClient.forActiveExtensionHost({ cwd: here.cwd });
+      const options: Record<string, unknown> = { cwd: there.cwd, title: "Changed", dryRun: true };
+      const update = client.run("update", { id: "t-one", options } as never);
+      delete options.dryRun;
+      await expect(update).rejects.toMatchObject({ exitCode: 2 });
+      const read = async (): Promise<Record<string, unknown>> => ((await client.run("get", { id: "t-one" })) as { item: Record<string, unknown> }).item;
+      expect(await read()).toMatchObject({ title: "here" });
+      const folders = ["target", "next", "other"];
+      await client.run("update", { id: "t-one", options: { get cwd() { return folders.shift(); } } } as never);
+      expect(await read()).toMatchObject({ cwd: "target" });
+      await client.run("start-task", { id: "t-one", options: { cwd: there.cwd } } as never);
+      expect(await read()).toMatchObject({ cwd: there.cwd });
+    });
+  });
+
+  it("lets the report of a merge name the repository it covers, and nothing else of a merge", async () => {
+    await withTwoTrackers(async ({ here, there }) => {
+      for (const { cwd } of [here, there]) execFileSync("git", ["init", "--quiet"], { cwd });
+      const merge = async (call: Record<string, unknown>): Promise<unknown> => runAction({ action: "merge", noExtensions: true, cwd: here.cwd, ...call } as never);
+      const misplaced = { context: { reason: "tracker_selection_misplaced" } };
+      // A report names the moment it was made.
+      vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+      expect(await merge({ subcommand: "report", options: { cwd: there.cwd } })).toEqual(await merge({ subcommand: "report", cwd: there.cwd }));
+      await expect(merge({ subcommand: "report", options: { path: there.pmRoot } })).rejects.toMatchObject(misplaced);
+      await expect(merge({ subcommand: "install", options: { cwd: there.cwd } })).rejects.toMatchObject(misplaced);
+      // Beside a path the folder says nothing, so the report covers the tracker of the call.
+      expect(await merge({ subcommand: "report", path: here.pmRoot, options: { cwd: there.cwd } })).toEqual(await merge({ subcommand: "report", path: here.pmRoot }));
     });
   });
 
@@ -89,7 +122,7 @@ describe("a tracker named below options (pm-nested-tracker-path)", () => {
     await withTwoTrackers(async ({ here, there }, root) => {
       await symlink(here.cwd, path.join(root, "link"), process.platform === "win32" ? "junction" : "dir");
       const title = async (call: Record<string, unknown>): Promise<unknown> => ((await runAction({ action: "get", id: "t-one", noExtensions: true, ...call } as never)) as { item: { title: string } }).item.title;
-      for (const options of [{ path: here.pmRoot }, { path: ".agents/pm" }, { cwd: "." }, { cwd: here.cwd }, { path: path.join(root, "link", ".agents", "pm") }, { path: " " }, { path: 7 }]) {
+      for (const options of [{ path: here.pmRoot }, { path: ".agents/pm" }, { cwd: "." }, { cwd: here.cwd }, { path: path.join(root, "link", ".agents", "pm") }, { path: " " }, { path: 7 }, { cwd: there.cwd, path: "../here/.agents/pm" }]) {
         expect(await title({ cwd: here.cwd, options }), JSON.stringify(options)).toBe("here");
       }
       // A relative folder is read once, from where the request came.
@@ -107,7 +140,7 @@ describe("a tracker named below options (pm-nested-tracker-path)", () => {
       const custom = path.join(root, "custom");
       await mkdir(custom);
       await new PmClient({ cwd: custom, pmRoot: path.join(custom, "tracker"), noExtensions: true }).run("init", { prefix: "t" });
-      await expect(title({ cwd: here.cwd, options: { cwd: custom, path: "tracker" } })).rejects.toMatchObject({ context: { reason: "tracker_selection_misplaced" } });
+      await expect(title({ cwd: here.cwd, options: { cwd: custom, path: "tracker" } })).rejects.toMatchObject({ context: { reason: "tracker_selection_misplaced", required: expect.stringContaining("Pass cwd and path together") } });
       // A guard on the revision of an item reads none before that.
       await expect(runAction({ action: "delete", id: "t-none", expectHash: "0".repeat(64), noExtensions: true, cwd: here.cwd, options: { path: there.pmRoot } } as never)).rejects.toMatchObject({ context: { reason: "tracker_selection_misplaced" } });
       // The folder selects nothing where the path does.

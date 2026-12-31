@@ -26,10 +26,10 @@ export function parseMultiValueFilter(
   value: string | number | undefined,
   options: MultiValueFilterOptions,
 ): string[] | undefined {
-  if (value === undefined) {
+  // Tool calls can send null for no filter, and a number for a priority (pm-flat-read-parameters).
+  if (value === undefined || value === null) {
     return undefined;
   }
-  // Tool schemas let a priority be a number (pm-flat-read-parameters).
   const raw = String(value);
   const decoded: string[] = [];
   let current = "";

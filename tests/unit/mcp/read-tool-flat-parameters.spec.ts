@@ -86,6 +86,7 @@ describe("the reads that take their parameters from options (pm-flat-read-parame
         expect(await read({ action: "list", priority })).toMatchObject({ total: 1 });
         expect(await read({ action: "aggregate", groupBy: "priority", priority })).toMatchObject({ totals: { items_considered: 1 }, filters: { priority: "0" } });
       }
+      expect(await read({ action: "aggregate", groupBy: "priority", priority: null })).toMatchObject({ filters: { priority: null } });
       const changed = async (field: unknown): Promise<unknown[]> => ((await read({ action: "history", id, field })).diff as Array<{ changed_fields: string[] }>).map((row) => row.changed_fields);
       expect(await changed("status")).toEqual([["status"], ["status"]]);
       expect(await changed(["status"])).toEqual(await changed("status"));
@@ -117,7 +118,7 @@ describe("the reads that take their parameters from options (pm-flat-read-parame
       // The vocabulary of agent identities has a preview of its own, and neither a field called dry_run nor its text asks for one.
       expect(await runAction({ action: "config", configAction: "set", key: "agent-identity-vocabulary", dryRun: true, options: { policy: "preview-add", value: "Legacy MCP=codex" }, path: context.pmPath, noExtensions: true } as never)).toMatchObject({ changed: false });
       expect(optionsWithAuthor({ dryRun: true }, "list")).not.toHaveProperty("dryRun");
-      expect(await runAction(markMcpMutationTransportInput({ action: "update", id, options: { dryRun: "staging", title: "Renamed" }, path: context.pmPath, noExtensions: true }) as never)).toMatchObject({ id });
+      expect(await runAction(markMcpMutationTransportInput({ action: "update", id, options: { dryRun: "true", title: "Renamed" }, path: context.pmPath, noExtensions: true }) as never)).toMatchObject({ id });
       // The wish is read once, so it cannot change before the write.
       let reads = 0;
       const changing = { action: "graph", subcommand: "audit", saveBaseline: true, path: context.pmPath, noExtensions: true, get dryRun() { return reads++ === 0; } };
