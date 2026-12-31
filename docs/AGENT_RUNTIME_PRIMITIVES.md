@@ -41,7 +41,7 @@ continue to use their configured `author_default`.
 The stable resolution order is:
 
 1. explicit `--author` or SDK argument;
-2. `PM_AUTHOR`;
+2. `PM_AUTHOR`, unless it is empty or blank;
 3. configured `author_default`;
 4. detected harness (`harness:claude-code`, `harness:codex`, `harness:pi`,
    `harness:opencode`, `harness:cursor`, `harness:aider`,

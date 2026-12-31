@@ -238,10 +238,12 @@ describe("package import adapter primitives", () => {
           "env-author",
         );
         expect(selectImportAuthor("   ", "settings-author")).toBe("unknown");
-        process.env.PM_AUTHOR = "   ";
-        expect(selectImportAuthor(undefined, "settings-author")).toBe(
-          "unknown",
-        );
+        // A blank variable names nobody, like one that is not set (GH-1955). A blank author that was asked for does.
+        for (const blank of ["", "   "]) {
+          process.env.PM_AUTHOR = blank;
+          expect(selectImportAuthor(undefined, "settings-author")).toBe("settings-author");
+          expect(selectImportAuthor(blank, "settings-author")).toBe("unknown");
+        }
         expect(selectImportAuthor("   ", "   ")).toBe("unknown");
       } finally {
         if (previous === undefined) {

@@ -1018,7 +1018,7 @@ describe("runBeadsImport", () => {
     });
   });
 
-  it("uses default relative source path and unknown author fallback deterministically", async () => {
+  it("uses the default relative source path and the author of the environment deterministically", async () => {
     await withTempPmPath(async (context) => {
       const settings = await readSettings(context.pmPath);
       await writeSettings(context.pmPath, { ...settings, author_default: "" });
@@ -1038,7 +1038,7 @@ describe("runBeadsImport", () => {
       const previousCwd = process.cwd();
       const previousAuthor = process.env.PM_AUTHOR;
       process.chdir(context.tempRoot);
-      process.env.PM_AUTHOR = "";
+      process.env.PM_AUTHOR = "other-author";
       try {
         const result = await runBeadsImport({}, { path: context.pmPath });
         expect(result.ok).toBe(true);
@@ -1060,7 +1060,7 @@ describe("runBeadsImport", () => {
             comments?: Array<unknown>;
           };
         };
-        expect(importedJson.item.author).toBe("unknown");
+        expect(importedJson.item.author).toBe("other-author");
         expect(importedJson.item.estimated_minutes).toBeUndefined();
         expect(importedJson.item.dependencies).toBeUndefined();
         expect(importedJson.item.comments).toBeUndefined();

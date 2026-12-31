@@ -2,6 +2,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   resolveAuthor,
+  resolveAuthorIdentity,
   resolveHistoryAuthorSource,
 } from "../../../../src/core/shared/author.js";
 import {
@@ -50,6 +51,20 @@ describe("core/shared/author: resolveAuthor", () => {
       } else {
         process.env.PM_AUTHOR = prev;
       }
+    }
+  });
+
+  it("takes a blank PM_AUTHOR for one that is not set (GH-1955)", () => {
+    for (const PM_AUTHOR of [undefined, "", "  "]) {
+      const resolve = (candidate: string | undefined, fallback?: string, env: Record<string, string> = {}): unknown => {
+        const { author, source } = resolveAuthorIdentity(candidate, fallback, { env: { ...env, PM_AUTHOR }, argv: [] });
+        return [author, source];
+      };
+      expect(resolve(undefined, "project")).toEqual(["project", "configured"]);
+      expect(resolve(undefined, undefined, { CLAUDECODE: "1" })).toEqual(["harness:claude-code", "detected"]);
+      expect(resolve(undefined)).toEqual(["unknown", "unknown"]);
+      // A blank author that was asked for still names nobody.
+      expect(resolve("", "project")).toEqual(["unknown", "unknown"]);
     }
   });
 
