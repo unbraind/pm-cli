@@ -1217,12 +1217,15 @@ async function extractLocalPackageArchive(
       name?: unknown;
       version?: unknown;
     };
+    // An extension can come with a dependency of the package, so npm runs before it is looked for.
     await installNpmPackageRuntimeDependencies(packageRoot);
+    const directory = await resolvePackageExtensionDirectory(
+      packageRoot,
+      archivePath,
+    );
+    await bringDependencies(packageRoot, directory);
     return {
-      directory: await resolvePackageExtensionDirectory(
-        packageRoot,
-        archivePath,
-      ),
+      directory,
       package:
         typeof packageJson.name === "string" ? packageJson.name : undefined,
       version:
@@ -1237,6 +1240,58 @@ async function extractLocalPackageArchive(
     await fs.rm(tempRoot, { recursive: true, force: true });
     throw error;
   }
+}
+
+/** Put the files in place of the links npm made to local dependencies, which lie in the unpacked package. */
+async function replaceLinkedPackages(folder: string): Promise<void> {
+  for (const found of await fs.readdir(folder, { withFileTypes: true })) {
+    const entry = path.join(folder, found.name);
+    if (found.isDirectory() && found.name.startsWith("@")) {
+      await replaceLinkedPackages(entry);
+    }
+    if (!found.isSymbolicLink()) continue;
+    // An optional one that is missing leaves a link to nothing, and a package can link itself. Neither can come along.
+    const linked = await fs.realpath(entry).catch(() => undefined);
+    const comesAlong = linked !== undefined && !isPathWithinDirectory(linked, await fs.realpath(folder));
+    await fs.rm(entry, { recursive: true });
+    if (comesAlong) await fs.cp(linked, entry, { recursive: true, verbatimSymlinks: true });
+  }
+}
+
+/** Whether a path is a directory. */
+export async function isDirectory(candidate: string): Promise<boolean> {
+  return fs.stat(candidate).then((stat) => stat.isDirectory(), () => false);
+}
+
+/**
+ * Bring the installed dependencies of an unpacked package to its extension. npm puts them beside the manifest of the
+ * package, and an install copies only the directory of the extension. So for an extension in a folder below, they move
+ * into that folder (pm-nested-extension-dependencies). One that brings a `node_modules` of its own keeps it as it is,
+ * because the packages of two trees can need different versions of a third. A link to a folder of the package becomes
+ * its files, and the link to the running pm is made anew where the extension is installed.
+ */
+async function bringDependencies(
+  packageRoot: string,
+  extensionDirectory: string,
+): Promise<void> {
+  const installed = path.join(packageRoot, "node_modules");
+  const own = path.join(extensionDirectory, "node_modules");
+  // For an extension at the root both are the same.
+  if ((await pathExists(own)) || !(await isDirectory(installed))) return;
+  // One that is an installed package itself stays where it is, whether npm linked it or its path is written in another case.
+  const isInstalled =
+    isPathWithinDirectory(installed, extensionDirectory) ||
+    isPathWithinDirectory(
+      await fs.realpath(installed),
+      await fs.realpath(extensionDirectory),
+    );
+  if (isInstalled) return;
+  await fs.rm(path.join(installed, ...PM_CLI_PACKAGE_NAME.split("/")), {
+    recursive: true,
+    force: true,
+  });
+  await replaceLinkedPackages(installed);
+  await fs.rename(installed, own);
 }
 
 async function installNpmPackageRuntimeDependencies(
@@ -1294,6 +1349,8 @@ async function installNpmPackageRuntimeDependencies(
           "--package-lock=false",
           "--no-save",
           "--omit=peer",
+          // The layout every npm has by default. Links into a store would lead back to this temporary folder on Windows.
+          "--install-strategy=hoisted",
           "--",
         ],
         packageRoot,
@@ -1704,6 +1761,7 @@ export const _testOnlyInstallSources = {
   extractLocalPackageArchive,
   validateLocalPackageArchiveEntry,
   installNpmPackageRuntimeDependencies,
+  bringDependencies,
   npmPackageNameFromSpec,
   parsePackedNpmPackage,
   resolveNpmSourceDirectoryWithRunner,

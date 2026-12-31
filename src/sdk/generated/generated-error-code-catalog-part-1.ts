@@ -1079,6 +1079,7 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
       "sdk/runtime/mutation-value-validation.ts",
       "sdk/runtime/preview-admission.ts",
       "sdk/runtime/schema-preview.ts",
+      "sdk/runtime/tracker-admission.ts",
       "sdk/test/run-phases.ts",
       "sdk/workspace.ts",
     ],

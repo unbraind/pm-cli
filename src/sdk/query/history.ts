@@ -58,7 +58,7 @@ export interface HistoryCommandOptions {
   order?: "oldest_first" | "newest_first";
   /** Value that configures or reports diff for this contract. */
   diff?: boolean;
-  /** Restrict --diff to a single field's before/after transitions (implies --diff). */
+  /** Restrict --diff to a single field's before/after transitions (implies --diff). A tool call can name several in a list. */
   field?: string;
   /** Value that configures or reports verify for this contract. */
   verify?: boolean;

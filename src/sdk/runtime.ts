@@ -242,6 +242,7 @@ import { getOwnHandler,readRequiredString } from "./runtime/context.js";
 import { publishReadOnlyDeclaration } from "../core/extensions/command-visibility-tier.js";
 import { runWithTrackerProtection } from "../core/store/tracker-protection.js";
 import { admitActionWrites, admitPackageWrites, admitTracker } from "./runtime/pin-admission.js";
+import { assertTrackerIsSelected, takesProjectFields } from "./runtime/tracker-admission.js";
 import { runWithRuntimeWarnings } from "./environment/runtime-warnings.js";
 import {
   type RunSchemaEvolutionMigrationOptions,
@@ -3376,8 +3377,10 @@ function resolveSdkActionInput(args: PmActionInput): {
   const alias = getOwnHandler(SDK_ACTION_ALIASES, normalizedAction);
   const action = alias?.action ?? normalizedAction;
   const resolvedArgs: Record<string, unknown> = { ...args, action };
+  // The options are copied here as well, with their marks, so the call stays what it was when it came, whatever is awaited later.
+  if (isRuntimeRecord(args.options)) resolvedArgs.options = transferMutationStdinTokenPolicy(args.options, { ...args.options });
   if (alias?.options !== undefined) {
-    const stated = lifecycleAliasOptions(normalizedAction, action, args, asRecordClone(args.options));
+    const stated = lifecycleAliasOptions(normalizedAction, action, args, asRecordClone(resolvedArgs.options));
     const { lifecycleBucket, ...defaults } = alias.options;
     resolvedArgs.options = { ...defaults, ...stated };
     // A bucket selects as an alias's default status does: a nested `status` replaces it, and nothing else, a flat status
@@ -3458,6 +3461,8 @@ async function runProtectedAction(args: PmActionInput): Promise<unknown> {
   // Top-level and nested placements are both enforced; a supplied null is validated (and refused).
   const { expectHash, dispatchArgs } = splitExpectHashInput(resolved.args);
   const dispatch = async (activeExtensions: ActiveExtensionRuntime | null): Promise<unknown> => {
+    // Judged from the folder the request named, before a guard reads an item. A package command has options of its own names.
+    if (getOwnHandler(SDK_ACTION_HANDLERS, resolved.action) !== undefined) await assertTrackerIsSelected(resolved.action, dispatchArgs, { cwd: resolutionCwd, path: global.path });
     // An undefined guard behaves like an omitted one: dispatch the stripped arguments either way.
     if (expectHash === undefined) return dispatchAction(resolved.action, dispatchArgs, global, activeExtensions);
     const { dispatchWithExpectedItemRevisions } = await import("./lifecycle/item-revision.js");
@@ -3564,8 +3569,8 @@ function lifecycleReadOutputOptions(action: string, args: Record<string, unknown
 
 /**
  * Refuse a call that would write something else than it asks for: an unknown or
- * misplaced option, a bulk selection wider than its filters, or a preview its command
- * does not have. The checks are loaded only for the actions they judge.
+ * misplaced option, or a bulk selection wider than its filters. The checks are
+ * loaded only for the actions they judge.
  */
 async function admitNativeAction(action: string, args: Record<string, unknown>, options: Record<string, unknown>, pmPath: string | undefined): Promise<void> {
   if (["create", "update", "update-many", "close-many"].includes(action)) {
@@ -3574,10 +3579,25 @@ async function admitNativeAction(action: string, args: Record<string, unknown>, 
     else if (action === "update-many") await assertNativeUpdateManyOptions(args, options, pmPath);
     else await assertBulkSelection("close-many", args, options, pmPath);
   }
-  if (options.dryRun === true) {
-    const { assertPreviewIsHonoured } = await import("./runtime/preview-admission.js");
-    assertPreviewIsHonoured(action, { args, options });
-  }
+}
+
+/**
+ * Whether a call asks for a preview that its handler has to be judged by. The options hold the answer where the action
+ * publishes one. Where it publishes none, only `true` asks, and the word unless a field of the project can hold it.
+ * `config` has previews of its own (pm-preview-outside-tracker).
+ */
+function needsPreviewAdmission(action: string, args: Record<string, unknown>, options: Record<string, unknown>): boolean {
+  // The options are the copy dispatch took, so the caller's own record is not read again.
+  if (options.dryRun === true || action === "config") return options.dryRun === true;
+  const isWish = [args.dryRun, args.dry_run].some((value) => value === true || value === "true");
+  const isWord = !takesProjectFields(action, args, options);
+  return isWish || [options.dryRun, options.dry_run].some((value) => value === true || (isWord && value === "true"));
+}
+
+/** Refuse a preview that the handler would answer with a write to the project. The check is loaded only for a call that asks for one. */
+async function admitNativePreview(action: string, args: Record<string, unknown>, options: Record<string, unknown>): Promise<void> {
+  const { assertPreviewIsHonoured } = await import("./runtime/preview-admission.js");
+  assertPreviewIsHonoured(action, { args, options });
 }
 
 /** Normalize transport options, dispatch the SDK or extension action, and finalize read projections. Detached attestations return complete proof data without lossy projection. */
@@ -3590,6 +3610,8 @@ async function dispatchAction(
 ): Promise<unknown> {
   const handler = getOwnHandler(SDK_ACTION_HANDLERS, action);
   const options = optionsWithAuthor(args, action, { nativeAction: handler !== undefined });
+  // Read once, with the options, before anything waits.
+  const isPreview = handler !== undefined && needsPreviewAdmission(action, args, options);
   // SDK dispatch runs its own handler for a native action whatever CLI extension commands are active, so read-output
   // admission and finalization judge that handler, not the CLI registry (Codex review round 25 of PR #1815).
   Reflect.set(options, DISPATCH_NATIVE_HANDLER_RUNS, handler !== undefined);
@@ -3602,6 +3624,7 @@ async function dispatchAction(
   normalizeReadOutputIncludeModeOptions(readCommand, options);
   // Judged with the options as they are now, because an include mode can turn on what the handler reads. `pm init`
   // resolves its folder from the directory the request named, which a link can spell otherwise than the process does.
+  if (isPreview) await admitNativePreview(action, args, options);
   if (handler !== undefined) admitActionWrites(action, { args, options }, { cwd: (global as GlobalOptions & { [INIT_INVOCATION_CWD]?: string })[INIT_INVOCATION_CWD], path: global.path });
   // Finalization reads the options the handler receives, after include-mode normalization.
   const readOptions = lifecycleReadOutputOptions(action, args, options);

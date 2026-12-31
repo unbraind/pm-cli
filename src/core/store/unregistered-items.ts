@@ -90,13 +90,15 @@ async function listFolder(directory: string): Promise<Dirent[] | "absent" | "unr
   }
 }
 
-/** The files in a folder, none for one that is gone, and undefined when it cannot be listed. */
-async function listFiles(directory: string): Promise<string[] | undefined> {
-  const entries = await listFolder(directory);
-  if (entries === "absent") return [];
+/** What a folder holds, or why nobody can say. */
+type FolderListing = Awaited<ReturnType<typeof listFolder>>;
+
+/** The files in a listed folder, none for one that is gone, and undefined when it cannot be listed. */
+async function filesOf(directory: string, listing: FolderListing): Promise<string[] | undefined> {
+  if (listing === "absent") return [];
   // The names alone need no look at each entry.
-  if (entries === "unreadable") return readdir(directory).catch(() => undefined);
-  return entries.filter((entry) => !entry.isDirectory()).map(({ name }) => name);
+  if (listing === "unreadable") return readdir(directory).catch(() => undefined);
+  return listing.filter((entry) => !entry.isDirectory()).map(({ name }) => name);
 }
 
 /**
@@ -124,15 +126,32 @@ async function endsWithDeletion(historyPath: string): Promise<boolean> {
   }
 }
 
-/** The items to search for, and how to tell their files. */
-interface SoughtItems {
+/** The items without a file in a known folder: deleted ones, and those the search is for. Only their histories tell which is which. */
+interface AbsentItems {
   ids: ReadonlySet<string>;
   ownerOf: FileOwner;
+  /** The folders listed to find them, so the search lists none of these again. One that failed is not among them. */
+  listings: ReadonlyMap<string, Dirent[]>;
 }
 
-/** The items the histories know, without deleted ones and those a known folder holds; undefined when nobody can list the histories. */
-async function listMissingItems(root: string, knownFolders: ReadonlySet<string>): Promise<SoughtItems | undefined> {
-  const [histories, ...known] = await Promise.all([HISTORY_FOLDER, ...knownFolders].map((folder) => listFiles(path.join(root, folder))));
+/** The items with a file in one of some folders. */
+async function itemsHeld(root: string, folders: ReadonlySet<string>, ownerOf: FileOwner): Promise<ReadonlySet<string | undefined>> {
+  const names = await Promise.all([...folders].map(async (folder) => {
+    const directory = path.join(root, folder);
+    return filesOf(directory, await listFolder(directory));
+  }));
+  return new Set(names.flatMap((files) => files ?? []).map(ownerOf));
+}
+
+/** The items the histories name and no known folder holds; undefined when nobody can list the histories. */
+async function listAbsentItems(root: string, knownFolders: ReadonlySet<string>): Promise<AbsentItems | undefined> {
+  const listings = new Map<string, Dirent[]>();
+  const [histories, ...known] = await Promise.all([HISTORY_FOLDER, ...knownFolders].map(async (folder) => {
+    const directory = path.join(root, folder);
+    const listing = await listFolder(directory);
+    if (typeof listing !== "string") listings.set(folder, listing);
+    return filesOf(directory, listing);
+  }));
   if (histories === undefined) return undefined;
   const ids = histories
     .filter((name) => name.endsWith(HISTORY_EXTENSION))
@@ -140,14 +159,18 @@ async function listMissingItems(root: string, knownFolders: ReadonlySet<string>)
     .filter((id) => id !== WORKSPACE_HISTORY_ID);
   const ownerOf = fileOwners(ids);
   const held = new Set(known.flatMap((names) => names ?? []).map(ownerOf));
-  const candidates = ids.filter((id) => !held.has(id));
-  const missing = new Set<string>();
-  for (let start = 0; start < candidates.length; start += HISTORY_BATCH) {
-    await Promise.all(candidates.slice(start, start + HISTORY_BATCH).map(async (id) => {
-      if (!(await endsWithDeletion(path.join(root, HISTORY_FOLDER, `${id}${HISTORY_EXTENSION}`)))) missing.add(id);
+  return { ids: new Set(ids.filter((id) => !held.has(id))), ownerOf, listings };
+}
+
+/** Those of some items whose history does not end with their deletion. With `most`, reading ends once there are as many. */
+async function withoutDeleted(root: string, ids: readonly string[], most = Number.POSITIVE_INFINITY): Promise<ReadonlySet<string>> {
+  const remaining = new Set<string>();
+  for (let start = 0; start < ids.length && remaining.size < most; start += HISTORY_BATCH) {
+    await Promise.all(ids.slice(start, start + HISTORY_BATCH).map(async (id) => {
+      if (!(await endsWithDeletion(path.join(root, HISTORY_FOLDER, `${id}${HISTORY_EXTENSION}`)))) remaining.add(id);
     }));
   }
-  return { ids: missing, ownerOf };
+  return remaining;
 }
 
 /** A folder the search looks into; one behind a link is listed, and nothing below it, so a link upwards ends. */
@@ -165,17 +188,17 @@ function foldersBelow({ folder, linked }: SearchedFolder, entries: readonly Dire
     .filter((below) => below.folder.toLowerCase() !== SNAPSHOT_COPIES);
 }
 
-/** List the folders of one level, and name those that cannot be listed. */
-async function listLevel(root: string, level: readonly SearchedFolder[]): Promise<{ listed: Array<{ at: SearchedFolder; entries: Dirent[] }>; unreadable: string[] }> {
-  const results = await Promise.all(level.map(async (at) => ({ at, entries: await listFolder(path.join(root, at.folder)) })));
+/** List the folders of one level that are not listed yet, and name those that cannot be listed. */
+async function listLevel(root: string, level: readonly SearchedFolder[], known: AbsentItems["listings"]): Promise<{ listed: Array<{ at: SearchedFolder; entries: Dirent[] }>; unreadable: string[] }> {
+  const results = await Promise.all(level.map(async (at) => ({ at, entries: known.get(at.folder) ?? (await listFolder(path.join(root, at.folder))) })));
   return {
     listed: results.flatMap(({ at, entries }) => (typeof entries === "string" ? [] : [{ at, entries }])),
     unreadable: results.filter(({ entries }) => entries === "unreadable").map(({ at }) => at.folder),
   };
 }
 
-/** The sought items among the files of one folder; a folder can be named like an item file and is none. */
-function soughtItemsIn(folder: string, entries: readonly Dirent[], { ids, ownerOf }: SoughtItems): Array<[id: string, file: string]> {
+/** The absent items among the files of one folder; a folder can be named like an item file and is none. */
+function absentItemsIn(folder: string, entries: readonly Dirent[], { ids, ownerOf }: AbsentItems): Array<[id: string, file: string]> {
   return entries.filter((entry) => !entry.isDirectory()).flatMap(({ name }) => {
     const id = ownerOf(name);
     return id !== undefined && ids.has(id) ? [[id, folder === "" ? name : `${folder}/${name}`]] : [];
@@ -183,24 +206,24 @@ function soughtItemsIn(folder: string, entries: readonly Dirent[], { ids, ownerO
 }
 
 /**
- * Find the files of the sought items, level by level, so the search ends with
- * the last of them and a copy further down does not take the place of an item.
+ * Find the files of the absent items, level by level, so a copy further down
+ * does not take the place of an item.
  */
-async function locateItems(root: string, sought: SoughtItems): Promise<{ files: Map<string, string>; unreadable: string[] }> {
+async function locateItems(root: string, absent: AbsentItems): Promise<{ files: Map<string, string>; unreadable: string[] }> {
   const files = new Map<string, string>();
   const unreadable: string[] = [];
   let level: SearchedFolder[] = [{ folder: "", linked: false }];
-  while (level.length > 0 && files.size < sought.ids.size) {
-    const found = await listLevel(root, level);
+  while (level.length > 0 && files.size < absent.ids.size) {
+    const found = await listLevel(root, level, absent.listings);
     unreadable.push(...found.unreadable);
     for (const { at, entries } of found.listed) {
-      for (const [id, file] of soughtItemsIn(at.folder, entries, sought)) if (!files.has(id)) files.set(id, file);
+      for (const [id, file] of absentItemsIn(at.folder, entries, absent)) if (!files.has(id)) files.set(id, file);
     }
     level = found.listed
       .flatMap(({ at, entries }) => foldersBelow(at, entries))
       .sort((left, right) => Number(left.linked) - Number(right.linked) || left.folder.localeCompare(right.folder));
   }
-  return { files, unreadable: files.size < sought.ids.size ? unreadable : [] };
+  return { files, unreadable };
 }
 
 /** The type an item file names, or undefined when it cannot be read as this item. */
@@ -229,8 +252,11 @@ export function unregisteredItemSchema(schema: RuntimeSchemaSettings | undefined
  * So notes, data and copies a package keeps beside the items do not count. The
  * search does not enter `.git`, `node_modules`, the copies in workspace
  * snapshots or the folders below a link.
- * Without such an item this costs a listing of the known folders and of the
- * histories, and a look at the end of each history without an item.
+ * The files are looked for first, and only the history of an item that has one
+ * is read, so deleted items cost no more than their names (pm-gh1952). Without
+ * any item left out, this lists the folders of the tracker once and opens
+ * nothing. Only a folder that cannot be listed takes a look at the histories
+ * of the items without a file, to know whether it can hold one of them.
  */
 export async function findUnregisteredItems(
   pmRoot: string,
@@ -239,13 +265,19 @@ export async function findUnregisteredItems(
 ): Promise<UnregisteredItemScan> {
   const root = path.resolve(pmRoot);
   const knownFolders = new Set(Object.values(typeToFolder).map((folder) => path.relative(root, path.resolve(root, folder)).split(path.sep).join("/")));
-  const missing = await listMissingItems(root, knownFolders);
-  if (missing === undefined) return { folders: [], unreadable_folders: [HISTORY_FOLDER], item_files: [] };
-  const { files, unreadable } = await locateItems(root, missing);
+  const absent = await listAbsentItems(root, knownFolders);
+  if (absent === undefined) return { folders: [], unreadable_folders: [HISTORY_FOLDER], item_files: [] };
+  const { files, unreadable } = await locateItems(root, absent);
+  const leftOut = await withoutDeleted(root, [...files.keys()]);
+  // An item can be created during the search, and a known folder can be reached by another name as well.
+  const held = leftOut.size > 0 ? await itemsHeld(root, knownFolders, absent.ownerOf) : new Set();
+  // Whoever reads the items of a known folder reports that it cannot be listed.
+  const closed = unreadable.filter((folder) => !knownFolders.has(folder));
+  const sought = closed.length > 0 && (await withoutDeleted(root, [...absent.ids].filter((id) => !files.has(id)), 1)).size > 0;
   // A type is the same whatever the case of its letters, as in the registry.
   const folderOfType = new Map(Object.entries(typeToFolder).map(([type, folder]) => [type.toLowerCase(), folder]));
   const folders = new Map<string, UnregisteredItemFolder>();
-  const found = [...files].sort(([, left], [, right]) => left.localeCompare(right));
+  const found = [...files].filter(([id]) => leftOut.has(id) && !held.has(id)).sort(([, left], [, right]) => left.localeCompare(right));
   for (const [id, file] of found) {
     const folder = path.posix.dirname(file);
     const described = folders.get(folder) ?? { folder, item_count: 0 };
@@ -260,8 +292,7 @@ export async function findUnregisteredItems(
   }
   return {
     folders: [...folders.values()].sort((left, right) => left.folder.localeCompare(right.folder)),
-    // Whoever reads the items of a known folder reports that it cannot be listed.
-    unreadable_folders: unreadable.filter((folder) => !knownFolders.has(folder)).map((folder) => folder || ".").sort(),
+    unreadable_folders: sought ? closed.map((folder) => folder || ".").sort() : [],
     item_files: found.map(([, file]) => file),
   };
 }

@@ -143,6 +143,7 @@ describe("untrusted extension runtime dependencies", () => {
         "--package-lock=false",
         "--no-save",
         "--omit=peer",
+        "--install-strategy=hoisted",
         "--",
       ],
     ]);

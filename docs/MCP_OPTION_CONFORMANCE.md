@@ -27,8 +27,10 @@ Array values that become CLI CSV inputs, such as `tags`, must contain only
 strings and are checked before conversion. Validation follows nested precedence:
 an explicit valid nested value replaces a flat value before either is normalized.
 
-The read tools (`context`, `get`, `list`, `next`, `search`) and the annotation,
-linked-artifact and linked-test tools (`comments`, `notes`, `learnings`,
+The read actions (`context`, `get`, `list`, `next`, `search`, and after 2026.12.31 also `activity`, `aggregate`,
+`contracts`, `deps`, `duplicates`, `health`, `history`, `stats` and `validate`,
+[pm-flat-read-parameters](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-flat-read-parameters.toon))
+and the annotation, linked-artifact and linked-test ones (`comments`, `notes`, `learnings`,
 `files`, `docs`, `test`) hoist every optional parameter their strict action contract declares, derived
 from `PM_TOOL_ACTION_PARAMETER_CONTRACTS` rather than a hand list
 ([pm-wsqxwb](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-wsqxwb.toon);
@@ -37,8 +39,9 @@ falling through to a listing read. The annotation `text` operand (flat or
 nested) is bound to `add` the way the CLI binds positional text. Equal values
 are accepted, and different `text` and `add` values are refused with
 `annotation_text_source_conflict` before anything is written. A nested snake_case
-spelling of a declared annotation parameter (`expect_at`, `if_absent`) is renamed
-to the camelCase key the SDK reads, so it cannot silently drop a guard.
+spelling of a declared parameter of these annotation actions and of the nine reads added
+after 2026.12.31 (`expect_at`, `if_absent`, `provenance_summary`) is renamed to the camelCase
+key the SDK reads, so it cannot silently drop a guard, and no warning calls it unknown.
 
 For example, `{ "id": "pm-one", "options": {}, "priority": 4 }` changes priority;
 with `"options": { "priority": 2 }`, priority becomes `2`. Create also honors its

@@ -1435,12 +1435,12 @@ describe("public merge-safety SDK primitives", () => {
             (await refreshMergeAttributeFenceIfInstalled(context.pmPath))
               .status,
           ).toBe("unchanged");
-          process.env.PM_AUTHOR = "   ";
+          process.env.PM_AUTHOR = "other-author";
           expect(
             (await refreshMergeAttributeFenceIfInstalled(context.pmPath))
               .status,
           ).toBe("unchanged");
-          expect(lockOwners).toEqual(["test-author", "unknown"]);
+          expect(lockOwners).toEqual(["test-author", "other-author"]);
         } finally {
           if (priorAuthor === undefined) {
             delete process.env.PM_AUTHOR;

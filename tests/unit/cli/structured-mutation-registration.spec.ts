@@ -73,7 +73,7 @@ function programWithGlobals(): Command {
 describe("structured mutation command registration", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubEnv("PM_AUTHOR", "");
+    vi.stubEnv("PM_AUTHOR", "unknown");
     mocks.stdin = "";
     mocks.previewItemMutations.mockResolvedValue({ validated: true, warnings: [] });
     mocks.runCreate.mockResolvedValue({ item: { id: "pm-created" } });

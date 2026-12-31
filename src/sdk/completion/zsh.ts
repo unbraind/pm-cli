@@ -623,7 +623,7 @@ ${zshBulkPresenceFilterFlags}
             '--date[Anchor date/time (ISO/date string or relative)]:date' \\
             '--from[Agenda lower bound (ISO/date string or relative)]:date' \\
             '--to[Agenda upper bound (ISO/date string or relative)]:date' \\
-            '--past[Include past entries]' \\
+            '--past[Include entries before today (UTC)]' \\
             '--full-period[Include full anchored day/week/month period]' \\
             '--type[Filter by type]:(${typeChoices})' \\
             '--tag[Filter by tag]:(${zshTagChoices})' \\
@@ -648,7 +648,7 @@ ${zshCalendarRuntimeFieldFlags}            '--include[Include event sources]:(al
             '--date[Anchor date/time (ISO/date string or relative)]:date' \\
             '--from[Agenda lower bound (ISO/date string or relative)]:date' \\
             '--to[Agenda upper bound (ISO/date string or relative)]:date' \\
-            '--past[Include past entries in bounded windows]' \\
+            '--past[Include entries before today (UTC)]' \\
             '--type[Filter by type]:(${typeChoices})' \\
             '--tag[Filter by tag]:(${zshTagChoices})' \\
             '--priority[Filter by priority]:(0 1 2 3 4)' \\

@@ -74,11 +74,6 @@
       "count": 1
     }
   },
-  "src/core/history/history-diff.ts": {
-    "sonarjs/cognitive-complexity": {
-      "count": 1
-    }
-  },
   "src/core/history/history-rewrite.ts": {
     "preserve-caught-error": {
       "count": 1

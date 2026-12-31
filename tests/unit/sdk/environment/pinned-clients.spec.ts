@@ -100,8 +100,10 @@ const WRITES: Readonly<Record<string, Call[]>> = {
   files: [{ id: "t-one", options: { add: ["path=a.md"] } }, { id: "t-one", options: { discover: true, apply: true } }],
   focus: [{ id: "t-one" }, { options: { clear: true } }],
   gc: [{}],
-  graph: [{ subcommand: "audit", options: { saveBaseline: true } }],
-  health: [{ options: { refreshVectors: true } }, { options: { refreshVectors: true, skipVectors: true, outputInclude: "full" } }],
+  // An explicit undefined below options removes no flat value, for the handler and for this check alike.
+  graph: [{ subcommand: "audit", options: { saveBaseline: true } }, { subcommand: "audit", saveBaseline: true, options: { saveBaseline: undefined } }],
+  // A parameter counts at the top of a call as well (pm-flat-read-parameters).
+  health: [{ options: { refreshVectors: true } }, { refreshVectors: true }, { options: { refreshVectors: true, skipVectors: true, outputInclude: "full" } }],
   "history-author-acknowledge": [{ options: { itemId: "t-one", reason: "x" } }],
   "history-compact": [{ id: "t-one" }],
   "history-redact": [{ id: "t-one", options: { literal: ["d"] } }],
@@ -122,13 +124,13 @@ const WRITES: Readonly<Record<string, Call[]>> = {
   restore: [{ id: "t-one", target: "1" }],
   schema: [{ subcommand: "add-type", name: "Hello" }],
   "start-task": [{ id: "t-one" }],
-  stats: [{ options: { observe: ["latency=1"] } }],
+  stats: [{ options: { observe: ["latency=1"] } }, { observe: ["latency=1"] }],
   test: [{ id: "t-one", options: { add: ["command=node -v"] } }],
   "test-all": [{}],
   update: [{ id: "t-one", options: { title: "x" } }],
   "update-many": [{ options: { filterStatus: "open", priority: 1 } }],
   upgrade: [{ target: "beads" }],
-  validate: [{ options: { autoFix: true } }],
+  validate: [{ options: { autoFix: true } }, { autoFix: true }, { options: { auto_fix: true } }],
   workspace: [{ subcommand: "snapshot", snapshotAction: "create", name: "x" }, { subcommand: "snapshot", snapshotAction: "list", options: { snapshotAction: "create" } }],
 };
 
@@ -153,7 +155,7 @@ const READS: Readonly<Record<string, Call[]>> = {
   "files-lookup": [{ options: { paths: ["package.json"] } }],
   gc: [{ options: { dryRun: true } }],
   get: [{ id: "t-one" }],
-  graph: [{ subcommand: "analyze" }],
+  graph: [{ subcommand: "analyze" }, { subcommand: "audit", saveBaseline: true, options: { saveBaseline: false } }],
   health: [{}, { options: { refreshVectors: true, skipVectors: true } }],
   history: [{ id: "t-one" }],
   "history-attest": [{}],

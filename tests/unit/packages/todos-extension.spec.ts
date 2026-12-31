@@ -831,7 +831,7 @@ describe("built-in todos extension import/export", () => {
       const releaseConflictLock = await acquireLock(context.pmPath, "pm-lock-conflict", 1800, "foreign-author");
 
       try {
-        process.env.PM_AUTHOR = "   ";
+        process.env.PM_AUTHOR = "other-author";
 
         const importResult = await runTodosImport(
           {
@@ -879,7 +879,7 @@ describe("built-in todos extension import/export", () => {
         expect(generatedItem.item.status).toBe("open");
         expect(generatedItem.item.priority).toBe(2);
         expect(generatedItem.item.tags).toEqual(["one", "two"]);
-        expect(generatedItem.item.author).toBe("unknown");
+        expect(generatedItem.item.author).toBe("other-author");
         expect(generatedItem.item.estimated_minutes).toBe(15);
         expect(generatedItem.item.description).toBe("");
         expect(generatedItem.item.confidence).toBe(73);

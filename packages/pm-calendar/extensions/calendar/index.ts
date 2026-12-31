@@ -60,7 +60,7 @@ const calendarFlags = [
     long: "--from",
     value_name: "value",
     value_type: "string",
-    description: "Agenda lower bound.",
+    description: "Agenda lower bound (default: the start of the current UTC day).",
   },
   {
     long: "--to",
@@ -71,7 +71,7 @@ const calendarFlags = [
   {
     long: "--past",
     value_type: "boolean",
-    description: "Include past entries.",
+    description: "Include entries before the current UTC day.",
   },
   {
     long: "--full-period",

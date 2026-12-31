@@ -53,15 +53,15 @@ export type CalendarOutputFormat = (typeof CALENDAR_OUTPUT_VALUES)[number];
 export interface CalendarOptions {
   /** Value that configures or reports view for this contract. */
   view?: string;
-  /** Value that configures or reports date for this contract. */
+  /** The day whose day, week or month is shown, or the start of an agenda. */
   date?: string;
-  /** Value that configures or reports from for this contract. */
+  /** The start of an agenda. Without it, or a date, an agenda starts at the beginning of the current UTC day. */
   from?: string;
-  /** Value that configures or reports to for this contract. */
+  /** The end of an agenda, which itself is not part of it. */
   to?: string;
-  /** Value that configures or reports past for this contract. */
+  /** Include what lies before the current UTC day. */
   past?: boolean;
-  /** Value that configures or reports full period for this contract. */
+  /** Show the whole day, week or month, also the days of it before the current UTC day. */
   fullPeriod?: boolean;
   /** Value that configures or reports limit for this contract. */
   limit?: string;
@@ -494,22 +494,25 @@ function buildRecurringEventWindow(
   nowValue: string,
   lookbackDays: number | undefined,
   lookaheadDays: number | undefined,
+  lookaheadFrom: string,
 ): { start: string; end: string } {
-  const windowStart =
-    start ??
-    addUtcDays(nowValue, -(lookbackDays ?? DEFAULT_RECURRENCE_LOOKBACK_DAYS));
+  // Where the window began while it started at the moment of the call. The days counted ahead still do.
+  const counted = start === undefined ? addUtcDays(nowValue, -(lookbackDays ?? DEFAULT_RECURRENCE_LOOKBACK_DAYS)) : lookaheadFrom;
+  // Without a start, the past reaches back at least to the beginning of today, which every other window shows.
+  const today = startOfUtcDay(nowValue);
+  const windowStart = start ?? (compareTimestampStrings(counted, today) < 0 ? counted : today);
   const windowEnd =
     end ??
     addUtcDays(
-      start ?? nowValue,
+      lookaheadFrom,
       lookaheadDays ?? DEFAULT_RECURRENCE_LOOKAHEAD_DAYS,
     );
   return {
     start: windowStart,
     end:
-      compareTimestampStrings(windowEnd, windowStart) > 0
+      compareTimestampStrings(windowEnd, counted) > 0
         ? windowEnd
-        : addUtcDays(windowStart, 1),
+        : addUtcDays(counted, 1),
   };
 }
 
@@ -828,6 +831,13 @@ function resolveCalendarBoundaryInput(
   return resolveIsoOrRelative(raw, new Date(nowValue), fieldLabel);
 }
 
+/**
+ * Resolve the window of a view. An agenda without a start of its own, and the
+ * day, week or month that holds today, begin with the current UTC day and not
+ * with the moment of the call: a deadline without a time is midnight, so work
+ * would otherwise leave the calendar for the whole day on which it is due
+ * (GH-1953).
+ */
 function buildRange(
   view: CalendarView,
   options: CalendarOptions,
@@ -839,6 +849,8 @@ function buildRange(
   periodStart?: string;
   periodEnd?: string;
   fullPeriod: boolean;
+  /** Where the days counted ahead for recurring events begin, so they reach as far as from the moment of the call. */
+  lookaheadFrom: string;
 } {
   const anchor = options.date
     ? resolveCalendarBoundaryInput(options.date, nowValue, "--date")
@@ -933,9 +945,10 @@ function buildAgendaRange(
   }
   return {
     anchor,
-    start: from ?? (options.date ? anchor : includePast ? undefined : nowValue),
+    start: from ?? (options.date ? anchor : includePast ? undefined : startOfUtcDay(nowValue)),
     end: to,
     fullPeriod: false,
+    lookaheadFrom: from ?? anchor,
   };
 }
 
@@ -950,11 +963,12 @@ function buildFixedPeriodRange(
   const fullPeriod = includePast || fullPeriodRequested;
   return {
     anchor,
-    start: fullPeriod ? periodStart : maxTimestamp(periodStart, nowValue),
+    start: fullPeriod ? periodStart : maxTimestamp(periodStart, startOfUtcDay(nowValue)),
     end: periodEnd,
     periodStart,
     periodEnd,
     fullPeriod,
+    lookaheadFrom: anchor,
   };
 }
 
@@ -1357,6 +1371,7 @@ async function readCalendarWindow(
     inputs.nowValue,
     inputs.recurrenceLookbackWindowDays,
     inputs.recurrenceLookaheadDays,
+    inputs.rangeBounds.lookaheadFrom,
   );
   const most = selection ? (inputs.limit ?? Number.POSITIVE_INFINITY) : Number.POSITIVE_INFINITY;
   const mostOccurrences = Math.min(inputs.occurrenceLimit ?? MAX_RECURRENCE_OCCURRENCES, most);
@@ -1402,9 +1417,11 @@ export async function runCalendar(
   global: GlobalOptions,
 ): Promise<CalendarResult> {
   const { inputs, recurringWindow, entries, filters, pmRoot, warnings } = await readCalendarWindow(options, global);
+  // recurringWindow says what this one is for, so a cursor of an earlier pm for the same window stays valid.
+  const { lookaheadFrom: _lookaheadFrom, ...range } = inputs.rangeBounds;
   const { rows, ...page } = paginateWindowQuery(entries, {
     command: "calendar", after: options.after, clock: inputs.nowValue, limit: inputs.limit,
-    query: { pmRoot, view: inputs.view, range: inputs.rangeBounds, filters: { ...filters, limit: undefined }, recurringWindow, occurrenceLimit: inputs.occurrenceLimit },
+    query: { pmRoot, view: inputs.view, range, filters: { ...filters, limit: undefined }, recurringWindow, occurrenceLimit: inputs.occurrenceLimit },
     identities: identifyCalendarEntries(entries),
   });
   const events = rows.map(({ at, source }) => source.row(at));

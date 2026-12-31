@@ -1,0 +1,52 @@
+id: pm-gh1953
+title: "GH-1953: Work that is due today is missing from the calendar and from the agenda of pm context"
+description: "Reported in GH-1953 against 2026.12.30, found in pm-web. A deadline without a time is midnight UTC and the default window starts at the moment of the call, so work leaves the calendar, and the agenda of pm context, for the whole day on which it is due. The month view is always empty on the last day of a month. The same holds for a reminder of the morning and for an event under way."
+type: Issue
+status: closed
+priority: 1
+tags[4]: agent-ux,calendar,context-management,"gh:1953"
+created_at: "2026-12-31T11:09:26.634Z"
+updated_at: "2026-12-31T12:14:04.652Z"
+closed_at: "2026-12-31T12:14:01.139Z"
+completed_at: "2026-12-31T12:14:01.139Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "An agenda without a start of its own, that of pm context included, and the day, week or month that holds today start at the beginning of the current UTC day; --from, --date of an agenda and other periods keep their bounds; recurring events are followed as far ahead as before; closed items take no row of the agenda of pm context from open ones; a spec with a fixed clock at noon covers each view and the agenda; the documentation names the rule"
+parent: pm-mpbb
+risk: low
+confidence: high
+severity: high
+repro_steps: "Create a Task with today's date as deadline after 00:00 UTC and run pm calendar --view day, pm calendar and pm context"
+resolution: "An agenda without a start of its own, and the day, week or month that holds today, begin with the current UTC day; closed items take no row of the agenda of pm context"
+expected_result: Every view and the agenda of pm context list what is due today
+actual_result: "The reproduction of the issue lists the item in all four views and in pm context, at any time of the day"
+affected_version: 2026.12.30
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1898,related,"2026-12-31T11:42:57.622Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2026-12-31T11:42:59.358Z","harness:claude-code","Decision: the default window starts with the current UTC day for every kind of entry, not only for deadlines at midnight. A rule for exactly midnight would keep hiding the reminder of the morning from an agent that starts at noon, which has no other way to learn of it, and an answer that stays the same during a day is easier to compare. now is in every answer, so a reader sees what has passed. Two follow-ups of the rule are part of the change: past recurring events reach back to the start of a day as well, or --past would show less of today than the default, and closed items take no row of the agenda of pm context, or the finished work of today would push out the open one. The days counted ahead for recurring events still begin at the moment of the call."
+files[9]{path,scope}:
+  packages/pm-calendar/extensions/calendar/index.ts,project
+  scripts/release/docstring-quality-baseline.json,project
+  src/cli/register-list-query.ts,project
+  src/sdk/completion/fish.ts,project
+  src/sdk/completion/zsh.ts,project
+  src/sdk/query/calendar.ts,project
+  src/sdk/query/context.ts,project
+  tests/unit/commands/query/context-command.spec.ts,project
+  tests/unit/sdk/query/calendar-agenda.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/query/calendar-agenda.spec.ts tests/unit/commands/query/context-command.spec.ts tests/unit/commands/query/calendar-command.spec.ts,project,"harness:claude-code","2026-12-31T11:42:56.200Z",local_mutation,fix/due-today-and-list-cost
+docs[2]{path,scope}:
+  docs/COMMANDS.md,project
+  packages/pm-calendar/README.md,project
+close_reason: Work that is due today stays on the calendar and on the agenda of pm context until the day is over
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1953
+  gate_id: calendar-begins-with-today
+  negative_control: At noon of 2026-12-31 the day and month views of 2026.12.31 are empty and both agendas begin with tomorrow
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/query/calendar-agenda.spec.ts
+  hosted_checks[1]: Gates (coverage)
+body: ""

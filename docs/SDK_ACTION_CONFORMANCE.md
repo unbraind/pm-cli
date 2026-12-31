@@ -102,18 +102,32 @@ effective `filters.limit`, and `warnings` carries
 `limit_overridden_by_intent:--limit <requested>-><effective>`. The same applies
 to `context`, `list`, and `search` intents.
 
-MCP read tools (`pm_context`, `pm_get`, `pm_list`, `pm_next`, `pm_search`)
+MCP read tools (`pm_context`, `pm_get`, `pm_list`, `pm_next`, `pm_search`, `pm_contracts`,
+`pm_deps`, `pm_health`, `pm_validate`) and the `pm_run` actions `activity`, `aggregate`, `duplicates`, `history` and `stats`
 accept every optional parameter their action contract declares either flat or
 under `options`. The runtime derives the flat-to-options mapping from
 `PM_TOOL_ACTION_PARAMETER_CONTRACTS`, so a declared argument such as `for`,
 `depth`, `limit`, or `tokenBudget` is never silently ignored; nested `options`
-win when both are present.
+win when both are present. Up to 2026.12.31 these five actions and the last four tools read nearly all of their parameters only under
+`options`, so the action `history` ignored a flat `limit`
+([pm-flat-read-parameters](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-flat-read-parameters.toon));
+with an older pm, pass them under `options`.
+
+A call selects its tracker with `path`, or `cwd`, beside its `action`. When `options` name the tracker of another
+project, a native action is refused before it reads or writes items (`tracker_selection_misplaced`), unless the project has
+a field of that name which the action takes. Beside a `path` at the top, `cwd` below `options` says nothing. Up to 2026.12.31 such a value was
+ignored, so `delete` with `options: { path }` deleted in the tracker the call would have used without it
+([pm-nested-tracker-path](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-nested-tracker-path.toon)).
+`events` reads the tracker its options name, from both places joined, the report of `merge` the repository of their `cwd`, and `init` finds its
+folder itself. The options of a package command belong to its package.
 
 A preview counts wherever the call asks for it: `dryRun` beside `action`, under
-`options`, or spelled `dry_run`, for every action that publishes it. Of two
-contradicting answers the one that writes nothing counts, and a verb that has no
-preview, such as `assurance remove`, refuses one instead of writing
-(`preview_not_available`). `close-many` and `update-many` read their selection
+`options`, or spelled `dry_run`, for every native action that changes the tracker. Of two
+contradicting answers the one that writes nothing counts, and a call that has no
+preview, such as `assurance remove` or `graph` with `saveBaseline`, refuses one instead of writing
+(`preview_not_available`; `create` and `update` called from the SDK name `dryRun` as an unknown option, unless the project has such a field). `config`, telemetry
+and the graph cache are not covered yet
+([pm-preview-outside-tracker](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-preview-outside-tracker.toon)). `close-many` and `update-many` read their selection
 only under `options`; they refuse a filter that would narrow nothing, because it
 is unknown, stands beside `options` or beside a `list`, or holds a value they
 cannot read. Up to 2026.12.30 such a `dryRun` or

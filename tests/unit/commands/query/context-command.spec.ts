@@ -906,8 +906,9 @@ describe("context command module", () => {
       expect(result.low_level.map((item) => item.id)).toEqual([taskOpen, issueOpenNoOrder]);
       expect(result.blocked_fallback).toEqual([]);
 
-      expect(result.agenda.summary.events).toBe(4);
-      expect(result.agenda.summary.deadlines).toBe(2);
+      // The five open rows fill the limit, and the closed item due between them takes none.
+      expect(result.agenda.summary.events).toBe(5);
+      expect(result.agenda.summary.deadlines).toBe(3);
       expect(result.agenda.summary.reminders).toBe(1);
       expect(result.agenda.summary.scheduled).toBe(1);
       expect(result.agenda.events.every((event) => event.item_status !== "closed" && event.item_status !== "canceled")).toBe(true);

@@ -600,6 +600,11 @@ function finalizeAggregateRow(
   return row;
 }
 
+/** The priority filter as text: a tool call can give a number, or null for none. */
+function echoPriority(priority: string | number | null | undefined): string | null {
+  return priority === undefined || priority === null ? null : String(priority);
+}
+
 function buildAggregateFilters(params: {
   groupBy: AggregateGroupField[];
   setMode: "element" | "tuple";
@@ -619,7 +624,7 @@ function buildAggregateFilters(params: {
     status_values: params.status,
     type: params.options.type ?? null,
     tag: params.options.tag ?? null,
-    priority: params.options.priority ?? null,
+    priority: echoPriority(params.options.priority),
     deadline_before: params.options.deadlineBefore ?? null,
     deadline_after: params.options.deadlineAfter ?? null,
     assignee: params.options.assignee ?? null,

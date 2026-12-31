@@ -4058,6 +4058,16 @@
       ],
       "package_version": "2026.12.30",
       "reason": "Optional fields only: read_output.continuation, copy.npm_pack and install_plan.whole_directory. Existing declarations and readers keep their types (pm-gh1913, pm-gh1883)."
+    },
+    {
+      "changes": [
+        "signature ./sdk:computeHistoryDiff",
+        "signature ./sdk:ExtensionInstallPlan",
+        "signature ./sdk:parseMultiValueFilter",
+        "signature ./sdk/query:parseMultiValueFilter"
+      ],
+      "package_version": "2026.12.31",
+      "reason": "Only wider inputs and one new output field. pm-nested-extension-dependencies: ExtensionInstallPlan gains the optional package_directory, present only for an extension below the root of its package. pm-flat-read-parameters: the field of computeHistoryDiff also takes a list of names, and parseMultiValueFilter a number, as the tool schemas declare; each value accepted before means the same"
     }
   ],
   "entrypoints": {
@@ -7188,7 +7198,7 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "computeHistoryDiff",
-          "signature": "(fullEntries: HistoryEntry[], options?: { windowStartIndex?: number; field?: string; }) => HistoryDiffValueEntry[] | calls: (fullEntries: HistoryEntry[], options?: { windowStartIndex?: number; field?: string; }) => HistoryDiffValueEntry[]"
+          "signature": "(fullEntries: HistoryEntry[], options?: { windowStartIndex?: number; field?: string | readonly string[]; }) => HistoryDiffValueEntry[] | calls: (fullEntries: HistoryEntry[], options?: { windowStartIndex?: number; field?: string | readonly string[]; }) => HistoryDiffValueEntry[]"
         },
         {
           "classification": "supported",
@@ -10044,7 +10054,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "ExtensionInstallPlan",
-          "signature": "export interface ExtensionInstallPlan { source_mode: \"directory\" | \"archive\" | \"npm\" | \"github\"; archive_bytes?: number; copy: ExtensionCopyPlan; skipped_dependencies?: string[]; whole_directory?: { reason: \"npm_unavailable\" | \"required_files\"; files: string[]; }; packed_alternative?: { cwd: string; pack: { command: \"npm\"; args: string[]; }; install: { command: \"pm\"; args: string[]; }; archive_argument: \"pack_result[0].filename\"; }; }"
+          "signature": "export interface ExtensionInstallPlan { source_mode: \"directory\" | \"archive\" | \"npm\" | \"github\"; archive_bytes?: number; copy: ExtensionCopyPlan; skipped_dependencies?: string[]; package_directory?: string; whole_directory?: { reason: \"npm_unavailable\" | \"required_files\"; files: string[]; }; packed_alternative?: { cwd: string; pack: { command: \"npm\"; args: string[]; }; install: { command: \"pm\"; args: string[]; }; archive_argument: \"pack_result[0].filename\"; }; }"
         },
         {
           "classification": "advanced_export",
@@ -15252,7 +15262,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "parseMultiValueFilter",
-          "signature": "(raw: string | undefined, options: MultiValueFilterOptions) => string[] | undefined | calls: (raw: string | undefined, options: MultiValueFilterOptions) => string[] | undefined"
+          "signature": "(value: string | number | undefined, options: MultiValueFilterOptions) => string[] | undefined | calls: (value: string | number | undefined, options: MultiValueFilterOptions) => string[] | undefined"
         },
         {
           "classification": "contract_data",
@@ -37500,7 +37510,7 @@
           "classification": "supported",
           "kind": "function",
           "name": "parseMultiValueFilter",
-          "signature": "(raw: string | undefined, options: MultiValueFilterOptions) => string[] | undefined | calls: (raw: string | undefined, options: MultiValueFilterOptions) => string[] | undefined"
+          "signature": "(value: string | number | undefined, options: MultiValueFilterOptions) => string[] | undefined | calls: (value: string | number | undefined, options: MultiValueFilterOptions) => string[] | undefined"
         },
         {
           "classification": "supported",

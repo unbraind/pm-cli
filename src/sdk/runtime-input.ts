@@ -367,12 +367,31 @@ export const HOISTED_ACTION_OPTION_KEYS: Readonly<Record<string, readonly string
   };
 
 /**
+ * Reads whose handler takes every parameter from its options. Each one it
+ * declares counts at the top of a call and as a nested snake_case spelling as
+ * well; before, nearly all of them were dropped there without a word, so a
+ * history with a limit of 1 returned every entry (pm-flat-read-parameters).
+ */
+const OPTION_READ_ACTIONS = [
+  "activity",
+  "aggregate",
+  "contracts",
+  "deps",
+  "duplicates",
+  "health",
+  "history",
+  "stats",
+  "validate",
+] as const satisfies readonly PmToolAction[];
+
+/**
  * Actions whose strict tool contract declares their parameters flat: the
- * intent, projection and filter reads (pm-hke9z7) and the annotation,
- * linked-artifact and linked-test actions (pm-wsqxwb), whose declared `add`
- * used to fall through to a listing read.
+ * intent, projection and filter reads (pm-hke9z7), the reads above and the
+ * annotation, linked-artifact and linked-test actions (pm-wsqxwb), whose
+ * declared `add` used to fall through to a listing read.
  */
 const CONTRACT_HOISTED_ACTIONS: ReadonlySet<string> = new Set([
+  ...OPTION_READ_ACTIONS,
   "context",
   "get",
   "list",
@@ -397,7 +416,8 @@ const ACTION_OPERAND_KEYS: ReadonlySet<string> = new Set(["query", "keywords", "
 function declaredContractActionOptionKeys(action: string): readonly string[] {
   return CONTRACT_HOISTED_ACTIONS.has(action)
     ? PM_TOOL_ACTION_PARAMETER_CONTRACTS[action as PmToolAction].optional!.filter(
-        (key) => !ACTION_OPERAND_KEYS.has(key),
+        // The activity of a workspace has no operand: its id is a filter like the others.
+        (key) => action === "activity" || !ACTION_OPERAND_KEYS.has(key),
       )
     : [];
 }
@@ -466,8 +486,9 @@ export function lifecycleAliasHonouredOptionKeys(action: string, args: Record<st
   return [...honoured, ...lifecycleOptionSynonyms([...honoured, ...lifecycleAliasPublishedKeys(action)])];
 }
 
-/** Annotation, linked-artifact and linked-test actions whose handlers read only camelCase option keys. */
+/** The actions above, and annotation, linked-artifact and linked-test ones, whose handlers read only camelCase option keys. */
 const CAMEL_CASE_NORMALIZED_ACTIONS: ReadonlySet<string> = new Set([
+  ...OPTION_READ_ACTIONS,
   "claim",
   "start-task",
   "comments",
@@ -477,6 +498,24 @@ const CAMEL_CASE_NORMALIZED_ACTIONS: ReadonlySet<string> = new Set([
   "docs",
   "test",
 ]);
+
+/** The declared parameters of an action that dispatch also reads in their snake_case spelling below `options`, each with that spelling. */
+function renamedOptionSpellings(action: string | undefined): Array<[snakeKey: string, key: string]> {
+  if (action === undefined || !CAMEL_CASE_NORMALIZED_ACTIONS.has(action)) return [];
+  return PM_TOOL_ACTION_PARAMETER_CONTRACTS[action as PmToolAction].optional!
+    .map((key): [string, string] => [snakeCaseOptionKey(key), key])
+    .filter(([snakeKey, key]) => snakeKey !== key);
+}
+
+/**
+ * The snake_case spellings below `options` that a call of this action honours:
+ * those dispatch renames, and those of the read-output controls it declares.
+ * The MCP warning about unknown options asks here, so it calls none of them ineffective.
+ */
+export function honouredOptionSpellings(action: string, declared: readonly string[]): string[] {
+  const controls: ReadonlySet<string> = new Set(UNIVERSAL_READ_OUTPUT_OPTION_KEYS);
+  return [...renamedOptionSpellings(action).map(([spelling]) => spelling), ...declared.filter((key) => controls.has(key)).map(snakeCaseOptionKey)];
+}
 
 /**
  * Rename a nested snake_case spelling of a declared parameter (expect_at,
@@ -488,11 +527,9 @@ function camelCaseDeclaredOptions(
   action: string | undefined,
   options: Record<string, unknown>,
 ): Record<string, unknown> {
-  if (!CAMEL_CASE_NORMALIZED_ACTIONS.has(action ?? "")) return options;
   const renamed: Record<string, unknown> = { ...options };
-  for (const key of PM_TOOL_ACTION_PARAMETER_CONTRACTS[action as PmToolAction].optional!) {
-    const snakeKey = key.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`);
-    if (snakeKey === key || renamed[snakeKey] === undefined) continue;
+  for (const [snakeKey, key] of renamedOptionSpellings(action)) {
+    if (renamed[snakeKey] === undefined) continue;
     renamed[key] ??= renamed[snakeKey];
     delete renamed[snakeKey];
   }
@@ -532,7 +569,7 @@ function foldAnnotationTextOperand(
 
 /** Whether nested options already carry a key under its camelCase or snake_case spelling. */
 function nestedOptionPresent(
-  nested: Record<string, unknown>,
+  nested: Readonly<Record<string, unknown>>,
   key: string,
 ): boolean {
   const snakeKey = key.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`);
@@ -616,14 +653,24 @@ export function normalizeMcpOptionsArrays(
  * `dry_run` was dropped, and the call wrote (pm-flat-preview-writes). Of two
  * contradicting answers the one that writes nothing counts.
  */
-function asksForPreview(args: Readonly<Record<string, unknown>>, nested: Readonly<Record<string, unknown>>): boolean {
-  return [args, nested].some((source) => ["dryRun", "dry_run"].some((key) => source[key] !== undefined && source[key] !== null && source[key] !== false && source[key] !== "false"));
+function asksForPreview(args: Readonly<Record<string, unknown>>): boolean {
+  return [args, asRecordClone(args.options)].some((source) => ["dryRun", "dry_run"].some((key) => source[key] !== undefined && source[key] !== null && source[key] !== false && source[key] !== "false"));
+}
+
+/**
+ * Join the arguments of a call with its options, which win where they hold a
+ * value, under either spelling; an explicit undefined is none. Dispatch and
+ * admission both join them here, so a call is judged by what its handler reads.
+ */
+export function optionsOverArguments(args: Readonly<Record<string, unknown>>, options: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const undefinedKeys = Object.keys(options).filter((key) => args[key] !== undefined && !nestedOptionPresent(options, key));
+  return { ...args, ...options, ...Object.fromEntries(undefinedKeys.map((key) => [key, args[key]])) };
 }
 
 /** Give the handler the preview the caller asked for, where the contract of the action publishes one. */
 function withRequestedPreview(isNative: boolean, action: string | undefined, args: Record<string, unknown>, options: Record<string, unknown>): Record<string, unknown> {
   const isPublished = isNative && action !== undefined && Object.hasOwn(PM_TOOL_ACTION_PARAMETER_CONTRACTS, action) && PM_TOOL_ACTION_PARAMETER_CONTRACTS[action as PmToolAction].optional?.includes("dryRun") === true;
-  return isPublished && asksForPreview(args, asRecordClone(args.options)) ? { ...options, dryRun: true } : options;
+  return isPublished && asksForPreview(args) ? { ...options, dryRun: true } : options;
 }
 
 /** Resolve the explicit or lifecycle-assignee author accepted by MCP actions. */
@@ -740,9 +787,10 @@ function normalizedActionOptions(
   nativeAction: boolean,
 ): Record<string, unknown> {
   const mcpMutation = (action === "create" || action === "update") && isMcpMutationTransportInput(args);
+  // A flat value is hoisted only where the nested options hold none, so an explicit undefined among them does not remove it.
   const options = {
-    ...(mcpMutation ? hoistedMcpMutationOptions(action, args, nested) : hoisted),
     ...nested,
+    ...(mcpMutation ? hoistedMcpMutationOptions(action, args, nested) : hoisted),
   };
   if ((action === "create" || action === "update") && !mcpMutation) {
     const cli = isRuntimeRecord(args.options) && isCliMutationInput(args.options);

@@ -1,0 +1,41 @@
+id: pm-gh1955
+title: "GH-1955: An empty PM_AUTHOR records unknown instead of the default author of the project"
+description: "Reported in GH-1955 against 2026.12.30. A blank PM_AUTHOR counts as an author that cannot be named, so the configured default and the detected harness are skipped. A CI workflow or a container that sets the variable without a value records its work as unattributed, and claims belong to unknown."
+type: Issue
+status: closed
+priority: 2
+tags[3]: agent-ux,"gh:1955",provenance
+created_at: "2026-12-31T13:30:47.333Z"
+updated_at: "2026-12-31T13:35:04.623Z"
+closed_at: "2026-12-31T13:35:03.903Z"
+completed_at: "2026-12-31T13:35:03.903Z"
+author: "harness:claude-code"
+estimated_minutes: 30
+acceptance_criteria: "An empty or blank PM_AUTHOR resolves like an unset one: configured default, detected harness, unknown; an explicit blank author argument keeps its meaning; a spec covers the three values with and without a default; the documentation names the rule"
+parent: pm-mpbb
+risk: low
+confidence: high
+severity: medium
+repro_steps: Create an item with PM_AUTHOR empty in a project with a default author
+resolution: "The resolution of the author takes PM_AUTHOR only when it names somebody, and goes on with the configured default, the detected harness and unknown"
+expected_result: Work in a project with a default author is recorded under it when the variable is empty
+actual_result: "Empty, blank and missing resolve alike; an explicit blank author still names nobody"
+affected_version: 2026.12.30
+files[3]{path,scope}:
+  src/core/shared/author.ts,project
+  tests/unit/core/shared/shared-helpers.spec.ts,project
+  tests/unit/packages/package-import-adapters.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/core/shared/shared-helpers.spec.ts tests/unit/packages/package-import-adapters.spec.ts,project,"harness:claude-code","2026-12-31T13:35:02.302Z",local_mutation,fix/due-today-and-list-cost
+docs[1]{path,scope}:
+  docs/AGENT_RUNTIME_PRIMITIVES.md,project
+close_reason: A blank PM_AUTHOR counts as one that is not set
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1955
+  gate_id: blank-author-variable
+  negative_control: On 2026.12.31 an empty PM_AUTHOR resolves to unknown in a project with a default author
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/core/shared/shared-helpers.spec.ts
+  hosted_checks[1]: Gates (coverage)
+body: ""

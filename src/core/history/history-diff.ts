@@ -99,6 +99,12 @@ function readFieldValue(doc: ReplayDocument, field: string): unknown {
   return doc.metadata[field];
 }
 
+/** The names of the fields an entry changed, from its patch paths (and from: paths for move/copy), in order. */
+function changedFieldNames(entry: HistoryEntry): string[] {
+  const paths = entry.patch.flatMap(({ path, from }) => (from === undefined ? [path] : [path, from]));
+  return [...new Set(paths.map(patchPathToChangedField))].sort((a, b) => a.localeCompare(b));
+}
+
 // ---------------------------------------------------------------------------
 // Main export
 // ---------------------------------------------------------------------------
@@ -111,16 +117,16 @@ function readFieldValue(doc: ReplayDocument, field: string): unknown {
  * @param options.windowStartIndex  0-based index into fullEntries at which the
  *   DISPLAYED window begins. Entries before this index are still replayed (so
  *   state is accurate) but are not emitted. Defaults to 0.
- * @param options.field  When supplied, only entries that changed this field are
- *   emitted, and each emitted entry's `changes` and `changed_fields` are
- *   restricted to that single field.
+ * @param options.field  When supplied, only entries that changed this field, or
+ *   one of these fields, are emitted, and each emitted entry's `changes` and
+ *   `changed_fields` are restricted to them.
  */
 export function computeHistoryDiff(
   fullEntries: HistoryEntry[],
-  options?: { windowStartIndex?: number; field?: string },
+  options?: { windowStartIndex?: number; field?: string | readonly string[] },
 ): HistoryDiffValueEntry[] {
   const windowStartIndex = options?.windowStartIndex ?? 0;
-  const fieldFilter = options?.field;
+  const wanted = options?.field === undefined ? undefined : new Set([options.field].flat());
 
   if (fullEntries.length === 0 || windowStartIndex >= fullEntries.length) {
     return [];
@@ -147,59 +153,27 @@ export function computeHistoryDiff(
       afterDoc = beforeDoc;
     }
 
-    // Collect changed field names from patch paths (and from: paths for move/copy).
-    const changedFieldSet = new Set<string>();
-    for (const patchOp of entry.patch) {
-      changedFieldSet.add(patchPathToChangedField(patchOp.path));
-      if (patchOp.from !== undefined) {
-        changedFieldSet.add(patchPathToChangedField(patchOp.from));
-      }
-    }
-    const sortedFields = [...changedFieldSet].sort((a, b) =>
-      a.localeCompare(b),
-    );
+    const sortedFields = changedFieldNames(entry);
 
     // Only emit entries in the display window.
     if (p >= windowStartIndex) {
-      // Apply field filter: skip this entry entirely if it doesn't touch the
-      // requested field; otherwise narrow down to only that field.
-      if (fieldFilter !== undefined) {
-        if (!changedFieldSet.has(fieldFilter)) {
-          // This entry does not touch the requested field — skip it.
-          continue;
-        }
-        // Emit only the filtered field.
-        const change: HistoryFieldChange = {
-          field: fieldFilter,
-          before: readFieldValue(beforeDoc, fieldFilter),
-          after: readFieldValue(afterDoc, fieldFilter),
-        };
-        result.push({
-          index: p + 1,
-          ts: entry.ts,
-          op: entry.op,
-          author: entry.author,
-          patch_ops: entry.patch.length,
-          changed_fields: [fieldFilter],
-          changes: [change],
-        });
-      } else {
-        // Emit all changed fields.
-        const changes: HistoryFieldChange[] = sortedFields.map((field) => ({
+      // Apply field filter: skip this entry entirely if it touches none of the
+      // requested fields; otherwise narrow down to those it does.
+      const fields = wanted === undefined ? sortedFields : sortedFields.filter((field) => wanted.has(field));
+      if (wanted !== undefined && fields.length === 0) continue;
+      result.push({
+        index: p + 1,
+        ts: entry.ts,
+        op: entry.op,
+        author: entry.author,
+        patch_ops: entry.patch.length,
+        changed_fields: fields,
+        changes: fields.map((field): HistoryFieldChange => ({
           field,
           before: readFieldValue(beforeDoc, field),
           after: readFieldValue(afterDoc, field),
-        }));
-        result.push({
-          index: p + 1,
-          ts: entry.ts,
-          op: entry.op,
-          author: entry.author,
-          patch_ops: entry.patch.length,
-          changed_fields: sortedFields,
-          changes,
-        });
-      }
+        })),
+      });
     }
   }
 

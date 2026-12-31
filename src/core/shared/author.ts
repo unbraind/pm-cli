@@ -1714,8 +1714,8 @@ export function detectHarnessIdentity(
 
 /**
  * Resolve one mutation identity using the stable precedence contract:
- * explicit argument, `PM_AUTHOR`, configured default, detected harness, then
- * anonymous fallback.
+ * explicit argument, `PM_AUTHOR` unless it is blank, configured default,
+ * detected harness, then anonymous fallback.
  */
 export function resolveAuthorIdentity(
   candidate: string | undefined,
@@ -1733,12 +1733,11 @@ export function resolveAuthorIdentity(
       ? { author: explicit, source: "asserted", ...detected }
       : { author: "unknown", source: "unknown", ...detected };
   }
-  if (effectiveSignals.env?.PM_AUTHOR !== undefined) {
-    const environment = nonBlank(effectiveSignals.env.PM_AUTHOR);
+  // Workflows and containers set a variable without a value where none was given, so a blank one names nobody (GH-1955).
+  const environment = nonBlank(effectiveSignals.env?.PM_AUTHOR);
+  if (environment) {
     assertIdentityWithoutUrlCredentials(environment, "PM_AUTHOR");
-    return environment
-      ? { author: environment, source: "asserted", ...detected }
-      : { author: "unknown", source: "unknown", ...detected };
+    return { author: environment, source: "asserted", ...detected };
   }
   const configured = nonBlank(fallback);
   if (configured) {

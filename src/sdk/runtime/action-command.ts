@@ -12,7 +12,7 @@
 import path from "node:path";
 import { defaultConfigScope } from "../../core/config/positional-value.js";
 import { resolveDispatchedLifecycleAction, selectedLifecycleActions } from "../extension/lifecycle-action.js";
-import { readRuntimeString, readRuntimeTarget } from "../runtime-input.js";
+import { optionsOverArguments, readRuntimeString, readRuntimeTarget } from "../runtime-input.js";
 import { statsCommandOptionsFromRuntime } from "../runtime-stats-options.js";
 import { resolveFilesActionRoute } from "./files-route.js";
 
@@ -115,7 +115,7 @@ const readWorkspace = (input: ParameterRecord): ActionReading => {
 };
 
 /** A handler that reads one record, with the options over the parameters beside them. */
-const merged = (read: (input: ParameterRecord) => ActionReading) => ({ args, options }: ActionCall): ActionReading => read({ ...args, ...options });
+const merged = (read: (input: ParameterRecord) => ActionReading) => ({ args, options }: ActionCall): ActionReading => read(optionsOverArguments(args, options));
 
 /** The actions that write only for some of their calls, or whose place or name differs from their command. */
 const ACTION_READINGS: Readonly<Record<string, (call: ActionCall) => ActionReading>> = {

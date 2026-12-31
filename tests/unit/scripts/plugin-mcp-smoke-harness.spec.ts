@@ -471,9 +471,12 @@ describe("plugin-mcp-smoke-harness", () => {
     expect(env.remove).not.toHaveBeenCalled();
     env.child.emit("close", 0, null);
     await disposal;
+    // The folder of a worker that still writes takes more than one try.
     expect(env.remove).toHaveBeenCalledWith(session.tmpRoot, {
       recursive: true,
       force: true,
+      maxRetries: 10,
+      retryDelay: 100,
     });
   });
 

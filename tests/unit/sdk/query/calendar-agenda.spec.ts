@@ -38,8 +38,8 @@ describe("the rows a calendar builds (pm-gh1898)", () => {
       vi.useFakeTimers({ now: new Date(NOW), toFake: ["Date"] });
       const global = { path: context.pmPath };
       const full = await runCalendar({ view: "agenda" }, global);
-      // Four daily events for a year, and one that ends with its thirtieth occurrence.
-      expect(full.total_count).toBe(4 * 365 + 7);
+      // Four daily events for a year, three of them with their occurrence of this morning, and one that ends with its thirtieth.
+      expect(full.total_count).toBe(4 * 365 + 3 + 7);
       const built = countBuiltRows();
       for (const limit of ["0", "1", "7", "50"]) {
         const agenda = await readCalendarAgenda({ view: "agenda", limit }, global);
@@ -218,7 +218,7 @@ describe("the rows a calendar builds (pm-gh1898)", () => {
     });
   });
 
-  it("builds only the rows pm context shows, and lets a subtree fill them with items that are not finished", async () => {
+  it("builds only the rows pm context shows, and fills them with items that are not finished", async () => {
     await withTempPmPath(async (context) => {
       const [parent, , canceled] = await createEvents(context);
       vi.useFakeTimers({ now: new Date(NOW), toFake: ["Date"] });
@@ -228,10 +228,104 @@ describe("the rows a calendar builds (pm-gh1898)", () => {
         const { agenda } = await runContext({ limit: "6", ...(scope ? { parent: scope } : {}) }, { path: context.pmPath });
         return { built: built.mock.calls.length, titles: agenda.events.map((event) => ("event_title" in event ? event.event_title : null)) };
       };
-      // The canceled event takes up one of the six rows of a whole tracker, and none in a subtree.
-      expect(await read()).toEqual({ built: 6, titles: ["Ends", "Late", "Early", "Second", "Ends"] });
-      expect(await read(parent)).toEqual({ built: 6, titles: ["Ends", "Late", "Early", "Second", "Ends", "Late"] });
+      // The canceled event takes up none of the six rows, neither of a whole tracker nor of a subtree.
+      const rows = { built: 6, titles: ["Early", "Second", "Ends", "Late", "Early", "Second"] };
+      expect(await read()).toEqual(rows);
+      expect(await read(parent)).toEqual(rows);
       expect(await read(canceled)).toEqual({ built: 0, titles: [] });
+    });
+  });
+});
+
+describe("the day a calendar begins with (GH-1953)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** The last day of a month, on a Thursday, long after midnight. */
+  const NOON = "2026-12-31T12:00:00.000Z";
+  const titles = (rows: ReadonlyArray<{ at: string }>): string[] => rows.map(({ at, ...row }) => {
+    const { reminder_text, event_title, item_title, item_id } = row as Record<string, string | null>;
+    return `${at.slice(5, 16)} ${event_title ?? reminder_text ?? item_title ?? item_id}`;
+  });
+
+  async function createDays(context: TempPmContext): Promise<PmClient> {
+    const client = new PmClient({ pmRoot: context.pmPath });
+    for (const [title, deadline] of [["Yesterday", "2026-12-30"], ["Today", "2026-12-31"], ["Morning", "2026-12-31T09:00:00.000Z"], ["Tomorrow", "2027-01-01"]] as const) {
+      await client.create({ id: title.toLowerCase(), title, type: "Task", deadline });
+    }
+    return client;
+  }
+
+  it("keeps what is due today in every view, and in the agenda of a context, until the day is over", async () => {
+    await withTempPmPath(async (context) => {
+      const client = await createDays(context);
+      await client.create({ title: "Notes", type: "Task", reminder: ["at=2026-12-31T08:00:00.000Z,text=Call"] });
+      const global = { path: context.pmPath };
+      vi.useFakeTimers({ now: new Date(NOON), toFake: ["Date"] });
+      const today = ["12-31T00:00 Today", "12-31T08:00 Call", "12-31T09:00 Morning"];
+      const next = "01-01T00:00 Tomorrow";
+      for (const [view, expected] of [["day", today], ["week", [...today, next]], ["month", today], ["agenda", [...today, next]]] as const) {
+        const result = await runCalendar({ view }, global);
+        expect(titles(result.events), view).toEqual(expected);
+        expect(result).toMatchObject({ now: NOON, anchor: NOON, range: { start: "2026-12-31T00:00:00.000Z" } });
+      }
+      const { agenda, window } = await runContext({}, global);
+      expect(agenda.events.map(({ at }) => at.slice(5, 16))).toEqual([...today, next].map((row) => row.slice(0, 11)));
+      expect(window).toMatchObject({ anchor: NOON, start: "2026-12-31T00:00:00.000Z" });
+      // The next day begins at midnight, and with it another window.
+      vi.setSystemTime(new Date("2027-01-01T00:00:00.000Z"));
+      expect(titles((await runCalendar({ view: "agenda" }, global)).events)).toEqual([next]);
+    });
+  });
+
+  it("keeps a start that was asked for, and shows the days before only on request", async () => {
+    await withTempPmPath(async (context) => {
+      await createDays(context);
+      const global = { path: context.pmPath };
+      vi.useFakeTimers({ now: new Date(NOON), toFake: ["Date"] });
+      const read = async (options: Parameters<typeof runCalendar>[0]): Promise<string[]> => titles((await runCalendar(options, global)).events);
+      expect(await read({ from: NOON })).toEqual(["01-01T00:00 Tomorrow"]);
+      expect(await read({ date: NOON })).toEqual(["01-01T00:00 Tomorrow"]);
+      expect(await read({ to: NOON })).toEqual(["12-31T00:00 Today", "12-31T09:00 Morning"]);
+      const all = ["12-30T00:00 Yesterday", "12-31T00:00 Today", "12-31T09:00 Morning", "01-01T00:00 Tomorrow"];
+      expect(await read({ past: true })).toEqual(all);
+      for (const more of [{ past: true }, { fullPeriod: true }]) {
+        expect(await read({ view: "week", ...more })).toEqual(all);
+        expect(await read({ view: "month", ...more })).toEqual(all.slice(0, 3));
+      }
+      // A day before today stays empty without one of them.
+      expect(await read({ view: "day", date: "2026-12-30" })).toEqual([]);
+      expect(await read({ view: "day", date: "2026-12-30", past: true })).toEqual(all.slice(0, 1));
+    });
+  });
+
+  it("follows recurring events as far ahead as before, and the past ones include the morning", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath });
+      await client.create({ title: "Shifts", type: "Event", event: ["start=2026-12-01T07:00:00.000Z,title=Early,recur_freq=daily", "start=2026-12-01T17:00:00.000Z,title=Late,recur_freq=daily"] });
+      const global = { path: context.pmPath };
+      vi.useFakeTimers({ now: new Date(NOON), toFake: ["Date"] });
+      const read = async (options: Parameters<typeof runCalendar>[0]): Promise<string[]> => titles((await runCalendar(options, global)).events);
+      // Two days ahead of noon end at noon, and not at the midnight before.
+      const ahead = ["12-31T07:00 Early", "12-31T17:00 Late", "01-01T07:00 Early", "01-01T17:00 Late", "01-02T07:00 Early"];
+      expect(await read({ recurrenceLookaheadDays: "2" })).toEqual(ahead);
+      expect(await read({ recurrenceLookaheadDays: "2", recurrenceLookbackDays: "0", past: true })).toEqual(ahead);
+      expect(await read({ from: "2026-12-31", recurrenceLookaheadDays: "2" })).toEqual(ahead.slice(0, 4));
+      // No days ahead still means the day from now on, and days back are counted from now.
+      for (const past of [false, true]) expect(await read({ recurrenceLookaheadDays: "0", recurrenceLookbackDays: "0", past })).toEqual(ahead.slice(0, 3));
+      expect(await read({ recurrenceLookaheadDays: "1", recurrenceLookbackDays: "1", past: true })).toEqual(["12-30T17:00 Late", ...ahead.slice(0, 3)]);
+    });
+  });
+
+  it("leaves the rows of a context's agenda to open items, also when closed ones are due before them", async () => {
+    await withTempPmPath(async (context) => {
+      const client = await createDays(context);
+      for (const id of ["today", "morning"]) await client.close(id, "Done");
+      vi.useFakeTimers({ now: new Date(NOON), toFake: ["Date"] });
+      for (const window of [{}, { from: "2026-12-31" }]) {
+        const { agenda } = await runContext({ limit: "1", ...window }, { path: context.pmPath });
+        expect(agenda.events.map(({ item_id: id }) => id)).toEqual([expect.stringMatching(/tomorrow$/u)]);
+        expect(agenda.summary).toMatchObject({ events: 1, deadlines: 1 });
+      }
     });
   });
 });

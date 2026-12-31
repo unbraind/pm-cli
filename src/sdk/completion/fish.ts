@@ -591,7 +591,7 @@ complete -c pm -n '__fish_seen_subcommand_from calendar cal' -l view      -d 'Ca
 complete -c pm -n '__fish_seen_subcommand_from calendar cal' -l date      -d 'Anchor date/time (ISO/date string or relative)' -r
 complete -c pm -n '__fish_seen_subcommand_from calendar cal' -l from      -d 'Agenda lower bound (ISO/date string or relative)' -r
 complete -c pm -n '__fish_seen_subcommand_from calendar cal' -l to        -d 'Agenda upper bound (ISO/date string or relative)' -r
-complete -c pm -n '__fish_seen_subcommand_from calendar cal' -l past      -d 'Include past entries'
+complete -c pm -n '__fish_seen_subcommand_from calendar cal' -l past      -d 'Include entries before today (UTC)'
 complete -c pm -n '__fish_seen_subcommand_from calendar cal' -l full-period -d 'Include full anchored day/week/month period'
 complete -c pm -n '__fish_seen_subcommand_from calendar cal' -l type      -d 'Filter by type' -r -a '${typeChoices}'
 complete -c pm -n '__fish_seen_subcommand_from calendar cal' -l tag       -d 'Filter by tag' -r -a ${fishTagChoices}
@@ -614,7 +614,7 @@ ${fishCalendarRuntimeFieldFlags}
 complete -c pm -n '__pm_history_operation context' -l date      -d 'Anchor date/time (ISO/date string or relative)' -r
 complete -c pm -n '__pm_history_operation context' -l from      -d 'Agenda lower bound (ISO/date string or relative)' -r
 complete -c pm -n '__pm_history_operation context' -l to        -d 'Agenda upper bound (ISO/date string or relative)' -r
-complete -c pm -n '__pm_history_operation context' -l past      -d 'Include past entries in bounded windows'
+complete -c pm -n '__pm_history_operation context' -l past      -d 'Include entries before today (UTC)'
 complete -c pm -n '__pm_history_operation context' -l type      -d 'Filter by type' -r -a '${typeChoices}'
 complete -c pm -n '__pm_history_operation context' -l tag       -d 'Filter by tag' -r -a ${fishTagChoices}
 complete -c pm -n '__pm_history_operation context' -l priority  -d 'Filter by priority' -r -a '0 1 2 3 4'
