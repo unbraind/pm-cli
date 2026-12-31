@@ -569,7 +569,7 @@ function foldAnnotationTextOperand(
 
 /** Whether nested options already carry a key under its camelCase or snake_case spelling. */
 function nestedOptionPresent(
-  nested: Record<string, unknown>,
+  nested: Readonly<Record<string, unknown>>,
   key: string,
 ): boolean {
   const snakeKey = key.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`);
@@ -657,20 +657,23 @@ function asksForPreview(args: Readonly<Record<string, unknown>>, nested: Readonl
   return [args, nested].some((source) => ["dryRun", "dry_run"].some((key) => source[key] !== undefined && source[key] !== null && source[key] !== false && source[key] !== "false"));
 }
 
-/** Join the arguments of a call with its options, which win where they hold a value; an explicit undefined is none. */
+/**
+ * Join the arguments of a call with its options, which win where they hold a
+ * value, under either spelling; an explicit undefined is none. Dispatch and
+ * admission both join them here, so a call is judged by what its handler reads.
+ */
 export function optionsOverArguments(args: Readonly<Record<string, unknown>>, options: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  const undefinedKeys = Object.keys(options).filter((key) => options[key] === undefined && args[key] !== undefined);
+  const undefinedKeys = Object.keys(options).filter((key) => args[key] !== undefined && !nestedOptionPresent(options, key));
   return { ...args, ...options, ...Object.fromEntries(undefinedKeys.map((key) => [key, args[key]])) };
 }
 
 /**
- * Give the handler the preview the caller asked for, where the contract of the
- * action publishes one. A read gets it as well, so that one which writes with
- * another parameter, such as the observation of stats, refuses it.
+ * Give a native action the preview the caller asked for, whether or not its
+ * contract publishes one. A command without a preview then refuses the call
+ * where it would write, instead of dropping the request, and a read is its own.
  */
-function withRequestedPreview(isNative: boolean, action: string | undefined, args: Record<string, unknown>, options: Record<string, unknown>): Record<string, unknown> {
-  const isPublished = isNative && action !== undefined && Object.hasOwn(PM_TOOL_ACTION_PARAMETER_CONTRACTS, action) && PM_TOOL_ACTION_PARAMETER_CONTRACTS[action as PmToolAction].optional?.includes("dryRun") === true;
-  return (isPublished || (isNative && OPTION_READ_ACTIONS.some((read) => read === action))) && asksForPreview(args, asRecordClone(args.options)) ? { ...options, dryRun: true } : options;
+function withRequestedPreview(isNative: boolean, args: Record<string, unknown>, options: Record<string, unknown>): Record<string, unknown> {
+  return isNative && asksForPreview(args, asRecordClone(args.options)) ? { ...options, dryRun: true } : options;
 }
 
 /** Resolve the explicit or lifecycle-assignee author accepted by MCP actions. */
@@ -840,7 +843,7 @@ export function optionsWithAuthor(
   const options = foldAnnotationTextOperand(
     action,
     args,
-    withRequestedPreview(nativeAction, action, args, camelCaseDeclaredOptions(
+    withRequestedPreview(nativeAction, args, camelCaseDeclaredOptions(
       action,
       normalizedActionOptions(args, action, hoistedTopLevel, baseOptions, nativeAction),
     )),

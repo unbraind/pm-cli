@@ -11,7 +11,7 @@ import { runClose } from "./close.js";
 import { runReopen } from "./reopen.js";
 import { requireClaimTarget, runClaim, runClaimNext, runRelease } from "./claim.js";
 import { runStartTask, runPauseTask, runCloseTask } from "./task-composition.js";
-import { readRuntimeString, withMutationCompaction, mutationOptionsWithOverrides } from "../runtime-input.js";
+import { optionsOverArguments, readRuntimeString, withMutationCompaction, mutationOptionsWithOverrides } from "../runtime-input.js";
 
 /** Minimal generic dispatch context consumed by lifecycle mutation adapters. */
 export interface LifecycleMutationActionContext {
@@ -31,7 +31,7 @@ export interface LifecycleMutationActionContext {
 export async function runMcpClaimAction(context: LifecycleMutationActionContext): Promise<unknown> {
   const { changedFields, idOnly, runnerOptions } = withMutationCompaction(context.args, context.options);
   const force = context.force === true || runnerOptions.force === true;
-  const selectionOptions = { ...context.args, ...runnerOptions };
+  const selectionOptions = optionsOverArguments(context.args, runnerOptions);
   // runnerOptions already applies nested-over-flat precedence, so dispatch and target checks share one value.
   const next = runnerOptions.next === true;
   const id = context.id ?? readRuntimeString(runnerOptions, "id");

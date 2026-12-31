@@ -100,7 +100,8 @@ const WRITES: Readonly<Record<string, Call[]>> = {
   files: [{ id: "t-one", options: { add: ["path=a.md"] } }, { id: "t-one", options: { discover: true, apply: true } }],
   focus: [{ id: "t-one" }, { options: { clear: true } }],
   gc: [{}],
-  graph: [{ subcommand: "audit", options: { saveBaseline: true } }],
+  // An explicit undefined below options removes no flat value, for the handler and for this check alike.
+  graph: [{ subcommand: "audit", options: { saveBaseline: true } }, { subcommand: "audit", saveBaseline: true, options: { saveBaseline: undefined } }],
   // A parameter counts at the top of a call as well (pm-flat-read-parameters).
   health: [{ options: { refreshVectors: true } }, { refreshVectors: true }, { options: { refreshVectors: true, skipVectors: true, outputInclude: "full" } }],
   "history-author-acknowledge": [{ options: { itemId: "t-one", reason: "x" } }],
@@ -154,7 +155,7 @@ const READS: Readonly<Record<string, Call[]>> = {
   "files-lookup": [{ options: { paths: ["package.json"] } }],
   gc: [{ options: { dryRun: true } }],
   get: [{ id: "t-one" }],
-  graph: [{ subcommand: "analyze" }],
+  graph: [{ subcommand: "analyze" }, { subcommand: "audit", saveBaseline: true, options: { saveBaseline: false } }],
   health: [{}, { options: { refreshVectors: true, skipVectors: true } }],
   history: [{ id: "t-one" }],
   "history-attest": [{}],

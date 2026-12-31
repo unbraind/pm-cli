@@ -349,13 +349,9 @@ function runMcpConfigAction(ctx: McpActionDispatchContext): Promise<unknown> {
 }
 
 /** Normalize activity projection options before invoking the SDK activity reader. */
-/** Give the two selectors of a contracts call that have a name of their own in tool schemas to the handler as it reads them. */
+/** Give the two selectors of a contracts call that have a name of their own in tool schemas to the handler, whose own names win. */
 function contractsOptions({ contractAction, activeOnly, ...options }: Record<string, unknown>): Record<string, unknown> {
-  return {
-    ...options,
-    ...(contractAction === undefined ? {} : { action: contractAction }),
-    ...(activeOnly === true ? { runtimeOnly: true } : {}),
-  };
+  return { ...options, action: options.action ?? contractAction, runtimeOnly: options.runtimeOnly ?? activeOnly };
 }
 
 function runMcpActivityAction(ctx: McpActionDispatchContext): Promise<unknown> {

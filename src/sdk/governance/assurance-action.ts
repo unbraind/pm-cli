@@ -52,7 +52,7 @@ import {
   type CreateAssuranceWorkspaceContextOptions,
 } from "./assurance-runtime.js";
 import { resolvePmRoot } from "../runtime-primitives.js";
-import { parseRuntimeInteger, readRuntimeString } from "../runtime-input.js";
+import { optionsOverArguments, parseRuntimeInteger, readRuntimeString } from "../runtime-input.js";
 import {
   analyzeDefectChangeRisk,
   DefectRecurrencePolicyParseError,
@@ -748,7 +748,7 @@ export function runAssuranceDispatch(
   options: Record<string, unknown>,
   global: GlobalOptions,
 ): Promise<AssuranceActionResult> {
-  const merged = { ...args, ...options };
+  const merged = optionsOverArguments(args, options);
   return runAssuranceAction(
     {
       action:

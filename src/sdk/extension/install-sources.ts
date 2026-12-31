@@ -1250,11 +1250,11 @@ async function replaceLinkedPackages(folder: string): Promise<void> {
       await replaceLinkedPackages(entry);
     }
     if (!found.isSymbolicLink()) continue;
-    // An optional one that is missing leaves a link to nothing, and a package can link itself. Both stay as they are.
+    // An optional one that is missing leaves a link to nothing, and a package can link itself. Neither can come along.
     const linked = await fs.realpath(entry).catch(() => undefined);
-    if (linked === undefined || isPathWithinDirectory(linked, await fs.realpath(folder))) continue;
+    const comesAlong = linked !== undefined && !isPathWithinDirectory(linked, await fs.realpath(folder));
     await fs.rm(entry, { recursive: true });
-    await fs.cp(linked, entry, { recursive: true, verbatimSymlinks: true });
+    if (comesAlong) await fs.cp(linked, entry, { recursive: true, verbatimSymlinks: true });
   }
 }
 
@@ -1276,14 +1276,16 @@ async function bringDependencies(
 ): Promise<void> {
   const installed = path.join(packageRoot, "node_modules");
   const own = path.join(extensionDirectory, "node_modules");
-  // For an extension at the root both are the same. One that is an installed package itself stays where it is.
-  if (
+  // For an extension at the root both are the same.
+  if ((await pathExists(own)) || !(await isDirectory(installed))) return;
+  // One that is an installed package itself stays where it is, whether npm linked it or its path is written in another case.
+  const isInstalled =
     isPathWithinDirectory(installed, extensionDirectory) ||
-    (await pathExists(own)) ||
-    !(await isDirectory(installed))
-  ) {
-    return;
-  }
+    isPathWithinDirectory(
+      await fs.realpath(installed),
+      await fs.realpath(extensionDirectory),
+    );
+  if (isInstalled) return;
   await fs.rm(path.join(installed, ...PM_CLI_PACKAGE_NAME.split("/")), {
     recursive: true,
     force: true,

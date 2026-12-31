@@ -4061,21 +4061,13 @@
     },
     {
       "changes": [
-        "signature ./sdk:ExtensionInstallPlan"
-      ],
-      "package_version": "2026.12.31",
-      "reason": "pm-nested-extension-dependencies: ExtensionInstallPlan gains the optional package_directory, present only for an extension below the root of its package; every existing field keeps its type"
-    },
-    {
-      "changes": [
         "signature ./sdk:computeHistoryDiff",
-        "signature ./sdk:HistoryCommandOptions",
+        "signature ./sdk:ExtensionInstallPlan",
         "signature ./sdk:parseMultiValueFilter",
-        "signature ./sdk/query:HistoryCommandOptions",
         "signature ./sdk/query:parseMultiValueFilter"
       ],
       "package_version": "2026.12.31",
-      "reason": "pm-flat-read-parameters: only wider inputs. HistoryCommandOptions.field and the field of computeHistoryDiff also take a list of names, as the tool schema already declares, and parseMultiValueFilter also takes a number; each value accepted before means the same"
+      "reason": "Only wider inputs and one new output field. pm-nested-extension-dependencies: ExtensionInstallPlan gains the optional package_directory, present only for an extension below the root of its package. pm-flat-read-parameters: the field of computeHistoryDiff also takes a list of names, and parseMultiValueFilter a number, as the tool schemas declare; each value accepted before means the same"
     }
   ],
   "entrypoints": {
@@ -11664,7 +11656,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "HistoryCommandOptions",
-          "signature": "export interface HistoryCommandOptions { limit?: string; order?: \"oldest_first\" | \"newest_first\"; diff?: boolean; field?: string | readonly string[]; verify?: boolean; compact?: boolean; provenance?: boolean; provenanceSummary?: boolean; harness?: string | readonly string[]; agentInstance?: string | readonly string[]; provenanceFilter?: string | readonly string[]; }"
+          "signature": "export interface HistoryCommandOptions { limit?: string; order?: \"oldest_first\" | \"newest_first\"; diff?: boolean; field?: string; verify?: boolean; compact?: boolean; provenance?: boolean; provenanceSummary?: boolean; harness?: string | readonly string[]; agentInstance?: string | readonly string[]; provenanceFilter?: string | readonly string[]; }"
         },
         {
           "classification": "advanced_export",
@@ -37062,7 +37054,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "HistoryCommandOptions",
-          "signature": "export interface HistoryCommandOptions { limit?: string; order?: \"oldest_first\" | \"newest_first\"; diff?: boolean; field?: string | readonly string[]; verify?: boolean; compact?: boolean; provenance?: boolean; provenanceSummary?: boolean; harness?: string | readonly string[]; agentInstance?: string | readonly string[]; provenanceFilter?: string | readonly string[]; }"
+          "signature": "export interface HistoryCommandOptions { limit?: string; order?: \"oldest_first\" | \"newest_first\"; diff?: boolean; field?: string; verify?: boolean; compact?: boolean; provenance?: boolean; provenanceSummary?: boolean; harness?: string | readonly string[]; agentInstance?: string | readonly string[]; provenanceFilter?: string | readonly string[]; }"
         },
         {
           "classification": "supported",

@@ -3569,8 +3569,8 @@ function lifecycleReadOutputOptions(action: string, args: Record<string, unknown
 
 /**
  * Refuse a call that would write something else than it asks for: an unknown or
- * misplaced option, a bulk selection wider than its filters, or a preview its command
- * does not have. The checks are loaded only for the actions they judge.
+ * misplaced option, or a bulk selection wider than its filters. The checks are
+ * loaded only for the actions they judge.
  */
 async function admitNativeAction(action: string, args: Record<string, unknown>, options: Record<string, unknown>, pmPath: string | undefined): Promise<void> {
   if (["create", "update", "update-many", "close-many"].includes(action)) {
@@ -3579,10 +3579,13 @@ async function admitNativeAction(action: string, args: Record<string, unknown>, 
     else if (action === "update-many") await assertNativeUpdateManyOptions(args, options, pmPath);
     else await assertBulkSelection("close-many", args, options, pmPath);
   }
-  if (options.dryRun === true) {
-    const { assertPreviewIsHonoured } = await import("./runtime/preview-admission.js");
-    assertPreviewIsHonoured(action, { args, options });
-  }
+}
+
+/** Refuse a preview that the handler would answer with a write. The check is loaded only for a call that asks for one. */
+async function admitNativePreview(action: string, args: Record<string, unknown>, options: Record<string, unknown>): Promise<void> {
+  if (options.dryRun !== true) return;
+  const { assertPreviewIsHonoured } = await import("./runtime/preview-admission.js");
+  assertPreviewIsHonoured(action, { args, options });
 }
 
 /** Normalize transport options, dispatch the SDK or extension action, and finalize read projections. Detached attestations return complete proof data without lossy projection. */
@@ -3607,6 +3610,7 @@ async function dispatchAction(
   normalizeReadOutputIncludeModeOptions(readCommand, options);
   // Judged with the options as they are now, because an include mode can turn on what the handler reads. `pm init`
   // resolves its folder from the directory the request named, which a link can spell otherwise than the process does.
+  if (handler !== undefined) await admitNativePreview(action, args, options);
   if (handler !== undefined) admitActionWrites(action, { args, options }, { cwd: (global as GlobalOptions & { [INIT_INVOCATION_CWD]?: string })[INIT_INVOCATION_CWD], path: global.path });
   // Finalization reads the options the handler receives, after include-mode normalization.
   const readOptions = lifecycleReadOutputOptions(action, args, options);

@@ -38,12 +38,22 @@ describe("a tracker named below options (pm-nested-tracker-path)", () => {
       const before = await Promise.all([here, there].map(({ pmRoot }) => recorded(pmRoot)));
       for (const action of Object.keys(SDK_ACTION_HANDLERS)) {
         for (const options of [{ path: there.pmRoot }, { cwd: there.cwd }]) {
+          // These two read the place their options name.
+          if (action === "events" || (action === "merge" && "cwd" in options)) continue;
           const call = runAction({ action, id: "t-one", noExtensions: true, cwd: here.cwd, options } as never);
           if (action === "create" || action === "update") await expect(call, action).rejects.toMatchObject({ context: { changed: false } });
           else await expect(call, action).rejects.toMatchObject({ exitCode: 2, context: { reason: "tracker_selection_misplaced", field: `options.${Object.keys(options)[0]}` } });
         }
       }
       expect(await Promise.all([here, there].map(({ pmRoot }) => recorded(pmRoot)))).toEqual(before);
+    });
+  });
+
+  it("reads the events of the tracker the options name", async () => {
+    await withTwoTrackers(async ({ here, there }) => {
+      const read = async (options: Record<string, unknown>): Promise<string> => JSON.stringify(await runAction({ action: "events", noExtensions: true, cwd: here.cwd, options: { full: true, ...options } } as never));
+      expect(await read({ path: there.pmRoot })).toContain('"there"');
+      expect(await read({})).toContain('"here"');
     });
   });
 

@@ -109,7 +109,7 @@ under `options`. The runtime derives the flat-to-options mapping from
 `PM_TOOL_ACTION_PARAMETER_CONTRACTS`, so a declared argument such as `for`,
 `depth`, `limit`, or `tokenBudget` is never silently ignored; nested `options`
 win when both are present. Up to 2026.12.31 these five actions and the last four tools read nearly all of their parameters only under
-`options`, so the action `history` with a flat `limit` of 1 returned every entry
+`options`, so the action `history` ignored a flat `limit`
 ([pm-flat-read-parameters](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-flat-read-parameters.toon));
 with an older pm, pass them under `options`.
 
@@ -117,12 +117,13 @@ A call selects its tracker with `path`, or `cwd`, beside its `action`. When `opt
 native action is refused before it reads or writes (`tracker_selection_misplaced`). Up to 2026.12.31 such a value was
 ignored, so `delete` with `options: { path }` deleted in the tracker the call would have used without it
 ([pm-nested-tracker-path](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-nested-tracker-path.toon)).
-The options of a package command belong to its package, and `create` and `update` refuse a field the project does not have.
+`events` reads the tracker its options name, and the report of `merge` the repository of their `cwd`. The options of a
+package command belong to its package, and `create` and `update` refuse a field the project does not have.
 
 A preview counts wherever the call asks for it: `dryRun` beside `action`, under
-`options`, or spelled `dry_run`, for every action that publishes it. Of two
-contradicting answers the one that writes nothing counts, and a verb that has no
-preview, such as `assurance remove`, refuses one instead of writing
+`options`, or spelled `dry_run`, for every native action. Of two
+contradicting answers the one that writes nothing counts, and a call that has no
+preview, such as `assurance remove` or `graph` with `saveBaseline`, refuses one instead of writing
 (`preview_not_available`). `close-many` and `update-many` read their selection
 only under `options`; they refuse a filter that would narrow nothing, because it
 is unknown, stands beside `options` or beside a `list`, or holds a value they

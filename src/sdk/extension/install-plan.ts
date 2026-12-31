@@ -172,8 +172,9 @@ async function planLocalDirectoryCopy(packageRoot: string, directory: string, de
     : await planPublishedCopy(directory, destination, published, copyOptions);
   const lacksDependencies = dependencies.archived && published !== undefined;
   const below = !(await areDirectoriesEquivalent(packageRoot, directory));
-  // An extension in a folder below also leaves the tree of its package behind, unless it is used where it is.
-  const leavesAbove = below && copy.copy_scope !== "in_place" && await isDirectory(path.join(packageRoot, "node_modules"));
+  // An extension in a folder below also leaves the tree of its package behind, unless it stays below it, where Node still finds it.
+  const staysBelow = isPathWithinDirectory(await fs.realpath(packageRoot), copy.destination_directory);
+  const leavesAbove = below && !staysBelow && await isDirectory(path.join(packageRoot, "node_modules"));
   const skipped = copy.excluded_dependency_trees > 0 ? dependencies.runtime : leavesAbove ? dependencies.package : [];
   return {
     copy, published, lacksDependencies,
