@@ -161,6 +161,15 @@ describe("the continuation a package command declares (GH-1913)", () => {
     hook = () => { const { output_budget_truncation: _receipt, ...rest } = own; return rest; };
     expect(print().next_cursor).toBe("2");
     expect(print({ output_budget_truncation: { compacted_row_paths: ["side"] } })).not.toHaveProperty("next_cursor");
+    expect(print({ context_intent: { degradation: "budget_row_compaction" } })).not.toHaveProperty("next_cursor");
+    // Rows behind getters cannot be told apart without running code, so none of them counts as unchanged.
+    const backing = [{ seq: 1 }, { seq: 2 }, { seq: 3 }];
+    const lazy = Object.defineProperties([], Object.fromEntries(backing.map((_row, index) => [index, { get: () => backing[index], enumerable: true }])));
+    hook = () => { backing.reverse(); return { ...own }; };
+    expect(print({ payload: { rows: lazy } })).not.toHaveProperty("next_cursor");
+    hook = () => ({ ...own });
+    expect(print({ payload: { rows: Object.defineProperty([{}, { seq: 2 }, { seq: 3 }], 0, { get: () => backing[0], enumerable: true }) } })).not.toHaveProperty("next_cursor");
+    expect(print({ payload: { rows: [{}, { seq: 2 }, { seq: 3 }] } }).next_cursor).toBe("2");
     // Another spelling of the command reads the same declaration on both sides of the hook.
     for (const command of ["demo top", "demo  Top"]) {
       const top = { rows: [{ id: "a" }, { id: "b" }, { id: "c" }] };
@@ -235,8 +244,12 @@ describe("a declared continuation beside other parts of a page", () => {
       api.registerCommand({ name: "demo plain", read_output: { row_keys: ["rows"] }, run });
     });
     const rows = [{ id: "a" }, { id: "b" }];
-    const cutBefore = { rows, side: [1], output_budget_truncation: { compacted_row_paths: ["side"] } };
-    expect(deliver("demo rows", { outputLimit: 1 }, cutBefore)).not.toHaveProperty("next_cursor");
+    for (const receipt of [{ output_budget_truncation: { compacted_row_paths: ["side"] } }, { context_intent: { degradation: "budget_row_compaction" } }]) {
+      expect(deliver("demo rows", { outputLimit: 1 }, { rows, side: [1], ...receipt })).not.toHaveProperty("next_cursor");
+    }
+    let reads = 0;
+    const moving = Object.defineProperty([undefined, rows[1]], 0, { get: () => rows[reads++ % 2], enumerable: true });
+    expect(deliver("demo rows", { outputLimit: 1 }, { rows: moving })).not.toHaveProperty("next_cursor");
     expect(deliver("demo rows", { outputLimit: 1 }, { rows, side: [1] }).next_cursor).toBe("a");
     // Up to 2026.12.30 a resumed page lost its declaration, so the limit read every list of it. That stays.
     const resumed = deliver("demo plain", { outputLimit: 1, after: encodeQueryCursor("demo", "x", 0) }, { rows: [{ id: "a" }], tags: ["red", "green"], next_cursor: "end" });

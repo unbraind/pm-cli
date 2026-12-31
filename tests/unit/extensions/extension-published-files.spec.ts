@@ -222,6 +222,10 @@ describe("the files a directory install copies (GH-1883)", () => {
       const inside = path.join(source, ".agents", "pm", "extensions", "demo");
       const nested = await prepareExtensionInstall(local(source), inside, "project", undefined, listing(answering([...files.filter((file) => file !== "gone.js"), ".agents/pm/settings.json"])));
       expect(nested.plan.copy).toMatchObject({ copy_scope: "nested_filtered_snapshot", files: 5, excluded_entries: 1 });
+      // A tracker in the package's directory neither fills the limit nor is too deep for it.
+      const tracker = Array.from({ length: 50 }, (_, index) => `.agents/pm/issues/deep/${index}.toon`);
+      const beside = await prepareExtensionInstall(local(source), inside, "project", { maxEntries: 5, maxDepth: 3 }, listing(answering([...tracker, ...files.filter((file) => file !== "gone.js")])));
+      expect(beside.plan.copy).toMatchObject({ files: 5, scanned_entries: 5, excluded_entries: 50, complete: true });
       await copyExtensionDirectoryForInstall(source, inside, undefined, true, nested.published);
       expect(await tree(inside)).toEqual(["docs/x/y.md", "index.mjs", "lib/a.js", "lib/b.js", "manifest.json"]);
     });

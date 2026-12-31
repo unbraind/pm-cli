@@ -320,11 +320,10 @@ function reachedLimit(plan: ExtensionCopyPlan, depth: number): "depth_limit" | "
   return plan.scanned_entries >= plan.max_entries ? "entry_limit" : undefined;
 }
 
-/** The size of a published file; undefined for one that is gone, is no file, or that the destination does not take. */
-async function readPublishedFileSize(plan: ExtensionCopyPlan, candidate: string): Promise<number | undefined> {
-  const stat = await fs.lstat(candidate).catch(() => undefined);
-  if (stat?.isFile() !== true) return undefined;
-  return includesExtensionCopyPath(plan.source_directory, plan.destination_directory, candidate, plan.copy_scope === "nested_filtered_snapshot") ? stat.size : undefined;
+/** The size of a file; undefined for one that is gone or is no file. */
+async function readFileSize(file: string): Promise<number | undefined> {
+  const stat = await fs.lstat(file).catch(() => undefined);
+  return stat?.isFile() === true ? stat.size : undefined;
 }
 
 /** Count the files npm publishes from a directory, within the limits that hold for a directory scan. */
@@ -337,6 +336,11 @@ async function planPublishedCopy(sourceDirectory: string, destinationDirectory: 
     options.signal?.throwIfAborted();
     const segments = file.split("/");
     const candidate = path.join(source, ...segments);
+    // What the destination never takes, such as a tracker with thousands of items, does not count toward the limits.
+    if (!includesExtensionCopyPath(source, plan.destination_directory, candidate, plan.copy_scope === "nested_filtered_snapshot")) {
+      plan.excluded_entries += 1;
+      continue;
+    }
     const reached = reachedLimit(plan, segments.length);
     if (reached !== undefined) {
       plan.complete = false;
@@ -344,7 +348,7 @@ async function planPublishedCopy(sourceDirectory: string, destinationDirectory: 
       break;
     }
     plan.scanned_entries += 1;
-    const size = await readPublishedFileSize(plan, candidate);
+    const size = await readFileSize(candidate);
     options.signal?.throwIfAborted();
     if (size === undefined) {
       plan.excluded_entries += 1;

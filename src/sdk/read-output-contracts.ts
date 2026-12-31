@@ -13,7 +13,7 @@ import { resolvePmHistoryOperation } from "./cli-contracts/command-aliases.js";
 import { hasActiveResultReplacingHooks } from "../core/extensions/index.js";
 import { isNativeExtensionOutputCommand } from "../core/extensions/read-output-contract.js";
 import { resolveFilesActionRoute } from "./runtime/files-route.js";
-import { declaredCursorValue, declaresReadOnlyCommand, isActiveImportExportCommand, nativeHandlerRuns, readOutputPageIsNative, resolveDeclaredContinuation, resolveExtensionCommandOwner, resolveExtensionOutputCommand, runsCustomExtensionPath, type DeclaredContinuation } from "./read-output/extension.js";
+import { carriesBudgetReceipt, declaredCursorValue, declaresReadOnlyCommand, isActiveImportExportCommand, nativeHandlerRuns, readOutputPageIsNative, resolveDeclaredContinuation, resolveExtensionCommandOwner, resolveExtensionOutputCommand, runsCustomExtensionPath, type DeclaredContinuation } from "./read-output/extension.js";
 import {
   BEHAVIOR_PRESERVING_MIGRATION_HINTS,
   LEGACY_FLAGS_BY_COMMAND,
@@ -3486,25 +3486,27 @@ function settleOutputLimitedProducerCursor(
 function rebaseDeclaredCursor(projected: Record<string, unknown>, state: ReadOutputContinuationState): boolean {
   const { declaredContinuation: declared, continuedPath, producer } = state;
   if (declared === undefined || (continuedPath !== undefined && continuedPath !== declared.path)) return false;
-  // A page an earlier budget pass cut already names its own way on, also for lists beside this one.
-  if (Object.hasOwn(producer, "output_budget_truncation")) return false;
+  if (carriesBudgetReceipt(producer)) return false;
   // The cursor continues this collection alone, so a cut anywhere else has to name its own way on.
   const cut = readOutputCutPaths(projected, state.rowsBefore);
   if (cut.length !== 1 || cut[0] !== declared.path) return false;
   const kept = declaredRows(projected, declared.path);
   if (kept.length === 0) return false;
-  const cursor = ownRowCursor(declaredRows(producer, declared.path)[state.continuedOffset + kept.length - 1], declared.rowField);
+  const cursor = ownRowCursor(declaredRows(producer, declared.path), state.continuedOffset + kept.length - 1, declared.rowField);
   if (cursor === undefined) return false;
   projected.next_cursor = cursor;
   return true;
 }
 
 /**
- * The cursor in a row's own field. One that is not enumerable is no part of the delivered
- * data and is not read; one that throws holds no cursor, as the page can still render.
+ * The cursor in a row's own field. A position behind a getter was read by the limit already
+ * and can hold another row now, so it is not read again. A field that is not enumerable is
+ * no part of the delivered data, and one that throws holds no cursor, as the page can still
+ * render.
  */
-function ownRowCursor(row: unknown, field: string): string | undefined {
+function ownRowCursor(rows: readonly unknown[], index: number, field: string): string | undefined {
   try {
+    const row: unknown = Object.getOwnPropertyDescriptor(rows, index)?.value;
     return isRecord(row) && Object.prototype.propertyIsEnumerable.call(row, field) ? declaredCursorValue(row[field]) : undefined;
   } catch {
     return undefined;

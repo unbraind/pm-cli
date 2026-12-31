@@ -90,6 +90,15 @@ export function resolveDeclaredContinuation(command: string): DeclaredContinuati
   return definition?.continuation === undefined ? undefined : { path: definition.row_keys[0]!, rowField: definition.continuation.row_field };
 }
 
+/**
+ * Whether pm cut or selected this page for a budget before, by the receipts it leaves on a
+ * page. Such a page names its own way on, also for lists beside the declared one, so it
+ * gets no cursor from a declaration. Only the presence of a receipt counts.
+ */
+export function carriesBudgetReceipt(page: object): boolean {
+  return Object.hasOwn(page, "output_budget_truncation") || Object.hasOwn(page, "context_intent");
+}
+
 /** The cursor a declared row field holds: a string with content, which no earlier read shortened, or a whole number. */
 export function declaredCursorValue(value: unknown): string | undefined {
   if (typeof value === "string") return value.length > 0 && readCompactionMarker(value) === undefined ? value : undefined;

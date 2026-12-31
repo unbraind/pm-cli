@@ -28,7 +28,7 @@ import {
 } from "../../sdk/read-output-contracts.js";
 import { readOutputPositionalRowPaths } from "../../sdk/read-output/positional-rows.js";
 import { resolveFinalizedRowPaths } from "../../sdk/read-output/row-command.js";
-import { resolveDeclaredContinuation } from "../../sdk/read-output/extension.js";
+import { carriesBudgetReceipt, resolveDeclaredContinuation } from "../../sdk/read-output/extension.js";
 import { READ_OUTPUT_PAGE_REPLACED_BY_EXTENSION, readOutputProducerCursorSource } from "../../sdk/read-output/provenance.js";
 import { resolvePmHistoryOperation } from "../../sdk/cli-contracts/command-aliases.js";
 import { GET_FACET_ROOTS } from "../../sdk/query/get-facet-roots.js";
@@ -1266,7 +1266,7 @@ function snapshotPagedRows(page: unknown, paged: PagedRows): PagedRowSnapshot {
   // unverifiable, and the page counts as changed (Codex review rounds 14 and
   // 33 of PR #1869).
   // A page an earlier budget cut gets no cursor from a declaration, also when a hook removes the receipt that says so.
-  if (paged.rowField !== undefined && Object.hasOwn(record, "output_budget_truncation")) return { rows: [], cursor: undefined, unreadable: true };
+  if (paged.rowField !== undefined && carriesBudgetReceipt(record)) return { rows: [], cursor: undefined, unreadable: true };
   const cursorSlot = snapshotDataSlot(record, "next_cursor");
   let itemsSlot: ReturnType<typeof snapshotDataSlot> = { value: record };
   for (const name of paged.path) if (itemsSlot.accessor !== true) itemsSlot = snapshotDataSlot(itemsSlot.value, name);
@@ -1327,8 +1327,9 @@ interface DeclaredRow {
   readonly cursor: unknown;
 }
 
-/** Whether a delivered row is the one the command returned, with the cursor it had. */
+/** Whether a delivered row is the one the command returned, with the cursor it had. A row that could not be read is a symbol, and equals none. */
 function isSameDeclaredRow(before: unknown, after: unknown): boolean {
+  if (typeof before === "symbol" || typeof after === "symbol") return false;
   const [producer, delivered] = [before as DeclaredRow, after as DeclaredRow];
   return producer.row === delivered.row && producer.cursor === delivered.cursor;
 }
