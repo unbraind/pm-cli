@@ -254,6 +254,12 @@ describe("a declared continuation beside other parts of a page", () => {
     expect(["recursive_budget_compaction", "budget_row_compaction", "budget_receipt_only"].map(withheld)).toEqual([true, true, true]);
     expect(["bounded_fields_and_rows", "bounded_ranked_rows", "bounded_sections", "standard_item", "none", undefined].map(withheld)).toEqual([false, false, false, false, false, false]);
     expect(carriesBudgetReceipt(Object.defineProperty({}, "context_intent", { get: () => { throw new Error("no getter runs"); } }))).toBe(false);
+    const unreadable = new Proxy({}, { getOwnPropertyDescriptor: () => { throw new Error("no trap runs"); } });
+    expect(carriesBudgetReceipt({ context_intent: unreadable })).toBe(true);
+    // A resumed page drops repeated metadata, but not what says that rows are missing.
+    const after = encodeQueryCursor("demo", "x", 0);
+    expect(deliver("demo rows", { outputLimit: 1, after }, { rows }).next_cursor).toBe("a");
+    expect(deliver("demo rows", { outputLimit: 1, after }, { rows, context_intent: { degradation: "budget_row_compaction" } })).not.toHaveProperty("next_cursor");
     let reads = 0;
     const moving = Object.defineProperty([undefined, rows[1]], 0, { get: () => rows[reads++ % 2], enumerable: true });
     expect(deliver("demo rows", { outputLimit: 1 }, { rows: moving })).not.toHaveProperty("next_cursor");

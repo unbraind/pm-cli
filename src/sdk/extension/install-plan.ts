@@ -241,7 +241,7 @@ function manifestKeys(value: unknown): string[] {
 interface DependencyScope {
   /** The package or the caller keeps `node_modules`. */
   bundled: boolean;
-  /** An archive install brings some of them: npm installs every one but the peers. */
+  /** An archive install brings some of them: npm installs those of the package root but its peers. */
   archived: boolean;
   /** Declared runtime dependencies, without the pm host that every install links. */
   runtime: string[];
@@ -255,7 +255,7 @@ function isInstallBackup(directory: string): boolean {
 /** Join the dependency declarations of the package root and of an extension directory with its own manifest. */
 async function readPackageDependencyScope(packageRoot: string, directory: string): Promise<DependencyScope> {
   const scopes = await Promise.all([...new Set([packageRoot, directory].map((entry) => path.resolve(entry)))].map(readManifestDependencies));
-  return { bundled: scopes.some((scope) => scope.bundled), archived: scopes.some((scope) => scope.archived), runtime: [...new Set(scopes.flatMap((scope) => scope.runtime))] };
+  return { bundled: scopes.some((scope) => scope.bundled), archived: scopes[0]!.archived, runtime: [...new Set(scopes.flatMap((scope) => scope.runtime))] };
 }
 
 /** Read whether one manifest bundles its dependencies, and which runtime ones it declares. */
@@ -296,8 +296,12 @@ const NEVER_NEEDED: ReadonlySet<string> = new Set(["node_modules", ".gitignore",
 
 /** Name what a copy of the published files left out, for an extension that did not start from it. */
 export function describeLeftOutFiles(plan: ExtensionInstallPlan | undefined): string[] {
-  const leftOut = plan?.copy.npm_pack?.left_out.filter((name) => !NEVER_NEEDED.has(name)) ?? [];
-  return leftOut.length === 0 ? [] : [`extension_unpublished_files_left_out:${leftOut.join(",")}: the extension did not activate, and npm does not publish these entries of its directory. Name what it needs in the files list of package.json.`];
+  if (plan?.copy.npm_pack === undefined) return [];
+  const leftOut = plan.copy.npm_pack.left_out.filter((name) => !NEVER_NEEDED.has(name));
+  // A file can also be missing below a folder that is published in part, which the top level does not show.
+  return leftOut.length === 0
+    ? ["extension_unpublished_files_left_out: the extension did not activate, and the install copied only the files npm publishes. Compare npm pack --dry-run with the files it imports."]
+    : [`extension_unpublished_files_left_out:${leftOut.join(",")}: the extension did not activate, and npm does not publish these entries of its directory. Name what it needs in the files list of package.json.`];
 }
 
 /** Warn about declared runtime dependencies a directory install left out, naming the manifest change that ships them. */

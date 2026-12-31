@@ -2,6 +2,7 @@
  * @module sdk/read-output/extension
  * Resolves request-local package declarations and validates their structured results.
  */
+import { types } from "node:util";
 import { getActiveExtensionRegistrations, hasActiveCommandHandler, isActiveImportExportCommand as isActiveImportExportHandler } from "../../core/extensions/index.js";
 import type { ExtensionCommandReadOutput, RegisteredExtensionCommandDefinition } from "../../core/extensions/extension-types.js";
 import { PmCliError } from "../../core/shared/errors.js";
@@ -101,6 +102,8 @@ const WITHHELD_FOR_INTENT: ReadonlySet<unknown> = new Set(["recursive_budget_com
 export function carriesBudgetReceipt(page: object): boolean {
   if (Object.hasOwn(page, "output_budget_truncation")) return true;
   const intent: unknown = Object.getOwnPropertyDescriptor(page, "context_intent")?.value;
+  // What a proxy says cannot be read without running it, so it counts as a cut.
+  if (types.isProxy(intent)) return true;
   return typeof intent === "object" && intent !== null && WITHHELD_FOR_INTENT.has(Object.getOwnPropertyDescriptor(intent, "degradation")?.value);
 }
 

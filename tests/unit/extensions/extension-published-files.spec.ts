@@ -245,6 +245,11 @@ describe("the files a directory install copies (GH-1883)", () => {
       expect((await prepareExtensionInstall(local(source), path.join(root, "target"), "project", undefined, npm)).plan).toMatchObject({ copy: { excluded_dependency_trees: 1, skips_dependencies: false }, skipped_dependencies: ["a"] });
       const unbundled = (await prepareExtensionInstall(local(source), path.join(root, "target"), "project", undefined, npm)).plan;
       expect(describeSkippedDependencies(unbundled)).toEqual(["extension_dependencies_not_copied:a: a directory install leaves out node_modules; npm pack the package and install the archive, which installs all but peer dependencies, or declare bundleDependencies."]);
+      // An archive install brings the dependencies of the package root, and none that only the extension below it declares.
+      await write(source, { "package.json": PACKAGE, "extensions/demo/package.json": { dependencies: { a: "1" } }, "extensions/demo/manifest.json": MANIFEST, "extensions/demo/index.mjs": "", "extensions/demo/node_modules/a/index.js": "" });
+      const below = (await prepareExtensionInstall(local(path.join(source, "extensions", "demo"), source), path.join(root, "target"), "project", undefined, listing(answering(["extensions/demo/manifest.json", "extensions/demo/index.mjs", "extensions/demo/package.json"])))).plan;
+      expect(below).toMatchObject({ copy: { files: 3 }, skipped_dependencies: ["a"] });
+      expect(below).not.toHaveProperty("packed_alternative");
       // npm installs no peers beside an archive, so the packed route would not help with one.
       await write(source, { "package.json": { ...PACKAGE, peerDependencies: { a: "1", "@unbrained/pm-cli": "1" } } });
       const peers = (await prepareExtensionInstall(local(source), path.join(root, "target"), "project", undefined, npm)).plan;
@@ -270,6 +275,8 @@ describe("the files a directory install copies (GH-1883)", () => {
   it("are named when the extension does not start without the others", () => {
     const plan = (leftOut: string[] | undefined): ExtensionInstallPlan => ({ copy: leftOut === undefined ? {} : { npm_pack: { left_out: leftOut } } }) as unknown as ExtensionInstallPlan;
     expect(describeLeftOutFiles(plan([".npmignore", "node_modules", "src", "tests"]))[0]).toContain("extension_unpublished_files_left_out:src,tests:");
-    for (const nothing of [undefined, plan(undefined), plan([]), plan(["node_modules"])]) expect(describeLeftOutFiles(nothing)).toEqual([]);
+    // A file can be missing below a folder that is published in part.
+    for (const topLevel of [plan([]), plan(["node_modules"])]) expect(describeLeftOutFiles(topLevel)[0]).toContain("Compare npm pack --dry-run with the files it imports");
+    for (const snapshot of [undefined, plan(undefined)]) expect(describeLeftOutFiles(snapshot)).toEqual([]);
   });
 });
