@@ -112,6 +112,9 @@ describe("the reads that take their parameters from options (pm-flat-read-parame
         await expect(runAction({ ...write, dryRun: true, path: context.pmPath, noExtensions: true } as never), write.action).rejects.toMatchObject({ context: { reason: "preview_not_available" } });
       }
       expect(await runAction({ action: "comments", id, dryRun: true, path: context.pmPath, noExtensions: true } as never)).toMatchObject({ comments: [] });
+      // The vocabulary of agent identities has a preview of its own, and a field called dry_run is none.
+      expect(await runAction({ action: "config", configAction: "set", key: "agent-identity-vocabulary", dryRun: true, options: { policy: "preview-add", value: "Legacy MCP=codex" }, path: context.pmPath, noExtensions: true } as never)).toMatchObject({ changed: false });
+      expect(optionsWithAuthor({ dryRun: true }, "list")).not.toHaveProperty("dryRun");
       // An output mode can turn on what the handler skips, so the preview is judged after it.
       await expect(runAction({ action: "health", dryRun: true, options: { refreshVectors: true, skipVectors: true, outputInclude: "full" }, path: context.pmPath, noExtensions: true } as never)).rejects.toMatchObject({ context: { reason: "preview_not_available" } });
       // Admission and handler join the call and its options alike, so neither reads another verb than the other.

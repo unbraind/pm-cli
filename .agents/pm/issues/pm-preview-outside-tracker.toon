@@ -1,0 +1,23 @@
+id: pm-preview-outside-tracker
+title: "A preview of a command that changes only settings of the user, telemetry or the graph cache is dropped, and the command changes them"
+description: "Verified on the published 2026.12.31 in a sandbox: runAction with action graph, subcommand index, clear and dryRun deletes runtime/graph-cache.json, and config set of a key of the user with dryRun stores the value. The check for a preview asks for the project files a command writes, and these are left out there on purpose, because an older pm may change them in a pinned project. telemetry clear and flush read no dryRun either. Found by the review of pm-flat-read-parameters."
+type: Issue
+status: open
+priority: 2
+tags[3]: agent-ux,"area:mcp","area:sdk"
+created_at: "2026-12-31T13:15:06.382Z"
+updated_at: "2026-12-31T13:15:06.382Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "A preview of config for a key of the user, of telemetry clear and flush and of graph index with clear or rebuild changes nothing and is refused with preview_not_available, over the SDK, the MCP server and the command line; the check of the version pin stays as it is; a spec tries each of them"
+parent: pm-5k4v
+risk: low
+confidence: high
+severity: medium
+repro_steps: "Call runAction with action graph, subcommand index and options clear and dryRun in a tracker with a graph cache"
+expected_result: "A refusal, and the cache is still there"
+actual_result: The cache is deleted
+affected_version: 2026.12.31
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-flat-read-parameters,discovered_from,"2026-12-31T13:15:06.382Z","harness:claude-code","cli:create:dep",detected
+body: ""

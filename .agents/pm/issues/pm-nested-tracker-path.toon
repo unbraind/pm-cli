@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[4]: agent-ux,"area:mcp","area:sdk",data-loss
 created_at: "2026-12-31T12:11:34.421Z"
-updated_at: "2026-12-31T12:49:34.832Z"
+updated_at: "2026-12-31T13:15:18.077Z"
 closed_at: "2026-12-31T12:49:34.173Z"
 completed_at: "2026-12-31T12:49:34.173Z"
 author: "harness:claude-code"
@@ -17,15 +17,16 @@ risk: medium
 confidence: high
 severity: high
 repro_steps: "Create two trackers A and B and call runAction with action list, path A and options.path B"
-resolution: "The runner compares the tracker that path or cwd below options select with the one of the call, for every native action but create, update and events, which read their options themselves"
+resolution: "Before a native action runs, the tracker that path or cwd below its options lead to is compared with the one of the call. Another project's tracker refuses the call; a place without a tracker, and a field of the project with that name, do not. init and events read their options themselves, and the report of merge its cwd"
 expected_result: No call reads or changes another tracker than the one it names
-actual_result: "Every native action refuses such a call, and both trackers of the spec stay as they were"
+actual_result: "Every other native action refuses such a call over the SDK and the MCP server, and both trackers of the spec stay as they were"
 affected_version: 2026.12.31
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-flat-read-parameters,discovered_from,"2026-12-31T12:11:34.421Z","harness:claude-code","cli:create:dep",detected
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-12-31T12:29:02.572Z","harness:claude-code","Decision: refuse, not follow. A path below options that decided the tracker would give one call two places to select it, and the extensions of the call are already activated for the first. No action has a path or cwd option of its own, so the rule needs no list of exceptions; create and update keep judging their options themselves, because a project can have a field called path, and the options of a package command belong to its package. A value that leads to the tracker of the call anyway, in whatever spelling, stays allowed, as such calls work today."
   "2026-12-31T12:49:29.338Z","harness:claude-code","Two handlers honour a place below options and keep it: events reads the tracker its options name, and the report of merge the repository of their cwd."
+  "2026-12-31T13:15:18.077Z","harness:claude-code","Changed after the last review: the check refuses only the tracker of another project. A list can filter by a field called cwd or path, and init finds its folder in several options, so refusing whatever differs broke calls that work. create and update are judged as well now, because a tool of the MCP server only warns about an option it does not know."
 files[3]{path,scope}:
   src/sdk/runtime.ts,project
   src/sdk/runtime/tracker-admission.ts,project

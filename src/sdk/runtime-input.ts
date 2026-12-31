@@ -653,8 +653,8 @@ export function normalizeMcpOptionsArrays(
  * `dry_run` was dropped, and the call wrote (pm-flat-preview-writes). Of two
  * contradicting answers the one that writes nothing counts.
  */
-function asksForPreview(args: Readonly<Record<string, unknown>>, nested: Readonly<Record<string, unknown>>): boolean {
-  return [args, nested].some((source) => ["dryRun", "dry_run"].some((key) => source[key] !== undefined && source[key] !== null && source[key] !== false && source[key] !== "false"));
+export function asksForPreview(args: Readonly<Record<string, unknown>>): boolean {
+  return [args, asRecordClone(args.options)].some((source) => ["dryRun", "dry_run"].some((key) => source[key] !== undefined && source[key] !== null && source[key] !== false && source[key] !== "false"));
 }
 
 /**
@@ -667,13 +667,10 @@ export function optionsOverArguments(args: Readonly<Record<string, unknown>>, op
   return { ...args, ...options, ...Object.fromEntries(undefinedKeys.map((key) => [key, args[key]])) };
 }
 
-/**
- * Give a native action the preview the caller asked for, whether or not its
- * contract publishes one. A command without a preview then refuses the call
- * where it would write, instead of dropping the request, and a read is its own.
- */
-function withRequestedPreview(isNative: boolean, args: Record<string, unknown>, options: Record<string, unknown>): Record<string, unknown> {
-  return isNative && asksForPreview(args, asRecordClone(args.options)) ? { ...options, dryRun: true } : options;
+/** Give the handler the preview the caller asked for, where the contract of the action publishes one. */
+function withRequestedPreview(isNative: boolean, action: string | undefined, args: Record<string, unknown>, options: Record<string, unknown>): Record<string, unknown> {
+  const isPublished = isNative && action !== undefined && Object.hasOwn(PM_TOOL_ACTION_PARAMETER_CONTRACTS, action) && PM_TOOL_ACTION_PARAMETER_CONTRACTS[action as PmToolAction].optional?.includes("dryRun") === true;
+  return isPublished && asksForPreview(args) ? { ...options, dryRun: true } : options;
 }
 
 /** Resolve the explicit or lifecycle-assignee author accepted by MCP actions. */
@@ -843,7 +840,7 @@ export function optionsWithAuthor(
   const options = foldAnnotationTextOperand(
     action,
     args,
-    withRequestedPreview(nativeAction, args, camelCaseDeclaredOptions(
+    withRequestedPreview(nativeAction, action, args, camelCaseDeclaredOptions(
       action,
       normalizedActionOptions(args, action, hoistedTopLevel, baseOptions, nativeAction),
     )),

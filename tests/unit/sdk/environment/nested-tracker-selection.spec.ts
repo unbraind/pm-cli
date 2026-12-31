@@ -3,11 +3,12 @@
  * options, path and cwd had no effect, so a delete that named one tracker
  * deleted in another.
  */
-import { mkdir, readdir, symlink } from "node:fs/promises";
+import { mkdir, readdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SDK_ACTION_HANDLERS } from "../../../../src/sdk/runtime/actions.js";
 import { PmClient } from "../../../../src/sdk/index.js";
+import { markMcpMutationTransportInput } from "../../../../src/sdk/runtime-input.js";
 import { runAction } from "../../../../src/sdk/runtime.js";
 import { withTempDir } from "../../../helpers/temp.js";
 
@@ -38,14 +39,26 @@ describe("a tracker named below options (pm-nested-tracker-path)", () => {
       const before = await Promise.all([here, there].map(({ pmRoot }) => recorded(pmRoot)));
       for (const action of Object.keys(SDK_ACTION_HANDLERS)) {
         for (const options of [{ path: there.pmRoot }, { cwd: there.cwd }]) {
-          // These two read the place their options name.
-          if (action === "events" || (action === "merge" && "cwd" in options)) continue;
-          const call = runAction({ action, id: "t-one", noExtensions: true, cwd: here.cwd, options } as never);
-          if (action === "create" || action === "update") await expect(call, action).rejects.toMatchObject({ context: { changed: false } });
-          else await expect(call, action).rejects.toMatchObject({ exitCode: 2, context: { reason: "tracker_selection_misplaced", field: `options.${Object.keys(options)[0]}` } });
+          // These read the place their options name.
+          if (["events", "init"].includes(action)) continue;
+          const call = { action, id: "t-one", noExtensions: true, cwd: here.cwd, options };
+          if (["create", "update", "update-many", "close-many"].includes(action)) await expect(runAction(call as never), action).rejects.toMatchObject({ exitCode: 2 });
+          // A tool of the MCP server only warns about an option it does not know.
+          if (["update-many", "close-many"].includes(action)) continue;
+          await expect(runAction(markMcpMutationTransportInput({ ...call }) as never), action).rejects.toMatchObject({ exitCode: 2, context: { reason: "tracker_selection_misplaced", field: `options.${Object.keys(options)[0]}` } });
         }
       }
       expect(await Promise.all([here, there].map(({ pmRoot }) => recorded(pmRoot)))).toEqual(before);
+    });
+  });
+
+  it("lets the options of a call hold a field of the project, and a place without a tracker", async () => {
+    await withTwoTrackers(async ({ here, there }) => {
+      const list = async (options: Record<string, unknown>): Promise<unknown> => ((await runAction({ action: "list", noExtensions: true, cwd: here.cwd, options } as never)) as { total: number }).total;
+      for (const options of [{ path: "src/file.ts" }, { cwd: "/nowhere" }]) expect(await list(options), JSON.stringify(options)).toBe(1);
+      await writeFile(path.join(here.pmRoot, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "cwd", type: "string", commands: ["list", "create", "update"] }] }));
+      expect(await list({ cwd: there.cwd })).toBe(0);
+      await expect(list({ path: there.pmRoot })).rejects.toMatchObject({ context: { reason: "tracker_selection_misplaced" } });
     });
   });
 

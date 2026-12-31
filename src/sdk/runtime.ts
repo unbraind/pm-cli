@@ -36,7 +36,8 @@ import type { GlobalOptions } from "../core/shared/command-types.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { asRecordClone, bindToReceiver } from "../core/shared/primitives.js";
-import { HOISTED_ACTION_OPTION_KEYS, isRuntimeRecord, lifecycleAliasOptions, readDispatchSubcommand } from "./runtime-input.js";
+import {
+  asksForPreview, HOISTED_ACTION_OPTION_KEYS, isRuntimeRecord, lifecycleAliasOptions, readDispatchSubcommand } from "./runtime-input.js";
 import { assertMutationOptionBag } from "./runtime/mutation-value-validation.js";
 export { withCliMutationInput, withLiteralMutationInput } from "./lifecycle/cli-input.js";
 import { createAsyncReadWriteGate } from "../core/shared/serial-queue.js";
@@ -3442,10 +3443,6 @@ async function runProtectedAction(args: PmActionInput): Promise<unknown> {
   // pins process.cwd() (inside the serialized slot) for the built-in handler.
   const explicitCwd = readString(resolved.args, "cwd");
   const resolutionCwd = explicitCwd === undefined ? process.cwd() : path.resolve(explicitCwd);
-  // A package command has options of its own names.
-  if (getOwnHandler(SDK_ACTION_HANDLERS, resolved.action) !== undefined) {
-    assertTrackerIsSelected(resolved.action, resolved.args, { cwd: resolutionCwd, path: global.path });
-  }
   if (resolved.action === "init") {
     (global as GlobalOptions & { [key: symbol]: unknown })[
       INIT_INVOCATION_CWD
@@ -3581,9 +3578,12 @@ async function admitNativeAction(action: string, args: Record<string, unknown>, 
   }
 }
 
-/** Refuse a preview that the handler would answer with a write. The check is loaded only for a call that asks for one. */
+/**
+ * Refuse a preview that the handler would answer with a write to the project, also where the action publishes none. The
+ * options do not say that one was asked for then, because a project can have a field of that name.
+ */
 async function admitNativePreview(action: string, args: Record<string, unknown>, options: Record<string, unknown>): Promise<void> {
-  if (options.dryRun !== true) return;
+  if (!asksForPreview(args)) return;
   const { assertPreviewIsHonoured } = await import("./runtime/preview-admission.js");
   assertPreviewIsHonoured(action, { args, options });
 }
@@ -3604,6 +3604,8 @@ async function dispatchAction(
   // An agent reads an MCP answer; every other caller of the dispatcher is a program, whose reads are not cut unasked.
   if (!isMcpMutationTransportInput(args)) Reflect.set(options, READ_CALLED_BY_PROGRAM, true);
   if (handler !== undefined) await admitNativeAction(action, args, options, global.path);
+  // Judged from the folder the request named. A package command has options of its own names.
+  if (handler !== undefined) await assertTrackerIsSelected(action, args, { cwd: readString(args, "cwd") ?? process.cwd(), path: global.path });
   const extensionCommand = handler ? undefined : resolveActiveExtensionActionCommand(action, activeExtensions);
   const readCommand = extensionCommand === undefined ? action : `extension:${extensionCommand}`;
   validateReadOutputOptions(readCommand, lifecycleReadOutputOptions(action, args, options));

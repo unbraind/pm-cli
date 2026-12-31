@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[4]: agent-ux,"area:mcp",contracts,parity
 created_at: "2026-12-31T11:52:20.779Z"
-updated_at: "2026-12-31T12:49:32.528Z"
+updated_at: "2026-12-31T13:15:18.755Z"
 closed_at: "2026-12-31T12:14:02.961Z"
 completed_at: "2026-12-31T12:14:02.961Z"
 author: "harness:claude-code"
@@ -21,10 +21,11 @@ resolution: "The parameters of activity, aggregate, contracts, deps, duplicates,
 expected_result: Every declared parameter has the same effect flat and below options
 actual_result: "Both forms give the same bytes over the real MCP transport for each action tried, and pm_validate with counts 1019 bytes where the published build gives 9472"
 affected_version: 2026.12.31
-comments[3]{created_at,author,text}:
+comments[4]{created_at,author,text}:
   "2026-12-31T11:53:40.596Z","harness:claude-code","Measured over the real MCP transport with the full profile, published 2026.12.31 against this branch, each call once flat and once below options. Published: 1114 and 454 bytes for history with a limit of 1, 272 and 606 for stats by priority, 513 and 545 for deps as a graph, 9472 bytes for pm_validate with checkMetadata and counts. Here both forms give the same bytes in every case, and pm_validate 1019. The handlers of the nine actions read nothing but options, so the values join them in the one place where the other reads already do; actions that write stay with pm-yjjo4l, because their admission, synonyms and handlers each read the raw call. A spec names the 39 actions that still drop a declared parameter, and an action may only leave that list."
   "2026-12-31T12:11:36.239Z","harness:claude-code","Accepted from the Codex review: a preview beside a parameter that makes a read write (observe of stats, refreshVectors of health) is refused in every spelling, where the flat observation would have been stored; field of history takes the list its schema declares; contractAction and activeOnly reach the contracts handler; a numeric priority filters, which list and aggregate refused in the published build although their schemas allow it; an explicit undefined below options removes no flat value in graph, events and the other handlers that join both themselves; the warning knows the snake_case output controls. Not part of it: a tracker path below options (pm-nested-tracker-path), and parameters without an effect in any form (pm-yjjo4l)."
   "2026-12-31T12:49:28.645Z","harness:claude-code","After the final review and an independent reproduction on the pull request: a preview is asked of every native action now, not only of those that publish one, so graph with saveBaseline and a flat dryRun refuses where it would have stored a baseline. Admission and handlers join the call and its options in one function, so a pinned project refuses the flat saveBaseline beside an explicit undefined as well; the preview is judged after the output mode is resolved. HistoryCommandOptions.field keeps its type, because wrappers read it."
+  "2026-12-31T13:15:18.754Z","harness:claude-code","Changed after the last review: the wish for a preview is judged beside the options and no longer written into them, because a project can have a field called dry_run, and the preview policies of the identity vocabulary stay available. Settings of the user, telemetry and the graph cache are not covered (pm-preview-outside-tracker)."
 files[16]{path,scope}:
   eslint-suppressions.json,project
   sdk/public-surface.json,project
