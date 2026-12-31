@@ -111,8 +111,8 @@ describe("the reads that take their parameters from options (pm-flat-read-parame
       }
       // So does every other call that writes and publishes no preview.
       const id = createTestItemId(context, { title: "Unchanged" });
-      for (const write of [{ action: "graph", subcommand: "audit", saveBaseline: true }, { action: "graph", subcommand: "audit", saveBaseline: true, options: { dry_run: "true" } }, { action: "comments", id, add: "Not stored" }, { action: "claim", id }]) {
-        await expect(runAction({ ...write, dryRun: true, path: context.pmPath, noExtensions: true } as never), write.action).rejects.toMatchObject({ context: { reason: "preview_not_available" } });
+      for (const write of [{ action: "graph", subcommand: "audit", saveBaseline: true }, { action: "graph", subcommand: "audit", saveBaseline: true, options: { dry_run: "true" } }, { action: "comments", id, add: "Not stored" }, { action: "claim", id }, { action: "release", id }]) {
+        for (const dryRun of [true, "true"]) await expect(runAction({ ...write, dryRun, path: context.pmPath, noExtensions: true } as never), write.action).rejects.toMatchObject({ context: { reason: "preview_not_available" } });
       }
       expect(await runAction({ action: "comments", id, dryRun: true, path: context.pmPath, noExtensions: true } as never)).toMatchObject({ comments: [] });
       // The vocabulary of agent identities has a preview of its own, and neither a field called dry_run nor its text asks for one.

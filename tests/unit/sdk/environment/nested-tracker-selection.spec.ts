@@ -92,6 +92,17 @@ describe("a tracker named below options (pm-nested-tracker-path)", () => {
       expect(await read()).toMatchObject({ cwd: "target" });
       await client.run("start-task", { id: "t-one", options: { cwd: there.cwd } } as never);
       expect(await read()).toMatchObject({ cwd: there.cwd });
+      // A claim takes a field only when it starts the item as well, and a release only when it pauses it.
+      const misplaced = { context: { reason: "tracker_selection_misplaced" } };
+      for (const action of ["release", "claim", "close-task"]) await expect(client.run(action, { id: "t-one", options: { cwd: there.cwd } } as never), action).rejects.toMatchObject(misplaced);
+      await client.run("release", { id: "t-one", options: { pause: true, cwd: "paused" } } as never);
+      await client.run("claim", { id: "t-one", options: { start: true, cwd: there.cwd } } as never);
+      expect(await read()).toMatchObject({ cwd: there.cwd, status: "in_progress" });
+      // Beside a field called path, the folder is judged by itself.
+      await writeFile(path.join(here.pmRoot, "schema", "fields.json"), JSON.stringify({ fields: [{ key: "path", type: "string", commands: ["update"] }] }));
+      const call = markMcpMutationTransportInput({ action: "update", id: "t-one", noExtensions: true, cwd: here.cwd, options: { cwd: there.cwd, path: "src/file.ts", title: "Changed" } });
+      await expect(runAction(call as never)).rejects.toMatchObject({ context: { ...misplaced.context, field: "options.cwd" } });
+      expect(await read()).toMatchObject({ title: "here" });
     });
   });
 
