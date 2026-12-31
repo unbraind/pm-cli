@@ -108,6 +108,7 @@ try {
     }
   }
 } finally {
-  await rm(tempRoot, { recursive: true, force: true });
+  // A detached worker of a command can still write a lock while the folder goes.
+  await rm(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   releaseCleanup();
 }

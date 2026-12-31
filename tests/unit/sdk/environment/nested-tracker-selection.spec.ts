@@ -95,6 +95,7 @@ describe("a tracker named below options (pm-nested-tracker-path)", () => {
       // A claim takes a field only when it starts the item as well, and a release only when it pauses it.
       const misplaced = { context: { reason: "tracker_selection_misplaced" } };
       for (const action of ["release", "claim", "close-task"]) await expect(client.run(action, { id: "t-one", options: { cwd: there.cwd } } as never), action).rejects.toMatchObject(misplaced);
+      await expect(client.run("claim", { options: { next: true, start: true, cwd: there.cwd } } as never)).rejects.toMatchObject(misplaced);
       await client.run("release", { id: "t-one", options: { pause: true, cwd: "paused" } } as never);
       await client.run("claim", { id: "t-one", options: { start: true, cwd: there.cwd } } as never);
       expect(await read()).toMatchObject({ cwd: there.cwd, status: "in_progress" });
@@ -114,7 +115,7 @@ describe("a tracker named below options (pm-nested-tracker-path)", () => {
       // A report names the moment it was made.
       vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
       expect(await merge({ subcommand: "report", options: { cwd: there.cwd } })).toEqual(await merge({ subcommand: "report", cwd: there.cwd }));
-      await expect(merge({ subcommand: "report", options: { path: there.pmRoot } })).rejects.toMatchObject(misplaced);
+      for (const options of [{ path: there.pmRoot }, { cwd: there.cwd, path: ".agents/pm" }]) await expect(merge({ subcommand: "report", options }), JSON.stringify(options)).rejects.toMatchObject(misplaced);
       await expect(merge({ subcommand: "install", options: { cwd: there.cwd } })).rejects.toMatchObject(misplaced);
       // Beside a path the folder says nothing, so the report covers the tracker of the call.
       expect(await merge({ subcommand: "report", path: here.pmRoot, options: { cwd: there.cwd } })).toEqual(await merge({ subcommand: "report", path: here.pmRoot }));

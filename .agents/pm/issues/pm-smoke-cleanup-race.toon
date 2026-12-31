@@ -1,0 +1,41 @@
+id: pm-smoke-cleanup-race
+title: The plugin smoke gate fails when a worker still writes a lock while its folder is removed
+description: "Seen on 2026-12-31 in job 164090060262 (Gates (smokes) of PR 1954): tests/acceptance/plugin-cache-smoke.mjs passed all its checks and then failed with ENOTEMPTY for .pm-global/locks, because a detached worker of the last command wrote into the folder while it was removed. The MCP harness for the plugin smokes removes its folder the same way. pm-i2xg and pm-c61g fixed the same race in other scripts."
+type: Issue
+status: closed
+priority: 2
+tags[4]: ci,flaky,release,smoke
+created_at: "2026-12-31T16:30:01.259Z"
+updated_at: "2026-12-31T16:34:42.280Z"
+closed_at: "2026-12-31T16:30:20.899Z"
+completed_at: "2026-12-31T16:30:20.899Z"
+author: "harness:claude-code"
+estimated_minutes: 20
+acceptance_criteria: Both cleanups retry while a worker still writes; a spec checks the retries of the harness; the smoke passes four times in a row
+parent: pm-u9d0
+risk: low
+confidence: high
+severity: medium
+repro_steps: Run the plugin cache smoke on a loaded runner until a worker outlives the last command
+resolution: "The removal of the folder is repeated up to ten times, 100 ms apart and growing, in the cache smoke and in the MCP harness"
+expected_result: A smoke whose checks passed ends with success
+actual_result: "Four runs in a row pass, and the spec checks the retries"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-c61g,related,"2026-12-31T16:30:01.259Z","harness:claude-code","cli:create:dep",detected
+  pm-i2xg,related,"2026-12-31T16:30:01.259Z","harness:claude-code","cli:create:dep",detected
+files[3]{path,scope}:
+  scripts/plugin-mcp-smoke-harness.mjs,project
+  tests/acceptance/plugin-cache-smoke.mjs,project
+  tests/unit/scripts/plugin-mcp-smoke-harness.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/scripts/plugin-mcp-smoke-harness.spec.ts,project,"harness:claude-code","2026-12-31T16:30:19.504Z",local_mutation,fix/due-today-and-list-cost
+close_reason: Both smoke cleanups retry while a worker still writes
+escape_class: nightly_regression
+gate_evidence:
+  disposition: gate_strengthened
+  owner: pm-smoke-cleanup-race
+  gate_id: plugin-smoke-cleanup
+  negative_control: The spec of the harness fails when the removal asks for no retries
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/scripts/plugin-mcp-smoke-harness.spec.ts
+  hosted_checks[1]: Gates (smokes)
+body: ""

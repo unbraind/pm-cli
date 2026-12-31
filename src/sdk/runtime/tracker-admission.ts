@@ -24,7 +24,8 @@ function readsPlace(action: string, args: Readonly<Record<string, unknown>>, opt
   // `init` finds its folder in several options, and `events` reads the tracker they name.
   if (action === "init" || action === "events") return true;
   const verb = readRuntimeString(options, "subcommand") ?? readRuntimeString(args, "subcommand");
-  return action === "merge" && verb === "report" && selector === "cwd" && readRuntimeString(args, "path") === undefined;
+  // The report covers the repository of a folder, and reads no path beside it.
+  return action === "merge" && verb === "report" && selector === "cwd" && [args, options].every((place) => readRuntimeString(place, "path") === undefined);
 }
 
 /** Whether two paths are one folder on disk, compared in full precision; false when one is missing. */
@@ -57,13 +58,14 @@ const FIELD_COMMANDS: Readonly<Record<string, readonly RuntimeFieldCommand[]>> =
   update: ["update"],
   "update-many": ["update_many", "update", "list"],
 };
-/** The option that lets an action update the item as well, which takes fields then. */
+/** The option that lets an action update the item it names as well, which takes fields then. */
 const UPDATING_OPTION: Readonly<Record<string, string>> = { claim: "start", release: "pause" };
 
 /** The commands whose fields a call takes, none for a call that takes no field. */
 function fieldCommandsOf(action: string, args: Readonly<Record<string, unknown>>, options: Readonly<Record<string, unknown>>): readonly RuntimeFieldCommand[] {
   const updating = UPDATING_OPTION[action];
-  if (updating !== undefined) return (options[updating] ?? args[updating]) === true ? ["update"] : [];
+  // A claim of the next item starts it without an update.
+  if (updating !== undefined) return (options[updating] ?? args[updating]) === true && (options.next ?? args.next) !== true ? ["update"] : [];
   return FIELD_COMMANDS[action] ?? [];
 }
 

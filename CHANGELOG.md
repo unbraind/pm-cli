@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- The plugin smoke gate fails when a worker still writes a lock while its folder is removed ([pm-smoke-cleanup-race](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-smoke-cleanup-race.toon))
 - GH-1955: An empty PM_AUTHOR records unknown instead of the default author of the project ([pm-gh1955](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1955.toon))
 - A tracker path below options is ignored without a word, so close and delete over the SDK or MCP act on another tracker than the call names ([pm-nested-tracker-path](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-nested-tracker-path.toon))
 - Nine read actions ignore every declared parameter that is not below options: history over MCP with a limit of 1 returns ten entries ([pm-flat-read-parameters](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-flat-read-parameters.toon))

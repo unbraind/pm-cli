@@ -283,7 +283,8 @@ export async function startPluginMcpSmoke({
       ]);
       clearTimeout(timeout);
       if (exited) {
-        await rm(tmpRoot, { recursive: true, force: true });
+        // A detached worker of the server can still write a lock while the folder goes.
+        await rm(tmpRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
         releaseCleanup();
         if (stderr.trim()) console.error(stderr.trim());
         return;
