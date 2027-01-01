@@ -515,13 +515,9 @@ export class JsonFileContextSignalStoreAdapter implements ContextSignalStoreAdap
   }
 }
 
-/**
- * Whether stored signals are the ones these items give. A read that writes no cache may have read items the index, and
- * so the cursor, does not know yet, and takes none.
- */
+/** Whether stored signals are the ones these items give. */
 function describesItems(snapshot: ContextSignalSnapshot, options: BuildContextSignalSnapshotOptions, recencyFingerprint: string, itemIds: readonly string[]): boolean {
   return (
-    mayWriteCaches() &&
     snapshot.source_cursor === options.sourceCursor &&
     snapshot.recency_evidence_fingerprint === recencyFingerprint &&
     snapshot.source === options.source &&

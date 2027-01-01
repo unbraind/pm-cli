@@ -13,6 +13,8 @@ import { _testOnly as summarySeams } from "../../../../src/core/history/stream-s
 import { getTestRunRecordPath } from "../../../../src/core/store/paths.js";
 import { runReindex } from "../../../../src/sdk/governance/reindex.js";
 import { listMutationEvents, PmClient, RelationshipEventStore, runWithoutCacheWrites, verifyItemHistories } from "../../../../src/sdk/index.js";
+import { readWorkspaceContextSignals } from "../../../../src/sdk/context-signal-store.js";
+import { recordContextUsageServing } from "../../../../src/sdk/context-usage.js";
 import { readWorkspaceMemory } from "../../../../src/sdk/workspace-memory.js";
 import { clearItemMetadataEnvelopeMemo } from "../../../../src/core/store/item-metadata-cache.js";
 import { createTestItemId } from "../../../helpers/itemFactory.js";
@@ -166,6 +168,31 @@ describe("reads that write no cache", () => {
       expect(quiet.id).toBe(ids[7]);
     });
   }, 120_000);
+
+  it("use what is stored about items that did not change, and name another source for those that did", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Seen", priority: "2" });
+      const ordinary = new PmClient({ pmRoot: context.pmPath });
+      const statusRegistry = resolveRuntimeStatusRegistry(normalizeRuntimeSchemaSettings(undefined));
+      const derived = async () => {
+        const items = await ordinary.listAllItemMetadataLight();
+        const { snapshot, cache_status: signals } = await readWorkspaceContextSignals(items, { pmRoot: context.pmPath, now: "2027-01-01T00:00:00.000Z", statusRegistry } as never);
+        const memory = await readWorkspaceMemory(items, { pmRoot: context.pmPath, minimumItems: 1, now: "2027-01-01T00:00:00.000Z", statusRegistry });
+        return { signals, source: snapshot.source, cursor: snapshot.source_cursor, memory: memory.cache_status, warnings: memory.warnings };
+      };
+      const warm = await derived();
+      expect(warm).toMatchObject({ signals: "rebuilt", source: "derived_index", memory: "rebuilt" });
+      expect(await runWithoutCacheWrites(derived)).toEqual({ ...warm, signals: "fresh", memory: "fresh" });
+      const item = path.join(context.pmPath, "tasks", `${id}.toon`);
+      await writeFile(item, (await readFile(item, "utf8")).replace("priority: 2", "priority: 0"));
+      const quiet = await runWithoutCacheWrites(derived);
+      expect(quiet).toMatchObject({ signals: "rebuilt", source: "scan_fallback", memory: "rebuilt", warnings: ["workspace_memory_stale"] });
+      expect(quiet.cursor).not.toBe(warm.cursor);
+      const serving = { pmRoot: context.pmPath, author: "someone", surface: "next" as const, profile: "balanced", rows: [{ id, rank: 1, included: true }] };
+      expect(await runWithoutCacheWrites(() => recordContextUsageServing(serving))).toBeNull();
+      expect(await recordContextUsageServing(serving)).toMatchObject({ recorded_item_ids: [id] });
+    });
+  }, 60_000);
 
   it("take an index with a damaged list of changes for none", async () => {
     await withTempPmPath(async (context) => {

@@ -18,7 +18,7 @@ import { evictOldestMemoEntries } from "../shared/memo.js";
 import { ownCopy } from "../shared/own-copy.js";
 import { decodeUtf8File, isFileMissingError, writeFileAtomic } from "../fs/fs-utils.js";
 import { acquireLock } from "../lock/lock.js";
-import { mayWriteCaches } from "./cache-write-scope.js";
+import { hasUnpublishedItems, mayWriteCaches, noteUnpublishedItems } from "./cache-write-scope.js";
 import { ITEM_FILE_EXTENSIONS, getItemFormatFromPath } from "./paths.js";
 import {
   rebuildItemMetadataQueryIndex,
@@ -1371,6 +1371,8 @@ export async function readItemMetadataDerivedIndexStateUnder(
   folders: readonly string[] | undefined,
   context: ItemMetadataDerivedIndexReadContext | undefined,
 ): Promise<ItemMetadataDerivedIndexState | null> {
+  // The cursor stands for the published items, and this read already goes by others.
+  if (hasUnpublishedItems(pmRoot)) return null;
   const manifest = await loadDerivedIndexManifest(pmRoot);
   if (manifest === null) return null;
   if (context !== undefined && manifest.context_fingerprint !== computeContextFingerprint(context.preferredFormat, context.typeToFolder, context.schema, resolveActiveExtensionFieldNames())) {
@@ -1828,8 +1830,25 @@ interface FinishedScan {
   incomplete: boolean;
 }
 
-/** Write the cache tiers a finished scan changed, and publish the index when the scan saw the whole tracker. */
+/** Whether the published index has the items as a scan found them. */
+async function isPublished({ pmRoot, contextFingerprint, state, previousEntries, minimumIndexedItems, incomplete }: FinishedScan): Promise<boolean> {
+  return (
+    !incomplete &&
+    !state.misses.metadata &&
+    Object.keys(previousEntries).length === Object.keys(state.newEntries).length &&
+    (await publishedUnderContext(pmRoot, contextFingerprint, { includeCollections: false, minimumIndexedItems }))
+  );
+}
+
+/**
+ * Write the cache tiers a finished scan changed, and publish the index when the scan saw the whole tracker. A read that
+ * writes no cache only remembers, for the reads behind it, that the index has other items.
+ */
 async function keepScanForNextRead(scan: FinishedScan): Promise<void> {
+  if (!mayWriteCaches()) {
+    if (!(await isPublished(scan))) noteUnpublishedItems(scan.pmRoot);
+    return;
+  }
   const { pmRoot, contextFingerprint, folders, directorySignaturesBefore, state, minimumIndexedItems, includeBody, includeCollections } = scan;
   const { existingCache, existingBodyCache, existingCollectionsCache, previousEntries, previousBodies, previousCollections } = scan;
   const directorySignaturesAfter = await readDirectorySignatures(
@@ -2008,13 +2027,11 @@ export async function listSharedDocumentCandidates(
 
   await processCachedDocumentFiles(dirResults, context);
   for (const omission of omissions) appendWarning(warnings, omission);
-  if (mayWriteCaches()) {
-    await keepScanForNextRead({
-      pmRoot, contextFingerprint, folders, directorySignaturesBefore, state, minimumIndexedItems, includeBody, includeCollections,
-      existingCache, existingBodyCache, existingCollectionsCache, previousEntries, previousBodies, previousCollections,
-      incomplete: omissions.length > 0,
-    });
-  }
+  await keepScanForNextRead({
+    pmRoot, contextFingerprint, folders, directorySignaturesBefore, state, minimumIndexedItems, includeBody, includeCollections,
+    existingCache, existingBodyCache, existingCollectionsCache, previousEntries, previousBodies, previousCollections,
+    incomplete: omissions.length > 0,
+  });
 
   return sortedCachedDocumentCandidates(state);
 }

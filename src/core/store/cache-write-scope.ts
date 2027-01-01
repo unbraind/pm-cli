@@ -9,11 +9,18 @@
  * rebuild of an index, leaves the scope and runs as it does without it.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import path from "node:path";
+
+/** What reads inside the scope found out for those that follow them. */
+interface QuietReads {
+  /** Trackers whose items a read found otherwise than the published index has them. */
+  unpublished: Set<string>;
+}
 
 /** The entry points of the SDK are bundles of their own and share this store, like the one of protected trackers. */
-const CACHE_WRITES_OFF_KEY = Symbol.for("@unbrained/pm-cli/cache-writes-off");
-const registry = globalThis as typeof globalThis & { [CACHE_WRITES_OFF_KEY]?: AsyncLocalStorage<true> };
-const cacheWritesOff = (registry[CACHE_WRITES_OFF_KEY] ??= new AsyncLocalStorage<true>());
+const QUIET_READS_KEY = Symbol.for("@unbrained/pm-cli/quiet-reads");
+const registry = globalThis as typeof globalThis & { [QUIET_READS_KEY]?: AsyncLocalStorage<QuietReads> };
+const quietReads = (registry[QUIET_READS_KEY] ??= new AsyncLocalStorage<QuietReads>());
 
 /**
  * Run reads that leave the tracker exactly as it is: no cache is written,
@@ -22,15 +29,25 @@ const cacheWritesOff = (registry[CACHE_WRITES_OFF_KEY] ??= new AsyncLocalStorage
  * item files each time.
  */
 export function runWithoutCacheWrites<T>(run: () => T): T {
-  return cacheWritesOff.run(true, run);
+  return quietReads.run(quietReads.getStore() ?? { unpublished: new Set() }, run);
 }
 
 /** Run work that was asked to write, such as a mutation, a reindex or a rebuild, outside the scope of its caller. */
 export function runWithCacheWrites<T>(run: () => T): T {
-  return cacheWritesOff.exit(run);
+  return quietReads.exit(run);
 }
 
 /** Whether a read may keep what it derived for the next one. */
 export function mayWriteCaches(): boolean {
-  return cacheWritesOff.getStore() !== true;
+  return quietReads.getStore() === undefined;
+}
+
+/** Remember that a read saw items the published index does not have like that. Any other read would publish them. */
+export function noteUnpublishedItems(pmRoot: string): void {
+  quietReads.getStore()?.unpublished.add(path.resolve(pmRoot));
+}
+
+/** Whether the published index, and so its cursor, describes other items than a read before this one returned. */
+export function hasUnpublishedItems(pmRoot: string): boolean {
+  return quietReads.getStore()?.unpublished.has(path.resolve(pmRoot)) === true;
 }

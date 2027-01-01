@@ -238,6 +238,31 @@ describe("verification of many item histories", () => {
     });
   }, 60_000);
 
+  it("looks a requested item up again while a writer gives it another type", async () => {
+    await withTempPmPath(async (context) => {
+      const [id, other] = [await seed(context, "Typed"), await seed(context, "Untouched")];
+      const [item, moved] = [itemOf(context, id), path.join(context.pmPath, "issues", `${id}.toon`)];
+      const text = await readFile(item, "utf8");
+      const verify = () => verifyItemHistories(context.pmPath, { ids: [id, other] });
+      await mkdir(path.join(context.pmPath, "locks"), { recursive: true });
+      // The new file is there, the old one is not gone yet.
+      const release = await acquireLock(context.pmPath, id, 60, "writer", false, false, 0);
+      await writeFile(moved, text);
+      const verifying = verify();
+      setTimeout(() => void rm(moved).then(release), 120);
+      expect(await verifying).toMatchObject({ ok: true, checked: 2 });
+      // Twice for good is an item nobody can tell apart, and the other one keeps its verdict.
+      await writeFile(moved, text);
+      expect(await verify()).toMatchObject({ ok: false, checked: 1, findings: [{ id, code: "item_unreadable" }] });
+      expect(codesOf(await verifyItemHistories(context.pmPath, { ids: ["a/b"] }))).toEqual(["pm-a/b:item_missing"]);
+      await rm(moved);
+      // A writer that only holds the lock does not make an intact pair doubtful.
+      const held = await acquireLock(context.pmPath, id, 60, "writer", false, false, 0);
+      expect(await verify()).toMatchObject({ ok: true, checked: 2 });
+      await held();
+    });
+  }, 60_000);
+
   it("waits for a writer of the item instead of reporting its half-written state", async () => {
     await withTempPmPath(async (context) => {
       const id = await seed(context, "Busy");

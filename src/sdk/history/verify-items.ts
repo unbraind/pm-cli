@@ -15,10 +15,11 @@ import { readHistoryEntries } from "../../core/history/read.js";
 import { HistoryVerificationReceipts } from "../../core/history/verification-receipts.js";
 import { normalizeItemId } from "../../core/item/id.js";
 import { parseItemDocument, withResolvedItemSchema, type ItemDocumentFormatOptions } from "../../core/item/item-format.js";
+import { PmCliError } from "../../core/shared/errors.js";
 import { toErrorMessage } from "../../core/shared/primitives.js";
 import { runWithoutCacheWrites } from "../../core/store/cache-write-scope.js";
 import { digestItemFile, listSharedDocumentCandidates } from "../../core/store/item-metadata-cache.js";
-import { locateExactItem, locateItem } from "../../core/store/item-store.js";
+import { locateExactItem, locateItem, type LocatedItem } from "../../core/store/item-store.js";
 import { isSingleFileItemId } from "../../core/store/paths.js";
 import { readSettings } from "../../core/store/settings.js";
 import { resolveTrackerReadScope, type TrackerReadScope } from "../../core/store/tracker-read-scope.js";
@@ -181,7 +182,7 @@ async function settleItemHistory(id: string, historyPath: string, item: Selected
     return examineItemHistory(id, historyPath, current);
   };
   // One item that stays busy says nothing about the others.
-  return readBetweenWrites({ pmRoot: run.pmRoot, lockId: id, file: historyPath, waitMs: run.waitMs }, settle).catch((error: unknown): ItemHistoryFinding => ({ id, path: trackerPath(run, item.file), code: "item_busy", errors: [toErrorMessage(error)] }));
+  return readBetweenWrites({ pmRoot: run.pmRoot, lockId: id, file: historyPath, waitMs: run.waitMs }, settle).catch((error: unknown) => describeUnsettled(id, trackerPath(run, item.file), error));
 }
 
 /** Verify one item, and say whether any part of its history had to be replayed. */
@@ -202,17 +203,39 @@ async function verifySelectedItem(item: SelectedItem, run: VerificationRun): Pro
   return { finding: proof.isProven ? undefined : await settleItemHistory(id, historyPath, item, run), isReplayed: proof.isReplayed };
 }
 
+/** Say why an item stayed out of reach, by what the last look at it ended with. */
+function describeUnsettled(id: string, place: string, error: unknown): ItemHistoryFinding {
+  const isBusy = error instanceof PmCliError && error.code === "lock_conflict";
+  return { id, path: place, code: isBusy ? "item_busy" : "item_unreadable", errors: [toErrorMessage(error)] };
+}
+
+/**
+ * Look a requested item up. A writer that gives an item another type stores it in the new folder before it leaves the
+ * old one, so an item that is found twice or not at all is looked up again without a writer.
+ */
+async function findRequestedItem(requested: string, run: VerificationRun): Promise<LocatedItem | ItemHistoryFinding> {
+  const { idPrefix, preferredFormat, typeToFolder } = run.scope;
+  const lookUp = (): Promise<LocatedItem | null> => locateItem(run.pmRoot, requested, idPrefix, preferredFormat, typeToFolder);
+  const found = await lookUp().catch(() => null);
+  if (found !== null) return found;
+  const id = normalizeItemId(requested, idPrefix);
+  if (!isSingleFileItemId(id)) return missingItem(id);
+  const historyPath = path.join(run.pmRoot, "history", `${id}.jsonl`);
+  try {
+    return (await readBetweenWrites({ pmRoot: run.pmRoot, lockId: id, file: historyPath, waitMs: run.waitMs }, lookUp)) ?? missingItem(id);
+  } catch (error: unknown) {
+    return describeUnsettled(id, `history/${id}.jsonl`, error);
+  }
+}
+
 /** Find the requested items as every lookup of an item does, and report each id that names none. */
 async function selectRequestedItems(ids: readonly string[], run: VerificationRun): Promise<{ selected: SelectedItem[]; findings: ItemHistoryFinding[] }> {
-  const { idPrefix, preferredFormat, typeToFolder } = run.scope;
   const selected = new Map<string, SelectedItem>();
   const findings = new Map<string, ItemHistoryFinding>();
   for (const requested of new Set(ids)) {
-    const located = await locateItem(run.pmRoot, requested, idPrefix, preferredFormat, typeToFolder);
-    if (located === null) {
-      const id = normalizeItemId(requested, idPrefix);
-      findings.set(id, missingItem(id));
-    } else selected.set(located.id, { requestedId: located.id, file: located.itemPath, format: located.item_format });
+    const found = await findRequestedItem(requested, run);
+    if ("code" in found) findings.set(found.id!, found);
+    else selected.set(found.id, { requestedId: found.id, file: found.itemPath, format: found.item_format });
   }
   return { selected: [...selected.values()], findings: [...findings.values()] };
 }

@@ -335,11 +335,11 @@ export async function runRestore(
   options: RestoreCommandOptions,
   global: GlobalOptions,
 ): Promise<RestoreResult> {
-  return runWithCacheWrites(() => restoreVersion(id, target, options, global));
+  return runWithCacheWrites(() => runRestoreToVersion(id, target, options, global));
 }
 
 /** Restore one item, or the governed documents, to a recorded version. */
-async function restoreVersion(
+async function runRestoreToVersion(
   id: string,
   target: string,
   options: RestoreCommandOptions,

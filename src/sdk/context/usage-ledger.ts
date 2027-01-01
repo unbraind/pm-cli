@@ -11,7 +11,6 @@ import { lstat, mkdir, open, rename, rm, type FileHandle } from "node:fs/promise
 import path from "node:path";
 import { isFileMissingError } from "../../core/fs/fs-utils.js";
 import { acquireLock } from "../../core/lock/lock.js";
-import { mayWriteCaches } from "../../core/store/cache-write-scope.js";
 import type { ContextUsageEvent, ContextUsageLedgerOptions } from "../context-usage.js";
 
 /** Public storage and sampling ceilings shared by every feedback producer. */
@@ -146,7 +145,6 @@ export async function appendEvents(
   deliveryServeId?: string,
 ): Promise<ContextUsageWriteReceipt> {
   const policy = bounds(options);
-  if (!mayWriteCaches()) return { written_bytes: 0, ledger_bytes: 0, compacted: false, lock_wait_ms: 0 };
   const target = path.join(options.pmRoot, "runtime", "context-usage.jsonl");
   const retainedBytes = Math.floor(policy.maxBytes * CONTEXT_USAGE_LIMITS.retained_byte_fraction);
   const eventLimit = Math.min(CONTEXT_USAGE_LIMITS.max_event_bytes, retainedBytes);

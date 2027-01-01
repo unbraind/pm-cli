@@ -41,8 +41,11 @@ function readerDigest(identity: string | undefined): string | undefined {
 
 /** The credential sources readerIdentityOf consults; process and os in production. */
 export interface ReaderCredentials {
+  /** Effective user id, on POSIX. */
   geteuid?: () => number;
+  /** Effective group id, on POSIX. */
   getegid?: () => number;
+  /** Supplementary group ids, on POSIX. */
   getgroups?: () => number[];
 }
 
@@ -204,7 +207,9 @@ export interface StreamRecordsFormat<Entry> {
 
 /** The records a file held, or why it held none this build can use. */
 export interface StoredStreamRecords<Entry> {
+  /** Whether the file was read, is not there, or holds nothing this build can use. */
   state: "loaded" | "missing" | "invalid";
+  /** The records by stream; none unless they were loaded. */
   streams: Map<string, Entry>;
 }
 
