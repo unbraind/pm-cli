@@ -56,8 +56,8 @@ function optionOfLine(running: Command, spelling: string): Option | undefined {
 
 const isSwitch = (option: Option | undefined): boolean => option !== undefined && !option.required && !option.optional;
 
-/** Whether a letter can stand behind a shared hyphen: a switch, and as the last one also an option that takes the next word. */
-const isMember = (option: Option | undefined, isLast: boolean): boolean => (isLast ? option !== undefined : isSwitch(option));
+/** Whether a letter can stand behind a shared hyphen: a switch, and as the last one also help or an option that takes the next word. */
+const isMember = (option: Option | undefined, letter: string, isLast: boolean): boolean => (isLast ? option !== undefined || letter === "h" : isSwitch(option));
 
 /**
  * Whether Commander reads a word as options of the line, or pm as a request for help. Switches can share a hyphen
@@ -66,7 +66,7 @@ const isMember = (option: Option | undefined, isLast: boolean): boolean => (isLa
 function isRegisteredWord(running: Command, word: string): boolean {
   if (word === "--help" || word === "-h" || optionOfLine(running, word) !== undefined) return true;
   if (word[2] === "=" && !word.startsWith("--")) return optionOfLine(running, word.slice(0, 2)) !== undefined;
-  if (!word.startsWith("--")) return word.length > 2 && [...word.slice(1)].every((letter, index, letters) => letter === "h" || isMember(optionOfLine(running, `-${letter}`), index === letters.length - 1));
+  if (!word.startsWith("--")) return word.length > 2 && [...word.slice(1)].every((letter, index, letters) => isMember(optionOfLine(running, `-${letter}`), letter, index === letters.length - 1));
   const option = word.includes("=") ? optionOfLine(running, word.split("=", 1)[0]!) : undefined;
   return option !== undefined && !isSwitch(option);
 }

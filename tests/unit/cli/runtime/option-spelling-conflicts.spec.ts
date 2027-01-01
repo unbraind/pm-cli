@@ -55,7 +55,7 @@ describe("pm-wlxf8f command option spelling conflicts", () => {
     expect(await read("--threshold", "-5")).toMatchObject({ threshold: "-5" });
     expect(await read("-t--force")).toMatchObject({ t: "--force" });
     await expect(parse(["demo", "--title", "-vs", "closed"], true)).rejects.toThrow("the next word is the option -vs.");
-    for (const word of ["-", "-x", "--unknown", "-sclosed", "-sv"]) expect((await parse(["demo", "--title", word], true)).opts()).toMatchObject({ title: word });
+    for (const word of ["-", "-x", "--unknown", "-sclosed", "-sv", "-hs"]) expect((await parse(["demo", "--title", word], true)).opts()).toMatchObject({ title: word });
   });
 
   it("reads no option from the operands after the terminator (GH-1927)", async () => {
