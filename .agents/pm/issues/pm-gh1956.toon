@@ -2,11 +2,13 @@ id: pm-gh1956
 title: "GH-1956: print one plain value for shell scripts, for example the id of a new item"
 description: "Requested in GH-1956: a shell script or a guide often needs one value of a result, most often the id of a new item, and no output of pm gives it without labels, so every script needs jq or a line of Node. --id-only prints two labelled lines. In seven package guides the reader has to install jq only to use the id that pm just printed."
 type: Issue
-status: open
+status: in_progress
 priority: 2
 tags[5]: agent-ux,"area:cli","gh:1956",output,scripting
 created_at: "2027-01-01T06:32:56.466Z"
-updated_at: "2027-01-01T06:32:56.466Z"
+updated_at: "2027-01-01T08:46:13.897Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#88efc87dbb017ddd85d46e62"
 author: "harness:claude-code"
 estimated_minutes: 150
 acceptance_criteria: "One flag prints the bare values of a field, one row per line, without labels and quotes, for a write and for a list, and nothing else on stdout; An unknown or missing field exits with 2 and prints no value, so a script does not go on with an empty variable; Several fields are separated by a tab, and a value with a line break or a tab cannot be taken for two; A page that leaves rows out says so on stderr with the way to the rest"

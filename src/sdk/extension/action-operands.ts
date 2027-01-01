@@ -96,7 +96,9 @@ export function buildCanonicalExtensionAliases(handlers: readonly OwnedCommand[]
       const [root, ...rest] = commandPathOf(definition.command).split(" ");
       return definition.layer === handler.layer && definition.name === handler.name && [`${root}-${rest.at(-1) ?? root}`, ...rest].join(" ") === alias;
     });
+    // The last handler of a path is the one that runs, so one of another package ends the flattened name.
     if (canonical) aliases.set(alias, commandPathOf(canonical.command));
+    else aliases.delete(alias);
   }
   return aliases;
 }
