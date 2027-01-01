@@ -193,7 +193,15 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     expect(selected("node --test --test-name-pattern=never a.js && sh -c 'node --test b.js'", `${spec(["a.js"])}`)).toBeUndefined();
     // It is the first one that may fail here.
     expect(selected("node --test --test-name-pattern=never a.js || true", spec(["a.js"]))).toBe(0);
-    expect(selected("cd app || exit 1; node --test --test-name-pattern=never a.js", spec(["a.js"]))).toBe(0);
+    // Behind `||` nothing is certain to have run, also not in a group or on the next line.
+    for (const first of ["npm test || (echo retry &&", "npm test ||\n", "cd app || exit 1;"]) expect(selected(`${first} node --test --test-name-pattern=never a.js`, spec(["a.js"])), first).toBeUndefined();
+  });
+
+  it("tells a test file with a blank in its name from a command, and a file that runs its own tests from a filtered run", () => {
+    expect(selected('node --test --test-name-pattern=fixture "my tests/cli--test.test.mjs"', spec(["test/fixture.js"]))).toBe(1);
+    expect(selected('echo "$(node --test --test-name-pattern=report a.mjs)" && node --test --test-name-pattern=missing b.mjs >/dev/null', spec(["report.js"]))).toBeUndefined();
+    // Without `--test` a file can run its tests itself, and this reporter prints no summary of them.
+    expect(selected("node --test --test-name-pattern=missing a.mjs && node --test-reporter=dot b.test.mjs", spec(["a.mjs"]))).toBeUndefined();
   });
 
   it("reads a Windows path and the escapes of TAP", () => {

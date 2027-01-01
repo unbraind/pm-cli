@@ -45,7 +45,7 @@ const isSwitch = (option: Option | undefined): boolean => option !== undefined &
 /** Whether Commander reads a word as options of the line, or pm as a request for help. Switches can share a hyphen (`-vd`). */
 function isRegisteredWord(running: Command, word: string): boolean {
   if (word === "--help" || word === "-h" || optionOfLine(running, word) !== undefined) return true;
-  if (!word.startsWith("--")) return word.length > 2 && [...word.slice(1)].every((letter) => isSwitch(optionOfLine(running, `-${letter}`)));
+  if (!word.startsWith("--")) return word.length > 2 && [...word.slice(1)].every((letter) => letter === "h" || isSwitch(optionOfLine(running, `-${letter}`)));
   const option = word.includes("=") ? optionOfLine(running, word.split("=", 1)[0]!) : undefined;
   return option !== undefined && !isSwitch(option);
 }
@@ -74,15 +74,15 @@ function attachedForm({ long, short }: Option): string {
  * own options out first, so behind `--body --json Bug` the next word would be `Bug`, and one that shares an option with
  * the command below would take a word that only the latter knows as an option.
  */
-export function refuseOptionWithoutValue(running: Command, line: readonly string[], scopeOf: (optionOf: ArgvOptionScope["optionOf"]) => ArgvOptionScope): void {
+export function refuseOptionWithoutValue(running: Command, scopeOf: (optionOf: ArgvOptionScope["optionOf"]) => ArgvOptionScope): void {
   const own = OWN_REFUSALS.get(running);
-  // The refusal of the command sees the last value only.
-  const isOwn = (spelling: string): boolean => own?.has(spelling) === true && line.indexOf(spelling) === line.lastIndexOf(spelling);
+  // The refusal of the command sees only the value that is left: a later one replaces it, and a word the program takes out never gets there.
+  const isOwn = (word: string, spelling: string): boolean => own?.has(spelling) === true && running.getOptionValue(optionOfLine(running, spelling)!.attributeName()) === word;
   const scope = scopeOf((spelling) => {
     const option = optionOfLine(running, spelling);
     return option && { arity: option.required ? "required" : option.optional ? "optional" : "none", key: option.attributeName(), variadic: option.variadic };
   });
-  const missing = findOptionWithoutValue(scope, (word, spelling) => !isOwn(spelling) && (isRegisteredWord(running, word) || isLooseWord(running, word)));
+  const missing = findOptionWithoutValue(scope, (word, spelling) => !isOwn(word, spelling) && (isRegisteredWord(running, word) || isLooseWord(running, word)));
   if (missing === undefined) return;
   const option = optionOfLine(running, missing.spelling)!;
   running.error(`error: option '${option.flags}' argument missing: the next word is the option ${missing.word.split("=", 1)[0]!}. Write ${attachedForm(option)} for a value that is the name of an option.`, { code: "commander.optionMissingArgument" });

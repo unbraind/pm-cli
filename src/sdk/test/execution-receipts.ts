@@ -73,6 +73,9 @@ const NODE_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-r", "--require", "--i
 /** Programs that only print or read the word `--test`. Any other one may run tests with it. */
 const PLAIN_PROGRAMS: ReadonlySet<string | undefined> = new Set(["echo", "printf", "grep", "rg"]);
 
+/** Whether a command only prints or reads its words, and the shell runs nothing to get them. */
+const isPlain = (words: readonly string[]): boolean => PLAIN_PROGRAMS.has(words[0]) && !words.some((word) => /`|\$\(/u.test(word));
+
 /** How the files are named that Node's runner looks for itself. */
 const DISCOVERED_TEST_FILE = /(?:^|\/)(?:test\/(?:.*\/)?[^/]+|test|test-[^/]+|[^/]+[._-]test)\.[cm]?[jt]s$/u;
 
@@ -83,7 +86,7 @@ const SPEC_FILE = /[._-](?:test|spec)\.[cm]?[jt]sx?$/u;
 interface ShellCommand {
   /** Its words without quotes. */
   words: string[];
-  /** Whether it only runs when the one in front of it failed (`||`), so that it may not have run. */
+  /** Whether it stands behind `||`, so that it may not have run. */
   isFallback: boolean;
 }
 
@@ -91,7 +94,7 @@ interface ShellCommand {
 function splitCommands(command: string): ShellCommand[] {
   const commands: ShellCommand[] = [{ words: [], isFallback: false }];
   for (const [token] of command.matchAll(/(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\;&|])+|[;&|\n]+/gsu)) {
-    if (/^[;&|\n]/u.test(token)) commands.push({ words: [], isFallback: token === "||" });
+    if (/^[;&|\n]/u.test(token)) commands.push({ words: [], isFallback: commands.at(-1)!.isFallback || token.includes("||") });
     else commands.at(-1)!.words.push(token.replace(/"((?:\\.|[^"\\])*)"|'([^']*)'|\\(.)/gsu, (_match, double?: string, single?: string, escaped?: string) => double?.replace(/\\(["\\$`])/gu, "$1") ?? single ?? String(escaped)));
   }
   return commands;
@@ -151,13 +154,13 @@ function countPrintedSummaries(words: readonly string[]): number {
 /** Read the runs of a command, one a shell runs for it (`sh -c '…'`) included. */
 function readNodeTestRuns(command: string): NodeTestRuns {
   const runs: NodeTestRuns = { filtered: [], isMixed: false };
-  for (const { words, isFallback } of splitCommands(command).filter(({ words: [program] }) => !PLAIN_PROGRAMS.has(program))) {
+  for (const { words, isFallback } of splitCommands(command).filter((entry) => !isPlain(entry.words))) {
     const run: NameFilteredRun = { patterns: [], files: [], summaries: countPrintedSummaries(words) };
     let previous = "";
     for (const word of words) {
       if (previous === NAME_PATTERN_OPTION) run.patterns.push(...readNamePattern(word));
       else if (word.startsWith(`${NAME_PATTERN_OPTION}=`)) run.patterns.push(...readNamePattern(word.slice(NAME_PATTERN_OPTION.length + 1)));
-      else if (/\s/u.test(word) && word.includes("--test")) {
+      else if (/\s--test/u.test(word)) {
         const nested = readNodeTestRuns(word);
         runs.filtered.push(...nested.filtered);
         runs.isMixed ||= nested.isMixed || isFallback;
@@ -165,7 +168,7 @@ function readNodeTestRuns(command: string): NodeTestRuns {
       previous = word;
     }
     if (run.patterns.length > 0) runs.filtered.push(run);
-    runs.isMixed ||= run.patterns.length > 0 ? isFallback : words.includes("--test");
+    runs.isMixed ||= run.patterns.length > 0 ? isFallback : words.some((word) => word.startsWith("--test"));
   }
   return runs;
 }

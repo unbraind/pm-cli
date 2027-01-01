@@ -6,7 +6,7 @@ status: in_progress
 priority: 1
 tags[4]: agent-ux,evidence-integrity,"gh:1964",linked-tests
 created_at: "2027-01-01T13:31:55.289Z"
-updated_at: "2027-01-01T14:37:40.191Z"
+updated_at: "2027-01-01T15:00:37.301Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#47cd79b910f1f8e516a4cccd"
 author: "harness:claude-code"
@@ -22,9 +22,10 @@ affected_version: 2027.1.1
 component: linked-tests
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1960,recurs_from,"2027-01-01T13:31:55.289Z","harness:claude-code","cli:create:dep",detected
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2027-01-01T13:56:23.782Z","harness:claude-code","The report of several runs holds no mark of which run an entry came from, so a count was a guess. The rule now says at most what is certain: an entry counts as a file without a match when a filtered run names exactly that file, or when every run has a filter and the path fits none of them. Otherwise there is no count and the run keeps its ordinary verdict. A single run is judged as before. The spec drives the real runner with test bodies that leave a mark, so a pass without an executed test would show.\n"
   "2027-01-01T14:37:40.190Z","harness:claude-code","Each attempt to tell runs apart in the combined report failed on another command line, so the rule got smaller: a count is given only when every run of the command has a name filter and no more summaries appear than those runs print. A command with an unfiltered run gets none any more, also `filtered || unfiltered`, where the second may never have started.\n"
+  "2027-01-01T15:00:37.301Z","harness:claude-code","A fourth review. The verdict now takes nothing behind `||` for certain, sees a command inside `$(…)`, a file that runs its tests without `--test`, and a file name that contains a blank and `--test`. The cost is on the safe side: such a command gets no count, and its ordinary verdict stays.\n"
 files[3]{path,scope}:
   src/sdk/test/execution-receipts.ts,project
   tests/integration/test-execution/linked-test-name-filter.integration.spec.ts,project

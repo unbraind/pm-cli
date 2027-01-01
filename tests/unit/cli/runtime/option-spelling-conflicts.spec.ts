@@ -76,19 +76,22 @@ describe("pm-wlxf8f command option spelling conflicts", () => {
       [["--author", "--title", "demo"], "the next word is the option --title. Write --author=<value>"],
       [["demo", "kid", "--title", "--note", "x"], "the next word is the option --note. Write --title=<value>"],
       [["demo", "child", "--note", "-vd"], "the next word is the option -vd. Write --note=<value>"],
+      [["demo", "child", "--note", "-dh"], "the next word is the option -dh. Write --note=<value>"],
     ] as const) await expect(run(...words), words.join(" ")).rejects.toThrow(refusal);
     // `-vx` is no group of switches.
     for (const words of [["demo", "child", "--note", "-vx"], ["demo", "--title", "value", "child"]]) await expect(run(...words), words.join(" ")).resolves.toBeDefined();
   });
 
   it("leaves an option to the refusal of its command, which only sees the last value", async () => {
-    const program = new Command().exitOverride().configureOutput({ writeErr: () => undefined });
+    const program = new Command().exitOverride().configureOutput({ writeErr: () => undefined }).option("--json");
     const note = program.command("note").option("--add <text>").option("--author <name>").option("--file <path>").option("--once").allowExcessArguments(true).action(() => {});
     declareOwnMissingValueRefusal(note, ["--add"]);
     for (const command of [program, note]) captureCommandOptionTokens(command);
     const run = (...words: string[]) => program.parseAsync(["node", "pm", "note", ...words]);
     await expect(run("--add", "--file", "x")).resolves.toBeDefined();
-    await expect(run("--add", "--once", "--add", "x")).rejects.toThrow("the next word is the option --once. Write --add=<value>");
+    for (const later of [["--add", "x"], ["--add=x"]]) await expect(run("--add", "--once", ...later)).rejects.toThrow("the next word is the option --once. Write --add=<value>");
+    // The program takes its own option out, so that the command would get the word behind it.
+    await expect(run("--add", "--json", "x")).rejects.toThrow("the next word is the option --json. Write --add=<value>");
     await expect(run("--author", "--once")).rejects.toThrow("the next word is the option --once. Write --author=<value>");
   });
 

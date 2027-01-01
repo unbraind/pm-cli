@@ -426,7 +426,7 @@ function refuseMissingValuesOfRunningCommand(command: Command, argv: readonly st
   Reflect.set(command, COMMAND_OPERANDS, operands);
   if (isChildNamed(command, operands[0])) return;
   const line = (Reflect.get(commandLineage(command).at(-1)!, COMMAND_OPTION_TOKENS) as string[] | undefined) ?? argv;
-  refuseOptionWithoutValue(command, line, (optionOf) => ({ tokens: line, optionOf, includesLooseFlags: false, negativeNumbersAreValues: readsNegativeNumbers(command) }));
+  refuseOptionWithoutValue(command, (optionOf) => ({ tokens: line, optionOf, includesLooseFlags: false, negativeNumbersAreValues: readsNegativeNumbers(command) }));
 }
 
 /** The options a command registered with Commander, by spelling. */
