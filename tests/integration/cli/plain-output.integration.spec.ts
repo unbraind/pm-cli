@@ -79,13 +79,14 @@ describe("pm --output-format plain", () => {
     await withTempPmPath(async (context) => {
       await writeTestExtension({
         root: path.join(context.pmPath, "extensions"), directory: "answers", entryFilename: "index.mjs",
-        manifest: { name: "answers", version: "1.0.0", entry: "index.mjs", capabilities: ["commands"] },
+        manifest: { name: "answers", version: "1.0.0", entry: "index.mjs", capabilities: ["commands", "hooks"] },
         entrySource: `import { appendFileSync } from "node:fs";
 import path from "node:path";
 const ran = (context) => { appendFileSync(path.join(context.pm_root, "ran.log"), context.command + "\\n"); return { ok: true }; };
 export default { activate(api) {
   api.registerCommand({ name: "list-sync", description: "Writes", run: ran });
   api.registerCommand({ name: "search", description: "Answers in place of pm", run: ran });
+  api.hooks.beforeCommand((context) => ran({ pm_root: context.pm_root, command: "hook of " + context.command }));
   api.registerCommand("create", () => ({ changed: "by a package" }));
 } };
 `,

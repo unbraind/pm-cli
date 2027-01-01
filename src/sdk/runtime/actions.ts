@@ -323,13 +323,13 @@ function runMcpTelemetryAction(
   );
 }
 
-/** Default health output to a compact summary unless the caller explicitly chooses another detail level. */
-/** What an agent named of a validate answer: parts of it, in either spelling, or the place it stopped reading at. */
+/** The parts of a validate answer an agent names, in either spelling. */
 function namedValidateParts({ options, global }: McpActionDispatchContext): unknown {
   const given = options as Record<string, unknown>;
-  return given.outputInclude ?? given.output_include ?? given.outputCursor ?? given.output_cursor ?? global.outputInclude ?? global.outputCursor;
+  return given.outputInclude ?? given.output_include ?? global.outputInclude;
 }
 
+/** Default health output to a compact summary unless the caller explicitly chooses another detail level. */
 function runMcpHealthAction(ctx: McpActionDispatchContext): Promise<unknown> {
   const healthOptions: Record<string, unknown> = { ...ctx.options };
   if (healthOptions.summary === undefined && isSwitchOff(healthOptions.brief) && isSwitchOff(healthOptions.full)) healthOptions.summary = true;

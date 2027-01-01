@@ -48,7 +48,10 @@ describe("admission of plain output", () => {
   it("refuses what it cannot print", () => {
     expect(refusalOf(() => admit("create", ["--output-include", "title"]))).toMatchObject({ code: "plain_field_unknown" });
     expect(refusalOf(() => admit("create", ["--json"]))).toMatchObject({ code: "plain_output_conflict" });
-    expect(refusalOf(() => admit("search", ["x", "--limit", "0"], (leaf) => leaf.option("--limit <n>")))).toMatchObject({ message: "--output-format plain cannot be combined with --limit 0." });
+    const withLimit = (leaf: Command): Command => leaf.option("--limit <n>");
+    for (const limit of ["0", "00"]) expect(refusalOf(() => admit("search", ["x", "--limit", limit], withLimit))).toMatchObject({ message: "--output-format plain cannot be combined with --limit 0." });
+    // It bounds only the rows pm next states beside its recommendation.
+    expect(refusalOf(() => admit("next", ["--limit", "0"], withLimit))).toEqual({});
     for (const command of ["restore", "comments", "validate", "context", "events", "init", "update-many", "listing"]) expect(refusalOf(() => admit(command, []))).toMatchObject({ code: "plain_output_unsupported" });
   });
 

@@ -197,8 +197,10 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
 
   it("gives no count for several runs once any test ran", () => {
     expect(countNameFilteredNodeTests("node --test --test-name-pattern=slow a.test.js && node --test --test-name-pattern=slow b.test.js", "# tests 1\n# skipped 1\n# tests 1\n# skipped 1\n")).toEqual({ selected: 2, executed: 0 });
-    // One run only skipped, the other ran a test: whichever reporter comes first, there is no count.
-    expect(selected("node --test --test-name-pattern=adds a.test.js && node --test --test-name-pattern=adds b.test.js", `ℹ tests 1\\nℹ skipped 1\\n${tap(["adds lists"])}`.replaceAll("\\\\n", "\\n"))).toBeUndefined();
+    // One run only skipped, the other ran a test: whichever report comes first, there is no count.
+    const skipped = ["ℹ tests 1", "ℹ skipped 1", ""].join("\n");
+    expect(countNameFilteredNodeTests("node --test --test-name-pattern=adds a.test.js", skipped)).toEqual({ selected: 1, executed: 0 });
+    expect(selected("node --test --test-name-pattern=adds a.test.js && node --test --test-name-pattern=adds b.test.js", `${skipped}${tap(["adds lists"])}`)).toBeUndefined();
     expect(selected("node --test --test-name-pattern=adds a.test.js && node --test --test-reporter=tap --test-name-pattern=adds b.test.js", `${spec(["adds numbers"])}${tap(["adds lists"])}`)).toBeUndefined();
     expect(selected("node --test --test-name-pattern=adds a.test.js && node --test b.test.js", spec(["adds numbers", "other"]))).toBeUndefined();
     expect(selected("sh -c 'node --test --test-name-pattern=adds a.test.js; node --test b.test.js'", spec(["adds numbers", "other"]))).toBeUndefined();

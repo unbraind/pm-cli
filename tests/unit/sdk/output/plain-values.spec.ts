@@ -24,6 +24,10 @@ describe("plain values", () => {
     expect(renderPlainValues({ items: [{ id: "pm-1", title: "One" }] }, ["item.title", "item.parent"])).toBe("One\t\n");
     expect(renderPlainValues({ items: [{ "item.score": "own", score: 2 }] }, ["item.score", "score"])).toBe("own\t2\n");
     const got = { item: { id: "pm-1", item_hash: "own", "a.b": "dotted" }, item_hash: "revision", claim_state: { claimed: false }, linked: { files: ["a.ts"] } };
+    expect(renderPlainValues(got, ["item.claim_state", "item.linked.files"])).toBe(`{"claimed":false}\ta.ts\n`);
+    // An item without a hash of its own has none to give, and an empty field of a row is not looked for elsewhere.
+    expect(() => renderPlainValues({ item: { id: "pm-1" }, item_hash: "revision" }, ["item.item_hash"])).toThrowError(/has no value/u);
+    expect(renderPlainValues({ items: [{ "item.score": null, score: 2 }] }, ["item.score"])).toBe("\n");
     expect(renderPlainValues(got, ["item_hash", "item.item_hash", "claim_state.claimed", "linked.files", "a.b"])).toBe("revision\town\tfalse\ta.ts\tdotted\n");
   });
 
@@ -34,6 +38,10 @@ describe("plain values", () => {
 
   it("writes no character that steers a terminal", () => {
     expect(renderPlainValues({ item: { title: "a\u001b[31mb\u0007\u009bc" } }, ["title"])).toBe("a\\x1b[31mb\\x07\\x9bc\n");
+    // JSON stays JSON.
+    const nested = { note: "a\u0085b\u001bc" };
+    const cell = renderPlainValues({ item: { nested } }, ["nested"]);
+    expect([cell, JSON.parse(cell)]).toEqual([expect.stringMatching(/^\P{Cc}+\n$/u), nested]);
   });
 
   it("writes a value on one line", () => {
@@ -61,6 +69,9 @@ describe("plain values", () => {
     for (const whole of [null, { id: "pm-1", has_more: true }, { items, has_more: false, total: 7, completeness: { status: "complete" } }]) expect(describeUnprintedRows(whole)).toBeUndefined();
     expect(describeUnprintedRows({ items, has_more: true })).toBe("Plain output: not all rows are printed.");
     expect(describeUnprintedRows({ items, has_more: true, total: 7, next_cursor: "abc" })).toBe("Plain output: not all rows are printed; 7 match. Get the next ones with --after abc.");
-    expect(describeUnprintedRows({ items, has_more: true, completeness: { status: "partial" } })).toBe("Plain output: not all rows are printed.\nPlain output: some items could not be read. pm health --check-only names them.");
+    expect(describeUnprintedRows({ items, has_more: true, completeness: { status: "partial" } })).toBe("Plain output: not all rows are printed.\nPlain output: some items are missing, because they could not be read or have an unknown type. The command names them without --output-format plain.");
+    expect(describeUnprintedRows({ items, has_more: false, completeness: { status: "partial" } })).toMatch(/^Plain output: some items are missing/u);
+    // An offset behind the last row.
+    expect(describeUnprintedRows({ items: [], total: 2, has_more: false })).toBe("Plain output: not all rows are printed; 2 match.");
   });
 });

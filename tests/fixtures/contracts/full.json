@@ -27656,7 +27656,7 @@
       "owned_states": [],
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [
-        "cli/runtime/plain-values.ts"
+        "sdk/output/plain-values.ts"
       ],
       "stability": "provisional"
     },
@@ -27673,7 +27673,7 @@
       "owned_states": [],
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [
-        "cli/runtime/plain-values.ts"
+        "sdk/output/plain-values.ts"
       ],
       "stability": "provisional"
     },

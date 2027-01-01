@@ -72,7 +72,7 @@ pm get "$item" --output-format plain --output-include item_hash
   value keeps an empty cell. `pm get` and `pm next`, which answer with one item, exit
   with `2` when a value is missing, so a script does not go on with an empty variable.
 - A tab, a line break or a carriage return inside a value is written as `\t`, `\n` or
-  `\r`, and any other control character as `\x1b`. A backslash stays as it is, so read a
+  `\r`, and any other control character as `\x` with its two hexadecimal digits. A backslash stays as it is, so read a
   text that has to be restored exactly with `--json`. A list of plain values is joined by
   commas; an object, or a list with one in it, is JSON.
 - Rows that are left out, for example by `--limit`, are announced on stderr with the

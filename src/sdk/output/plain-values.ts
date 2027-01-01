@@ -51,27 +51,39 @@ export function assertItemWriteFields(fields: readonly string[]): void {
 
 const CONTROL_NAMES: Readonly<Record<string, string>> = { "\t": "\\t", "\n": "\\n", "\r": "\\r" };
 
-/** One value as text on one line, without a character that steers a terminal. A list of plain values is joined by commas, anything deeper is JSON. */
+/** Replace the control characters of a text, which end a line or steer a terminal. */
+const withoutControls = (text: string, name: (character: string, code: string) => string): string => text.replace(/\p{Cc}/gu, (character) => name(character, character.charCodeAt(0).toString(16)));
+
+/** One value as text on one line. A list of plain values is joined by commas, anything deeper is JSON. */
 function renderValue(value: unknown): string {
   if (value === undefined || value === null) return "";
-  const text = Array.isArray(value) && value.every((entry) => typeof entry !== "object") ? value.join(",") : typeof value === "object" ? JSON.stringify(value) : String(value);
-  return text.replace(/\p{Cc}/gu, (character) => CONTROL_NAMES[character] ?? `\\x${character.charCodeAt(0).toString(16).padStart(2, "0")}`);
+  // JSON names most control characters itself, and the rest as JSON does.
+  if (typeof value === "object" && !(Array.isArray(value) && value.every((entry) => typeof entry !== "object"))) return withoutControls(JSON.stringify(value), (_character, code) => `\\u${code.padStart(4, "0")}`);
+  return withoutControls(Array.isArray(value) ? value.join(",") : String(value), (character, code) => CONTROL_NAMES[character] ?? `\\x${code.padStart(2, "0")}`);
 }
 
-/** The value at a dotted path of a record's own fields. A field whose name holds a dot goes first. */
-function readField(record: unknown, field: string): unknown {
+/** Find a field of a record by its dotted path, among its own fields only. A name that holds a dot goes first. */
+function findField(record: unknown, field: string): { value: unknown } | undefined {
   if (!isRecord(record)) return undefined;
-  if (Object.hasOwn(record, field)) return record[field];
+  if (Object.hasOwn(record, field)) return { value: record[field] };
   const dot = field.indexOf(".");
-  return dot > 0 && Object.hasOwn(record, field.slice(0, dot)) ? readField(record[field.slice(0, dot)], field.slice(dot + 1)) : undefined;
+  return dot > 0 && Object.hasOwn(record, field.slice(0, dot)) ? findField(record[field.slice(0, dot)], field.slice(dot + 1)) : undefined;
 }
+
+const ITEM_PREFIX = "item.";
 
 /** A field of a row. A search keeps the `item.` in front of a field as part of its name, a list leaves it out. */
-const readRowField = (row: unknown, field: string): unknown => readField(row, field) ?? (field.startsWith("item.") ? readField(row, field.slice("item.".length)) : undefined);
+const readRowField = (row: unknown, field: string): unknown => (findField(row, field) ?? findField(row, field.startsWith(ITEM_PREFIX) ? field.slice(ITEM_PREFIX.length) : ""))?.value;
 
-/** A field of one record: of the item itself behind `item.`, otherwise of what stands beside it, such as `item_hash`, and then of the item. */
+/**
+ * A field of one record. Behind `item.` it is one of the item, or one of the parts `pm get` states beside it,
+ * but never the hash of the revision, which an item can have a field of the same name for. Without it, what
+ * stands beside the item goes first.
+ */
 function readRecordField(beside: Record<string, unknown>, item: unknown, field: string): unknown {
-  return field.startsWith("item.") ? readField(item, field.slice("item.".length)) : readField(beside, field) ?? readField(item, field);
+  if (!field.startsWith(ITEM_PREFIX)) return (findField(beside, field) ?? findField(item, field))?.value;
+  const own = field.slice(ITEM_PREFIX.length);
+  return (findField(item, own) ?? (own === "item_hash" ? undefined : findField(beside, own)))?.value;
 }
 
 const renderRow = (values: readonly unknown[]): string => `${values.map(renderValue).join("\t")}\n`;
@@ -105,10 +117,12 @@ export function renderPlainValues(result: unknown, fields: readonly string[]): s
 /** What a script has to know when the printed rows are not all, for the error stream; undefined when they are. */
 export function describeUnprintedRows(result: unknown): string | undefined {
   if (!isRecord(result) || !Array.isArray(result.items)) return undefined;
-  const { total, has_more: hasMore, next_cursor: cursor, completeness } = result;
+  const { items, total, has_more: hasMore, next_cursor: cursor, completeness } = result;
+  // A last page holds fewer rows than match, but none only when the call looked past them.
+  const leavesOut = hasMore === true || (items.length === 0 && Number(total) > 0);
   const notices = [
-    ...(hasMore === true ? [`not all rows are printed${typeof total === "number" ? `; ${total} match` : ""}.${typeof cursor === "string" ? ` Get the next ones with --after ${cursor}.` : ""}`] : []),
-    ...(isRecord(completeness) && completeness.status === "partial" ? ["some items could not be read. pm health --check-only names them."] : []),
+    ...(leavesOut ? [`not all rows are printed${typeof total === "number" ? `; ${total} match` : ""}.${typeof cursor === "string" ? ` Get the next ones with --after ${cursor}.` : ""}`] : []),
+    ...(isRecord(completeness) && completeness.status === "partial" ? ["some items are missing, because they could not be read or have an unknown type. The command names them without --output-format plain."] : []),
   ];
   return notices.length === 0 ? undefined : notices.map((notice) => `Plain output: ${notice}`).join("\n");
 }

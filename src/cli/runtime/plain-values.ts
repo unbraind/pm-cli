@@ -39,7 +39,7 @@ function admitPlainFields(command: Command, commandPath: string, fields: readonl
   if (!writes && !readsRows && !ITEM_READS.has(commandPath)) throw plainOutputUnsupported(commandPath);
   const shaping = SHAPING_OPTIONS.filter(([key]) => isTyped(command, key)).map(([, flag]) => flag);
   // No row at all is no answer a script could tell from an empty result.
-  if (String(command.opts().limit) === "0") shaping.push("--limit 0");
+  if (readsRows && Number(command.opts().limit) === 0) shaping.push("--limit 0");
   if (shaping.length > 0) throw plainOutputConflict(shaping);
   if (writes) assertItemWriteFields(fields);
   else if (commandPath !== "next") command.setOptionValueWithSource("fields", fields.join(","), "cli");

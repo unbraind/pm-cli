@@ -1338,7 +1338,6 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
         });
 
         // A handler of a package acts on the tracker its SDK is bound to, with the options of the override (pm-vo09ia).
-        if (hasActiveCommandHandler(commandPath)) refusePlainPackageAnswer(globalOptions, commandPath);
         if (hasActiveCommandHandler(commandPath)) admitDispatchedCommand(CLI_VERSION, { command: commandPath, args: commandArgs, options: commandOptions, pmRoot, path: globalOptions.path, packageHandler: { readOnly: declaresReadOnly(commandPath) } });
         const extensionCommandResult = await runActiveCommandHandler({
           command: commandPath,
@@ -1664,9 +1663,9 @@ async function loadRuntimeReadDeclarations(actionCommand: Command): Promise<Awai
   return snapshot;
 }
 
-/** A package answers in a shape of its own, which may lack the item, so plain output is refused before its handler runs. */
+/** A package answers in a shape of its own, which may lack the item, so plain output is refused before a migration, a hook or its handler runs. */
 function refusePlainPackageAnswer(globalOptions: GlobalOptions, commandPath: string): void {
-  if (globalOptions.plainFields !== undefined) throw plainOutputUnsupported(commandPath);
+  if (globalOptions.plainFields !== undefined && hasActiveCommandHandler(commandPath)) throw plainOutputUnsupported(commandPath);
 }
 
 /** Judge `--output-format plain` before any step reads the options. Loaded only for it, so that other commands start as fast as before. */
@@ -1695,6 +1694,7 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     let globalOptions = { ...bootstrapGlobalOptions };
     const fallbackPmRoot = resolvePmRoot(process.cwd(), bootstrapGlobalOptions.path);
     const runtimeExtensions = await loadRuntimeReadDeclarations(actionCommand);
+    refusePlainPackageAnswer(globalOptions, commandPath);
     admitCliReadOutputOptions(commandPath, commandOptions, actionCommand.processedArgs, rawGlobalOptions);
     forwardReadOutputIncludeModes(actionCommand, commandPath, globalOptions, commandOptions);
     // Refuse an unusable guard before the first-use consent prompt can persist its answer (Codex review round 4 of PR #1813).
