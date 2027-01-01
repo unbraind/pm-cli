@@ -8,7 +8,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { scanHistoryDrift, scanItemHistoryDrift } from "../../../../src/core/history/drift-scan.js";
 import { continueHistoryChain, verifyHistoryChainWithVersion } from "../../../../src/core/history/replay.js";
-import { digestStreamBytes, HISTORY_VERIFICATION_RECEIPTS_PATH, matchHistoryVerificationReceipt, type HistoryVerificationReceipt } from "../../../../src/core/history/verification-receipts.js";
+import { digestStreamBytes, HISTORY_VERIFICATION_RECEIPTS_PATH, matchHistoryVerificationReceipt, sealHistoryVerificationReceipt, type HistoryVerificationReceipt } from "../../../../src/core/history/verification-receipts.js";
 import { listAllItemMetadataWithBody } from "../../../../src/core/store/item-store.js";
 import { getHistoryPath } from "../../../../src/core/store/paths.js";
 import type { HistoryEntry } from "../../../../src/types/index.js";
@@ -77,7 +77,7 @@ describe("receipts of history verification", () => {
       expect((await scan(context)).driftedItems).toEqual([]);
       const moved = (await readReceipts(context)).streams[id]!;
       const raw = await readFile(stream);
-      expect(moved).toEqual({ ...first, bytes: raw.length, sha256: digestStreamBytes(raw), after_hash: entriesOf(raw.toString("utf8")).at(-1)!.after_hash });
+      expect(moved).toEqual({ ...first, bytes: raw.length, sha256: digestStreamBytes(raw), after_hash: entriesOf(raw.toString("utf8")).at(-1)!.after_hash, seal: expect.any(String) });
 
       // Hashes inside the prefix are not computed again: bytes vouch for them, which these entries no longer have.
       const entries = entriesOf(raw.toString("utf8"));
@@ -149,17 +149,10 @@ describe("receipts of history verification", () => {
   });
 
   it("covers only complete lines, so that a line the next write continues is replayed", () => {
-    const line = (after: string, extra: object = {}): string => `${JSON.stringify({ after_hash: after, ...extra })}\n`;
-    const [first, second] = [line("a"), line("b", { item_hash_version: 3, hash_algorithm: "sha256" })];
-    const stream = Buffer.from(first + second);
-    const [all, part] = [stream.length, first.length];
-    const of = (bytes: number): HistoryVerificationReceipt => ({ bytes, sha256: digestStreamBytes(stream.subarray(0, bytes)), after_hash: bytes === all ? "b" : "a", item_hash_version: 3, hash_algorithm: "sha256" });
+    const stream = Buffer.from("one\ntwo\n");
+    const of = (bytes: number): HistoryVerificationReceipt => ({ bytes, sha256: digestStreamBytes(stream.subarray(0, bytes)), after_hash: "x", item_hash_version: 3, hash_algorithm: "sha256" });
     const match = (receipt?: HistoryVerificationReceipt) => matchHistoryVerificationReceipt(receipt, stream, digestStreamBytes(stream));
-    expect([match(), match(of(all)), match(of(part)), match(of(part - 1)), match({ ...of(all), bytes: all + 1 }), match({ ...of(part), sha256: "x" }), match({ ...of(all), sha256: "x" })]).toEqual(["none", "all", "prefix", "none", "none", "none", "none"]);
-    // What a receipt says about the last record has to be true as well.
-    for (const wrong of [{ after_hash: "" }, { item_hash_version: 2 as const }, { hash_algorithm: "sha512" as const }]) expect(match({ ...of(all), ...wrong }), JSON.stringify(wrong)).toBe("none");
-    const text = Buffer.from("no record\n");
-    expect(matchHistoryVerificationReceipt({ ...of(all), bytes: text.length, sha256: digestStreamBytes(text) }, text, digestStreamBytes(text))).toBe("none");
+    expect([match(), match(of(8)), match(of(4)), match(of(3)), match({ ...of(8), bytes: 9 }), match({ ...of(4), sha256: "x" }), match({ ...of(8), sha256: "x" })]).toEqual(["none", "all", "prefix", "none", "none", "none", "none"]);
   });
 
   it("takes no receipt of another release or format, of another stream, or from a damaged file", async () => {
@@ -171,18 +164,18 @@ describe("receipts of history verification", () => {
       // A forged verdict is told by the finding a full replay makes: the receipt covers a damaged stream.
       const damaged = Buffer.from((await readFile(stream, "utf8")).replace("Second", "Sekond"));
       await writeFile(stream, damaged);
-      const forged = { ...stored, streams: { ...stored.streams, [id]: { ...stored.streams[id]!, bytes: damaged.length, sha256: digestStreamBytes(damaged) } } };
+      const sealed = (receipt: object): object => ({ ...receipt, seal: sealHistoryVerificationReceipt(receipt as HistoryVerificationReceipt) });
+      const own = { ...stored.streams[id]!, bytes: damaged.length, sha256: digestStreamBytes(damaged) };
+      const forged = { ...stored, streams: { ...stored.streams, [id]: sealed(own) } };
       const verdictWith = async (content: string): Promise<string[]> => {
         await writeFile(receiptsFile(context), content);
         return (await scan(context)).driftedItems;
       };
       expect(await verdictWith(JSON.stringify(forged))).toEqual([]);
-      const unusable = { ...forged.streams[id]!, hash_algorithm: "md5" };
       for (const content of [
         JSON.stringify({ ...forged, release: "2020.1.1" }), JSON.stringify({ ...forged, runtime: "v1.0.0" }), JSON.stringify({ ...forged, format: 0 }), JSON.stringify({ ...forged, streams: null }), "{", "null",
         JSON.stringify({ ...stored, streams: { [id]: stored.streams[other], [other]: stored.streams[id] } }),
-        JSON.stringify({ ...forged, streams: { [id]: { ...forged.streams[id]!, after_hash: "" } } }),
-        ...[unusable, null, "x", { ...unusable, hash_algorithm: "sha256", item_hash_version: 99 }, { ...unusable, hash_algorithm: "sha256", bytes: 0 }].map((receipt) => JSON.stringify({ ...forged, streams: { [id]: receipt } })),
+        ...[sealed({ ...own, hash_algorithm: "md5" }), sealed({ ...own, item_hash_version: 99 }), sealed({ ...own, bytes: 0 }), { ...sealed(own), after_hash: "0".repeat(64) }, own, null, "x"].map((receipt) => JSON.stringify({ ...forged, streams: { [id]: receipt } })),
       ]) expect(await verdictWith(content), content.slice(0, 80)).toEqual([id]);
       // The recheck of one item under its lock takes none at all.
       await writeFile(receiptsFile(context), JSON.stringify(forged));
@@ -207,6 +200,21 @@ describe("receipts of history verification", () => {
       }
     });
   });
+
+  it("does not take a healthy stream for damaged because of a field of its receipt that was", async () => {
+    await withTempPmPath(async (context) => {
+      const { id, stream } = await seed(context);
+      // A blank line at the end is no record, and the stream keeps its receipt.
+      await appendFile(stream, "\n");
+      await scan(context);
+      const stored = await readReceipts(context);
+      for (const damage of [{ after_hash: "0".repeat(64) }, { after_hash: "" }, { item_hash_version: 2 }, { hash_algorithm: "sha512" }]) {
+        await writeFile(receiptsFile(context), JSON.stringify({ ...stored, streams: { ...stored.streams, [id]: { ...stored.streams[id]!, ...damage } } }));
+        expect((await scan(context)).driftedItems, JSON.stringify(damage)).toEqual([]);
+        expect((await readReceipts(context)).streams[id]).toEqual(stored.streams[id]);
+      }
+    });
+  }, 60_000);
 
   it("drops the receipt of a deleted item, and never fails because the file cannot be written", async () => {
     await withTempPmPath(async (context) => {

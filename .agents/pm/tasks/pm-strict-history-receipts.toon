@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[3]: "area:history",performance,validate
 created_at: "2027-01-01T15:34:14.541Z"
-updated_at: "2027-01-01T16:47:56.189Z"
+updated_at: "2027-01-01T19:24:27.064Z"
 closed_at: "2027-01-01T16:47:55.677Z"
 completed_at: "2027-01-01T16:47:55.677Z"
 author: "harness:claude-code"
@@ -18,9 +18,10 @@ confidence: high
 resolution: "Receipts bound to the SHA-256 of the bytes a full replay accepted, in a local file that no write has to invalidate; a stream that grew gets its appended entries replayed behind a check of the state before them, every other stream a full replay"
 expected_result: A repeated check of an unchanged tracker takes about the time it needs to read it
 actual_result: "28.6 s for the first scan of 3,687 streams, 1.9 s for a repeated one, the same verdict; health after a write 10.4 s instead of 35.1 s; specs compare the verdict with a full replay for eleven damaged streams and behind every prefix"
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2027-01-01T15:34:30.697Z","harness:claude-code","Measured on a copy of this tracker, the scan alone: 28.6 s for the first one, 1.9 s and 1.9 s for the next two, the same verdict each time. The first scan after an upgrade of pm is a full one, because another release may verify by other rules.\n\nDesign. Receipts are addressed by the SHA-256 and the length of the bytes, so no write has to invalidate them, and they live in a file of their own: the drift cache is deleted with every append. They hold no finding and are not used by the recheck of a single item that reports a discrepancy. The state at the end of the known part is rebuilt by applying its patches to one document without hashing each state, and has to match the recorded hash before the appended entries are judged.\n\nStill open on the parent: the budgets of the scale benchmark, `history --verify`, and the cost of one very long stream on its first replay.\n"
   "2027-01-01T16:47:39.511Z","harness:claude-code","Measured through the command line on a copy of this tracker: `pm health` right after a write 35.1 s before and 10.4 s now, because the write deletes the drift cache and health then needs every verdict again; the history scan of `pm validate --check-history-drift` 28.6 s before and 1.9 s when repeated.\n\nTwo reviews. Fixed: a patch may set something beside the item and its body, which a full walk drops with every entry; receipts are bound to the release of pm, the version of Node, the language and the time zone, because the hashes depend on the order of texts and of times without a zone (pm-locale-dependent-history-hashes); lines are trimmed before they are parsed, as they were; a pipe in place of the file is neither waited for nor replaced; the file is read only when a stream needs it. Not changed: one missing verdict in a warm health check reads the whole file, 14 ms at 3,000 streams, against the seconds it saves after every write.\n"
+  "2027-01-01T19:24:26.123Z","harness:claude-code","An independent test of the pull request damaged one field of a receipt and left the stream alone: `pm health` confirmed a hash mismatch that was none and advised a repair. The fields of a receipt carry a digest of their own now, so a damaged one is not used and costs a full replay. That also replaced a comparison with the last record of the stream, which could not judge a record without an epoch and stumbled over a blank line at the end.\n"
 files[6]{path,scope}:
   src/core/history/drift-scan.ts,project
   src/core/history/replay.ts,project
@@ -30,7 +31,7 @@ files[6]{path,scope}:
   tests/unit/core/history/verification-receipts.spec.ts,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/core/history/verification-receipts.spec.ts tests/unit/core/history/drift-scan.spec.ts,project,240,"harness:claude-code","2027-01-01T15:34:30.189Z",local_mutation,perf/strict-history-receipts
-test_runs[1]:
+test_runs[2]:
   - run_id: test-local-myd87uvg-fup5n3
     kind: test
     status: passed
@@ -43,6 +44,18 @@ test_runs[1]:
     linked_tests: 1
     executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
       node scripts/run-tests.mjs test -- tests/unit/core/history/verification-receipts.spec.ts tests/unit/core/history/drift-scan.spec.ts,schema,schema,source,local_source_ref
+  - run_id: test-local-myddt73h-m61khz
+    kind: test
+    status: failed
+    started_at: "2027-01-01T19:24:26.825Z"
+    finished_at: "2027-01-01T19:24:27.053Z"
+    recorded_at: "2027-01-01T19:24:27.053Z"
+    passed: 0
+    failed: 1
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/core/history/verification-receipts.spec.ts tests/unit/core/history/drift-scan.spec.ts,schema,schema,source,foreign_source_ref
 docs[2]{path,scope}:
   docs/COMMANDS.md,project
   docs/CONTEXT_RECOVERY_PRIMITIVES.md,project

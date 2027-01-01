@@ -6,6 +6,7 @@
  * again until the receipt inside it states its own size. Between these passes only the
  * envelope and the number of rows change, so each row is written once, and every pass
  * adds its size to the one of the envelope. The sum is exactly the length of the text.
+ * Only lists that stand in the result itself are measured this way.
  *
  * That holds for plain data only. A value that converts itself, is computed when it is
  * read, or is shared with the envelope can have another text the next time, so a result

@@ -842,7 +842,6 @@ export async function runActivePreflightOverride(
   });
 }
 
-/** Implements run active renderer override for the public runtime surface of this module. */
 /** Whether an active extension registered a renderer for this format, whatever results it answers for. */
 export function hasActiveRendererOverride(format: OutputRendererFormat): boolean {
   const state = runtimeState();
