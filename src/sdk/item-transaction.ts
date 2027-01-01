@@ -10,6 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 import { runGet, type GetResult } from "./query/get.js";
 import { constants, readFileSync, type Stats } from "node:fs";
 import { isFileMissingError, isSameFile, readRegularFile, transactionPreviewNonRegularFileError } from "../core/fs/fs-utils.js";
+import { isRawHostFilesystemFault } from "../core/fs/host-environment-errors.js";
 import { cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { getActiveExtensionHooks, getActiveExtensionRegistrations, runWithPreviewMutationGuards, setActiveExtensionRegistrations } from "../core/extensions/index.js";
@@ -658,7 +659,8 @@ const PATH_ERRORS = new Set(["ENAMETOOLONG", "EINVAL", "ENOTDIR", "EISDIR", "ELO
 
 /** Whether what was thrown, which can be anything, says that a file could not be read this time. */
 function isFailedRead(error: unknown): error is Error {
-  const { syscall, code } = Object(error) as NodeJS.ErrnoException;
+  // A row that runs an action of the SDK gets the refusal of a host fault, which names the raw one as its cause.
+  const { syscall, code } = Object(error instanceof PmCliError && isRawHostFilesystemFault(error.cause) ? error.cause : error) as NodeJS.ErrnoException;
   return READ_CALLS.has(String(syscall)) && !PATH_ERRORS.has(String(code));
 }
 

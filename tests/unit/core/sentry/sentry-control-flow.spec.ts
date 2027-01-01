@@ -35,6 +35,10 @@ describe("Sentry CLI control-flow classification", () => {
     const failure = new ExtensionCommandError("host diagnostic", { code: "command_failed" }, cause);
     expect(shouldCaptureCliError(failure)).toBe(true);
     expect(failure.cause).toBe(cause);
+    // A full disk is no defect, also where the handler of a package met it; a refused process can be one.
+    const disk = { code: "ENOSPC", syscall: "write" };
+    expect(shouldCaptureCliError(new ExtensionCommandError("host diagnostic", {}, Object.assign(new Error("full"), disk)))).toBe(false);
+    expect(shouldCaptureCliError(new ExtensionCommandError("host diagnostic", {}, Object.assign(new Error("denied"), { code: "EACCES", syscall: "spawn tool" })))).toBe(true);
     expect(Object.keys(failure)).not.toContain("cause");
     expect(createExtensionCommandError("probe", { warnings: [] })).toMatchObject({ code: "command_failed", exitCode: 1 });
     expect(createExtensionCommandError("probe", { warnings: ["provider_fault"], errorMessage: " fault ", errorCode: "provider_fault", remediation: "Repair input.", cause })).toMatchObject({

@@ -9,6 +9,7 @@ import { renderPmCommand } from "../../core/shared/command-line.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import type { ExtensionCommandArgumentDefinition } from "../../core/extensions/extension-types.js";
+import { collectLoosePositionalArgs, stripLooseCommandOptionTokens, type LooseCommandFlagDefinition } from "./command-options.js";
 
 /** Names of an action call that pm takes out of it before a command gets its options, without case and separators. */
 const HOST_PARAMETERS: ReadonlySet<string> = new Set(["action", "args", "author", "cwd", "expecthash", "force", "fullchangedfields", "idonly", "inputresponses", "noextensions", "options", "path", "requeststate", "tokenaccounting"]);
@@ -31,6 +32,52 @@ export function hasNamedOperands(declared: ReadonlyArray<Pick<ExtensionCommandAr
 /** How many operands a call has to give at least: those up to the last one that is needed, since each has its place. */
 export function neededOperandCount(declared: ReadonlyArray<Pick<ExtensionCommandArgumentDefinition, "required">>): number {
   return declared.reduce((count, { required }, index) => (required === true ? index + 1 : count), 0);
+}
+
+/** What a package command states about its operands. */
+export interface OperandDeclaration {
+  /** Command path. */
+  command: string;
+  /** Operands in the order the command takes them. */
+  arguments: ReadonlyArray<Pick<ExtensionCommandArgumentDefinition, "name" | "required" | "variadic">>;
+  /** Whether the package states them at all. A command that does not reads whatever it gets. */
+  arguments_declared?: true;
+  /** What the package tells a caller after a mistake. */
+  failure_hints?: readonly string[];
+}
+
+/** The command line of a package command with its operands: needed ones in angle brackets, others in square ones. */
+export function renderOperandUsage(declaration: OperandDeclaration): string {
+  const operands = declaration.arguments.map(({ name, required, variadic }) => {
+    const label = variadic === true ? `${name}...` : name;
+    return required === true ? `<${label}>` : `[${label}]`;
+  });
+  return ["pm", declaration.command, ...operands].join(" ");
+}
+
+/** Refuse operands a package command has no place for, naming them and the usage. A blank one, as an unset shell variable leaves it, says nothing. */
+export function refuseOperandsBeyondDeclaration(declaration: OperandDeclaration, operands: readonly string[]): void {
+  if (declaration.arguments.some(({ variadic }) => variadic === true)) return;
+  const extra = operands.slice(declaration.arguments.length).filter((value) => value.trim().length > 0);
+  if (extra.length === 0) return;
+  const count = declaration.arguments.length;
+  const hints = (declaration.failure_hints ?? []).map((hint) => ` ${hint}`).join("");
+  throw new PmCliError(`Too many arguments for extension command '${declaration.command}': ${extra.join(" ")}. Usage: ${renderOperandUsage(declaration)}${hints}`, EXIT_CODE.USAGE, {
+    code: "too_many_arguments",
+    required: count === 0 ? "Leave the arguments out; this command takes none." : `Give at most ${count} ${count === 1 ? "argument" : "arguments"}, and quote a value that holds spaces.`,
+    nextSteps: [`Run ${renderPmCommand([...declaration.command.split(" "), "--help"])} for its arguments and options.`],
+  });
+}
+
+/**
+ * Refuse extra operands before the handler of a package command runs, whoever calls it
+ * (pm-gh1958). A handler without a declaration gets what was typed, as it always did. An
+ * option the command does not declare can stand in `args`; it and the value behind it are
+ * no operands, so a call is refused only for values that can be nothing else.
+ */
+export function refuseExtraOperands(declaration: OperandDeclaration | undefined, args: readonly string[], flags: readonly LooseCommandFlagDefinition[]): void {
+  if (declaration?.arguments_declared !== true) return;
+  refuseOperandsBeyondDeclaration(declaration, collectLoosePositionalArgs(stripLooseCommandOptionTokens([...args], flags)));
 }
 
 /** One action call of a package command. */

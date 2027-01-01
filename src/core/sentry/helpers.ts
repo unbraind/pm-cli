@@ -8,6 +8,7 @@ import { PmCliError } from "../shared/errors.js";
 import { crashReportErrorContext } from "../shared/error-details.js";
 import { isPmCliExpectedError } from "../../sdk/errors.js";
 import { ExtensionCommandError } from "../../sdk/error-runtime.js";
+import { isRawHostFilesystemFault } from "../fs/host-environment-errors.js";
 import { EXIT_CODE, type TelemetryErrorCategory } from "../shared/constants.js";
 import {
   deriveTelemetryCommandResolution,
@@ -357,7 +358,8 @@ export function sentryLogCliUsageError(params: {
 
 /** Implements should capture cli error for the public runtime surface of this module. */
 export function shouldCaptureCliError(error: unknown): boolean {
-  if (error instanceof ExtensionCommandError) return true;
+  // A full disk or a folder of another user is no defect, also where a package met it.
+  if (error instanceof ExtensionCommandError) return !isRawHostFilesystemFault(error.cause);
   if (error instanceof PmCliError || isPmCliExpectedError(error)) {
     return false;
   }

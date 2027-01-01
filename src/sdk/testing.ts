@@ -150,6 +150,7 @@ import {
   resolveExtensionFlagOptionKey,
   resolveNegatedDeclaredBooleanOption,
 } from "./extension/command-options.js";
+import { refuseExtraOperands } from "./extension/action-operands.js";
 import { resolveDirectExtensionOptionPolicy } from "./extension/native-command-options.js";
 import { formatOutput, projectPrintedResult } from "../core/output/output.js";
 import { annotationPositionalMutationOptions, validateReadOutputOptions } from "./read-output-contracts.js";
@@ -1207,6 +1208,8 @@ export async function runRegisteredCommandForTest(
   const registrations = readActivatedFlagRegistrations(commands);
   const handlerOptions = options.options ? { ...options.options } : {};
   const args = options.args ? [...options.args] : [];
+  // Operands a native call would refuse never reach the handler, so a test cannot pass with them (pm-gh1958).
+  refuseExtraOperands(registrations?.commands.filter((entry) => entry.command === command).at(-1), args, registrations === undefined ? [] : collectExtensionFlagDefinitionsForCommand(registrations, command));
   // Native dispatch admits host output controls before it normalizes extension flags (pm-gh1769), and the same
   // canonical controls shape the delivered output, however the caller spelled them.
   const admissionOptions = foldOptionSpellings(handlerOptions, registrations === undefined ? [] : collectExtensionFlagDefinitionsForCommand(registrations, command));

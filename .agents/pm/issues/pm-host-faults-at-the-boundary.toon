@@ -1,0 +1,39 @@
+id: pm-host-faults-at-the-boundary
+title: An unwritable tracker folder ends in an unknown error that shows the local path and blocks the release
+description: "The release of 2027-01-01 was blocked by one Sentry event, PM-CLI-4H: pm create of 2026.12.30 could not open a new history stream in a folder its process may not write to. Reproduced on the build of main with the history folder and with an item folder that are read-only: the command ends with unknown_error, prints the raw Node message with the local path, tells nothing about the cause, and is captured as a defect. A call through PmClient or MCP throws the raw error. No half-written item is left. Every other filesystem call that is not wrapped by hand behaves the same, which is what the parent describes."
+type: Issue
+status: in_progress
+priority: 1
+tags[5]: "area:cli","area:observability","area:sdk","area:storage",error-taxonomy
+created_at: "2027-01-01T06:39:32.869Z"
+updated_at: "2027-01-01T07:01:24.826Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#88efc87dbb017ddd85d46e62"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A filesystem fault of the host that nothing inside pm has judged becomes host_environment_permission_fault, host_environment_capacity_fault or host_environment_resource_fault where the call leaves pm: on the command line, in PmClient and runAction, and over MCP; The refusal names the part of the tracker and the likely cause and holds no local path; the raw error stays available as its cause; Code inside pm still sees the raw error, and an error that is no filesystem fault of the host stays a defect that Sentry captures; Such a fault inside the handler of a package is not captured as a defect of pm either"
+parent: pm-3lhth4
+risk: low
+confidence: high
+severity: high
+repro_steps: Remove the write permission of .agents/pm/history and run pm create Task Title --json
+expected_result: "A declared refusal that names the part of the tracker, the cause and the way on, without a path, and no Sentry event"
+actual_result: "unknown_error with the local path, captured as an unhandled defect"
+affected_version: 2026.12.31
+component: storage
+files[10]{path,scope}:
+  src/cli/main.ts,project
+  src/core/fs/host-environment-errors.ts,project
+  src/core/sentry/helpers.ts,project
+  src/core/shared/constants.ts,project
+  src/sdk/environment/host-environment-errors.ts,project
+  src/sdk/item-transaction.ts,project
+  src/sdk/runtime.ts,project
+  tests/integration/sdk/host-faults-at-the-boundary.integration.spec.ts,project
+  tests/unit/core/sentry/sentry-control-flow.spec.ts,project
+  tests/unit/sdk/host-environment-errors.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/integration/sdk/host-faults-at-the-boundary.integration.spec.ts tests/unit/sdk/host-environment-errors.spec.ts,project,240,"harness:claude-code","2027-01-01T07:00:54.849Z",local_mutation,fix/one-run-handlers-executed-tests-host-faults
+docs[1]{path,scope}:
+  docs/SDK_RUNTIME_BOUNDARIES.md,project
+body: ""

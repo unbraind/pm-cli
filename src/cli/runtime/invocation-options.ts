@@ -41,6 +41,7 @@ import {
   orderArgvRepeatableSwitchOccurrences,
   validateLooseCommandOptionsWithFlagDefinitions
 } from "../../sdk/extension/command-options.js";
+import { refuseOperandsBeyondDeclaration, renderOperandUsage } from "../../sdk/extension/action-operands.js";
 import {
   getCommandPath,
   setResolvedGlobalOptions
@@ -365,17 +366,6 @@ function dynamicCommandArguments(descriptor: ExtensionCommandHelpDescriptor): Ex
   return descriptor.arguments ?? [];
 }
 
-/** Render required, optional and variadic arguments in the usage string for an extension command. */
-function formatDynamicCommandUsage(descriptor: ExtensionCommandHelpDescriptor): string {
-  const argumentSuffix = dynamicCommandArguments(descriptor)
-    .map((argument) => {
-      const label = argument.variadic ? `${argument.name}...` : argument.name;
-      return argument.required ? `<${label}>` : `[${label}]`;
-    })
-    .join(" ");
-  return `pm ${descriptor.command}${argumentSuffix ? ` ${argumentSuffix}` : ""}`;
-}
-
 /**
  * Reports whether {@link commandPath} is the generated command path of a
  * registered importer (`<name> import`) or exporter (`<name> export`). Importers
@@ -487,22 +477,12 @@ function refuseConflictingCommandOptionSpellings(
 
 /** Reject missing required or excess positional arguments before invoking a contributed handler. */
 function validateDynamicExtensionCommandArgs(descriptor: ExtensionCommandHelpDescriptor, args: string[]): void {
-  const descriptorArguments = dynamicCommandArguments(descriptor);
-  const requiredCount = descriptorArguments.filter((argument) => argument.required).length;
-  const variadic = descriptorArguments.some((argument) => argument.variadic);
-  const maxCount = variadic ? Number.POSITIVE_INFINITY : descriptorArguments.length;
-  const failureHints = descriptor.failure_hints ?? [];
-  const hintSuffix = failureHints.length > 0 ? ` ${failureHints.join(" ")}` : "";
-  if (args.length < requiredCount) {
-    throw new PmCliError(`Missing required argument for extension command '${descriptor.command}'. Usage: ${formatDynamicCommandUsage(descriptor)}${hintSuffix}`, EXIT_CODE.USAGE);
+  const declaration = { ...descriptor, arguments: dynamicCommandArguments(descriptor) };
+  if (args.length < declaration.arguments.filter((argument) => argument.required).length) {
+    const hints = (descriptor.failure_hints ?? []).map((hint) => ` ${hint}`).join("");
+    throw new PmCliError(`Missing required argument for extension command '${descriptor.command}'. Usage: ${renderOperandUsage(declaration)}${hints}`, EXIT_CODE.USAGE);
   }
-  if (args.length > maxCount) {
-    const extra = args.slice(maxCount).join(" ");
-    throw new PmCliError(
-      `Too many arguments for extension command '${descriptor.command}': ${extra}. Usage: ${formatDynamicCommandUsage(descriptor)}${hintSuffix}`,
-      EXIT_CODE.USAGE,
-    );
-  }
+  refuseOperandsBeyondDeclaration(declaration, args);
 }
 
 /** Convert a parsed option key to its canonical dashed flag spelling for actionable usage errors. */

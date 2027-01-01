@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  countNameFilteredNodeTests,
   detectEmptyLinkedTestRun,
   findLinkedTestExecutionReceipt,
   renderLinkedTestRestoreCommand,
@@ -114,5 +115,59 @@ describe("linked-test runner receipts", () => {
         "Ran 3 tests across 1 file.",
       ),
     ).toBeNull();
+  });
+});
+
+describe("tests a name filter of Node selected (pm-gh1960)", () => {
+  const spec = (names: string[], tests = names.length) => `${names.map((name) => `✔ ${name} (1.5ms)`).join("\n")}\nℹ tests ${tests}\nℹ pass ${tests}\n`;
+  const tap = (names: string[]) => `${names.map((name, index) => `# Subtest: ${name}\nok ${index + 1} - ${name}\n  ---\n  ...`).join("\n")}\n# tests ${names.length}\n`;
+
+  it("needs a name pattern and a summary of Node", () => {
+    expect(countNameFilteredNodeTests("node --test a.test.js", spec(["a.test.js"]))).toBeUndefined();
+    expect(countNameFilteredNodeTests("vitest -t selected", spec(["a.test.js"]))).toBeUndefined();
+    expect(countNameFilteredNodeTests("node --test --test-name-pattern=x a.test.js", "1 passed")).toBeUndefined();
+    // Node refuses this pattern and ends with an error, so there is nothing to count.
+    expect(countNameFilteredNodeTests("node --test --test-name-pattern=( a.test.js", spec(["a.test.js"]))).toBeUndefined();
+  });
+
+  it.each([
+    ["node --test --test-name-pattern=never a.test.js", ["a.test.js"], 0],
+    ["node --test --test-name-pattern never ./test/a.test.mjs", ["test/a.test.mjs"], 0],
+    ["node --test --test-name-pattern 'never match' \"sp ace/a.test.ts\"", ["sp ace/a.test.ts"], 0],
+    // The filter matches the path, but the command names it as a file.
+    ["node --test --test-name-pattern=parse test/parse.test.js", ["test/parse.test.js"], 0],
+    // Files the runner found itself are told apart by the filter.
+    ["node --test --test-name-pattern=never", ["test/a.test.js", "test/b.test.cjs"], 0],
+    ["node --test --test-name-pattern=/NEVER/i", ["never", "test/b.test.cjs"], 1],
+    ["node --test --test-name-pattern=never --test-name-pattern=adds", ["adds numbers", "test/b.test.tsx"], 1],
+    ["node --test --test-name-pattern=fixture", ["fixtures/a.js", "fixtures/b.js"], 2],
+    ["node --test --test-name-pattern=never\\ match a.test.js", ["a.test.js"], 0],
+  ])("%s", (command, names, expected) => {
+    expect(countNameFilteredNodeTests(command, spec(names))).toBe(expected);
+    expect(countNameFilteredNodeTests(command, tap(names))).toBe(expected);
+  });
+
+  it("adds the summaries of several runs and never goes below zero", () => {
+    const command = "node --test --test-name-pattern=never a.js && node --test --test-name-pattern=never b.js";
+    expect(countNameFilteredNodeTests(command, `${spec(["a.js"])}${spec(["b.js"])}`)).toBe(0);
+    expect(countNameFilteredNodeTests(command, `${spec(["a.js"])}${spec(["never say never"])}`)).toBe(1);
+    expect(countNameFilteredNodeTests(command, spec(["a.js", "b.js"], 1))).toBe(0);
+  });
+
+  it("reads a Windows path and the escapes of TAP", () => {
+    expect(countNameFilteredNodeTests("node --test --test-name-pattern=never test/a.test.js", tap(["test\\\\a.test.js"]))).toBe(0);
+  });
+
+  it("matches every name with a global pattern", () => {
+    expect(countNameFilteredNodeTests("node --test --test-name-pattern=/fixture/g", spec(["fixtures/a.js", "fixtures/b.js", "fixtures/c.js"]))).toBe(3);
+  });
+
+  it("never takes a test that prints the lines of another runner for none", () => {
+    expect(countNameFilteredNodeTests("node --test --test-name-pattern=adds a.test.js", spec(["inner.test.js", "adds numbers"], 1))).toBe(1);
+  });
+
+  it("counts an entry with children as what it is", () => {
+    const children = "▶ fixtures/x.js\n  ✔ adds inner (1ms)\n✔ fixtures/x.js (4ms)\nℹ tests 1\n";
+    expect(countNameFilteredNodeTests("node --test --test-name-pattern=adds", children)).toBe(1);
   });
 });

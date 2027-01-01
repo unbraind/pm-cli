@@ -54,6 +54,8 @@ export interface ExtensionCommandHelpDescriptor {
   failure_hints: string[];
   /** Value that configures or reports arguments for this contract. */
   arguments: ExtensionCommandArgumentHelpDescriptor[];
+  /** Whether the package states the arguments of the command, an empty list included. */
+  arguments_declared?: true;
   /** Value that configures or reports flags for this contract. */
   flags: FlagDefinition[];
   /** Minimum agent surface tier declared by the package. */
@@ -414,6 +416,7 @@ function collectExtensionDefinitionsByCommand(
         definition.failure_hints,
       ),
       arguments: normalizeExtensionCommandArguments(definition.arguments),
+      ...(definition.arguments_declared === true ? { arguments_declared: true as const } : {}),
       flags: [],
       tier: definition.tier ?? "standard",
       family: definition.family ?? "extensions",

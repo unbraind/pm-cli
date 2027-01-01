@@ -8,11 +8,6 @@ import type { PmErrorCodeCatalogRow } from "./error-code-catalog-rows.js";
 /** Generated partition 2 of the exhaustive error-code catalog, as compact rows. */
 export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
   {
-    code: "merge_receipt_history_reference_missing",
-    exit_code: 1,
-    sources: ["core/diagnostics/remediation.ts"],
-  },
-  {
     code: "merge_receipt_not_portable",
     exit_code: 4,
     sources: ["sdk/merge/receipts.ts"],
@@ -181,6 +176,11 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
     exit_code: 4,
     stable: true,
     sources: ["sdk/mutation-guard.ts"],
+  },
+  {
+    code: "name_filter_matched_no_test",
+    exit_code: 1,
+    sources: ["sdk/test/execution.ts"],
   },
   {
     code: "no_matching_tests",
@@ -825,6 +825,11 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
     code: "text_unpaired_surrogate",
     exit_code: 2,
     sources: ["core/item/item-format.ts", "core/shared/output-unicode.ts"],
+  },
+  {
+    code: "too_many_arguments",
+    exit_code: 2,
+    sources: ["sdk/extension/action-operands.ts"],
   },
   {
     code: "tracked_runtime_cache_files",

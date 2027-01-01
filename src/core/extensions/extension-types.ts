@@ -1672,6 +1672,8 @@ export interface RegisteredExtensionCommandDefinition {
   failure_hints: string[];
   /** Value that configures or reports arguments for this contract. */
   arguments: ExtensionCommandArgumentDefinition[];
+  /** Whether the registration states its arguments, an empty list included, so that pm refuses extra ones. */
+  arguments_declared?: true;
   /** Minimum agent surface tier that should advertise this command. */
   tier?: "core" | "standard" | "full" | "internal";
   /** Capability family used by generated agent routing surfaces. */

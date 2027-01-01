@@ -23,6 +23,8 @@ Bare comma-separated file and documentation paths are refused because the CLI ca
 
 A linked runner command carrying a name filter must execute at least one test. An explicit zero-test runner summary is classified as `failure_category: empty_run`, even when the process exits zero. A zero-pass count alone is not an empty-run receipt when the runner reports a positive test count. Filtered commands without either positive execution evidence or an explicit zero-test signal fail closed as `missing_positive_execution_receipt`; unfiltered commands retain the explicit `--fail-on-empty-test-run` policy.
 
+Node's runner reports a file in which `--test-name-pattern` matched nothing as one passed test, named like the file. Such an entry is no executed test ([pm-gh1960](../.agents/pm/issues/pm-gh1960.toon)): a command that reports nothing else fails as `empty_run` with `name_filter_matched_no_test`, and `execution_receipt.executed_tests` of a run that passed counts the tests that ran. A script path counts as a file when the command names it or the filter does not match it, since a selected test always matches. So a test that is named like a script is still counted. A command without a name filter keeps its result, also for a file without `test()` calls.
+
 ## External blockers
 
 URL and named external locators are not dangling local item identifiers. Validation excludes them from local dangling-reference remediation, and graph assembly materializes them as external predecessor nodes. Until an integration resolves the remote state, `pm next` retains the blocker and reports:

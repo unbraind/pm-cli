@@ -1178,7 +1178,9 @@ every option the test passes
 tracker record excluded from npm). A clean
 run yields `{ handled: true, result, warnings: [] }`; a handler that throws a
 non-exit error yields `{ handled: false, warnings: [code], errorMessage }` so the
-failure can be asserted. Returned objects may declare `exit_code` from `1`
+failure can be asserted. Operands the command does not declare are refused with
+`too_many_arguments` before the handler runs, as in native dispatch. Returned
+objects may declare `exit_code` from `1`
 through `255` plus optional string `code` and `remediation` fields; the runner
 preserves the structured result and exposes those values as
 `exitCode`/`errorCode`/`remediation`. A thrown plain object preserves its
@@ -3695,6 +3697,10 @@ Bun's positive pass count and executed-test summary are recognized, including
 summaries with filtered tests. Explicit zero-test output, nonzero exits, and
 failed configured assertions still fail. See
 [pm-gh1418](../.agents/pm/issues/pm-gh1418.toon).
+Under `--test-name-pattern` of Node's runner the receipt also carries
+`executed_tests`, which leaves out the files Node lists as passed tests because
+nothing in them matched; none left is an `empty_run`
+([pm-gh1960](../.agents/pm/issues/pm-gh1960.toon)).
 
 ```ts
 import {
@@ -5036,8 +5042,9 @@ return {
 };
 ```
 
-The CLI renders this payload unchanged, sets the process exit status, and
-propagates `code` and `remediation` through the command-handler result contract.
+The CLI renders this payload unchanged, ends the process with that exit code,
+whichever of `1` through `255` it is, and propagates `code` and `remediation`
+through the command-handler result contract.
 Invalid `exit_code` values are rejected rather than truncated or silently
 treated as success.
 
@@ -5802,12 +5809,12 @@ Manifest capability: `importers` (and `schema` when supplying `flags`). The two-
 form remains supported; supplying the options object never produces a command-handler
 collision because the definition and handler share the same command path and extension.
 
-Importers and exporters read their source/destination through flags (e.g. `--file`,
-`--folder`) and take **no positional argument** unless one is declared via `arguments`.
-An unexpected positional (such as `pm jsonl import data.jsonl` instead of
-`pm jsonl import --file data.jsonl`) is rejected with a usage error rather than being
-silently ignored, and any `failure_hints` you register are appended to that error so an
-agent is steered to the correct flag. Flags declared via `flags` render once, as
+Importers and exporters take one optional positional `file` unless they declare their
+own `arguments`; one that reads its source or destination only through flags (e.g.
+`--folder`) declares `arguments: []`. A positional beyond the declaration is rejected
+with `too_many_arguments` before the handler runs rather than being silently ignored,
+and any `failure_hints` you register are appended to that error so an agent is steered
+to the correct flag. Flags declared via `flags` render once, as
 first-class options in the standard `Options:` section of `--help`.
 
 The bundled `pm-beads` and `pm-todos` packages are first-party importer/exporter

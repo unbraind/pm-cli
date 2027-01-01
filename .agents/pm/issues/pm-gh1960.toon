@@ -1,0 +1,36 @@
+id: pm-gh1960
+title: "GH-1960: a linked test whose name filter matches no test passes, because Node reports the file as one passed test"
+description: "Reported in GH-1960 and reproduced on Node 26.13 with the build of main (2026.12.31): where --test-name-pattern matches no test of a file, the runner of Node reports the file itself as one passed test, in spec, TAP and JUnit output. The summary then says tests 1 and pass 1, so pm records the receipt reported_tests, and linked evidence stays green after a test was renamed although nothing runs. In the tracker of one public package 45 of 74 name filters that looked stale ran no test and passed. With several files each one without a match adds one passed test to the count."
+type: Issue
+status: in_progress
+priority: 1
+tags[4]: agent-ux,evidence-integrity,"gh:1960",linked-tests
+created_at: "2027-01-01T06:32:55.385Z"
+updated_at: "2027-01-01T06:46:13.228Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#88efc87dbb017ddd85d46e62"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "A name filter that matches no test fails with the category empty_run, for one file and for several, in spec and TAP output of the real runner; One file with a match and one without passes, and the receipt counts only the tests that ran; A command without a name filter on a file without test calls keeps its result"
+parent: pm-33cw
+risk: low
+confidence: high
+severity: high
+repro_steps: "Link node --test --test-name-pattern='subtracts numbers' test/a.test.mjs where the file only holds the test adds numbers, and run pm test ID --run --fail-on-empty-test-run"
+expected_result: The run fails with the category empty_run
+actual_result: "Exit 0, status passed, receipt reported_tests"
+affected_version: 2026.12.31
+component: linked-tests
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-ntnv4k,recurs_from,"2027-01-01T06:32:55.385Z","harness:claude-code","cli:create:dep",detected
+files[4]{path,scope}:
+  src/sdk/test/execution-receipts.ts,project
+  src/sdk/test/execution.ts,project
+  tests/integration/test-execution/linked-test-name-filter.integration.spec.ts,project
+  tests/unit/sdk/test/execution-receipts.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/test/execution-receipts.spec.ts tests/integration/test-execution/linked-test-name-filter.integration.spec.ts,project,240,"harness:claude-code","2027-01-01T06:46:13.173Z",local_mutation,fix/one-run-handlers-executed-tests-host-faults
+docs[2]{path,scope}:
+  docs/CONTEXT_RECOVERY_PRIMITIVES.md,project
+  docs/SDK.md,project
+body: ""

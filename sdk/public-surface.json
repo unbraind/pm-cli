@@ -4068,6 +4068,15 @@
       ],
       "package_version": "2026.12.31",
       "reason": "Only wider inputs and one new output field. pm-nested-extension-dependencies: ExtensionInstallPlan gains the optional package_directory, present only for an extension below the root of its package. pm-flat-read-parameters: the field of computeHistoryDiff also takes a list of names, and parseMultiValueFilter a number, as the tool schemas declare; each value accepted before means the same"
+    },
+    {
+      "changes": [
+        "signature ./sdk:HostEnvironmentBoundaryOptions",
+        "signature ./sdk:RegisteredExtensionCommandDefinition",
+        "signature ./sdk:TestRunResult"
+      ],
+      "package_version": "2026.12.31",
+      "reason": "Optional additions only. pm-gh1958: RegisteredExtensionCommandDefinition gains arguments_declared, which tells a stated empty list from none. pm-gh1960: TestRunResult.execution_receipt gains executed_tests. pm-host-faults-at-the-boundary: HostEnvironmentBoundaryOptions gains location. Existing callers and readers keep their types."
     }
   ],
   "entrypoints": {
@@ -11998,7 +12007,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "HostEnvironmentBoundaryOptions",
-          "signature": "export interface HostEnvironmentBoundaryOptions { codes?: HostEnvironmentFaultCodeOverrides; why?: string; nextSteps?: readonly string[]; suggestedRetry?: string; }"
+          "signature": "export interface HostEnvironmentBoundaryOptions { codes?: HostEnvironmentFaultCodeOverrides; why?: string; nextSteps?: readonly string[]; suggestedRetry?: string; location?: string; }"
         },
         {
           "classification": "advanced_export",
@@ -13247,6 +13256,12 @@
           "kind": "interface",
           "name": "LinkedTestCommandSafetyClassification",
           "signature": "export interface LinkedTestCommandSafetyClassification { accepted: true; command_kind: \"direct_runner\" | \"sandbox_runner\" | \"other\"; tracker_isolation: \"runtime_injected\"; trust_boundary: \"provenance\"; advisory: string; }"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "interface",
+          "name": "LinkedTestExecutionReceipt",
+          "signature": "export interface LinkedTestExecutionReceipt { code: string; stream: \"stdout\" | \"stderr\"; executed_tests?: number; }"
         },
         {
           "classification": "advanced_export",
@@ -19354,7 +19369,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "RegisteredExtensionCommandDefinition",
-          "signature": "export interface RegisteredExtensionCommandDefinition { source_version?: string; read_output?: ExtensionCommandReadOutput; read_only?: true; layer: ExtensionLayer; name: string; source_package?: string; command: string; action: string; description?: string; intent?: string; examples: string[]; failure_hints: string[]; arguments: ExtensionCommandArgumentDefinition[]; tier?: \"core\" | \"standard\" | \"full\" | \"internal\"; family?: ExtensionCommandCapabilityFamily; }"
+          "signature": "export interface RegisteredExtensionCommandDefinition { source_version?: string; read_output?: ExtensionCommandReadOutput; read_only?: true; layer: ExtensionLayer; name: string; source_package?: string; command: string; action: string; description?: string; intent?: string; examples: string[]; failure_hints: string[]; arguments: ExtensionCommandArgumentDefinition[]; arguments_declared?: true; tier?: \"core\" | \"standard\" | \"full\" | \"internal\"; family?: ExtensionCommandCapabilityFamily; }"
         },
         {
           "classification": "supported",
@@ -24190,7 +24205,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "TestRunResult",
-          "signature": "export interface TestRunResult { command?: string; path?: string; status: \"passed\" | \"failed\" | \"skipped\" | \"refused\"; exit_code?: number | null; failure_category?: LinkedTestFailureCategory; phase?: \"setup\"; setup_failure_cause?: LinkedTestFailureCategory; execution_receipt?: { code: string; stream: \"stdout\" | \"stderr\"; }; execution_context?: { requested_pm_context_mode: LinkedTestPmContextMode; pm_context_mode: LinkedTestPmContextMode; auto_pm_context_applied: boolean; is_pm_command: boolean; is_pm_tracker_read_command: boolean; source_project_pm_path: string; sandbox_project_pm_path: string; source_global_pm_path: string; sandbox_global_pm_path: string; source_project_item_count: number; sandbox_project_item_count: number; source_global_item_count: number; sandbox_global_item_count: number; mismatch_detected: boolean; project_extensions_seeded: boolean; global_extensions_seeded: boolean; requested_workspace_context_mode: LinkedTestWorkspaceContextMode; workspace_context_mode: LinkedTestWorkspaceContextMode; working_directory: string; source_workspace_root: string; trust: LinkedTestTrustDecision; }; stdout?: string; stderr?: string; error?: string; }"
+          "signature": "export interface TestRunResult { command?: string; path?: string; status: \"passed\" | \"failed\" | \"skipped\" | \"refused\"; exit_code?: number | null; failure_category?: LinkedTestFailureCategory; phase?: \"setup\"; setup_failure_cause?: LinkedTestFailureCategory; execution_receipt?: LinkedTestExecutionReceipt; execution_context?: { requested_pm_context_mode: LinkedTestPmContextMode; pm_context_mode: LinkedTestPmContextMode; auto_pm_context_applied: boolean; is_pm_command: boolean; is_pm_tracker_read_command: boolean; source_project_pm_path: string; sandbox_project_pm_path: string; source_global_pm_path: string; sandbox_global_pm_path: string; source_project_item_count: number; sandbox_project_item_count: number; source_global_item_count: number; sandbox_global_item_count: number; mismatch_detected: boolean; project_extensions_seeded: boolean; global_extensions_seeded: boolean; requested_workspace_context_mode: LinkedTestWorkspaceContextMode; workspace_context_mode: LinkedTestWorkspaceContextMode; working_directory: string; source_workspace_root: string; trust: LinkedTestTrustDecision; }; stdout?: string; stderr?: string; error?: string; }"
         },
         {
           "classification": "advanced_export",
@@ -24575,6 +24590,12 @@
           "kind": "function",
           "name": "translateHostEnvironmentFault",
           "signature": "(error: unknown, operation: string, options?: HostEnvironmentBoundaryOptions) => PmCliError | null | calls: (error: unknown, operation: string, options?: HostEnvironmentBoundaryOptions) => PmCliError | null"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "translateUnhandledHostFault",
+          "signature": "(error: unknown) => unknown | calls: (error: unknown) => unknown"
         },
         {
           "classification": "advanced_export",
@@ -43009,6 +43030,7 @@
     "mutation_document_unreadable",
     "mutation_option_value_invalid",
     "mutation_secret_guard_blocked",
+    "name_filter_matched_no_test",
     "no_matching_tests",
     "no_projects_matched_filters",
     "no_test_files_found",
@@ -43125,6 +43147,7 @@
     "test_measure_requires_execution",
     "test_measure_requires_run",
     "text_unpaired_surrogate",
+    "too_many_arguments",
     "tracked_runtime_cache_files",
     "tracker_not_initialized",
     "tracker_root_missing",
@@ -43251,7 +43274,7 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1405,
+      "checked_functions": 1406,
       "checked_values": 416,
       "exempt_test_seams": 15,
       "referenced_types": 1095

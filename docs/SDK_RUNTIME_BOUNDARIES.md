@@ -181,6 +181,17 @@ also recognizes platform errors that Node renders only as a number, such as a
 Linux `-122` quota failure. Non-errno failures are returned unchanged and must
 not be relabeled as environment faults.
 
+A filesystem fault that no boundary inside pm has judged becomes the same refusal
+where the call leaves pm: on the command line, in `runAction` and `PmClient`, and
+over MCP ([pm-host-faults-at-the-boundary](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-host-faults-at-the-boundary.toon),
+tracker record excluded from npm). It names the part of the tracker, such as the
+history folder, holds no path, and keeps the raw Node error as its `cause`, so a
+host that wants the path can read `error.cause.path`. A program that calls single
+SDK functions instead gets the raw error and can apply
+`translateUnhandledHostFault` in its own catch: it returns the refusal for a
+filesystem fault of the host and every other value unchanged, including refused
+processes and sockets.
+
 Linked-test tracker seeding uses this boundary. A required sandbox copy that
 exceeds temporary-filesystem capacity fails with a stable recovery contract,
 while linked tests whose effective context is schema avoid materializing

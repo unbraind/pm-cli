@@ -82,7 +82,8 @@ import {
   normalizeDirectExtensionCommandOptions,
 } from "./extension/command-options.js";
 import { resolveDirectExtensionOptionPolicy } from "./extension/native-command-options.js";
-import { readPackageActionInput } from "./extension/action-operands.js";
+import { readPackageActionInput, refuseExtraOperands } from "./extension/action-operands.js";
+import { translateUnhandledHostFault } from "./environment/host-environment-errors.js";
 import {
   type ExtensionCommandOptions,
   type ExtensionCommandResult
@@ -3310,6 +3311,7 @@ async function dispatchActiveExtensionAction(
     commandPath,
     policy,
   );
+  refuseExtraOperands(registration, input.operands, flags);
   admitPackageWrites({ command: commandPath, args: input.operands, options: handlerOptions, pmRoot: active.pmRoot, path: global.path, packageHandler: { readOnly: registration !== undefined && publishReadOnlyDeclaration(registration).read_only === true } });
   const handlerResult = await runActiveCommandHandler({
     command: commandPath,
@@ -3424,7 +3426,9 @@ function carryClientContext(args: PmActionInput, global: GlobalOptions): void {
 /** Execute one native or extension-contributed pm action in-process. */
 export async function runAction(args: PmActionInput): Promise<unknown> {
   // A host serves many calls, so each one remembers for itself which tracker it must leave unchanged.
-  return runWithTrackerProtection(() => runProtectedAction(args));
+  return runWithTrackerProtection(() => runProtectedAction(args)).catch((error: unknown) => {
+    throw translateUnhandledHostFault(error);
+  });
 }
 
 /** Resolve the tracker and the extensions of one action, and dispatch it. */

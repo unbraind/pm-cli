@@ -1359,6 +1359,7 @@ export {
   runLinkedTests,
   runTest,
   summarizeContextPreflight,
+  type LinkedTestExecutionReceipt,
   type LinkedTestFailureCategory,
   type LinkedTestCommandSafetyClassification,
   type TestCommandOptions,

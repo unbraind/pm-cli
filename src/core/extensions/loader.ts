@@ -1567,6 +1567,7 @@ class ExtensionApiRegistrar implements ExtensionApi {
         examples,
         failure_hints: failureHints,
         arguments: argumentsDefinition,
+        ...(definition.arguments === undefined ? {} : { arguments_declared: true as const }),
         tier: definition.tier ?? "standard",
         family: definition.family ?? "extensions",
       };
@@ -2089,6 +2090,7 @@ class ExtensionApiRegistrar implements ExtensionApi {
       examples,
       failure_hints: failureHints,
       arguments: argumentsDefinition,
+      arguments_declared: true,
     };
     const description = resolvedOptions.description?.trim();
     if (description) {

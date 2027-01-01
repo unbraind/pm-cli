@@ -1,0 +1,155 @@
+/**
+ * A package command runs at most once per call (pm-gh1957), gets no operand it did
+ * not declare (pm-gh1958), and ends the process with the exit code it declares
+ * (pm-declared-exit-codes).
+ */
+import { readFileSync, rmSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { PmClient } from "../../../src/sdk/index.js";
+import { runRegisteredCommandForTest, activateExtensionForTest } from "../../../src/sdk/testing.js";
+import { writeTestExtension } from "../../helpers/extensions.js";
+import { withTempPmPath, type TempPmContext } from "../../helpers/withTempPmPath.js";
+
+const SOURCE = `import { appendFileSync } from "node:fs";
+import path from "node:path";
+export function activate(api) {
+  const register = (name, run, extra = {}) => api.registerCommand({ name: "once " + name, description: "Counts its runs", ...extra, run: (context) => {
+    appendFileSync(path.join(context.pm_root, "runs.log"), name + "\\n");
+    return run(context);
+  } });
+  register("plain", () => { throw new Error("first failure"); });
+  register("rejected", async () => { throw new TypeError("fetch failed", { cause: new Error("offline") }); });
+  register("text", () => { throw "no error object"; });
+  register("coded", () => { throw Object.assign(new Error("refused"), { code: "demo_refused", exitCode: 4 }); });
+  register("disk", () => { throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC", errno: -28, syscall: "write" }); });
+  register("free", (context) => ({ args: context.args }));
+  register("none", () => ({ ok: true }), { arguments: [] });
+  register("one", (context) => ({ args: context.args }), { arguments: [{ name: "first", required: true }], failure_hints: ["Separate patterns with a comma."] });
+  register("rest", (context) => ({ args: context.args }), { arguments: [{ name: "first", required: true }, { name: "more", variadic: true }] });
+  register("flagged", (context) => ({ args: context.args, depth: context.options.depth }), { arguments: [{ name: "first" }], flags: [{ long: "--depth", value_type: "number", value_name: "n", description: "Depth" }] });
+  for (const code of [1, 9, 255]) register("exit-" + code, () => ({ ok: false, exit_code: code }));
+  api.registerImporter("once", async (context) => { appendFileSync(path.join(context.pm_root, "runs.log"), "import\\n"); throw new Error("import failed"); });
+  api.registerExporter("once", async (context) => { appendFileSync(path.join(context.pm_root, "runs.log"), "export\\n"); throw new Error("export failed"); });
+  api.registerCommand({ name: "stats", description: "Overrides a core command and fails", run: (context) => {
+    appendFileSync(path.join(context.pm_root, "runs.log"), "stats\\n");
+    throw new Error("override failed");
+  } });
+}
+export default { activate };
+`;
+const MANIFEST = { name: "once", version: "1.0.0", entry: "index.mjs", capabilities: ["commands", "importers", "schema"] };
+
+async function withPackage(run: (context: TempPmContext, runs: () => number) => Promise<void>): Promise<void> {
+  await withTempPmPath(async (context) => {
+    await writeTestExtension({ root: path.join(context.pmPath, "extensions"), directory: "once", manifest: MANIFEST, entryFilename: "index.mjs", entrySource: SOURCE });
+    const log = path.join(context.pmPath, "runs.log");
+    await run(context, () => {
+      try {
+        return readFileSync(log, "utf8").trim().split("\n").length;
+      } catch {
+        return 0;
+      } finally {
+        rmSync(log, { force: true });
+      }
+    });
+  });
+}
+
+describe("a package command on the command line", () => {
+  it("runs its handler once, whatever it throws, and reports that run", async () => {
+    await withPackage(async (context, runs) => {
+      for (const [command, code, detail] of [
+        ["once plain", 1, "first failure"],
+        ["once rejected", 1, "fetch failed"],
+        ["once text", 1, "no error object"],
+        ["once coded", 4, "refused"],
+        ["once import", 1, "import failed"],
+        ["once export", 1, "export failed"],
+      ] as const) {
+        for (const format of [[], ["--json"]]) {
+          const result = context.runCli([...command.split(" "), ...format]);
+          expect({ command, format, code: result.code, runs: runs() }).toEqual({ command, format, code, runs: 1 });
+          expect(result.stderr).toContain(detail);
+        }
+      }
+    });
+  });
+
+  it("falls back to the native action where it only overrides a core command", async () => {
+    await withPackage(async (context, runs) => {
+      const result = context.runCli(["stats", "--json"]);
+      expect({ code: result.code, runs: runs() }).toEqual({ code: 0, runs: 1 });
+      expect(JSON.parse(result.stdout)).toHaveProperty("totals");
+    });
+  });
+
+  it("refuses extra operands before the handler runs, with the usage and a stable code", async () => {
+    await withPackage(async (context, runs) => {
+      for (const [args, detail] of [
+        [["once", "none", "x"], "Too many arguments for extension command 'once none': x. Usage: pm once none"],
+        [["once", "one", "a", "b", "c"], "Too many arguments for extension command 'once one': b c. Usage: pm once one <first> Separate patterns with a comma."],
+        [["once", "flagged", "a", "--depth", "2", "b"], "Too many arguments for extension command 'once flagged': b. Usage: pm once flagged [first]"],
+        [["once", "import", "a", "b"], "Too many arguments for extension command 'once import': b. Usage: pm once import [file]"],
+      ] as const) {
+        const result = context.runCli([...args, "--json"]);
+        expect({ args, code: result.code, runs: runs() }).toEqual({ args, code: 2, runs: 0 });
+        // A warning that the package also overrides a core command can stand before the refusal.
+        expect(JSON.parse(result.stderr.slice(result.stderr.indexOf("{")))).toMatchObject({ code: "too_many_arguments", detail });
+      }
+    });
+  });
+
+  it("hands over what the declaration allows, and everything without one", async () => {
+    await withPackage(async (context, runs) => {
+      for (const [args, received] of [
+        [["once", "one", "a"], ["a"]],
+        [["once", "rest", "a", "b", "c"], ["a", "b", "c"]],
+        [["once", "free", "a", "b"], ["a", "b"]],
+        // An unset variable of a shell leaves a blank value.
+        [["once", "one", "a", ""], ["a", ""]],
+        // An option the command does not know is no operand, and neither is the value behind it.
+        [["once", "one", "a", "--unknown", "b"], ["a", "--unknown", "b"]],
+      ] as const) {
+        const result = context.runCli([...args, "--json"]);
+        expect({ args, code: result.code, runs: runs() }).toEqual({ args, code: 0, runs: 1 });
+        expect(JSON.parse(result.stdout).args).toEqual(received);
+      }
+    });
+  });
+
+  it("ends the process with each declared exit code", async () => {
+    await withPackage(async (context) => {
+      for (const code of [1, 9, 255]) {
+        for (const format of [[], ["--json"], ["--quiet"]]) expect(context.runCli(["once", `exit-${code}`, ...format]).code).toBe(code);
+      }
+    });
+  });
+});
+
+describe("a package command from a program", () => {
+  it("is judged by the same declaration and runs once", async () => {
+    await withPackage(async (context, runs) => {
+      const client = new PmClient({ pmRoot: context.pmPath, cwd: context.tempRoot });
+      await expect(client.run("once one", { args: ["a", "b"] })).rejects.toMatchObject({ code: "too_many_arguments", exitCode: 2 });
+      await expect(client.run("once none", { args: ["x"] })).rejects.toMatchObject({ code: "too_many_arguments" });
+      expect(runs()).toBe(0);
+      await expect(client.run("once one", { first: "a" })).resolves.toMatchObject({ args: ["a"] });
+      await expect(client.run("once free", { args: ["a", "b"] })).resolves.toMatchObject({ args: ["a", "b"] });
+      expect(runs()).toBe(2);
+      await expect(client.run("once plain", {})).rejects.toThrow("first failure");
+      expect(runs()).toBe(1);
+    });
+  });
+
+  it("is refused in the test harness of a package as well", async () => {
+    const activation = await activateExtensionForTest({
+      activate(api) {
+        api.registerCommand({ name: "once one", arguments: [{ name: "first", required: true }], run: (context) => ({ args: context.args }) });
+      },
+    }, { capabilities: ["commands"] });
+    const commands = activation.commands;
+    await expect(runRegisteredCommandForTest(commands, { command: "once one", args: ["a", "b"] })).rejects.toMatchObject({ code: "too_many_arguments" });
+    await expect(runRegisteredCommandForTest(commands, { command: "once one", args: ["a"] })).resolves.toMatchObject({ handled: true, result: { args: ["a"] } });
+  });
+});

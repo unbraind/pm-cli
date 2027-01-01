@@ -53,6 +53,66 @@ const POSITIVE_LINKED_TEST_RUN_PATTERNS = [
   },
 ];
 
+/** Runner summary that proves an execution, and how many tests a name filter of Node's runner selected. */
+export interface LinkedTestExecutionReceipt {
+  /** Summary that was recognized. */
+  code: string;
+  /** Stream that held it. */
+  stream: "stdout" | "stderr";
+  /** Tests that ran under `--test-name-pattern`, without the files the runner lists because nothing in them matched. */
+  executed_tests?: number;
+}
+
+/** Words of a command line without their quotes: enough to read the arguments of a runner, never to run anything. */
+function readCommandWords(command: string): string[] {
+  const words = command.match(/(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\;&|])+/gsu) ?? [];
+  return words.map((word) => word.replace(/"((?:\\.|[^"\\])*)"|'([^']*)'|\\(.)/gsu, (_match, double?: string, single?: string, escaped?: string) => double?.replace(/\\(["\\$`])/gu, "$1") ?? single ?? String(escaped)));
+}
+
+/** The name patterns of a command, read as Node reads them: `/source/flags`, or the source alone. */
+function readTestNamePatterns(words: readonly string[]): RegExp[] {
+  return words.flatMap((word, index) => {
+    const source = word === "--test-name-pattern" ? words[index + 1] : word.startsWith("--test-name-pattern=") ? word.slice("--test-name-pattern=".length) : undefined;
+    if (source === undefined) return [];
+    const literal = /^\/(.*)\/([a-z]*)$/su.exec(source);
+    try {
+      // A global or sticky pattern remembers where it matched last, which would skip every second name.
+      return [literal ? new RegExp(literal[1]!, literal[2]!.replace(/[gy]/gu, "")) : new RegExp(source)];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** Names of the passed entries without children on the top level of Node's spec and TAP reports. */
+function readPassedLeafEntries(output: string): string[] {
+  const parents = new Set(Array.from(output.matchAll(/^▶ (.+?)(?: \(\d[\d.]*ms\))?\r?$/gmu), (match) => match[1]!));
+  const spec = Array.from(output.matchAll(/^✔ (.+) \(\d[\d.]*ms\)\r?$/gmu), (match) => match[1]!).filter((name) => !parents.has(name));
+  // A child stands between the two lines of its parent, so that they follow each other only for a leaf.
+  const tap = Array.from(output.matchAll(/^# Subtest: (.+)\r?\nok \d+ - (.+)\r?$/gmu)).filter((match) => match[1] === match[2]).map((match) => match[1]!.replace(/\\([#\\])/gu, "$1"));
+  return [...spec, ...tap];
+}
+
+const comparablePath = (value: string): string => value.replaceAll("\\", "/").replace(/^\.\//u, "");
+
+/**
+ * Count the tests Node's runner ran under a name filter (pm-gh1960). For a file in which
+ * nothing matched it reports the file itself as one passed test. Such an entry is a
+ * script path that the command names or that the filter does not match, which a test that
+ * was selected always does. Undefined without a name pattern or a summary of Node.
+ */
+export function countNameFilteredNodeTests(command: string, output: string): number | undefined {
+  const words = readCommandWords(command);
+  const patterns = readTestNamePatterns(words);
+  const totals = Array.from(output.matchAll(/^\s*(?:#|ℹ)\s*tests\s+(\d+)\s*$/gmu), (match) => Number(match[1]));
+  if (patterns.length === 0 || totals.length === 0) return undefined;
+  const named = new Set(words.map(comparablePath));
+  const entries = readPassedLeafEntries(output);
+  const files = entries.filter((name) => /\.[cm]?[jt]sx?$/u.test(name) && (named.has(comparablePath(name)) || !patterns.some((pattern) => pattern.test(name))));
+  // A test can print lines of a runner it started itself. One that ran is never taken for none.
+  return Math.max(entries.length > files.length ? 1 : 0, totals.reduce((sum, count) => sum + count, 0) - files.length);
+}
+
 /** Detect explicit empty-run summaries even when another output line reports a positive count. */
 export function detectEmptyLinkedTestRun(
   stdout: string,
@@ -71,7 +131,7 @@ export function detectEmptyLinkedTestRun(
 export function findLinkedTestExecutionReceipt(
   stdout: string,
   stderr: string,
-): { code: string; stream: "stdout" | "stderr" } | undefined {
+): LinkedTestExecutionReceipt | undefined {
   for (const [stream, output] of [
     ["stdout", stdout],
     ["stderr", stderr],
