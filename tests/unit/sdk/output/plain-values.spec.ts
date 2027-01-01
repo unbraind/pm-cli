@@ -69,9 +69,9 @@ describe("plain values", () => {
     for (const whole of [null, { id: "pm-1", has_more: true }, { items, has_more: false, total: 7, completeness: { status: "complete" } }]) expect(describeUnprintedRows(whole)).toBeUndefined();
     expect(describeUnprintedRows({ items, has_more: true })).toBe("Plain output: not all rows are printed.");
     expect(describeUnprintedRows({ items, has_more: true, total: 7, next_cursor: "abc" })).toBe("Plain output: not all rows are printed; 7 match. Get the next ones with --after abc.");
-    expect(describeUnprintedRows({ items, has_more: true, completeness: { status: "partial" } })).toBe("Plain output: not all rows are printed.\nPlain output: some items are missing, because they could not be read or have an unknown type. The command names them without --output-format plain.");
-    expect(describeUnprintedRows({ items, has_more: false, completeness: { status: "partial" } })).toMatch(/^Plain output: some items are missing/u);
-    for (const warnings of [["item_list_item_read_failed:tasks/pm-1.toon"], ["item_list_directory_read_failed:tasks"]]) expect(describeUnprintedRows({ items, warnings })).toMatch(/^Plain output: some items are missing/u);
+    expect(describeUnprintedRows({ items, has_more: true, completeness: { status: "partial" } })).toBe("Plain output: not all rows are printed.\nPlain output: some items may be missing, because they could not be read in full or have an unknown type. The command names them without --output-format plain.");
+    expect(describeUnprintedRows({ items, has_more: false, completeness: { status: "partial" } })).toMatch(/^Plain output: some items may be missing/u);
+    for (const warnings of [["item_list_item_read_failed:tasks/pm-1.toon"], ["item_list_directory_read_failed:tasks"]]) expect(describeUnprintedRows({ items, warnings })).toMatch(/^Plain output: some items may be missing/u);
     expect(describeUnprintedRows({ items, warnings: ["search_index_stale"] })).toBeUndefined();
     // An offset behind the last row.
     expect(describeUnprintedRows({ items: [], total: 2, has_more: false })).toBe("Plain output: not all rows are printed; 2 match.");

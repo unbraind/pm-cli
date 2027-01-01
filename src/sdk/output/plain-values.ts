@@ -124,7 +124,7 @@ export function describeUnprintedRows(result: unknown): string | undefined {
   const isPartial = (isRecord(completeness) && completeness.status === "partial") || (Array.isArray(warnings) && warnings.some((warning) => String(warning).startsWith("item_list_")));
   const notices = [
     ...(leavesOut ? [`not all rows are printed${typeof total === "number" ? `; ${total} match` : ""}.${typeof cursor === "string" ? ` Get the next ones with --after ${cursor}.` : ""}`] : []),
-    ...(isPartial ? ["some items are missing, because they could not be read or have an unknown type. The command names them without --output-format plain."] : []),
+    ...(isPartial ? ["some items may be missing, because they could not be read in full or have an unknown type. The command names them without --output-format plain."] : []),
   ];
   return notices.length === 0 ? undefined : notices.map((notice) => `Plain output: ${notice}`).join("\n");
 }
