@@ -40,6 +40,8 @@ import {
   runTestRunsWorker,
 } from "./commands/test/test-runs.js";
 import { runValidate } from "./commands/governance/validate.js";
+import { projectValidateVerdict } from "../sdk/governance/validate-verdict.js";
+import type { ValidateCommandOptions } from "../sdk/governance/validate.js";
 import {
   buildBackgroundTestAllCommandArgs,
   applyActiveCommandResultService,
@@ -538,8 +540,7 @@ async function runValidateAction(
 ): Promise<void> {
   const globalOptions = getGlobalOptions(command);
   const startedAt = Date.now();
-  const result = await runValidate(
-    {
+  const validateOptions: ValidateCommandOptions = {
       checkMetadata: Boolean(options.checkMetadata),
       metadataProfile: readOptionString(options, "metadataProfile"),
       checkResolution: Boolean(options.checkResolution),
@@ -569,10 +570,9 @@ async function runValidateAction(
       pruneMissing: Boolean(options.pruneMissing),
       counts: Boolean(options.counts),
       full: Boolean(options.full),
-    },
-    globalOptions,
-  );
-  printResult(result, globalOptions);
+  };
+  const result = await runValidate(validateOptions, globalOptions);
+  printResult(projectValidateVerdict(result, validateOptions, globalOptions.outputInclude), globalOptions);
   const strictExit = Boolean(options.strictExit) || Boolean(options.failOnWarn);
   if (strictExit && (result.has_warnings || !result.ok)) {
     setActiveCommandResult({

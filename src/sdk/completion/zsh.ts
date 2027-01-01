@@ -359,7 +359,7 @@ ${PM_NAMESPACED_COMMAND_ALIASES.map((entry) => `      "${entry.canonical}") word
     '--output-include[Retain comma-separated read fields or sections]:selectors' \\
     '--output-limit[Set the universal read row ceiling]:limit' \\
     '--output-budget[Set the universal estimated-token ceiling]:tokens' \\
-    '--output-format[Select the universal read encoding]:(toon json)' \\
+    '--output-format[Select the universal read encoding]:(toon json plain)' \\
     '--output-session[Carry cross-call read budget and served-item state]:state' \\
     '--output-row-contract[Include row schema metadata in read output]' \\
     '--no-changed-fields[Omit changed_fields array from mutation output]' \\

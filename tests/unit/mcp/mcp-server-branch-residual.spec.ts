@@ -128,7 +128,7 @@ function buildCommandMocks() {
     runGraph: vi.fn(async () => ({ action: "graph" })),
     runDocs: vi.fn(async () => ({ action: "docs" })),
     runTest: vi.fn(async () => ({ action: "test" })),
-    runValidate: vi.fn(async () => ({ action: "validate" })),
+    runValidate: vi.fn(async () => ({ action: "validate", ok: true, checks: [], projection: { mode: "full" } })),
     runDelete: vi.fn(async () => ({ action: "delete" })),
     runHistoryRepair: vi.fn(async () => ({ action: "history-repair" })),
     runHistoryRepairAll: vi.fn(async () => ({ action: "history-repair-all" })),
@@ -1011,7 +1011,7 @@ describe("mcp server branch residual coverage", () => {
             requestState: "task-state",
           });
         })
-        .mockResolvedValueOnce({ ok: true });
+        .mockResolvedValueOnce({ action: "validate", ok: true, checks: [], projection: { mode: "full" } } as never);
       const taskCapabilities = {
         elicitation: {},
         extensions: { [PM_MCP_TASKS_EXTENSION]: {} },
@@ -1052,12 +1052,12 @@ describe("mcp server branch residual coverage", () => {
         }),
       });
       await expect(waitForTaskStatus(taskId, "completed")).resolves.toMatchObject({
-        result: { resultType: "complete" },
+        result: { resultType: "complete", structuredContent: { result: { action: "validate", ok: true } } },
       });
       // Durable status can precede the detached executor's final cleanup.
       await new Promise<void>((resolve) => setImmediate(resolve));
       await expect(waitForTaskStatus(taskId, "completed")).resolves.toMatchObject({
-        result: { resultType: "complete" },
+        result: { resultType: "complete", structuredContent: { result: { action: "validate", ok: true } } },
       });
 
       commandMocks.runValidate.mockRejectedValueOnce(

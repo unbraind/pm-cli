@@ -1319,7 +1319,7 @@ describe("contracts command runtime", () => {
             flag: "--output-format",
             aliases: ["--format"],
             reservation_scope: "inherited",
-            value_name: "toon|json",
+            value_name: "toon|json|plain",
           }],
         }),
       ]);
@@ -1994,7 +1994,7 @@ describe("contracts command runtime", () => {
       { flag: "--gh" },
       { flag: "--github" },
       { flag: "--ref" },
-      { flag: "--output-format", aliases: ["--format"], reservation_scope: "inherited", value_name: "toon|json" },
+      { flag: "--output-format", aliases: ["--format"], reservation_scope: "inherited", value_name: "toon|json|plain" },
     ]);
     expect(
       installFlags.command_flags?.[0]?.flags.some(

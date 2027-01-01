@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { resolveExtensionCommandRefusalListing } from "../../../../src/cli/runtime/invocation-options.js";
-import { findOperandDeclaration, readPackageActionInput, refuseExtraOperands, type OperandDeclaration } from "../../../../src/sdk/extension/action-operands.js";
+import { buildCanonicalExtensionAliases, findOperandDeclaration, readPackageActionInput, refuseExtraOperands, type OperandDeclaration } from "../../../../src/sdk/extension/action-operands.js";
 import { _testOnly } from "../../../../src/cli/main.js";
 import { validateLooseCommandOptionsWithFlagDefinitions } from "../../../../src/sdk/extension/command-options.js";
 import { PmCliError } from "../../../../src/sdk/runtime-primitives.js";
@@ -113,6 +113,8 @@ describe("pm-gh1958 operands of a package command", () => {
     // The flattened name of package a stands for its `table export`, but package b replaced that handler.
     expect(names(definitions.slice(0, 2))).toEqual(["ids"]);
     expect(names(definitions)).toEqual(["report"]);
+    expect(buildCanonicalExtensionAliases(definitions.slice(0, 2), definitions).get("table-export export")).toBe("table export");
+    expect(buildCanonicalExtensionAliases(definitions, definitions).has("table-export export")).toBe(false);
     expect(names([], "table export")).toEqual(["ids"]);
     expect(names(definitions, "other")).toBeUndefined();
   });

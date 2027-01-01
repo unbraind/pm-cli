@@ -176,6 +176,12 @@ const PM_TOOL_ACTION_MUTATION_PARAMETER_KEYS: Partial<
   assurance: ["fullChangedFields", "idOnly"],
 };
 
+/** Whether an operation writes one item and states its id and status, the two fields plain output has there (pm-gh1956). */
+export function writesOneItem(operation: string): boolean {
+  if (operation === "append" || operation === "delete") return true;
+  return operation !== "assurance" && Object.hasOwn(PM_TOOL_ACTION_MUTATION_PARAMETER_KEYS, operation) && PM_TOOL_ACTION_MUTATION_PARAMETER_KEYS[operation as PmToolAction]!.includes("idOnly");
+}
+
 /** Create-compatible metadata parameters reused by Plan materialization and CLI registration. */
 export const PLAN_CREATE_METADATA_PARAMETER_KEYS = [
   "createMode",

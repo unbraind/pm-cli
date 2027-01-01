@@ -442,6 +442,7 @@ beforeEach(() => {
   vi.mocked(runValidate).mockResolvedValue({
     ok: true,
     has_warnings: false,
+    checks: [], projection: { mode: "full" },
   } as never);
   vi.mocked(runGc).mockResolvedValue({ removed: [] } as never);
   vi.mocked(runMergeInstall).mockResolvedValue({ dry_run: false } as never);
@@ -1995,6 +1996,7 @@ describe("operation command actions", () => {
     vi.mocked(runValidate).mockResolvedValue({
       ok: true,
       has_warnings: true,
+      checks: [], projection: { mode: "full" },
     } as never);
     await runCli("validate", "--check-metadata", "--fail-on-warn");
     const validateOptions = lastCallArg<Record<string, unknown>>(

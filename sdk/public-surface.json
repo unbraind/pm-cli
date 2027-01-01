@@ -4077,6 +4077,20 @@
       ],
       "package_version": "2027.1.1",
       "reason": "Optional additions only. pm-gh1958: RegisteredExtensionCommandDefinition gains arguments_declared, which tells a stated empty list from none. pm-gh1960: TestRunResult.execution_receipt gains executed_tests. pm-host-faults-at-the-boundary: HostEnvironmentBoundaryOptions gains location. Existing callers and readers keep their types."
+    },
+    {
+      "changes": [
+        "signature ./sdk:GlobalOptions",
+        "signature ./sdk:OutputOptions",
+        "signature ./sdk/core:GlobalOptions",
+        "signature ./sdk/governance:GlobalOptions",
+        "signature ./sdk/graph:GlobalOptions",
+        "signature ./sdk/merge:GlobalOptions",
+        "signature ./sdk/query:GlobalOptions",
+        "signature ./sdk/runtime:GlobalOptions"
+      ],
+      "package_version": "2027.1.1",
+      "reason": "Optional additions only. pm-gh1956: GlobalOptions and OutputOptions gain plainFields, and the encoding of the command line gains plain. Existing callers and readers keep their types."
     }
   ],
   "entrypoints": {
@@ -4928,6 +4942,12 @@
           "kind": "interface",
           "name": "ArtifactLedgerSnapshot",
           "signature": "export interface ArtifactLedgerSnapshot { name: string; identities: readonly string[]; complete: boolean; }"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "asksForValidateRows",
+          "signature": "(options: ValidateCommandOptions) => boolean | calls: (options: ValidateCommandOptions) => boolean"
         },
         {
           "classification": "advanced_export",
@@ -8878,6 +8898,12 @@
           "signature": "(error: unknown) => string | calls: (error: unknown) => string"
         },
         {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "describeUnprintedRows",
+          "signature": "(result: unknown) => string | undefined | calls: (result: unknown) => string | undefined"
+        },
+        {
           "classification": "supported",
           "kind": "function",
           "name": "detectAgentIdentity",
@@ -11011,7 +11037,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "GlobalOptions",
-          "signature": "export interface GlobalOptions { json?: boolean; quiet?: boolean; noChangedFields?: boolean; fullChangedFields?: boolean; idOnly?: boolean; lean?: boolean; tokenAccounting?: boolean; outputInclude?: string; outputLimit?: string; outputBudget?: string; outputFormat?: \"toon\" | \"json\"; outputSession?: string; outputCursor?: string; outputRowContract?: boolean; path?: string; noExtensions?: boolean; noPager?: boolean; profile?: boolean; author?: string; expectHash?: string[]; defaultOutputFormat?: \"toon\" | \"json\"; }"
+          "signature": "export interface GlobalOptions { json?: boolean; quiet?: boolean; noChangedFields?: boolean; fullChangedFields?: boolean; idOnly?: boolean; lean?: boolean; tokenAccounting?: boolean; plainFields?: string; outputInclude?: string; outputLimit?: string; outputBudget?: string; outputFormat?: \"toon\" | \"json\"; outputSession?: string; outputCursor?: string; outputRowContract?: boolean; path?: string; noExtensions?: boolean; noPager?: boolean; profile?: boolean; author?: string; expectHash?: string[]; defaultOutputFormat?: \"toon\" | \"json\"; }"
         },
         {
           "classification": "advanced_export",
@@ -14821,7 +14847,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "OutputOptions",
-          "signature": "export interface OutputOptions { json?: boolean; quiet?: boolean; noChangedFields?: boolean; fullChangedFields?: boolean; idOnly?: boolean; lean?: boolean; tokenAccounting?: boolean; outputInclude?: string; outputLimit?: string; outputBudget?: string; outputFormat?: \"toon\" | \"json\"; outputSession?: string; outputCursor?: string; outputRowContract?: boolean; defaultOutputFormat?: \"toon\" | \"json\"; command?: string; commandArgs?: string[]; commandOptions?: Record<string, unknown>; pmRoot?: string; }"
+          "signature": "export interface OutputOptions { json?: boolean; quiet?: boolean; noChangedFields?: boolean; fullChangedFields?: boolean; idOnly?: boolean; plainFields?: string; lean?: boolean; tokenAccounting?: boolean; outputInclude?: string; outputLimit?: string; outputBudget?: string; outputFormat?: \"toon\" | \"json\"; outputSession?: string; outputCursor?: string; outputRowContract?: boolean; defaultOutputFormat?: \"toon\" | \"json\"; command?: string; commandArgs?: string[]; commandOptions?: Record<string, unknown>; pmRoot?: string; }"
         },
         {
           "classification": "advanced_export",
@@ -15512,6 +15538,12 @@
           "kind": "function",
           "name": "persistSelectedItemFormat",
           "signature": "(settings: PmSettings) => void | calls: (settings: PmSettings) => void"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "plainOutputUnsupported",
+          "signature": "(command: string) => PmCliError | calls: (command: string) => PmCliError"
         },
         {
           "classification": "contract_data",
@@ -18508,6 +18540,12 @@
           "signature": "(result: ValidateResult) => ValidateCountsResult | calls: (result: ValidateResult) => ValidateCountsResult"
         },
         {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "projectValidateVerdict",
+          "signature": "(result: ValidateResult | ValidateCountsResult, options: ValidateCommandOptions, include?: unknown) => ValidateResult | ValidateCountsResult | ValidateVerdictResult | calls: (result: ValidateResult | ValidateCountsResult, options: ValidateCommandOptions, include?: unknown) => ValidateResult | ValidateCountsResult | ValidateVerdictResult"
+        },
+        {
           "classification": "supported",
           "kind": "function",
           "name": "promoteAssuranceAssertion",
@@ -18968,6 +19006,12 @@
           "kind": "function",
           "name": "readOutputSessionRemainingTokens",
           "signature": "(state: PmReadOutputSessionState) => number | calls: (state: PmReadOutputSessionState) => number"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "readPlainFields",
+          "signature": "(value: string) => string[] | calls: (value: string) => string[]"
         },
         {
           "classification": "advanced_export",
@@ -20318,6 +20362,12 @@
           "kind": "function",
           "name": "renderNextMarkdown",
           "signature": "(result: NextResult) => string | calls: (result: NextResult) => string"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "renderPlainValues",
+          "signature": "(result: unknown, fields: readonly string[]) => string | calls: (result: unknown, fields: readonly string[]) => string"
         },
         {
           "classification": "contract_data",
@@ -25004,6 +25054,18 @@
           "kind": "function",
           "name": "validateTypeOptions",
           "signature": "(typeName: string, rawTypeOptions: Record<string, string> | undefined, registry: ItemTypeRegistry) => { normalized: Record<string, string> | undefined; errors: string[]; } | calls: (typeName: string, rawTypeOptions: Record<string, string> | undefined, registry: ItemTypeRegistry) => { normalized: Record<string, string> | undefined; errors: string[]; }"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "interface",
+          "name": "ValidateVerdictCheck",
+          "signature": "export interface ValidateVerdictCheck extends Omit<ValidateCheck, \"details\"> { details_with?: string; }"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "interface",
+          "name": "ValidateVerdictResult",
+          "signature": "export interface ValidateVerdictResult extends Omit<ValidateResult, \"checks\" | \"fixes\"> { checks: ValidateVerdictCheck[]; }"
         },
         {
           "classification": "advanced_export",
@@ -30757,7 +30819,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "GlobalOptions",
-          "signature": "export interface GlobalOptions { json?: boolean; quiet?: boolean; noChangedFields?: boolean; fullChangedFields?: boolean; idOnly?: boolean; lean?: boolean; tokenAccounting?: boolean; outputInclude?: string; outputLimit?: string; outputBudget?: string; outputFormat?: \"toon\" | \"json\"; outputSession?: string; outputCursor?: string; outputRowContract?: boolean; path?: string; noExtensions?: boolean; noPager?: boolean; profile?: boolean; author?: string; expectHash?: string[]; defaultOutputFormat?: \"toon\" | \"json\"; }"
+          "signature": "export interface GlobalOptions { json?: boolean; quiet?: boolean; noChangedFields?: boolean; fullChangedFields?: boolean; idOnly?: boolean; lean?: boolean; tokenAccounting?: boolean; plainFields?: string; outputInclude?: string; outputLimit?: string; outputBudget?: string; outputFormat?: \"toon\" | \"json\"; outputSession?: string; outputCursor?: string; outputRowContract?: boolean; path?: string; noExtensions?: boolean; noPager?: boolean; profile?: boolean; author?: string; expectHash?: string[]; defaultOutputFormat?: \"toon\" | \"json\"; }"
         },
         {
           "classification": "supported",
@@ -32749,7 +32811,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "GlobalOptions",
-          "signature": "export interface GlobalOptions { json?: boolean; quiet?: boolean; noChangedFields?: boolean; fullChangedFields?: boolean; idOnly?: boolean; lean?: boolean; tokenAccounting?: boolean; outputInclude?: string; outputLimit?: string; outputBudget?: string; outputFormat?: \"toon\" | \"json\"; outputSession?: string; outputCursor?: string; outputRowContract?: boolean; path?: string; noExtensions?: boolean; noPager?: boolean; profile?: boolean; author?: string; expectHash?: string[]; defaultOutputFormat?: \"toon\" | \"json\"; }"
+          "signature": "export interface GlobalOptions { json?: boolean; quiet?: boolean; noChangedFields?: boolean; fullChangedFields?: boolean; idOnly?: boolean; lean?: boolean; tokenAccounting?: boolean; plainFields?: string; outputInclude?: string; outputLimit?: string; outputBudget?: string; outputFormat?: \"toon\" | \"json\"; outputSession?: string; outputCursor?: string; outputRowContract?: boolean; path?: string; noExtensions?: boolean; noPager?: boolean; profile?: boolean; author?: string; expectHash?: string[]; defaultOutputFormat?: \"toon\" | \"json\"; }"
         },
         {
           "classification": "supported",
@@ -34627,7 +34689,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "GlobalOptions",
-          "signature": "export interface GlobalOptions { json?: boolean; quiet?: boolean; noChangedFields?: boolean; fullChangedFields?: boolean; idOnly?: boolean; lean?: boolean; tokenAccounting?: boolean; outputInclude?: string; outputLimit?: string; outputBudget?: string; outputFormat?: \"toon\" | \"json\"; outputSession?: string; outputCursor?: string; outputRowContract?: boolean; path?: string; noExtensions?: boolean; noPager?: boolean; profile?: boolean; author?: string; expectHash?: string[]; defaultOutputFormat?: \"toon\" | \"json\"; }"
+          "signature": "export interface GlobalOptions { json?: boolean; quiet?: boolean; noChangedFields?: boolean; fullChangedFields?: boolean; idOnly?: boolean; lean?: boolean; tokenAccounting?: boolean; plainFields?: string; outputInclude?: string; outputLimit?: string; outputBudget?: string; outputFormat?: \"toon\" | \"json\"; outputSession?: string; outputCursor?: string; outputRowContract?: boolean; path?: string; noExtensions?: boolean; noPager?: boolean; profile?: boolean; author?: string; expectHash?: string[]; defaultOutputFormat?: \"toon\" | \"json\"; }"
         },
         {
           "classification": "supported",
@@ -35761,7 +35823,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "GlobalOptions",
-          "signature": "export interface GlobalOptions { json?: boolean; quiet?: boolean; noChangedFields?: boolean; fullChangedFields?: boolean; idOnly?: boolean; lean?: boolean; tokenAccounting?: boolean; outputInclude?: string; outputLimit?: string; outputBudget?: string; outputFormat?: \"toon\" | \"json\"; outputSession?: string; outputCursor?: string; outputRowContract?: boolean; path?: string; noExtensions?: boolean; noPager?: boolean; profile?: boolean; author?: string; expectHash?: string[]; defaultOutputFormat?: \"toon\" | \"json\"; }"
+          "signature": "export interface GlobalOptions { json?: boolean; quiet?: boolean; noChangedFields?: boolean; fullChangedFields?: boolean; idOnly?: boolean; lean?: boolean; tokenAccounting?: boolean; plainFields?: string; outputInclude?: string; outputLimit?: string; outputBudget?: string; outputFormat?: \"toon\" | \"json\"; outputSession?: string; outputCursor?: string; outputRowContract?: boolean; path?: string; noExtensions?: boolean; noPager?: boolean; profile?: boolean; author?: string; expectHash?: string[]; defaultOutputFormat?: \"toon\" | \"json\"; }"
         },
         {
           "classification": "supported",
@@ -37069,7 +37131,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "GlobalOptions",
-          "signature": "export interface GlobalOptions { json?: boolean; quiet?: boolean; noChangedFields?: boolean; fullChangedFields?: boolean; idOnly?: boolean; lean?: boolean; tokenAccounting?: boolean; outputInclude?: string; outputLimit?: string; outputBudget?: string; outputFormat?: \"toon\" | \"json\"; outputSession?: string; outputCursor?: string; outputRowContract?: boolean; path?: string; noExtensions?: boolean; noPager?: boolean; profile?: boolean; author?: string; expectHash?: string[]; defaultOutputFormat?: \"toon\" | \"json\"; }"
+          "signature": "export interface GlobalOptions { json?: boolean; quiet?: boolean; noChangedFields?: boolean; fullChangedFields?: boolean; idOnly?: boolean; lean?: boolean; tokenAccounting?: boolean; plainFields?: string; outputInclude?: string; outputLimit?: string; outputBudget?: string; outputFormat?: \"toon\" | \"json\"; outputSession?: string; outputCursor?: string; outputRowContract?: boolean; path?: string; noExtensions?: boolean; noPager?: boolean; profile?: boolean; author?: string; expectHash?: string[]; defaultOutputFormat?: \"toon\" | \"json\"; }"
         },
         {
           "classification": "supported",
@@ -39181,7 +39243,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "GlobalOptions",
-          "signature": "export interface GlobalOptions { json?: boolean; quiet?: boolean; noChangedFields?: boolean; fullChangedFields?: boolean; idOnly?: boolean; lean?: boolean; tokenAccounting?: boolean; outputInclude?: string; outputLimit?: string; outputBudget?: string; outputFormat?: \"toon\" | \"json\"; outputSession?: string; outputCursor?: string; outputRowContract?: boolean; path?: string; noExtensions?: boolean; noPager?: boolean; profile?: boolean; author?: string; expectHash?: string[]; defaultOutputFormat?: \"toon\" | \"json\"; }"
+          "signature": "export interface GlobalOptions { json?: boolean; quiet?: boolean; noChangedFields?: boolean; fullChangedFields?: boolean; idOnly?: boolean; lean?: boolean; tokenAccounting?: boolean; plainFields?: string; outputInclude?: string; outputLimit?: string; outputBudget?: string; outputFormat?: \"toon\" | \"json\"; outputSession?: string; outputCursor?: string; outputRowContract?: boolean; path?: string; noExtensions?: boolean; noPager?: boolean; profile?: boolean; author?: string; expectHash?: string[]; defaultOutputFormat?: \"toon\" | \"json\"; }"
         },
         {
           "classification": "supported",
@@ -43061,6 +43123,11 @@
     "ownership_metadata_bypass_restricted_options",
     "package_spec_empty",
     "package_upgrade_modes_mutually_exclusive",
+    "plain_field_missing",
+    "plain_field_unknown",
+    "plain_fields_invalid",
+    "plain_output_conflict",
+    "plain_output_unsupported",
     "positional_shape_budget_exceeded",
     "positional_signature_mismatch",
     "profile_name_empty",
@@ -43286,10 +43353,10 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1407,
+      "checked_functions": 1413,
       "checked_values": 416,
       "exempt_test_seams": 15,
-      "referenced_types": 1096
+      "referenced_types": 1097
     },
     "./sdk/authoring": {
       "checked_functions": 54,

@@ -55,7 +55,9 @@ describe.each(["spec", "tap"])("a name filter of node --test, %s report", (repor
     expect(await run(["skipped.test.mjs"], filter("adds later"))).toMatchObject({ status: "passed", execution_receipt: { executed_tests: 0 } });
     const at = (name: string) => quote(path.join(root, "test", name));
     const [both] = await runLinkedTests([{ command: `node --test ${filter("adds numbers")} ${at("b.test.mjs")} && node --test ${filter("adds numbers")} ${at("a.test.mjs")} 1>&2`, scope: "project" }], 60);
-    expect(both).toMatchObject({ status: "passed", execution_receipt: { executed_tests: 1 } });
+    // The report does not tell two runs apart, so there is no count, but the test on the error stream keeps them from being empty.
+    expect(both).toMatchObject({ status: "passed", execution_receipt: { code: "reported_tests" } });
+    expect(both!.execution_receipt).not.toHaveProperty("executed_tests");
   }, 60_000);
 
   it("leaves a command without a name filter as it was", async () => {

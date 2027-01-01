@@ -62,6 +62,8 @@ export async function applyActiveCommandResultService(
   global: GlobalOptions,
   result: unknown,
 ): Promise<unknown> {
+  // Plain output prints the receipt of pm itself: after the write no other one may take its id away (pm-gh1956).
+  if (global.plainFields !== undefined) return result;
   const pmRoot = resolvePmRoot(process.cwd(), global.path);
   const override = await runActiveServiceOverride("command_result", {
     command,
@@ -158,6 +160,20 @@ export function setResolvedGlobalOptions(
   };
 }
 
+const PLAIN_FIELDS = Symbol("pm.plainFields");
+
+/** Keep the fields of plain output beside the options, where no field of a project can have their name; undefined ends it. */
+export function setPlainFields(root: Command, fields: string | undefined): void {
+  Reflect.set(root, PLAIN_FIELDS, fields);
+}
+
+/** The fields plain output prints for a command of this program. */
+function readPlainOutputFields(command: Command | undefined): string | undefined {
+  let root = command;
+  while (root?.parent) root = root.parent;
+  return (Object(root) as { [PLAIN_FIELDS]?: string })[PLAIN_FIELDS];
+}
+
 /** Implements clear resolved global options for the public runtime surface of this module. */
 export function clearResolvedGlobalOptions(command: Command): void {
   delete (command as CommandWithResolvedGlobals)[RESOLVED_GLOBAL_OPTIONS];
@@ -180,6 +196,8 @@ export function getGlobalOptions(command: Command): GlobalOptions {
   if (resolved) {
     return {
       ...resolved,
+      // An override of the parser can replace the options, but not what the caller asked to read.
+      plainFields: readPlainOutputFields(command),
       ...(commandPath.length > 0 ? { command: commandPath } : {}),
     };
   }
@@ -198,6 +216,7 @@ export function getGlobalOptions(command: Command): GlobalOptions {
     idOnly: opts.idOnly === true,
     ...(opts.lean === true ? { lean: true } : {}),
     ...(opts.tokenAccounting === true ? { tokenAccounting: true } : {}),
+    plainFields: readPlainOutputFields(command),
     outputInclude: readStringCommandOption(opts, "outputInclude"),
     outputLimit: readStringCommandOption(opts, "outputLimit"),
     outputBudget: readStringCommandOption(opts, "outputBudget"),

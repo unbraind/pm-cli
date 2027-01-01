@@ -753,6 +753,7 @@ pm create "Probe item"                       # id + status + changed_field_count
 pm --no-changed-fields create "Probe item"   # item echo + changed_field_count
 pm --full-changed-fields create "Probe item" # item echo + changed_fields array
 pm --id-only create "Probe item"             # output is only id + status
+pm create Task "Probe item" --output-format plain   # only the id, for a shell variable
 ```
 
 For strict JSON consumers, the global `--lean` flag recursively omits null,
@@ -1464,6 +1465,7 @@ For `--include events` without explicit `--to`, `--recurrence-lookahead-days`, o
 ## Validation and Maintenance
 
 ```bash
+pm validate
 pm validate --check-resolution --check-history-drift
 pm validate --check-metadata --counts --json
 pm validate --check-files --scan-mode tracked-all
@@ -1476,6 +1478,16 @@ pm normalize --dry-run --json
 pm gc --dry-run
 pm gc --scope locks --dry-run
 ```
+
+A plain `pm validate` runs every check and answers with one verdict for each
+([pm-gh1836](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1836.toon),
+repository-only, excluded from npm): its name, status and `ok`, the
+counted warning codes, and in `details_with` the option that shows what a check found,
+such as `--check-files`. That runs the one check with its rows instead of all of them
+again. `--full` gives the rows of every check, `--counts` their counts, and
+`--output-include` the parts it names. A check that is
+named, a fix, `--fix-hints` and the verbose options keep their rows as they are. The
+MCP tool answers alike, while `PmClient.validate()` gives a program the rows in any case.
 
 Use dry-run modes before broad lifecycle or cleanup changes.
 

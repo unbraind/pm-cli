@@ -47,7 +47,8 @@ function shouldSkipTelemetryPrompt(
   commandPath: string,
   globalOptions: GlobalOptions,
 ): boolean {
-  if (globalOptions.json === true || globalOptions.quiet === true) {
+  // A program reads the output, where a question has no place.
+  if (globalOptions.json === true || globalOptions.quiet === true || globalOptions.plainFields !== undefined) {
     return true;
   }
   if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) {

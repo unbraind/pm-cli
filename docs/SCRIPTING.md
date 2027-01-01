@@ -53,6 +53,35 @@ else
 fi
 ```
 
+## Plain Values
+
+`--output-format plain` writes only values
+([pm-gh1956](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1956.toon),
+repository-only, excluded from npm): one line for each row, without labels and quotes. It prints the `id`, or the fields of `--output-include` with a tab
+between them, so a script needs no second program for one value:
+
+```bash
+item=$(pm create Task "Write setup notes" --output-format plain)
+pm list --status open --output-format plain --output-include id,title
+pm get "$item" --output-format plain --output-include item_hash
+```
+
+- A command that writes one item prints `id` and `status`. Any other field is refused
+  before it writes, so a call that failed this way has changed nothing.
+- `pm list` and `pm search` take the fields their `--fields` takes, and an item without a
+  value keeps an empty cell. `pm get` and `pm next`, which answer with one item, exit
+  with `2` when a value is missing, so a script does not go on with an empty variable.
+- A tab, a line break or a carriage return inside a value is written as `\t`, `\n` or
+  `\r`, and any other control character as `\x` with its two hexadecimal digits. A backslash stays as it is, so read a
+  text that has to be restored exactly with `--json`. A list of plain values is joined by
+  commas; an object, or a list with one in it, is JSON.
+- Rows that are left out, for example by `--limit`, are announced on stderr with the
+  cursor that continues, and so are items that could not be read. No output budget cuts
+  the values.
+- Every other command refuses it before it does anything. So does a command that a
+  package answers in place of pm, and an option that shapes the output in another way or
+  states its outcome beside the item, such as `--json`, `--count` or `--if-available`.
+
 ## Stable Structured Fields
 
 Mutation and read envelopes are intentionally different. Single-item mutation

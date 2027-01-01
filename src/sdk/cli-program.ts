@@ -41,7 +41,7 @@ export function createPmCliProgram(version: string): Command {
       "--output-budget <tokens|unbounded>",
       "Bound estimated tokens in read output or explicitly disable the default ceiling",
     )
-    .option("--output-format <toon|json>", "Select the result encoding for reads and mutations")
+    .option("--output-format <toon|json|plain>", "Select the result encoding for reads and mutations; plain prints bare values for scripts: the id, or what --output-include names (id and status of a write)")
     .option(
       "--output-session <state>",
       "Carry a JSON session budget and served-item ledger across read calls",

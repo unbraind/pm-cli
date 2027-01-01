@@ -8,21 +8,6 @@ import type { PmErrorCodeCatalogRow } from "./error-code-catalog-rows.js";
 /** Generated partition 2 of the exhaustive error-code catalog, as compact rows. */
 export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
   {
-    code: "merge_receipt_not_portable",
-    exit_code: 4,
-    sources: ["sdk/merge/receipts.ts"],
-  },
-  {
-    code: "merge_receipts_pending",
-    exit_code: 1,
-    sources: ["core/diagnostics/remediation.ts"],
-  },
-  {
-    code: "merge_reconcile_receipt_evidence_untrusted",
-    exit_code: 4,
-    sources: ["sdk/history-repair.ts"],
-  },
-  {
     code: "merge_root_not_found",
     exit_code: 3,
     stable: true,
@@ -286,6 +271,31 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
     code: "package_upgrade_modes_mutually_exclusive",
     exit_code: 2,
     sources: ["sdk/governance/upgrade.ts"],
+  },
+  {
+    code: "plain_field_missing",
+    exit_code: 2,
+    sources: ["sdk/output/plain-values.ts"],
+  },
+  {
+    code: "plain_field_unknown",
+    exit_code: 2,
+    sources: ["sdk/output/plain-values.ts"],
+  },
+  {
+    code: "plain_fields_invalid",
+    exit_code: 2,
+    sources: ["sdk/output/plain-values.ts"],
+  },
+  {
+    code: "plain_output_conflict",
+    exit_code: 2,
+    sources: ["sdk/output/plain-values.ts"],
+  },
+  {
+    code: "plain_output_unsupported",
+    exit_code: 2,
+    sources: ["sdk/output/plain-values.ts"],
   },
   {
     code: "positional_shape_budget_exceeded",

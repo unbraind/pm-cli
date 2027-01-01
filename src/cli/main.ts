@@ -170,6 +170,7 @@ import {
   stripLooseCommandOptionTokens
 } from "../sdk/extension/command-options.js";
 import { buildCanonicalExtensionAliases, refuseExtraOperands } from "../sdk/extension/action-operands.js";
+import { plainOutputUnsupported } from "../sdk/output.js";
 import { translateUnhandledHostFault } from "../sdk/environment/host-environment-errors.js";
 import { loadExtensionRecoveryFailures,loadUnknownCommandRecoveryFailures } from "./extension-recovery.js";
 import {
@@ -197,6 +198,7 @@ import {
   getCommandPath,
   getGlobalOptions,
   invalidateSearchCachesForMutation,
+  setPlainFields,
   setResolvedGlobalOptions,
   syncCommanderActionOptions,
 } from "./registration-helpers.js";
@@ -1661,6 +1663,17 @@ async function loadRuntimeReadDeclarations(actionCommand: Command): Promise<Awai
   return snapshot;
 }
 
+/** A package answers in a shape of its own, which may lack the item, so plain output is refused before a migration, a hook or its handler runs. */
+function refusePlainPackageAnswer(globalOptions: GlobalOptions, commandPath: string): void {
+  if (globalOptions.plainFields !== undefined && hasActiveCommandHandler(commandPath)) throw plainOutputUnsupported(commandPath);
+}
+
+/** Judge `--output-format plain` before any step reads the options. Loaded only for it, so that other commands start as fast as before. */
+async function admitPlainOutput(rootProgram: Command, actionCommand: Command, commandPath: string): Promise<void> {
+  setPlainFields(rootProgram, undefined);
+  if (rootProgram.opts().outputFormat === "plain") (await import("./runtime/plain-values.js")).admitPlainValues(actionCommand, commandPath);
+}
+
 /** Bind command policy and observability while keeping structured previews free of host-owned migration and consent writes. */
 function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: string[]): void {
   if (invocationArgv && isStaticExtensionInventoryInvocation(invocationArgv)) return;
@@ -1670,9 +1683,10 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     activeSentryCommandContext = null;
     clearActiveExtensionHooks();
     clearResolvedGlobalOptions(actionCommand);
+    const commandPath = resolvePmCommandOperation(getCommandPath(actionCommand));
+    await admitPlainOutput(rootProgram, actionCommand, commandPath);
     const rawGlobalOptions = actionCommand.optsWithGlobals() as Record<string, unknown>;
     const bootstrapGlobalOptions = getGlobalOptions(actionCommand);
-    const commandPath = resolvePmCommandOperation(getCommandPath(actionCommand));
     let commandArgs = actionCommand.args.map(String);
     // The invocation as the user typed it, before any extension override rewrites it (pm-gh1576).
     const invocationStage = { args: [...commandArgs], path: bootstrapGlobalOptions.path };
@@ -1680,6 +1694,7 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     let globalOptions = { ...bootstrapGlobalOptions };
     const fallbackPmRoot = resolvePmRoot(process.cwd(), bootstrapGlobalOptions.path);
     const runtimeExtensions = await loadRuntimeReadDeclarations(actionCommand);
+    refusePlainPackageAnswer(globalOptions, commandPath);
     admitCliReadOutputOptions(commandPath, commandOptions, actionCommand.processedArgs, rawGlobalOptions);
     forwardReadOutputIncludeModes(actionCommand, commandPath, globalOptions, commandOptions);
     // Refuse an unusable guard before the first-use consent prompt can persist its answer (Codex review round 4 of PR #1813).
