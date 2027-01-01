@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[3]: agent-ux,"area:mcp","area:sdk"
 created_at: "2026-12-31T13:15:06.382Z"
-updated_at: "2027-01-01T13:56:25.974Z"
+updated_at: "2027-01-01T14:10:09.555Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#47cd79b910f1f8e516a4cccd"
 author: "harness:claude-code"
@@ -25,7 +25,8 @@ dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
 comments[2]{created_at,author,text}:
   "2026-12-31T14:12:51.446Z","harness:claude-code","config belongs here as a whole: its vocabulary key reads preview policies in several spellings, also from the positional value, while every other key ignores the policy and writes. Judging it from the outside let one through or refused a genuine preview, so the handler has to say whether a call writes. Until then config behaves as in 2026.12.31: dryRun below options is refused, and beside them it is dropped."
   "2027-01-01T13:56:25.973Z","harness:claude-code","Packages of the global scope had the same gap and are covered too: `package` with `activate`, `global` and `dryRun` changed the folder of the user. The command line has no `--dry-run` for any of these commands and refuses it as an unknown option before anything changes, so nothing was added there. The check of the version pin reads its declarations as before.\n"
-files[4]{path,scope}:
+files[5]{path,scope}:
+  src/sdk/config.ts,project
   src/sdk/runtime.ts,project
   src/sdk/runtime/action-command.ts,project
   src/sdk/runtime/preview-admission.ts,project
