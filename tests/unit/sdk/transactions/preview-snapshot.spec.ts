@@ -16,6 +16,12 @@ import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 const copying = vi.hoisted(() => ({ change: "none", configurationSource: "", transientNamespace: "" }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof fsPromises>();
+  /** Put a link into the copy in place of the probe, as when it is replaced while the copy is made. */
+  const linkCopiedProbe = async (files: typeof fsPromises, copy: string): Promise<void> => {
+    if (copying.change !== "linked") return;
+    await files.rm(path.join(copy, "snapshot-probe.txt"));
+    await files.symlink(copying.configurationSource, path.join(copy, "snapshot-probe.txt"));
+  };
   return { ...actual,
     lstat: async (...args: Parameters<typeof actual.lstat>) => {
       if (copying.change === "unavailable-root" && String(args[0]) === path.parse(path.resolve(String(args[0]))).root) throw Object.assign(new Error("Unavailable filesystem root"), { code: "ENOENT" });
@@ -75,10 +81,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         source: ["snapshot-probe.txt", "changed"],
         staged: ["snapshot-probe.txt", "changed"],
       };
-      if (copying.change === "linked") {
-        await actual.rm(path.join(String(args[1]), "snapshot-probe.txt"));
-        await actual.symlink(copying.configurationSource, path.join(String(args[1]), "snapshot-probe.txt"));
-      }
+      await linkCopiedProbe(actual, String(args[1]));
       const change = changes[copying.change];
       if (change) await actual.writeFile(path.join(String(copying.change === "staged" ? args[1] : args[0]), change[0]), change[1]);
       else if (copying.change === "namespace-cache") await actual.writeFile(path.join(String(args[0]), copying.transientNamespace, "derived-cache.json"), "rebuilt cache");

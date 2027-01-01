@@ -90,9 +90,9 @@ interface ShellCommand {
   isFallback: boolean;
 }
 
-/** Whether a separator ends what only runs when something failed. A group or a line that is still empty goes on. */
+/** Whether a separator ends what only runs when something failed. A group, a pipe and a line that is still empty go on. */
 function endsFallback(commands: readonly ShellCommand[], separator: string): boolean {
-  return /[;\n]/u.test(separator) && commands.at(-1)!.words.length > 0 && !commands.some(({ words, isFallback }) => isFallback && /^[({]/u.test(words.join(" ")));
+  return /^[;\n]+$/u.test(separator) && commands.at(-1)!.words.length > 0 && !commands.some(({ words, isFallback }) => isFallback && /^[({]/u.test(words.join(" ")));
 }
 
 /** The commands of a command line: enough to read the arguments of a runner, never to run anything. */

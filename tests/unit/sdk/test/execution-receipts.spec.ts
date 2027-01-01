@@ -196,7 +196,7 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     // What follows the fallback does run.
     for (const first of ["cd app || exit 1;", "cd app || exit 1\n"]) expect(selected(`${first} node --test --test-name-pattern=never a.js`, spec(["a.js"])), first).toBe(0);
     // Behind `||` nothing is certain to have run, also not in a group or on the next line.
-    for (const [first, last] of [["npm test || (echo retry &&", ")"], ["npm test || { echo retry;", "; }"], ["npm test ||\n", ""], ["npm test || \n", ""]]) {
+    for (const [first, last] of [["npm test || (echo retry &&", ")"], ["npm test || { echo retry;", "; }"], ["npm test ||\n", ""], ["npm test || \n", ""], ["npm test || cat |\n", ""], ["npm test || true &&\n", ""]]) {
       expect(selected(`${first} node --test --test-name-pattern=never a.js ${last}`, spec(["a.js"])), first).toBeUndefined();
     }
   });

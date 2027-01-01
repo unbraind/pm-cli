@@ -90,6 +90,7 @@ describe("a preview its command does not have", () => {
     ["workspace", { subcommand: "snapshot", snapshotAction: "create" }],
     ["workspace", { subcommand: "snapshot", snapshotAction: "delete", target: "x" }],
     ["package", { target: "x", options: { activate: true } }],
+    ["package", { target: "x", options: { activate: true, global: true } }],
     ["merge", { subcommand: "driver" }],
   ])("is refused for %s %j", async (action, input) => {
     await withTempPmPath(async (context) => {
@@ -124,9 +125,15 @@ describe("a preview its command does not have", () => {
       }
       expect(await all()).toEqual(before);
       // The command line has no such flag for them, and says so before anything changes.
-      for (const words of [["config", "global", "set", "telemetry-tracking", "--policy", "disabled"], ["telemetry", "clear"], ["graph", "index", "--clear"]]) {
+      for (const [code, ...words] of [
+        ["unknown_option", "config", "global", "set", "telemetry-tracking", "--policy", "disabled"],
+        ["unknown_option", "telemetry", "clear"],
+        ["unknown_option", "graph", "index", "--clear"],
+        // A package command has the flag for other actions.
+        ["command_failed", "package", "activate", "x", "--global"],
+      ] as const) {
         const refused = context.runCli([...words, "--dry-run", "--json"]);
-        expect([refused.code, (JSON.parse(refused.stderr) as { code: string }).code]).toEqual([2, "unknown_option"]);
+        expect([refused.code, (JSON.parse(refused.stderr) as { code: string }).code], words.join(" ")).toEqual([2, code]);
       }
       expect(await all()).toEqual(before);
     });

@@ -94,6 +94,9 @@ describe("pm-wlxf8f command option spelling conflicts", () => {
     expect(await run("history", "--limit", "1", "probe", "--format", "--dry-run")).toMatchObject({ format: true, dryRun: true });
     await expect(run("history", "--limit", "1", "probe", "--verify", "--dry-run")).rejects.toThrow("the next word is the option --dry-run. Write --verify=<value>");
     await expect(run("history", "--limit", "--verify", "probe")).rejects.toThrow("the next word is the option --verify. Write --limit=<value>");
+    // The words in front of the name are the ones of the group, as they were typed.
+    await expect(run("history", "--limit", "--json", "1", "probe")).rejects.toThrow("the next word is the option --json. Write --limit=<value>");
+    for (const words of [["history", "--verify", "--json", "probe"], ["history", "--json", "--limit", "1", "--json", "probe", "--output", "x"]]) expect(await run(...words), words.join(" ")).toBeDefined();
     // Without one the group reads the whole line, also in the next call of the same program.
     await expect(run("history", "probe", "--format", "--dry-run")).rejects.toThrow("the next word is the option --dry-run. Write --format=<value>");
   });

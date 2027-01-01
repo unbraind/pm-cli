@@ -13,8 +13,8 @@ import type { Command, Option } from "commander";
 import { type ArgvOptionScope, type LooseCommandFlagDefinition, collectLooseCommandOptionKeysForDefinitions, findOptionWithoutValue, parseLooseCommandOptions } from "../../sdk/extension/command-options.js";
 
 const OWN_REFUSALS = new WeakMap<Command, ReadonlySet<string>>();
-/** Commands that handed the rest of the line to the command they found in it, and read no option behind its name. */
-const STOPPED = new WeakSet<Command>();
+/** Where in the line a command handed the rest to the command it found there. It reads no option behind that name. */
+const STOPPED = new WeakMap<Command, number>();
 const PACKAGE_FLAGS = new WeakMap<Command, LooseCommandFlagDefinition[]>();
 
 /** Leave these options to the command, whose own refusal knows which call was meant. */
@@ -22,10 +22,16 @@ export function declareOwnMissingValueRefusal(command: Command, spellings: reado
   OWN_REFUSALS.set(command, new Set(spellings));
 }
 
-/** Record for this line whether a command stopped reading at the name of a command below it. */
-export function recordStop(command: Command, hasStopped: boolean): void {
-  if (hasStopped) STOPPED.add(command);
-  else STOPPED.delete(command);
+/** Record for this line at which name of a command below it a command stopped reading, if at any. */
+export function recordStop(command: Command, position: number | undefined): void {
+  if (position === undefined) STOPPED.delete(command);
+  else STOPPED.set(command, position);
+}
+
+/** The part of a line a command and those above it read: behind the last name one of them stopped at, and up to its own. */
+export function partOfLine(command: Command, line: readonly string[]): readonly string[] {
+  const starts = commandLineage(command).slice(1).map((above) => (STOPPED.get(above) ?? -1) + 1);
+  return line.slice(Math.max(0, ...starts), STOPPED.get(command));
 }
 
 /** Record every flag a package declares for a command, also one Commander does not know, such as a hidden one. */
