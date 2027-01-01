@@ -69,7 +69,7 @@ const SCRIPT_PATH = /\.[cm]?[jt]sx?$/u;
 /** Node options that take the next word as their value, which is then no test file. */
 const NODE_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "--test-global-setup", "--test-reporter", "--test-skip-pattern"]);
 
-/** The files Node's runner looks for when a command names none. */
+/** How Node's runner names the files it looks for itself. */
 const DISCOVERED_TEST_FILE = /(?:^|\/)(?:test\/(?:.*\/)?[^/]+|test|test-[^/]+|[^/]+[._-]test)\.[cm]?[jt]s$/u;
 
 /** The commands of a command line, each as its words without quotes: enough to read the arguments of a runner, never to run anything. */
@@ -93,14 +93,19 @@ function readNamePattern(source: string): RegExp[] {
   }
 }
 
-/** What a command gives Node's runner: the name patterns, and the scripts and globs it names as files. */
+/** What a command gives Node's runner. */
 interface NameFilteredRun {
+  /** Name patterns. */
   patterns: RegExp[];
+  /** Scripts it names, and words the shell or the runner expands to some. */
   files: string[];
 }
 
-/** Whether a word names a script or a glob that can be one. */
-const namesFile = (word: string): boolean => !word.startsWith("-") && (SCRIPT_PATH.test(word) || /[*?{[]/u.test(word));
+/** Whether the shell or the runner replaces a word by the files that fit it. */
+const isExpanded = (word: string): boolean => /[*?{[$]/u.test(word);
+
+/** Whether a word can name test files. */
+const namesFile = (word: string): boolean => !word.startsWith("-") && (SCRIPT_PATH.test(word) || isExpanded(word));
 
 /** Read the name-filtered runs of a command, one a shell runs for it (`sh -c '…'`) included. */
 function readNameFilteredRun(command: string): NameFilteredRun {
@@ -136,14 +141,15 @@ function readPassedLeafEntries(output: string): string[] {
 
 const comparablePath = (value: string): string => value.replaceAll("\\", "/").replace(/^\.\//u, "");
 
-/** Whether the runner ran a path as a test file: the command names it or a glob that fits it, or Node finds it by its name. */
+/**
+ * Whether the runner ran a path as a test file: the command names it, or the command leaves the
+ * search to the shell or the runner and the path is named like a test file. A command that names
+ * each of its files ran no other, so any other script path is the name of a test.
+ */
 function isRunnerFile(name: string, files: readonly string[]): boolean {
   const target = comparablePath(name);
-  if (files.length === 0) return DISCOVERED_TEST_FILE.test(target);
-  return files.map(comparablePath).some((file) => {
-    const wildcard = /^([^*?{[]*)[*?{[](?:.*[*?}\]])?([^*?}\]]*)$/su.exec(file);
-    return wildcard ? target.startsWith(wildcard[1]!) && target.endsWith(wildcard[2]!) : target === file;
-  });
+  if (files.some((file) => comparablePath(file) === target)) return true;
+  return (files.length === 0 || files.some(isExpanded)) && DISCOVERED_TEST_FILE.test(target);
 }
 
 /** Tests a name filter selected, and those of them that ran. */

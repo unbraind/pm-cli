@@ -892,32 +892,6 @@ export function parseLooseCommandOptions(
   return options;
 }
 
-/**
- * The operands in the arguments of a package command, as its command line reads them: everything
- * behind `--`, and before it each value that is no option and belongs to none. A declared flag takes
- * the values its contract states. An undeclared one may take the value behind it, which is then no
- * operand, so what is counted can be nothing else (pm-gh1958).
- */
-export function readLooseOperands(args: readonly string[], definitions: ReadonlyArray<LooseCommandFlagDefinition>): string[] {
-  const flags = new Map(definitions.flatMap((definition) => [...collectLooseOptionKeys(definition)].map((key) => [key, definition] as const)));
-  const terminator = args.indexOf("--");
-  const before = terminator < 0 ? [...args] : args.slice(0, terminator);
-  const operands: string[] = [];
-  for (let index = 0; index < before.length;) {
-    const parsed = parseLooseOptionToken(before, index);
-    if (parsed === null) operands.push(before[index]!);
-    index += parsed === null ? 1 : countOptionTokens(parsed, flags.get(toLooseOptionKey(parsed.key)));
-  }
-  return terminator < 0 ? operands : [...operands, ...args.slice(terminator + 1)];
-}
-
-/** How many tokens an option and its value take up in front of the next argument. */
-function countOptionTokens(parsed: ParsedLooseOptionToken, flag: LooseCommandFlagDefinition | undefined): number {
-  const arity = flag === undefined || parsed.attached === true ? "optional" : resolveExtensionFlagValueContract(flag as FlagDefinition).value_arity;
-  if (arity === "none") return 1;
-  return arity === "required" ? 2 : parsed.consumed;
-}
-
 /** Remove the tokens of declared flags (and the values they consume) from argv, leaving positional operands and undeclared tokens. */
 export function stripLooseCommandOptionTokens(
   args: string[],

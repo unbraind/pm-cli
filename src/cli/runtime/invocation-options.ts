@@ -465,22 +465,6 @@ function collectCommandOptionScopes(command: Command): ArgvOptionScope[] {
   return scopes;
 }
 
-/**
- * The arguments of a command with the `--` Commander took out of them, so that what stood behind it is read as
- * operands. The outermost parser takes it out, so its tokens are the ones that still hold it.
- */
-function restoreOptionTerminator(command: Command, args: readonly string[]): string[] {
-  let literal: string[] = [];
-  for (let scope: Command | null = command; scope; scope = scope.parent) {
-    const tokens = (Reflect.get(scope, COMMAND_OPTION_TOKENS) as string[] | undefined) ?? [];
-    const terminator = tokens.indexOf("--");
-    if (terminator >= 0) literal = tokens.slice(terminator + 1);
-  }
-  const start = args.length - literal.length;
-  // An override of the parser can have replaced the arguments, which then hold no such part.
-  return literal.length > 0 && literal.every((token, index) => args[start + index] === token) ? [...args.slice(0, start), "--", ...literal] : [...args];
-}
-
 /** Refuse two spellings of one declared extension flag with different values, across every scope on the dispatch path. */
 function refuseConflictingCommandOptionSpellings(
   command: Command,
@@ -491,14 +475,13 @@ function refuseConflictingCommandOptionSpellings(
   refuseConflictingArgvOptionSpellings(collectCommandOptionScopes(command), definitions, commandPath);
 }
 
-/** Reject missing required or excess positional arguments before invoking a contributed handler. */
-function validateDynamicExtensionCommandArgs(descriptor: ExtensionCommandHelpDescriptor, args: string[]): void {
+/** Reject a call that leaves out a required positional argument. */
+function requireDeclaredOperands(descriptor: ExtensionCommandHelpDescriptor, args: string[]): void {
   const declaration = { ...descriptor, arguments: dynamicCommandArguments(descriptor) };
   if (args.length < declaration.arguments.filter((argument) => argument.required).length) {
     const hints = descriptor.failure_hints.map((hint) => ` ${hint}`).join("");
     throw new PmCliError(`Missing required argument for extension command '${descriptor.command}'. Usage: ${renderOperandUsage(declaration)}${hints}`, EXIT_CODE.USAGE);
   }
-  refuseOperandsBeyondDeclaration(declaration, args);
 }
 
 /** Convert a parsed option key to its canonical dashed flag spelling for actionable usage errors. */
@@ -584,8 +567,9 @@ function validateDynamicExtensionCommandInvocation(
   if (!descriptor) {
     return;
   }
-  validateDynamicExtensionCommandArgs(descriptor, args);
+  requireDeclaredOperands(descriptor, args);
+  refuseOperandsBeyondDeclaration({ ...descriptor, arguments: dynamicCommandArguments(descriptor) }, args);
   validateDynamicExtensionCommandOptions(descriptor, options, extensionFlagDefinitions);
 }
 
-export { captureCommandOptionTokens,restoreOptionTerminator,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,declareCliHandlerOptionView,declareCliHandlerOptionViewTree,readCliHandlerOptions,recordCliDispatchedHandler,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation };
+export { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,declareCliHandlerOptionView,declareCliHandlerOptionViewTree,readCliHandlerOptions,recordCliDispatchedHandler,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,requireDeclaredOperands,validateDynamicExtensionCommandInvocation };

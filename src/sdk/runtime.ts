@@ -3300,7 +3300,7 @@ async function dispatchActiveExtensionAction(
     action,
     command: commandPath,
     declared: registration?.arguments ?? [],
-    admitOperands: (given) => refuseExtraOperands(registration, given, flags),
+    admitOperands: (given) => refuseExtraOperands(registration, given),
     isOption: (name) => isDirectOptionName(name, flags, policy),
     takesAnyOption: flags.length === 0,
     args,

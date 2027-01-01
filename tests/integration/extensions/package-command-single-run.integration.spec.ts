@@ -91,7 +91,7 @@ describe("a package command on the command line", () => {
         [["once", "none", "x"], "Too many arguments for extension command 'once none': x. Usage: pm once none"],
         [["once", "one", "a", "b", "c"], "Too many arguments for extension command 'once one': b c. Usage: pm once one <first> Separate patterns with a comma."],
         [["once", "flagged", "a", "--depth", "2", "b"], "Too many arguments for extension command 'once flagged': b. Usage: pm once flagged [first]"],
-        [["once", "none", "--", "--depth"], "Too many arguments for extension command 'once none': --depth. Usage: pm once none"],
+        [["once", "one", "a", "-30"], "Too many arguments for extension command 'once one': -30. Usage: pm once one <first> Separate patterns with a comma."],
         [["search", "alpha", "beta"], "Too many arguments for extension command 'search': beta. Usage: pm search [query]"],
         [["once", "import", "a", "b"], "Too many arguments for extension command 'once import': b. Usage: pm once import [file]"],
       ] as const) {
@@ -114,8 +114,9 @@ describe("a package command on the command line", () => {
         [["once", "one", " ", "a"], [" ", "a"]],
         // An option the command does not know is no operand, and neither is the value behind it.
         [["once", "one", "a", "--unknown", "b"], ["a", "--unknown", "b"]],
+        [["once", "one", "--unknown", "b", "--", "-draft"], ["--unknown", "b", "--", "-draft"]],
       ] as const) {
-        const result = context.runCli([...args, "--json"]);
+        const result = context.runCli(["--json", ...args]);
         expect({ args, code: result.code, runs: runs() }).toEqual({ args, code: 0, runs: 1 });
         expect(JSON.parse(result.stdout).args).toEqual(received);
       }
@@ -136,8 +137,7 @@ describe("a package command from a program", () => {
     await withPackage(async (context, runs) => {
       const client = new PmClient({ pmRoot: context.pmPath, cwd: context.tempRoot });
       await expect(client.run("once one", { args: ["a", "b"] })).rejects.toMatchObject({ code: "too_many_arguments", exitCode: 2 });
-      // An empty text can be the value of the option in front of it; what stands behind `--` is an operand.
-      for (const args of [["x"], ["--unknown", "", "x"], ["--", "--depth", "2"]]) await expect(client.run("once none", { args })).rejects.toMatchObject({ code: "too_many_arguments" });
+      for (const args of [["x"], ["--", "--depth", "2"]]) await expect(client.run("once none", { args })).rejects.toMatchObject({ code: "too_many_arguments" });
       expect(runs()).toBe(0);
       await expect(client.run("once one", { first: "a" })).resolves.toMatchObject({ args: ["a"] });
       await expect(client.run("once free", { args: ["a", "b"] })).resolves.toMatchObject({ args: ["a", "b"] });

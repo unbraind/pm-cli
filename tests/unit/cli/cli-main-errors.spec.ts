@@ -3341,6 +3341,7 @@ export default {
         command: "demo import",
         action: "demo-import",
         arguments: args,
+        arguments_declared: true,
         flags: [],
         examples: [],
         failure_hints: ["Use --folder <path>."],
@@ -3368,6 +3369,7 @@ export default {
               {
                 ...importerDescriptor([]),
                 arguments: undefined as unknown as ExtensionCommandHelpDescriptor["arguments"],
+                arguments_declared: undefined,
                 failure_hints: undefined as unknown as string[],
               },
             ],
@@ -3402,6 +3404,8 @@ export default {
                 ...importerDescriptor([]),
                 command: "demo run",
                 action: "demo-run",
+                // It states no arguments, which an importer always does.
+                arguments_declared: undefined,
               },
             ],
           ]),

@@ -9,7 +9,6 @@ import { renderPmCommand } from "../../core/shared/command-line.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import type { ExtensionCommandArgumentDefinition } from "../../core/extensions/extension-types.js";
-import { readLooseOperands, type LooseCommandFlagDefinition } from "./command-options.js";
 
 /** Names of an action call that pm takes out of it before a command gets its options, without case and separators. */
 const HOST_PARAMETERS: ReadonlySet<string> = new Set(["action", "args", "author", "cwd", "expecthash", "force", "fullchangedfields", "idonly", "inputresponses", "noextensions", "options", "path", "requeststate", "tokenaccounting"]);
@@ -70,12 +69,23 @@ export function refuseOperandsBeyondDeclaration(declaration: OperandDeclaration,
 }
 
 /**
- * Refuse extra operands before the handler of a package command runs, whoever calls it
- * (pm-gh1958). A handler without a declaration gets what was typed, as it always did.
+ * The arguments that can be nothing but operands: those in front of the first option. An
+ * option left in the arguments is one pm does not know, so each word behind it may belong
+ * to it. A number below zero is no option, and behind a leading `--` everything is an operand.
  */
-export function refuseExtraOperands(declaration: OperandDeclaration | undefined, args: readonly string[], flags: readonly LooseCommandFlagDefinition[]): void {
-  if (declaration?.arguments_declared !== true) return;
-  refuseOperandsBeyondDeclaration(declaration, readLooseOperands(args, flags));
+function certainOperands(args: readonly string[]): readonly string[] {
+  const option = args.findIndex((value) => /^-(?!$|\.?\d)/u.test(value));
+  if (option < 0) return args;
+  return args[option] === "--" ? [...args.slice(0, option), ...args.slice(option + 1)] : args.slice(0, option);
+}
+
+/**
+ * Refuse extra operands before the handler of a package command runs, whoever calls it
+ * (pm-gh1958). Only what can be nothing else counts, so a valid call is never refused; a
+ * handler without a declaration gets what was typed, as it always did.
+ */
+export function refuseExtraOperands(declaration: OperandDeclaration | undefined, args: readonly string[]): void {
+  if (declaration?.arguments_declared === true) refuseOperandsBeyondDeclaration(declaration, certainOperands(args));
 }
 
 /** One action call of a package command. */

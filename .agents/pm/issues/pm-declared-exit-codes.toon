@@ -2,13 +2,13 @@ id: pm-declared-exit-codes
 title: A package command that returns an exit_code above 7 ends with exit 0
 description: "Found while fixing the double run of GH-1957, on the build of main (2026.12.31). The handler of a package command may return exit_code from 1 to 255, and the SDK guide says so. The command line applies only the codes of pm itself (1 to 7), because the result is printed by the function that prints native results. A handler that returns exit_code 9 with ok false ends with exit 0, so a script or a CI job takes the failure for a success. The code that applied every value sits in the second dispatch, which a handled call never reaches. Duplicate check: searched exit_code extension result ignored process exit 0 over all statuses."
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[4]: "area:cli","area:sdk",exit-codes,extensions
 created_at: "2027-01-01T06:35:50.179Z"
-updated_at: "2027-01-01T06:46:10.202Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#88efc87dbb017ddd85d46e62"
+updated_at: "2027-01-01T07:41:11.868Z"
+closed_at: "2027-01-01T07:41:11.841Z"
+completed_at: "2027-01-01T07:41:11.841Z"
 author: "harness:claude-code"
 estimated_minutes: 30
 acceptance_criteria: "Each declared exit_code from 1 to 255 of a package command, importer or exporter is the exit code of the process, in text, JSON and quiet output; A result without one ends with exit 0 as before"
@@ -17,8 +17,9 @@ risk: low
 confidence: high
 severity: medium
 repro_steps: "Register a command whose handler returns ok false and exit_code 9, run it and print the exit code of the process"
-expected_result: "9"
-actual_result: "0"
+resolution: "The wrapper that handles every package command applies the exit code its handler declared, not only the codes of pm itself"
+expected_result: 9 for exit_code 9
+actual_result: "1, 9 and 255 reach the process in text, JSON and quiet output"
 affected_version: 2026.12.31
 component: extensions
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
@@ -29,7 +30,29 @@ files[2]{path,scope}:
   tests/integration/extensions/package-command-single-run.integration.spec.ts,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts,project,240,"harness:claude-code","2027-01-01T06:46:10.128Z",local_mutation,fix/one-run-handlers-executed-tests-host-faults
+test_runs[1]:
+  - run_id: test-local-myconxnb-uhzf32
+    kind: test
+    status: passed
+    started_at: "2027-01-01T07:40:11.805Z"
+    finished_at: "2027-01-01T07:40:31.127Z"
+    recorded_at: "2027-01-01T07:40:31.127Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts,schema,schema,source,local_source_ref
 docs[2]{path,scope}:
   docs/EXTENSION_AUTHOR_CONTRACTS.md,project
   docs/SDK.md,project
+close_reason: Each declared exit_code of a package command is the exit code of the process
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-declared-exit-codes
+  gate_id: package-command-exit-code
+  negative_control: With 2026.12.31 a handler that returns exit_code 9 ends with exit 0
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: ""

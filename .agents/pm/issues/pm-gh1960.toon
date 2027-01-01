@@ -2,13 +2,13 @@ id: pm-gh1960
 title: "GH-1960: a linked test whose name filter matches no test passes, because Node reports the file as one passed test"
 description: "Reported in GH-1960 and reproduced on Node 26.13 with the build of main (2026.12.31): where --test-name-pattern matches no test of a file, the runner of Node reports the file itself as one passed test, in spec, TAP and JUnit output. The summary then says tests 1 and pass 1, so pm records the receipt reported_tests, and linked evidence stays green after a test was renamed although nothing runs. In the tracker of one public package 45 of 74 name filters that looked stale ran no test and passed. With several files each one without a match adds one passed test to the count."
 type: Issue
-status: in_progress
+status: closed
 priority: 1
 tags[4]: agent-ux,evidence-integrity,"gh:1960",linked-tests
 created_at: "2027-01-01T06:32:55.385Z"
-updated_at: "2027-01-01T07:23:40.437Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#88efc87dbb017ddd85d46e62"
+updated_at: "2027-01-01T07:41:13.278Z"
+closed_at: "2027-01-01T07:41:13.251Z"
+completed_at: "2027-01-01T07:41:13.251Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "A name filter that matches no test fails with the category empty_run, for one file and for several, in spec and TAP output of the real runner; One file with a match and one without passes, and the receipt counts only the tests that ran; A command without a name filter on a file without test calls keeps its result"
@@ -17,8 +17,9 @@ risk: low
 confidence: high
 severity: high
 repro_steps: "Link node --test --test-name-pattern='subtracts numbers' test/a.test.mjs where the file only holds the test adds numbers, and run pm test ID --run --fail-on-empty-test-run"
-expected_result: The run fails with the category empty_run
-actual_result: "Exit 0, status passed, receipt reported_tests"
+resolution: "The files Node lists as passed tests because nothing in them matched are told apart from tests and left out. None left is an empty_run with name_filter_matched_no_test, and the receipt carries executed_tests"
+expected_result: "empty_run, for one file and for several"
+actual_result: "The spec drives the real runner in spec and TAP output: no match, one file of two, tests named like scripts, a skipped match, a run on the error stream"
 affected_version: 2026.12.31
 component: linked-tests
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
@@ -32,7 +33,29 @@ files[4]{path,scope}:
   tests/unit/sdk/test/execution-receipts.spec.ts,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/sdk/test/execution-receipts.spec.ts tests/integration/test-execution/linked-test-name-filter.integration.spec.ts,project,240,"harness:claude-code","2027-01-01T06:46:13.173Z",local_mutation,fix/one-run-handlers-executed-tests-host-faults
+test_runs[1]:
+  - run_id: test-local-myconfzv-vcuadi
+    kind: test
+    status: passed
+    started_at: "2027-01-01T07:39:40.853Z"
+    finished_at: "2027-01-01T07:40:08.251Z"
+    recorded_at: "2027-01-01T07:40:08.251Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/sdk/test/execution-receipts.spec.ts tests/integration/test-execution/linked-test-name-filter.integration.spec.ts,schema,schema,source,local_source_ref
 docs[2]{path,scope}:
   docs/CONTEXT_RECOVERY_PRIMITIVES.md,project
   docs/SDK.md,project
+close_reason: A linked test whose name filter selects no test of Node fails as an empty run
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1960
+  gate_id: linked-test-name-filter
+  negative_control: With 2026.12.31 a name filter that matches nothing passes with the receipt reported_tests
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/integration/test-execution/linked-test-name-filter.integration.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: ""

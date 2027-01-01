@@ -140,6 +140,8 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     // The filter fits the path as well, but the runner ran it as a file: named, by a glob, or found by itself.
     ["node --test --test-name-pattern=parse test/parse.test.js", ["test/parse.test.js"], 0],
     ["node --test --test-name-pattern=parse 'test/**/*.test.{js,mjs}'", ["test/unit/parse.test.js"], 0],
+    ["node --test --test-name-pattern=parse \"$PWD/test/parse.mjs\"", ["/work/test/parse.mjs"], 0],
+    ["node --test --test-coverage-exclude 'vendor/**' --test-name-pattern=parse", ["test/parse.test.js"], 0],
     ["node --test --test-name-pattern=parse /work/test/*.js", ["/work/test/parse.js"], 0],
     ["node --test --test-name-pattern=parse", ["test/parse.test.js", "src/parse-test.mjs", "test/deep/parse.cts", "test-parse.js"], 0],
     ["npm test -- --test-name-pattern=parse", ["parse_test.ts"], 0],
@@ -151,6 +153,8 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     ["node --test --test-name-pattern=fixture", ["fixtures/a.js", "fixtures/b.js"], 2],
     ["node --test --test-name-pattern fixtures/y.js test/paths.test.mjs", ["fixtures/y.js"], 1],
     ["node --test --test-name-pattern=fixture 'test/*.mjs'", ["fixtures/a.js"], 1],
+    ["node --test --test-name-pattern=fixture '**/*.test.{js,mjs}'", ["fixtures/a.js"], 1],
+    ["node --test --test-name-pattern=fixture test/run.test.js", ["test/fixtures/a.js"], 1],
     ["node --test --test-name-pattern=/fixture/g", ["fixtures/a.js", "fixtures/b.js", "fixtures/c.js"], 3],
     ["node --test --test-name-pattern=/NEVER/i", ["never", "test/b.test.cjs"], 1],
     ["node --test --test-name-pattern=never --test-name-pattern=adds", ["adds numbers", "test/b.test.tsx"], 1],

@@ -2,9 +2,10 @@
  * pm-host-faults-at-the-boundary: a folder pm may not write to is a fault of the
  * host. Whoever calls gets a declared refusal without a path, not a raw Node error.
  */
-import { chmod, readdir } from "node:fs/promises";
+import { chmod, mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { processRpcLine } from "../../../src/mcp/server.js";
 import { PmClient } from "../../../src/sdk/index.js";
 import { withTempPmPath, type TempPmContext } from "../../helpers/withTempPmPath.js";
 
@@ -63,6 +64,28 @@ describe.runIf(canRefuse)("a tracker folder that cannot be written", () => {
       } finally {
         await chmod(file, 0o600);
       }
+    });
+  });
+
+  it("is answered by the MCP server with the same code, also by the batch tool that runs no action", async () => {
+    await withTempPmPath(async (context) => {
+      const transactions = path.join(context.pmPath, "transactions");
+      await mkdir(path.join(transactions, "sdk"), { recursive: true });
+      await writeFile(path.join(transactions, "sdk", "denied.json"), "{}");
+      const answers: string[] = [];
+      const output = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => answers.push(String(chunk)) > 0);
+      await chmod(path.join(transactions, "sdk", "denied.json"), 0o000);
+      try {
+        const mutations = [{ op: "create", id: "pm-alpha", options: { type: "Task", title: "Alpha" } }];
+        await processRpcLine(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "pm_mutate", arguments: { path: context.pmPath, transactionId: "denied", mutations } } }));
+      } finally {
+        output.mockRestore();
+        await chmod(path.join(transactions, "sdk", "denied.json"), 0o600);
+      }
+      expect(JSON.parse(answers.join("")).result).toMatchObject({ isError: true });
+      expect(answers.join("")).toContain("host_environment_permission_fault");
+      expect(answers.join("")).toContain("in the transactions folder of the tracker");
+      expect(answers.join("")).not.toContain("permission denied");
     });
   });
 });

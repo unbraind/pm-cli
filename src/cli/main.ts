@@ -168,7 +168,6 @@ import {
 import {
   type LooseCommandFlagDefinition,
   type LooseOptionRefusalListing,
-  readLooseOperands,
   stripLooseCommandOptionTokens
 } from "../sdk/extension/command-options.js";
 import { refuseExtraOperands } from "../sdk/extension/action-operands.js";
@@ -204,7 +203,7 @@ import {
 } from "./registration-helpers.js";
 import type { RuntimeExtensionActivationProbe } from "./runtime/activation.js";
 import { activationCommandMatchesProbe,buildBootstrapActivationProbe,buildRuntimeExtensionActivationScope,buildRuntimeExtensionFilterForProbe,collectActivationCommandCandidates,collectLeadingCommandArgs,collectParsedActivationCommandArgs,commandPathNeedsSearchExtensions,commandPathNeedsTemplateExtensions,discoveryNeedsActivationForProbe,extensionActivationCommands,extensionCapabilities,extensionNeedsActivationForProbe,extensionProvidesTemplatesRuntime,hasAnyCapability,hasGlobalExtensionContributions,matchesStaticExtensionCommand,probeUsesAnyFlag,resolveStaticExtensionActivationDecision } from "./runtime/activation.js";
-import { captureCommandOptionTokens,restoreOptionTerminator,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,readCliHandlerOptions,recordCliDispatchedHandler,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation } from "./runtime/invocation-options.js";
+import { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,readCliHandlerOptions,recordCliDispatchedHandler,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,requireDeclaredOperands,validateDynamicExtensionCommandInvocation } from "./runtime/invocation-options.js";
 import type { CoreCommandRegistrationSelection } from "./runtime/selection.js";
 import { LIST_QUERY_COMMAND_NAMES,enforceExplicitRetryForFlagTypos,invocationRequestsVersion,isStaticExtensionInventoryInvocation,resolveStructuredMutationPreviewInvocation,resolveCoreCommandRegistrationSelection,shouldAttachRichHelpTextForInvocation,shouldRegisterDynamicExtensionPaths,shouldRegisterRuntimeSchemaFlags } from "./runtime/selection.js";
 import { currentInvocationLegacyActionPath, recordInvocationLegacyAction, recordInvocationPromotions } from "./runtime/invocation-rewrites.js";
@@ -1199,18 +1198,16 @@ function maybePrintExtensionProfileWarnings(enabled: boolean | undefined, label:
 /** Refuse operands the handler of a package has no place for before it runs, also where it overrides a core command. */
 function validateDynamicInvocationArgs(params: {
   activeRegistrations: ReturnType<typeof getActiveExtensionRegistrations>;
-  actionCommand: Command;
   commandPath: string;
   commandArgs: string[];
   extensionFlagDefinitions: LooseCommandFlagDefinition[];
 }): void {
   const dynamicDescriptor = activeRuntimeExtensionCommandDescriptors.get(normalizeExtensionCommandPath(params.commandPath));
   if (!dynamicDescriptor || !hasActiveCommandHandler(params.commandPath)) return;
-  const typedArgs = restoreOptionTerminator(params.actionCommand, params.commandArgs);
+  refuseExtraOperands(dynamicDescriptor, params.commandArgs);
   if (isImporterOrExporterCommandPath(params.activeRegistrations, params.commandPath)) {
-    validateDynamicExtensionCommandArgs(dynamicDescriptor, readLooseOperands(typedArgs, params.extensionFlagDefinitions));
+    requireDeclaredOperands(dynamicDescriptor, stripLooseCommandOptionTokens(params.commandArgs, params.extensionFlagDefinitions));
   }
-  refuseExtraOperands(dynamicDescriptor, typedArgs, params.extensionFlagDefinitions);
 }
 
 function syncCommanderActionArgs(actionCommand: Command, actionArgs: unknown[], commandArgs: string[]): void {
@@ -1316,7 +1313,6 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
         // Judged before the handler runs, so that a typing mistake changes nothing (pm-gh1958).
         validateDynamicInvocationArgs({
           activeRegistrations,
-          actionCommand,
           commandPath,
           commandArgs,
           extensionFlagDefinitions,
