@@ -48,6 +48,7 @@ describe("runGc", () => {
         "search/pending-refresh.gate.lock",
         "runtime/test-runs",
         "runtime/history-drift-cache.json",
+        "runtime/history-verification-receipts.json",
         "runtime/history-stream-summary.json",
       ]);
       expect(gc.warnings).toEqual([]);
@@ -70,6 +71,7 @@ describe("runGc", () => {
         "search/pending-refresh.gate.lock",
         "runtime/test-runs",
         "runtime/history-drift-cache.json",
+        "runtime/history-verification-receipts.json",
         "runtime/history-stream-summary.json",
       ]);
       expect(gcSecondRun.warnings).toEqual([]);
@@ -93,6 +95,7 @@ describe("runGc", () => {
         "search/pending-refresh.gate.lock",
         "runtime/test-runs",
         "runtime/history-drift-cache.json",
+        "runtime/history-verification-receipts.json",
         "runtime/history-stream-summary.json",
       ]);
       expect(gc.warnings).toEqual(["not_a_file:index/manifest.json"]);
@@ -107,7 +110,7 @@ describe("runGc", () => {
       const gc = await runGc({ path: context.pmPath }, { scope: ["runtime"] });
       expect(gc.ok).toBe(false);
       expect(gc.removed).toEqual([]);
-      expect(gc.retained).toEqual(["runtime/test-runs", "runtime/history-drift-cache.json", "runtime/history-stream-summary.json"]);
+      expect(gc.retained).toEqual(["runtime/test-runs", "runtime/history-drift-cache.json", "runtime/history-verification-receipts.json", "runtime/history-stream-summary.json"]);
       expect(gc.warnings).toEqual(["not_a_directory:runtime/test-runs"]);
     });
   });
@@ -142,6 +145,7 @@ describe("runGc", () => {
         "search/pending-refresh.json",
         "search/pending-refresh.gate.lock",
         "runtime/history-drift-cache.json",
+        "runtime/history-verification-receipts.json",
         "runtime/history-stream-summary.json",
       ]);
       expect(gc.guidance).toEqual([
@@ -167,6 +171,7 @@ describe("runGc", () => {
       await mkdir(path.join(context.pmPath, "runtime", "test-runs"), { recursive: true });
       await writeFile(path.join(context.pmPath, "runtime", "test-runs", "seed.log"), "seed\n", "utf8");
       await writeFile(path.join(context.pmPath, "runtime", "history-drift-cache.json"), '{"version":1,"entries":[]}\n', "utf8");
+      await writeFile(path.join(context.pmPath, "runtime", "history-verification-receipts.json"), "{}\n", "utf8");
       await writeFile(path.join(context.pmPath, "runtime", "history-stream-summary.json"), '{"version":1,"streams":{}}\n', "utf8");
 
       const indexOnly = await runGc({ path: context.pmPath }, { scope: ["index"] });
@@ -178,10 +183,11 @@ describe("runGc", () => {
 
       const runtimeOnly = await runGc({ path: context.pmPath }, { scope: ["runtime"] });
       expect(runtimeOnly.scope).toEqual(["runtime"]);
-      expect(runtimeOnly.removed).toEqual(["runtime/test-runs", "runtime/history-drift-cache.json", "runtime/history-stream-summary.json"]);
+      expect(runtimeOnly.removed).toEqual(["runtime/test-runs", "runtime/history-drift-cache.json", "runtime/history-verification-receipts.json", "runtime/history-stream-summary.json"]);
       expect(runtimeOnly.retained).toEqual([]);
       expect(runtimeOnly.guidance).toEqual([
         'History drift cache was removed; the next "pm health" run performs a full history-drift re-scan.',
+        'History verification receipts were removed; the next "pm validate --check-history-drift" replays every stream in full.',
         'History stream summary was removed; the next "pm activity" or "pm context" read parses every history stream once to rebuild it.',
       ]);
       await expect(fs.stat(path.join(context.pmPath, "runtime", "history-stream-summary.json"))).rejects.toBeTruthy();
@@ -544,9 +550,11 @@ describe("runGc", () => {
         "search/pending-refresh.gate.lock",
         "runtime/test-runs",
         "runtime/history-drift-cache.json",
+        "runtime/history-verification-receipts.json",
         "runtime/history-stream-summary.json",
       ]);
       expect(gc.warnings).toEqual([
+        "extension_hook_failed:project:boom-read-hook:onRead",
         "extension_hook_failed:project:boom-read-hook:onRead",
         "extension_hook_failed:project:boom-read-hook:onRead",
         "extension_hook_failed:project:boom-read-hook:onRead",
@@ -564,11 +572,12 @@ describe("runGc", () => {
       expect(events).toContain("read:lancedb");
       expect(events).toContain("read:test-runs");
       expect(events).toContain("read:history-drift-cache.json");
+      expect(events).toContain("read:history-verification-receipts.json");
       expect(events).toContain("write:gc:remove:manifest.json");
       expect(events).toContain("write:gc:remove:embeddings.jsonl");
       expect(events).toContain("write:gc:remove:vectorization-status.json");
       expect(events).toContain("write:gc:remove:lancedb");
-      expect(events).toContain("index:gc:9");
+      expect(events).toContain("index:gc:10");
     });
   });
 
@@ -602,6 +611,7 @@ describe("runGc", () => {
         "search/pending-refresh.gate.lock",
         "runtime/test-runs",
         "runtime/history-drift-cache.json",
+        "runtime/history-verification-receipts.json",
         "runtime/history-stream-summary.json",
       ]);
       expect(gc.warnings).toEqual(["extension_hook_failed:project:boom-index-hook:onIndex"]);
@@ -620,7 +630,7 @@ describe("runGc", () => {
         await fs.symlink(elsewhere, path.join(context.pmPath, "runtime"));
         const gc = await runGc({ path: context.pmPath }, { scope: ["runtime"] });
         expect(gc.removed).toEqual([]);
-        expect(gc.retained).toEqual(["runtime/test-runs", "runtime/history-drift-cache.json", "runtime/history-stream-summary.json"]);
+        expect(gc.retained).toEqual(["runtime/test-runs", "runtime/history-drift-cache.json", "runtime/history-verification-receipts.json", "runtime/history-stream-summary.json"]);
         expect(gc.warnings).toEqual(["redirected_runtime_directory:runtime"]);
         await expect(fs.stat(path.join(elsewhere, "history-stream-summary.json"))).resolves.toBeTruthy();
         await expect(fs.stat(path.join(elsewhere, "test-runs"))).resolves.toBeTruthy();

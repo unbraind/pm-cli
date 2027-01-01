@@ -10,7 +10,6 @@ import {
 } from "./digest.js";
 import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
-import { createHash } from "node:crypto";
 import path from "node:path";
 import { getHistoryPath } from "../store/paths.js";
 import { isFileMissingError, writeFileAtomic } from "../fs/fs-utils.js";
@@ -21,7 +20,7 @@ import {
   hashDocumentVerificationCandidates,
   type HistoryItemHashVersion,
 } from "./history.js";
-import { verifyHistoryChainWithVersion } from "./replay.js";
+import { continueHistoryChain, verifyHistoryChainWithVersion, type HistoryChainVerification } from "./replay.js";
 import {
   findHistoryIdentityDiscontinuities,
   type HistoryIdentityDiscontinuity,
@@ -31,6 +30,13 @@ import {
   inspectWorkspaceHistoryState,
   WORKSPACE_HISTORY_ID,
 } from "./workspace-history.js";
+import {
+  digestStreamBytes,
+  loadHistoryVerificationReceipts,
+  matchHistoryVerificationReceipt,
+  type HistoryVerificationReceipt,
+  HistoryVerificationReceipts,
+} from "./verification-receipts.js";
 import type { HistoryEntry, ItemMetadata } from "../../types/index.js";
 
 /** Documents the drift scan result payload exchanged by command, SDK, and package integrations. */
@@ -162,6 +168,7 @@ interface DriftScanCacheState {
   previousEntries: Record<string, DriftCacheEntry>;
   nextEntries: Record<string, DriftCacheEntry>;
   verifyCacheHitByContent: boolean;
+  receipts: HistoryVerificationReceipts;
 }
 
 /** Allocate independent finding collections for one corpus or strict item scan. */
@@ -200,9 +207,7 @@ function buildDriftScanResult(accumulator: DriftScanAccumulator): DriftScanResul
 /** Verify the optional workspace stream, record its declared digest algorithm in the cache, and accumulate integrity failures. Returns whether cached evidence changed. */
 async function scanWorkspaceHistory(
   pmRoot: string,
-  previousEntries: Record<string, DriftCacheEntry>,
-  nextEntries: Record<string, DriftCacheEntry>,
-  verifyCacheHitByContent: boolean,
+  cache: DriftScanCacheState,
   accumulator: DriftScanAccumulator,
 ): Promise<boolean> {
   const historyPath = getWorkspaceHistoryPath(pmRoot);
@@ -219,9 +224,10 @@ async function scanWorkspaceHistory(
     itemId: WORKSPACE_HISTORY_ID,
     historyPath,
     stat,
-    cached: previousEntries[WORKSPACE_HISTORY_ID],
-    verifyCacheHitByContent,
+    cached: cache.previousEntries[WORKSPACE_HISTORY_ID],
+    verifyCacheHitByContent: cache.verifyCacheHitByContent,
     accumulator,
+    receipts: cache.receipts,
   });
   if (!resolved.verification) {
     accumulator.missingStreams.splice(missingCount);
@@ -233,7 +239,7 @@ async function scanWorkspaceHistory(
   if (!resolved.verification.chainOk) {
     accumulator.chainMismatches.push(WORKSPACE_HISTORY_ID);
   }
-  nextEntries[WORKSPACE_HISTORY_ID] = {
+  cache.nextEntries[WORKSPACE_HISTORY_ID] = {
     mtime_ms: stat.mtimeMs,
     ctime_ms: stat.ctimeMs,
     size: stat.size,
@@ -257,38 +263,64 @@ function hasUnsupportedHistoryCapability(entry: HistoryEntry): boolean {
     hasNewerRecordSealFormat(entry);
 }
 
-/** Read and fully verify one history stream's hash chain. Returns null for an empty/missing stream (caller records it as a missing stream). */
+/** The verdict a receipt of a whole stream stands for. Only a stream without any finding gets one. */
+function verificationOfReceipt(receipt: HistoryVerificationReceipt): StreamVerification {
+  return {
+    identityDiscontinuities: [],
+    latestAfterHash: receipt.after_hash,
+    chainOk: true,
+    versionSkew: false,
+    latestHashComparable: true,
+    contentHash: receipt.sha256,
+    itemHashVersion: receipt.item_hash_version,
+    hashAlgorithm: receipt.hash_algorithm,
+  };
+}
+
+/** Keep a receipt for a stream that verified without any finding. */
+function receiptOfVerification(verification: StreamVerification, bytes: number): HistoryVerificationReceipt | undefined {
+  const { chainOk, versionSkew, latestHashComparable, contentHash, latestAfterHash, itemHashVersion, hashAlgorithm } = verification;
+  if (!chainOk || versionSkew || !latestHashComparable || hashAlgorithm === undefined) return undefined;
+  return { bytes, sha256: contentHash, after_hash: latestAfterHash, item_hash_version: itemHashVersion, hash_algorithm: hashAlgorithm };
+}
+
+/** Parse the entries of a stream. Each of them has to record a result. */
+function parseStreamEntries(raw: string): HistoryEntry[] {
+  return raw.split(/\r?\n/).filter((line) => line.trim().length > 0).map((line) => {
+    const entry = JSON.parse(line) as HistoryEntry;
+    if (typeof entry.after_hash !== "string" || entry.after_hash.trim().length === 0) throw new Error("missing after_hash");
+    return entry;
+  });
+}
+
+/**
+ * Read one history stream and verify its hash chain. Every byte is read and digested. Bytes a receipt covers are not
+ * replayed again, and every other stream is verified in full. Returns null for an empty/missing stream (caller records
+ * it as a missing stream).
+ */
 async function verifyHistoryStream(
   historyPath: string,
+  stream: string,
+  receipts: HistoryVerificationReceipts,
 ): Promise<StreamVerification | null> {
-  const raw = await fs.readFile(historyPath, "utf8");
-  const contentHash = createHash("sha256").update(raw).digest("hex");
-  if (raw.trim().length === 0) {
-    return null;
-  }
-  const entries: HistoryEntry[] = [];
-  let latestAfterHash: string | null = null;
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (trimmed.length === 0) {
-      continue;
-    }
-    const parsed = JSON.parse(trimmed) as HistoryEntry;
-    if (
-      typeof parsed.after_hash !== "string" ||
-      parsed.after_hash.trim().length === 0
-    ) {
-      throw new Error("missing after_hash");
-    }
-    entries.push(parsed);
-    latestAfterHash = parsed.after_hash;
-  }
-  /* c8 ignore start -- defensive guard for future history schema changes. */
-  if (!latestAfterHash) {
-    return null;
-  }
-  /* c8 ignore stop */
-  const verification = verifyHistoryChainWithVersion(entries);
+  const bytes = await fs.readFile(historyPath);
+  const contentHash = digestStreamBytes(bytes);
+  const receipt = receipts.get(stream);
+  const covered = matchHistoryVerificationReceipt(receipt, bytes, contentHash);
+  if (covered === "all") return verificationOfReceipt(receipt!);
+  const entries = parseStreamEntries(bytes.toString("utf8"));
+  if (entries.length === 0) return null;
+  const chain = covered === "prefix"
+    ? continueHistoryChain(entries, { entries: parseStreamEntries(bytes.toString("utf8", 0, receipt!.bytes)).length, item_hash_version: receipt!.item_hash_version })
+    : verifyHistoryChainWithVersion(entries);
+  const verification = { ...describeVerifiedEntries(entries, chain), contentHash };
+  const next = receiptOfVerification(verification, bytes.length);
+  if (next !== undefined) receipts.set(stream, next);
+  return verification;
+}
+
+/** Say what a verified chain proves about the current item: its newest hash, and whether this build can compare it. */
+function describeVerifiedEntries(entries: HistoryEntry[], verification: HistoryChainVerification): Omit<StreamVerification, "contentHash"> {
   const versionSkew = entries.some(hasUnsupportedHistoryCapability);
   const latestEntry = entries[entries.length - 1];
   const algorithmSupported = READABLE_HISTORY_HASH_ALGORITHMS.has(latestEntry.hash_algorithm);
@@ -302,7 +334,7 @@ async function verifyHistoryStream(
     ? (latestExplicitVersion as HistoryItemHashVersion)
     : verification.item_hash_version;
   return {
-    latestAfterHash,
+    latestAfterHash: latestEntry.after_hash,
     hashAlgorithm: algorithmSupported
       ? resolveHistoryHashAlgorithm(latestEntry.hash_algorithm)
       : undefined,
@@ -315,7 +347,6 @@ async function verifyHistoryStream(
       (!versionSkew ||
         latestExplicitVersionSupported ||
         latestExplicitVersion === undefined),
-    contentHash,
     itemHashVersion: latestHashVersion ?? CURRENT_HISTORY_ITEM_HASH_VERSION,
   };
 }
@@ -336,9 +367,10 @@ async function loadFreshStreamVerification(
   itemId: string,
   historyPath: string,
   accumulator: DriftScanAccumulator,
+  receipts: HistoryVerificationReceipts,
 ): Promise<StreamVerification | null> {
   try {
-    const loaded = await verifyHistoryStream(historyPath);
+    const loaded = await verifyHistoryStream(historyPath, itemId, receipts);
     if (!loaded) {
       accumulator.missingStreams.push(itemId);
       return null;
@@ -373,6 +405,7 @@ async function resolveStreamVerification(params: {
   cached: DriftCacheEntry | undefined;
   verifyCacheHitByContent: boolean;
   accumulator: DriftScanAccumulator;
+  receipts: HistoryVerificationReceipts;
 }): Promise<{ verification: StreamVerification | null; cacheDirty: boolean }> {
   const cachedContentHash =
     typeof params.cached?.content_hash === "string" &&
@@ -388,6 +421,7 @@ async function resolveStreamVerification(params: {
         params.itemId,
         params.historyPath,
         params.accumulator,
+        params.receipts,
       ),
       cacheDirty: true,
     };
@@ -397,6 +431,7 @@ async function resolveStreamVerification(params: {
       params.itemId,
       params.historyPath,
       params.accumulator,
+      params.receipts,
     );
     return {
       verification,
@@ -448,6 +483,7 @@ async function scanItemHistory(
     cached: cache.previousEntries[item.id],
     verifyCacheHitByContent: cache.verifyCacheHitByContent,
     accumulator,
+    receipts: cache.receipts,
   });
   if (!resolved.verification) return resolved.cacheDirty;
   if (resolved.verification.identityDiscontinuities.length > 0) {
@@ -519,7 +555,7 @@ export async function scanItemHistoryDrift(
   item: ItemMetadata & { body: string },
 ): Promise<DriftScanResult> {
   const accumulator = createDriftScanAccumulator();
-  await scanItemHistory(pmRoot, item, { previousEntries: {}, nextEntries: {}, verifyCacheHitByContent: true }, accumulator);
+  await scanItemHistory(pmRoot, item, { previousEntries: {}, nextEntries: {}, verifyCacheHitByContent: true, receipts: new HistoryVerificationReceipts() }, accumulator);
   return buildDriftScanResult(accumulator);
 }
 
@@ -529,9 +565,10 @@ export async function scanItemHistoryDrift(
  *
  * Full chain re-verification of a large history tree is the dominant cost of
  * `pm health`. We cache the per-stream verification keyed by the history file's
- * mtime/ctime/size plus content hash. Strict callers keep recomputing the
- * content hash on metadata hits; latency-sensitive health checks can opt into
- * trusting the stat tuple and skip rereading unchanged streams.
+ * mtime/ctime/size plus content hash. Strict callers read and digest every
+ * stream again and replay what no verification receipt covers (pm-29ymfn);
+ * latency-sensitive health checks can opt into trusting the stat tuple and
+ * skip rereading unchanged streams.
  */
 export async function scanHistoryDrift(
   pmRoot: string,
@@ -552,20 +589,16 @@ export async function scanHistoryDrift(
     previousEntries,
     nextEntries,
     verifyCacheHitByContent,
+    receipts: await loadHistoryVerificationReceipts(pmRoot),
   };
   for (const item of items) {
     if (await scanItemHistory(pmRoot, item, cacheState, accumulator))
       cacheDirty = true;
   }
-  const workspaceCacheDirty = await scanWorkspaceHistory(
-    pmRoot,
-    previousEntries,
-    nextEntries,
-    verifyCacheHitByContent,
-    accumulator,
-  );
+  const workspaceCacheDirty = await scanWorkspaceHistory(pmRoot, cacheState, accumulator);
   cacheDirty ||= workspaceCacheDirty;
   await scanWorkspaceStateAgreement(pmRoot, accumulator);
+  await cacheState.receipts.store(pmRoot, new Set([...items.map(({ id }) => id), WORKSPACE_HISTORY_ID]));
 
   if (
     cacheDirty ||

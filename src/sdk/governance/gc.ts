@@ -87,6 +87,12 @@ const GC_TARGETS: readonly GcTarget[] = [
     kind: "file",
   },
   {
+    // What a strict history check verified before (pm-29ymfn); the next one replays every stream in full.
+    scope: "runtime",
+    relativePath: "runtime/history-verification-receipts.json",
+    kind: "file",
+  },
+  {
     // Derived stream bounds for bounded activity reads (GH-1664); the next
     // activity or context read rebuilds them.
     scope: "runtime",
@@ -393,6 +399,11 @@ function buildGcGuidance(params: {
   if (params.removed.includes("runtime/history-drift-cache.json")) {
     guidance.push(
       'History drift cache was removed; the next "pm health" run performs a full history-drift re-scan.',
+    );
+  }
+  if (params.removed.includes("runtime/history-verification-receipts.json")) {
+    guidance.push(
+      'History verification receipts were removed; the next "pm validate --check-history-drift" replays every stream in full.',
     );
   }
   if (params.removed.includes("runtime/history-stream-summary.json")) {
