@@ -16,6 +16,10 @@
 - GH-1958: extra positional arguments of an extension command reach its handler, and are refused only after it ran and failed ([pm-gh1958](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1958.toon))
 - GH-1957: an extension command handler that throws a plain Error runs twice on the command line ([pm-gh1957](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1957.toon))
 
+### Other
+
+- A strict history check replays only what it has not verified before ([pm-strict-history-receipts](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-strict-history-receipts.toon))
+
 ## 2027.1.1 - 2027-01-01
 
 ### Fixed
