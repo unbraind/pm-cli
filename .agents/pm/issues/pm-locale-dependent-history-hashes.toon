@@ -1,0 +1,26 @@
+id: pm-locale-dependent-history-hashes
+title: "History hashes depend on the language of the system: a valid item with the tags z and ä is reported as drifted under a Swedish locale"
+description: "Canonical items sort tags and some other lists with localeCompare, which follows the language of the system, and the history hashes are made of the canonical item. Reproduced with the published 2026.12.31: an item with the tags z and ä created under en_US verifies under en_US, de_DE and C, and under sv_SE, where ä stands behind z, the same bytes are reported as a chain mismatch and a hash mismatch. After one write under sv_SE the stream fails under en_US as well. So two people, or a person and CI, can see a damaged history that is none, and a repair would rewrite a valid chain. Found by a review of pm-strict-history-receipts, whose receipts are bound to the locale until this is fixed."
+type: Issue
+status: open
+priority: 2
+tags[4]: "area:history",data-integrity,i18n,merge-safety
+created_at: "2027-01-01T15:44:25.462Z"
+updated_at: "2027-01-01T16:18:59.501Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: "The order of every list in a canonical item, and of every comparison that reaches a hash or a stored file, is the same under en_US, de_DE, sv_SE, tr_TR and C, with a spec that runs them; streams written until now under any of these locales still verify, with no rewrite and no false drift, or a new hash epoch takes over with the old one kept readable; a write under another locale changes no order of an unchanged item"
+parent: pm-9rxu
+risk: high
+confidence: high
+severity: medium
+repro_steps: "LC_ALL=en_US.UTF-8 pm create Task Umlaut --tags z,ä; LC_ALL=sv_SE.UTF-8 pm validate --check-history-drift"
+expected_result: The same bytes give the same verdict on every system
+affected_version: 2026.12.31
+component: history
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-strict-history-receipts,discovered_from,"2027-01-01T15:44:25.462Z","harness:claude-code","cli:create:dep",detected
+  pm-yo46im,related,"2027-01-01T15:44:25.462Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2027-01-01T16:18:59.500Z","harness:claude-code","The time zone has the same effect. A comment with a time that names no zone, such as 2026-01-01T10:00:00, is ordered by Date.parse, so the same bytes verify under UTC and fail under America/New_York when another entry lies between the two readings. Found by the second review of pm-strict-history-receipts. The order of times has to be fixed together with the order of texts.\n"
+body: ""

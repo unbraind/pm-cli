@@ -109,6 +109,8 @@ export function replayHashVerificationCandidates(
   return version === 2 ? [fallback, fallback] : [fallback];
 }
 
+const replayHashMemoKey = (version: HistoryItemHashVersion, algorithm: HistoryHashAlgorithm): string => `${version}:${algorithm}`;
+
 interface ReplayHashCandidateMatch {
   beforeHashes: [string, ...string[]];
   afterHashes: [string, ...string[]];
@@ -138,7 +140,7 @@ function matchReplayHashCandidates(
   memo?: ReplayHashMemo,
 ): ReplayHashCandidateMatch {
   const algorithm = resolveHistoryHashAlgorithm(entry.hash_algorithm);
-  const memoKey = `${version}:${algorithm}`;
+  const memoKey = replayHashMemoKey(version, algorithm);
   const beforeHashes =
     memo?.before.get(memoKey) ??
     replayHashVerificationCandidates(before, version, algorithm);
@@ -688,6 +690,45 @@ function stepAnchoredEntry(
   return undefined;
 }
 
+/** Where a walk can go on after entries an earlier verification accepted. */
+export interface VerifiedHistoryPrefix {
+  /** Number of leading entries whose bytes are the accepted ones. */
+  entries: number;
+  /** Epoch the last of them was verified under. */
+  item_hash_version: HistoryItemHashVersion;
+}
+
+/**
+ * Put a walk behind an accepted prefix. Its patches are applied to one document without hashing each state, which
+ * costs the size of the patches instead of the size of every document, and the state they lead to has to match the
+ * recorded hash of the last entry. Returns whether it does.
+ */
+function skipVerifiedPrefix(walk: HistoryChainWalk, entries: HistoryEntry[], prefix: VerifiedHistoryPrefix): boolean {
+  let document = cloneEmptyReplayDocument();
+  let explicitVersion: HistoryEntry["item_hash_version"];
+  try {
+    for (const entry of entries.slice(0, prefix.entries)) {
+      const applied: unknown = jsonPatch.applyPatch(document, normalizeReplayPatchOps(entry.patch) as jsonPatch.Operation[], true, true).newDocument;
+      if (!isReplayDocumentShape(applied)) return false;
+      // A patch can set something beside these two, which a full walk drops with every entry.
+      document = { metadata: applied.metadata, body: applied.body };
+      explicitVersion = entry.item_hash_version ?? explicitVersion;
+    }
+    const last = entries[prefix.entries - 1]!;
+    const algorithm = resolveHistoryHashAlgorithm(last.hash_algorithm);
+    const hashes = replayHashVerificationCandidates(document, prefix.item_hash_version, algorithm);
+    if (!hashes.includes(last.after_hash)) return false;
+    // The first appended entry starts from this state, so it is not hashed again.
+    walk.beforeHashMemo = new Map([[replayHashMemoKey(prefix.item_hash_version, algorithm), hashes]]);
+  } catch {
+    return false;
+  }
+  walk.replay = document;
+  walk.detectedVersion = prefix.item_hash_version;
+  walk.authoritativeExplicitVersion = explicitVersion as HistoryItemHashVersion | undefined;
+  return true;
+}
+
 /** Verify a chain and report the explicit or auto-detected item hash epoch. */
 export function verifyHistoryChainWithVersion(entries: HistoryEntry[]): {
   ok: boolean;
@@ -696,6 +737,23 @@ export function verifyHistoryChainWithVersion(entries: HistoryEntry[]): {
   /** Segments closed by an append-only bridge, in stream order; absent when none. */
   bridged_segments?: HistoryBridgedSegment[];
 } {
+  return walkHistoryChain(entries);
+}
+
+/**
+ * Verify a chain whose first entries an earlier verification accepted byte for byte, by replaying only what follows
+ * them (pm-29ymfn). The verdict is the one of a full walk: what follows is judged as there, and a prefix that does not
+ * lead to its recorded hash is walked in full. Bridged segments of the prefix are not listed.
+ */
+export function continueHistoryChain(entries: HistoryEntry[], prefix: VerifiedHistoryPrefix): HistoryChainVerification {
+  return walkHistoryChain(entries, prefix);
+}
+
+/** Verdict of a chain verification. */
+export type HistoryChainVerification = ReturnType<typeof verifyHistoryChainWithVersion>;
+
+/** Walk a chain from its start, or from behind a prefix that proves itself. */
+function walkHistoryChain(entries: HistoryEntry[], prefix?: VerifiedHistoryPrefix): HistoryChainVerification {
   const walk: HistoryChainWalk = {
     replay: cloneEmptyReplayDocument(),
     beforeHashMemo: new Map(),
@@ -721,7 +779,8 @@ export function verifyHistoryChainWithVersion(entries: HistoryEntry[]): {
     (entry) => readHistoryBridge(entry) === "invalid",
   );
   if (invalidBridge >= 0) return failure("bridge_invalid", invalidBridge);
-  for (let index = 0; index < entries.length; index += 1) {
+  const start = prefix !== undefined && skipVerifiedPrefix(walk, entries, prefix) ? prefix.entries : 0;
+  for (let index = start; index < entries.length; index += 1) {
     const explicitVersion = entries[index].item_hash_version;
     const unsupportedVersion =
       isUnsupportedExplicitHistoryItemHashVersion(explicitVersion);

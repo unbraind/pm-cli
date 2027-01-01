@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- GH-1966: an output budget renders a large result again and again, so a read that takes 1.7 s takes 6.7 s ([pm-gh1966](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1966.toon))
 - A preview of a batch needs write permission in the tracker it only reads, and leaves its copy in the temp folder ([pm-preview-read-only-tracker](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-preview-read-only-tracker.toon))
 - A preview of config, of telemetry and of the graph index beside the options is dropped, and the command changes what it was asked to preview ([pm-preview-outside-tracker](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-preview-outside-tracker.toon))
 - GH-1964: a linked command with several runs of Node's test runner fails as an empty run when the title of a test looks like a script path ([pm-gh1964](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1964.toon))
@@ -15,6 +16,10 @@
 - A package command that returns an exit_code above 7 ends with exit 0 ([pm-declared-exit-codes](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-declared-exit-codes.toon))
 - GH-1958: extra positional arguments of an extension command reach its handler, and are refused only after it ran and failed ([pm-gh1958](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1958.toon))
 - GH-1957: an extension command handler that throws a plain Error runs twice on the command line ([pm-gh1957](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1957.toon))
+
+### Other
+
+- A strict history check replays only what it has not verified before ([pm-strict-history-receipts](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/tasks/pm-strict-history-receipts.toon))
 
 ## 2027.1.1 - 2027-01-01
 

@@ -91,6 +91,7 @@ const READ_MAINTAINED_PATHS: readonly RegExp[] = [
   /^runtime\/context-signals(?:-(?:context|next))?\.json$/u,
   /^runtime\/context-usage\.jsonl$/u,
   /^runtime\/history-drift-cache\.json$/u,
+  /^runtime\/history-verification-receipts\.json$/u,
   /^runtime\/history-event-index\.sqlite(?:-wal|-shm|-journal)?$/u,
   /^runtime\/history-event-index-repair-deferred$/u,
   /^runtime\/history-stream-summary\.json$/u,

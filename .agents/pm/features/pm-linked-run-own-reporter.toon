@@ -1,0 +1,20 @@
+id: pm-linked-run-own-reporter
+title: "Count the tests of a linked Node run with a reporter of pm, instead of reading the command line and the printed report"
+description: "The number of tests a name filter selected is read from the command line and from what the runner printed (pm-gh1960, pm-gh1964). Five review rounds of pm-gh1964 showed that this cannot be complete: redirections (`>|`, `2>&1 >file`, `>/dev/stdout`), quoted arguments that look like one, conditions, functions and line continuations each need a rule of their own, and every rule that is missing either calls a run empty that ran tests or leaves one without a count. Node can be told through the environment to use a second reporter, so pm can get the events of each runner process itself, in a file per process, and needs to read neither the command nor its output."
+type: Feature
+status: open
+priority: 3
+tags[3]: evidence-integrity,linked-tests,sdk
+created_at: "2027-01-01T17:55:52.268Z"
+updated_at: "2027-01-01T18:22:53.330Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "For a linked command that runs Node's test runner in any way, also through npm, a nested shell, a condition or a redirected output, the receipt holds the number of tests that ran and were selected in each runner process, taken from the events of the runner; a run in which a name filter selected nothing is an empty run, and one in which a test ran never is; the output a person sees does not change, and a command that sets reporters of its own keeps them; where the runner gives no events, the receipt says that there is no count; the cases of the reviews of pm-gh1964 are specs"
+parent: pm-33cw
+risk: medium
+confidence: medium
+expected_result: "The receipt holds the tests each runner process ran, whatever the shell around it looks like, and says so where the runner gives no events"
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1960,related,"2027-01-01T17:55:52.268Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1964,discovered_from,"2027-01-01T17:55:52.268Z","harness:claude-code","cli:create:dep",detected
+body: ""

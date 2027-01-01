@@ -4,7 +4,8 @@
  * Implements deterministic, bounded result compaction for the universal
  * read-output contract without expanding its public declaration module.
  */
-import { formatBuiltInOutput } from "../core/output/output.js";
+import { JsonRowSizes } from "../core/output/json-row-sizes.js";
+import { formatBuiltInOutput, measureBuiltInJson } from "../core/output/output.js";
 import {
   COMPACTED_STRING_LENGTH,
   compactExplanatoryString,
@@ -222,8 +223,38 @@ export function readOutputMeasurementFormat(
 
 /** The renderer and encoding the host is delivering inside {@link withDeliveredOutputRenderer}. */
 let activeDeliveredOutput:
-  | { format: "json" | "toon"; render: (result: unknown) => string }
+  | { format: "json" | "toon"; render: (result: unknown) => string; writesBuiltInJson: () => boolean }
   | undefined;
+
+/** Sizes of the rows of the result that is fitted to a budget right now. */
+let activeRowSizes: JsonRowSizes | undefined;
+
+/**
+ * Write each row of a large JSON result once while `run` fits it to a budget (pm-gh1966). Rows may be dropped
+ * there and the envelope may change, but whatever cuts something inside a row has to forget the sizes.
+ */
+export function withRowSizes<T>(run: () => T): T {
+  const previous = activeRowSizes;
+  activeRowSizes = new JsonRowSizes();
+  try {
+    return run();
+  } finally {
+    activeRowSizes = previous;
+  }
+}
+
+/** Forget the sizes of the rows when the collection that is cut is part of one. */
+function forgetCutRows(path: string): void {
+  if (path.includes(".")) activeRowSizes?.forget();
+}
+
+/** Length of a result in bytes from the sizes of its rows; undefined when it has to be written to measure it. */
+function measureByRows(result: unknown, format: "json" | "toon" | undefined): number | undefined {
+  if (activeRowSizes === undefined || format === "toon" || !isRecord(result)) return undefined;
+  if (format === undefined) return activeRowSizes.measure(result, () => "compact");
+  if (activeDeliveredOutput?.format === "json" && !activeDeliveredOutput.writesBuiltInJson()) return undefined;
+  return measureBuiltInJson(result, activeRowSizes);
+}
 
 /**
  * Measure every read-output estimate in `format` inside `run` with the
@@ -231,14 +262,17 @@ let activeDeliveredOutput:
  * override's string, a markdown default or lean JSON), so receipts,
  * compaction and omission describe the delivered bytes (GH-1678). The scope is
  * synchronous: rendering never awaits, so another invocation cannot observe it.
+ * `writesBuiltInJson` says that `render` gives the built-in JSON right now, whose
+ * length is then the sum of its rows (pm-gh1966).
  */
 export function withDeliveredOutputRenderer<T>(
   format: "json" | "toon",
   render: (result: unknown) => string,
   run: () => T,
+  writesBuiltInJson: () => boolean = () => false,
 ): T {
   const previous = activeDeliveredOutput;
-  activeDeliveredOutput = { format, render };
+  activeDeliveredOutput = { format, render, writesBuiltInJson };
   try {
     return run();
   } finally {
@@ -251,6 +285,8 @@ export function estimateReadOutputTokens(
   result: unknown,
   format?: "json" | "toon",
 ): number {
+  const measured = measureByRows(result, format);
+  if (measured !== undefined) return Math.ceil(measured / 4);
   const rendered =
     format === undefined
       ? JSON.stringify(result)
@@ -271,11 +307,14 @@ function renderOutsideDeliveredScope(
   delivered: NonNullable<typeof activeDeliveredOutput>,
   result: unknown,
 ): string {
+  const sizes = activeRowSizes;
   activeDeliveredOutput = undefined;
+  activeRowSizes = undefined;
   try {
     return delivered.render(result);
   } finally {
     activeDeliveredOutput = delivered;
+    activeRowSizes = sizes;
   }
 }
 
@@ -456,6 +495,7 @@ function compactRowsToBudget(
     // A newest-tail collection keeps its last rows; every other keeps its first.
     const tail = retainsTail(candidate.path);
     const retainRows = (length: number): void => {
+      forgetCutRows(candidate.path);
       const start = tail ? values.length - length : 0;
       if (Array.isArray(candidate.value)) {
         candidate.value.length = length;

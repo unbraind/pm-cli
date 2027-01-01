@@ -7,6 +7,7 @@ import {
   getActiveCommandContext,
   hasActiveResultReplacingHooks,
   runActiveCommandOverride,
+  hasActiveRendererOverride,
   runActiveRendererOverride,
   runActiveServiceOverrideSync,
   setActiveCommandResult,
@@ -41,6 +42,7 @@ import {
   projectPmBriefSearchEnvelope,
 } from "../../sdk/output/list-envelope.js";
 import { prepareWellFormedOutputText } from "../shared/output-unicode.js";
+import type { JsonRowSizes } from "./json-row-sizes.js";
 
 const DECLARED_PROCESS_EXIT_CODES = new Set<number>(Object.values(EXIT_CODE));
 
@@ -680,9 +682,7 @@ export function formatBuiltInOutput(
   result = prepareWellFormedOutputText(result);
   if (format === "json") {
     const value = lean ? projectLeanJsonValue(result, toon.rowPaths ?? []) : result;
-    const briefList = isPlainObject(result) && isPlainObject(result.projection) &&
-      result.projection.mode === "brief" && Array.isArray(result.items);
-    return `${JSON.stringify(value, null, briefList ? undefined : 2)}\n`;
+    return `${JSON.stringify(value, null, isBriefList(result) ? undefined : 2)}\n`;
   }
   const compactedToon = restorePositionalRows(
     result,
@@ -706,6 +706,18 @@ export function formatBuiltInOutput(
   return compactedToon === undefined
     ? "{}\n"
     : `${renderToonValue(compactedToon, 0)}\n`;
+}
+
+/** A brief list is written on one line. */
+function isBriefList(result: unknown): boolean {
+  return isPlainObject(result) && isPlainObject(result.projection) && result.projection.mode === "brief" && Array.isArray(result.items);
+}
+
+/** Length in bytes of the built-in JSON text of a result, {@link formatBuiltInOutput} without `lean`, from the sizes of its rows; undefined when they do not give it. */
+export function measureBuiltInJson(result: Record<string, unknown>, sizes: JsonRowSizes): number | undefined {
+  // The text is laid out by what JSON sees of the projection.
+  const bytes = sizes.measure(result, ({ projection, ...envelope }) => (isBriefList({ ...envelope, projection: isPlainObject(projection) ? { ...projection } : projection }) ? "compact" : "indented"));
+  return bytes === undefined ? undefined : bytes + 1;
 }
 
 /** TOON presentation choices that depend on how the caller selected the result. */
@@ -1070,11 +1082,17 @@ function formatEffectiveOutput(
     useNativeRendering: () => {
       nativeFallback = true;
     },
+    writesBuiltInJson: () => writesBuiltInJson(format, options.lean === true, nativeOutput || nativeFallback),
     structuredDeliveryPreserved: service.structuredDeliveryPreserved,
     tokenAccounting: options.tokenAccounting === true,
     quiet: options.quiet === true,
     effectiveResult,
   });
+}
+
+/** Whether a read is delivered as the built-in JSON, which no package renders. */
+function writesBuiltInJson(format: "json" | "toon", isLean: boolean, isNative: boolean): boolean {
+  return format === "json" && !isLean && (isNative || !hasActiveRendererOverride("json"));
 }
 
 /** The built-in renderer for one read: lean JSON, or TOON that keeps the empty collections an explicit get selection requested. */
@@ -1127,6 +1145,7 @@ interface ContractedReadDelivery {
   renderDelivered: (value: unknown) => { text: string; custom: boolean };
   renderNative: (value: unknown) => string;
   useNativeRendering: () => void;
+  writesBuiltInJson: () => boolean;
   structuredDeliveryPreserved: boolean;
   tokenAccounting: boolean;
   quiet: boolean;
@@ -1144,6 +1163,7 @@ function deliverContractedRead(delivery: ContractedReadDelivery): string {
     delivery.format,
     (value) => delivery.renderDelivered(value).text,
     delivery.contract,
+    delivery.writesBuiltInJson,
   );
   // The receipts describe the output before token accounting, which is also
   // the delivery when no accounting block is added.
@@ -1153,7 +1173,7 @@ function deliverContractedRead(delivery: ContractedReadDelivery): string {
     // a bounded estimate is no proof that it fits. Bytes no receipt measured are
     // never delivered: the read is measured and rendered natively instead.
     delivery.useNativeRendering();
-    contracted = withDeliveredOutputRenderer(delivery.format, delivery.renderNative, delivery.contract);
+    contracted = withDeliveredOutputRenderer(delivery.format, delivery.renderNative, delivery.contract, delivery.writesBuiltInJson);
     unaccounted = { text: delivery.renderNative(contracted), custom: false };
   }
   if (isReadResultOmittedForBudget(contracted)) {

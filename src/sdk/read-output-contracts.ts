@@ -36,6 +36,7 @@ import {
   resolveReadOutputPassHooks,
   resolveReadOutputRecoveryBudget,
   updateReadOutputReceiptEstimate,
+  withRowSizes,
   type PmReadOutputRecoveryBudget,
 } from "./read-output-budget.js";
 export { resolveReadOutputRecoveryBudget } from "./read-output-budget.js";
@@ -3845,6 +3846,19 @@ export function applyReadOutputDimensions<
 ): ReadOutputResultForSession<Result, Options> {
   const resolved = resolveReadOutputDimensions(command, options);
   if (!resolved) return result as ReadOutputResultForSession<Result, Options>;
+  return withRowSizes(() => fitReadOutput(command, options, result, resolved));
+}
+
+/** Project, bound and measure a read whose dimensions are resolved. */
+function fitReadOutput<
+  Result extends Record<string, unknown>,
+  Options extends Record<string, unknown>,
+>(
+  command: string,
+  options: Options,
+  result: Result,
+  resolved: PmResolvedReadOutputDimensions,
+): ReadOutputResultForSession<Result, Options> {
   const format = readOutputMeasurementFormat(options);
   const session = parseReadOutputSession(
     options.outputSession ?? options.output_session,
