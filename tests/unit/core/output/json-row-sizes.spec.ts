@@ -75,11 +75,29 @@ describe("the size of a result by its rows", () => {
     ["a key that is no valid Unicode and has no value", () => ({ items: list({}), "\ud83d": undefined })],
     ["a list that converts itself", () => ({ items: Object.assign(list({}), { toJSON: () => [] }) })],
     ["a list with a field of its own", () => ({ items: Object.assign(list({}), { extra: 1 }) })],
+    ["a list with an entry JSON does not see", () => ({ items: Object.assign(Object.defineProperty(list({}), 0, { enumerable: false }), { extra: 1 }) })],
+    ["a row that holds a function with a conversion", () => ({ items: list({ x: Object.assign(() => undefined, { toJSON: () => 1 }) }) })],
+    ["a row that contains itself", () => { const row: Result = {}; row.self = row; return { items: list(row) }; }],
+    ["an envelope with a number JSON cannot write", () => ({ items: list({}), x: 1n })],
+    ["a result behind a proxy", () => new Proxy({ items: list({}) }, { getPrototypeOf: () => { throw new Error("looked at"); } })],
+    ["a list behind a proxy beside a long one", () => ({ items: list({}), other: new Proxy([], { get: () => { throw new Error("looked at"); } }) })],
+    ["a row without the prototype of a record, such as raw JSON", () => ({ items: list(Object.create(null)) })],
+    ["a row that holds another list of the envelope", () => { const warnings = ["w"]; return { warnings, items: list({ warnings }) }; }],
     ["an envelope with a boxed text", () => ({ items: list({}), projection: { mode: new String("brief") } })],
     ["an envelope that is computed when it is read", () => ({ items: list({}), get count() { return 1; } })],
     ["an envelope that converts itself", () => ({ items: list({}), toJSON: () => ({}) })],
-  ])("is not taken for %s", (_name, make) => {
-    expect(new JsonRowSizes().measure(make(), () => "compact")).toBeUndefined();
+  ])("is not taken for %s, nor for anything after it", (_name, make) => {
+    const sizes = new JsonRowSizes();
+    expect(sizes.measure(make(), () => "compact")).toBeUndefined();
+    expect(sizes.measure({ items: list({}) }, () => "compact")).toBeUndefined();
+  });
+
+  it("reads the entries of a list and the layout as JSON does", () => {
+    const items = Object.defineProperty(list({}), Symbol.iterator, { value: function* () { /* gives nothing */ } });
+    for (const projection of [{ mode: "brief" }, Object.defineProperty({}, "mode", { value: "brief" }), undefined, "brief"]) {
+      const result = { items, projection };
+      expect(measureBuiltInJson(result, new JsonRowSizes())).toBe(Buffer.byteLength(formatBuiltInOutput(result, "json")));
+    }
   });
 });
 

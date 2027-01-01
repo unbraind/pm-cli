@@ -715,7 +715,8 @@ function isBriefList(result: unknown): boolean {
 
 /** Length in bytes of the built-in JSON text of a result, {@link formatBuiltInOutput} without `lean`, from the sizes of its rows; undefined when they do not give it. */
 export function measureBuiltInJson(result: Record<string, unknown>, sizes: JsonRowSizes): number | undefined {
-  const bytes = sizes.measure(result, (envelope) => (isBriefList(envelope) ? "compact" : "indented"));
+  // The text is laid out by what JSON sees of the projection.
+  const bytes = sizes.measure(result, ({ projection, ...envelope }) => (isBriefList({ ...envelope, projection: isPlainObject(projection) ? { ...projection } : projection }) ? "compact" : "indented"));
   return bytes === undefined ? undefined : bytes + 1;
 }
 
@@ -1081,12 +1082,17 @@ function formatEffectiveOutput(
     useNativeRendering: () => {
       nativeFallback = true;
     },
-    writesBuiltInJson: () => format === "json" && options.lean !== true && (nativeOutput || nativeFallback || !hasActiveRendererOverride("json")),
+    writesBuiltInJson: () => writesBuiltInJson(format, options.lean === true, nativeOutput || nativeFallback),
     structuredDeliveryPreserved: service.structuredDeliveryPreserved,
     tokenAccounting: options.tokenAccounting === true,
     quiet: options.quiet === true,
     effectiveResult,
   });
+}
+
+/** Whether a read is delivered as the built-in JSON, which no package renders. */
+function writesBuiltInJson(format: "json" | "toon", isLean: boolean, isNative: boolean): boolean {
+  return format === "json" && !isLean && (isNative || !hasActiveRendererOverride("json"));
 }
 
 /** The built-in renderer for one read: lean JSON, or TOON that keeps the empty collections an explicit get selection requested. */

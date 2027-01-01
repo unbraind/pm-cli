@@ -28,22 +28,32 @@ interface RowSize {
 /** Whether a text is valid Unicode. The delivered output is refused otherwise, with the place of the text. */
 const isWellFormed = (text: string): boolean => (text as string & { isWellFormed: () => boolean }).isWellFormed();
 
-/** Whether an object is a list or a record of its own fields, which nothing converts on the way to JSON. */
-function isPlainObject(value: object): boolean {
-  const prototype: unknown = Object.getPrototypeOf(value);
-  const isList = Array.isArray(value);
-  return (isList ? prototype === Array.prototype : prototype === Object.prototype || prototype === null)
-    && !("toJSON" in value) && !types.isProxy(value) && (!isList || Object.keys(value).length === value.length);
+/** The value of a field that is there for JSON and is not computed when it is read; undefined for any other. */
+function plainField(value: object, key: string | number): { value: unknown } | undefined {
+  const field = Object.getOwnPropertyDescriptor(value, key);
+  return field?.enumerable === true && field.get === undefined && field.set === undefined ? { value: field.value } : undefined;
 }
 
+/** Whether an object is an ordinary list, whose only fields are its entries, or an ordinary record. */
+function isOrdinary(value: object): boolean {
+  // First, because looking at a proxy runs code of its own.
+  if (types.isProxy(value)) return false;
+  const prototype = Array.isArray(value) ? Array.prototype : Object.prototype;
+  return Object.getPrototypeOf(value) === prototype && !("toJSON" in value)
+    && (!Array.isArray(value) || Object.keys(value).length === value.length);
+}
+
+/** Deeper data is written in full, and so is data that contains itself. */
+const MAX_DEPTH = 64;
+
 /** Whether a value is plain data, so that it has the same text each time, and holds none of the shared objects. */
-function isPlainData(value: unknown, shared: ReadonlySet<unknown>): boolean {
+function isPlainData(value: unknown, shared: ReadonlySet<unknown>, depth = 0): boolean {
   if (typeof value === "string") return isWellFormed(value);
-  if (value === null || typeof value !== "object") return true;
-  if (shared.has(value) || !isPlainObject(value)) return false;
+  if (value === null || value === undefined || typeof value === "number" || typeof value === "boolean") return true;
+  if (typeof value !== "object" || depth > MAX_DEPTH || shared.has(value) || !isOrdinary(value)) return false;
   return Object.keys(value).every((key) => {
-    const field = Object.getOwnPropertyDescriptor(value, key)!;
-    return isWellFormed(key) && field.get === undefined && isPlainData(field.value, shared);
+    const field = plainField(value, key);
+    return field !== undefined && isWellFormed(key) && isPlainData(field.value, shared, depth + 1);
   });
 }
 
@@ -59,6 +69,7 @@ const write = (value: unknown, layout: JsonLayout): string => JSON.stringify(val
 /** Row sizes of one result while it is fitted to a budget. A row that changes has to be forgotten. */
 export class JsonRowSizes {
   #sizes = new Map<JsonLayout, WeakMap<object, RowSize>>();
+  #isPlain = true;
 
   /** Forget every size, because something inside a row was cut. */
   forget(): void {
@@ -80,32 +91,43 @@ export class JsonRowSizes {
     return size;
   }
 
-  /**
-   * Length of the text of a result in bytes; undefined when it has no long list, or anything in it is no plain data.
-   * What the envelope holds can change between two passes, so a row that shares one of its objects is not sized.
-   */
-  measure(result: Record<string, unknown>, layoutOf: (result: Record<string, unknown>) => JsonLayout): number | undefined {
-    if (!isPlainObject(result) || Object.values(Object.getOwnPropertyDescriptors(result)).some(({ get }) => get !== undefined)) return undefined;
-    const lists = Object.keys(result).filter((key) => Array.isArray(result[key]) && (result[key] as unknown[]).length >= MIN_SIZED_ROWS);
-    if (lists.length === 0) return undefined;
-    // The envelope holds an empty list in place of each long one, whose two brackets are counted there.
-    const envelope = { ...result, ...Object.fromEntries(lists.map((key) => [key, []])) };
-    if (!isPlainData(envelope, new Set())) return undefined;
-    const layout = layoutOf(envelope);
-    const shared = new Set(Object.values(envelope).filter((value) => value !== null && typeof value === "object"));
-    let bytes = Buffer.byteLength(write(envelope, layout), "utf8");
-    for (const key of lists) {
-      const rows = result[key] as unknown[];
-      if (!isPlainObject(rows)) return undefined;
-      // One comma between two rows. Indented, each row starts on a line of its own, four blanks in, and the closing
-      // bracket on another one, two blanks in.
-      bytes += rows.length - 1 + (layout === "indented" ? rows.length * 5 + 3 : 0);
-      for (const row of rows) {
-        const size = this.#sizeOf(row, layout, shared);
-        if (size === undefined) return undefined;
-        bytes += size.bytes + size.breaks * 4;
-      }
+  /** Length of the text of the rows of a list without its brackets; undefined when one of them has no size. */
+  #measureRows(rows: readonly unknown[], layout: JsonLayout, shared: ReadonlySet<unknown>): number | undefined {
+    if (!isOrdinary(rows)) return undefined;
+    // One comma between two rows. Indented, each row starts on a line of its own, four blanks in, and the closing
+    // bracket on another one, two blanks in.
+    let bytes = rows.length - 1 + (layout === "indented" ? rows.length * 5 + 3 : 0);
+    for (let index = 0; index < rows.length; index += 1) {
+      const size = this.#sizeOf(plainField(rows, index)?.value, layout, shared);
+      if (size === undefined) return undefined;
+      bytes += size.bytes + size.breaks * 4;
     }
     return bytes;
+  }
+
+  /**
+   * Length of the text of a result in bytes; undefined when it has no long list, or anything in it is no plain data.
+   * Such a value can change others while it is read, so nothing is measured here any more after one was met.
+   */
+  measure(result: Record<string, unknown>, layoutOf: (result: Record<string, unknown>) => JsonLayout): number | undefined {
+    this.#isPlain &&= isOrdinary(result);
+    if (!this.#isPlain) return undefined;
+    const fields = Object.keys(result).map((key) => [key, plainField(result, key)] as const);
+    const isLong = (value: unknown): value is unknown[] => Array.isArray(value) && !types.isProxy(value) && value.length >= MIN_SIZED_ROWS;
+    if (fields.every(([, field]) => !isLong(field?.value))) return undefined;
+    // The envelope holds an empty list in place of each long one, whose two brackets are counted there.
+    const envelope = Object.fromEntries(fields.map(([key, field]) => [key, isLong(field?.value) ? [] : field?.value]));
+    // What the envelope holds can change between two passes, so a row that shares one of its objects has no size.
+    const shared = new Set(fields.map(([, field]) => field?.value).filter((value) => value !== null && typeof value === "object"));
+    this.#isPlain = fields.every(([, field]) => field !== undefined) && isPlainData(envelope, new Set());
+    let bytes = 0;
+    const layout = this.#isPlain ? layoutOf(envelope) : "compact";
+    for (const [, field] of fields) {
+      if (!this.#isPlain || !isLong(field?.value)) continue;
+      const rows = this.#measureRows(field.value, layout, shared);
+      this.#isPlain = rows !== undefined;
+      bytes += rows ?? 0;
+    }
+    return this.#isPlain ? bytes + Buffer.byteLength(write(envelope, layout), "utf8") : undefined;
   }
 }

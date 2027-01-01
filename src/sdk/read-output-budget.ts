@@ -243,6 +243,11 @@ export function withRowSizes<T>(run: () => T): T {
   }
 }
 
+/** Forget the sizes of the rows when the collection that is cut is part of one. */
+function forgetCutRows(path: string): void {
+  if (path.includes(".")) activeRowSizes?.forget();
+}
+
 /** Length of a result in bytes from the sizes of its rows; undefined when it has to be written to measure it. */
 function measureByRows(result: unknown, format: "json" | "toon" | undefined): number | undefined {
   if (activeRowSizes === undefined || format === "toon" || !isRecord(result)) return undefined;
@@ -490,8 +495,7 @@ function compactRowsToBudget(
     // A newest-tail collection keeps its last rows; every other keeps its first.
     const tail = retainsTail(candidate.path);
     const retainRows = (length: number): void => {
-      // A nested collection is part of a row, whose size changes with it.
-      if (candidate.path.includes(".")) activeRowSizes?.forget();
+      forgetCutRows(candidate.path);
       const start = tail ? values.length - length : 0;
       if (Array.isArray(candidate.value)) {
         candidate.value.length = length;
