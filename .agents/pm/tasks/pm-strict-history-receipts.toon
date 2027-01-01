@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[3]: "area:history",performance,validate
 created_at: "2027-01-01T15:34:14.541Z"
-updated_at: "2027-01-01T19:24:27.064Z"
+updated_at: "2027-01-01T19:25:43.183Z"
 closed_at: "2027-01-01T16:47:55.677Z"
 completed_at: "2027-01-01T16:47:55.677Z"
 author: "harness:claude-code"
@@ -31,7 +31,7 @@ files[6]{path,scope}:
   tests/unit/core/history/verification-receipts.spec.ts,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/core/history/verification-receipts.spec.ts tests/unit/core/history/drift-scan.spec.ts,project,240,"harness:claude-code","2027-01-01T15:34:30.189Z",local_mutation,perf/strict-history-receipts
-test_runs[2]:
+test_runs[3]:
   - run_id: test-local-myd87uvg-fup5n3
     kind: test
     status: passed
@@ -56,6 +56,18 @@ test_runs[2]:
     linked_tests: 1
     executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
       node scripts/run-tests.mjs test -- tests/unit/core/history/verification-receipts.spec.ts tests/unit/core/history/drift-scan.spec.ts,schema,schema,source,foreign_source_ref
+  - run_id: test-local-mydduttt-fe345u
+    kind: test
+    status: passed
+    started_at: "2027-01-01T19:25:29.992Z"
+    finished_at: "2027-01-01T19:25:43.169Z"
+    recorded_at: "2027-01-01T19:25:43.169Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/core/history/verification-receipts.spec.ts tests/unit/core/history/drift-scan.spec.ts,schema,schema,source,acknowledged
 docs[2]{path,scope}:
   docs/COMMANDS.md,project
   docs/CONTEXT_RECOVERY_PRIMITIVES.md,project
