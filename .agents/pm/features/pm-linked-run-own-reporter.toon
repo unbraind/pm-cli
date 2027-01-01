@@ -6,13 +6,14 @@ status: open
 priority: 3
 tags[3]: evidence-integrity,linked-tests,sdk
 created_at: "2027-01-01T17:55:52.268Z"
-updated_at: "2027-01-01T17:55:52.268Z"
+updated_at: "2027-01-01T18:06:20.627Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "For a linked command that runs Node's test runner in any way, also through npm, a nested shell, a condition or a redirected output, the receipt holds the number of tests that ran and were selected in each runner process, taken from the events of the runner; a run in which a name filter selected nothing is an empty run, and one in which a test ran never is; the output a person sees does not change, and a command that sets reporters of its own keeps them; where the runner gives no events, the receipt says that there is no count; the cases of the reviews of pm-gh1964 are specs"
 parent: pm-33cw
 risk: medium
 confidence: medium
+expected_result: "The receipt holds the tests each runner process ran, whatever the shell around it looks like"
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1960,related,"2027-01-01T17:55:52.268Z","harness:claude-code","cli:create:dep",detected
   pm-gh1964,discovered_from,"2027-01-01T17:55:52.268Z","harness:claude-code","cli:create:dep",detected
