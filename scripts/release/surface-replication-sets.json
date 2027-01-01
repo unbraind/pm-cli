@@ -891,7 +891,7 @@
       "rule_ownership": "all_occurrences",
       "owner": "pm-gh1956",
       "disposition": "transport_validation",
-      "reason": "Plain output is an encoding of the command line only. Both refusals judge its options there: one that shapes the output in another way, and a command without rows or an item to print. The fields themselves are judged by the SDK."
+      "reason": "Plain output is an encoding of the command line only. Both refusals judge the call there: another option that shapes the output, and a command that prints neither rows of items nor one item. The fields themselves are judged by the SDK."
     },
     {
       "path": "src/cli/runtime/invocation-options.ts",

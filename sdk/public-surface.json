@@ -18537,7 +18537,7 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "projectValidateVerdict",
-          "signature": "(result: ValidateResult | ValidateCountsResult) => ValidateResult | ValidateCountsResult | ValidateVerdictResult | calls: (result: ValidateResult | ValidateCountsResult) => ValidateResult | ValidateCountsResult | ValidateVerdictResult"
+          "signature": "(result: ValidateResult | ValidateCountsResult, include?: unknown) => ValidateResult | ValidateCountsResult | ValidateVerdictResult | calls: (result: ValidateResult | ValidateCountsResult, include?: unknown) => ValidateResult | ValidateCountsResult | ValidateVerdictResult"
         },
         {
           "classification": "supported",
@@ -20361,7 +20361,7 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "renderPlainValues",
-          "signature": "(command: string, result: unknown, fields: readonly string[]) => string | calls: (command: string, result: unknown, fields: readonly string[]) => string"
+          "signature": "(result: unknown, fields: readonly string[]) => string | calls: (result: unknown, fields: readonly string[]) => string"
         },
         {
           "classification": "contract_data",

@@ -37,9 +37,13 @@ export function resolveValidateRowMode(options: ValidateCommandOptions): "defaul
   return asksForValidateRows(options) ? "full" : "default";
 }
 
-/** Leave the rows out of a result nobody asked them for; any other result comes back as it is. */
-export function projectValidateVerdict(result: ValidateResult | ValidateCountsResult): ValidateResult | ValidateCountsResult | ValidateVerdictResult {
-  if (result.projection.mode !== "default") return result;
+/**
+ * Leave the rows out of a result nobody asked them for; any other result comes back as it is.
+ *
+ * @param include - Parts of the answer the caller named. Whoever names them gets them, rows included.
+ */
+export function projectValidateVerdict(result: ValidateResult | ValidateCountsResult, include?: unknown): ValidateResult | ValidateCountsResult | ValidateVerdictResult {
+  if (result.projection.mode !== "default" || include !== undefined) return result;
   return {
     ...result,
     checks: result.checks.map(({ details: _details, ...check }) => ({ ...check, ...(check.ok ? {} : { details_with: CHECK_OPTIONS[check.name] ?? `--check-${check.name.replaceAll("_", "-")}` }) })),

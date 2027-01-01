@@ -31,6 +31,8 @@ describe("the verdict of a plain validate", () => {
       expect(JSON.stringify(json(context, ["--check-resolution"]))).toContain(id);
       expect(json(context, ["--full"]).checks.every((check) => check.details !== undefined)).toBe(true);
       expect(context.runCli(["validate", "--strict-exit"]).code).toBe(1);
+      // Naming the parts of the answer asks for them.
+      expect(context.runCli(["validate", "--output-include", "checks.name,checks.details", "--json"]).stdout).toContain(id);
     });
   });
 
@@ -40,6 +42,7 @@ describe("the verdict of a plain validate", () => {
       expect((await client.validate()).checks.every((check) => (check as { details?: object }).details !== undefined)).toBe(true);
       const call = async (args: object) => ((await handleRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "pm_validate", arguments: { path: context.pmPath, ...args } } } as never)) as { structuredContent: { result: ReturnType<typeof json> } }).structuredContent.result;
       expect((await call({})).checks.every((check) => check.details === undefined)).toBe(true);
+      expect((await call({ options: { outputInclude: "checks.name,checks.details" } })).checks.every((check) => check.details !== undefined)).toBe(true);
       expect((await call({ options: { checkResolution: true } })).checks).toEqual([expect.objectContaining({ name: "resolution", details: expect.anything() })]);
     });
   });

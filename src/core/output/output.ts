@@ -1408,11 +1408,11 @@ function withCliLifecycleRootFields<T>(command: string, result: T): T {
 }
 
 /** Write only the values of the named fields (pm-gh1956). No budget cuts them, and what is left out is said on the error stream. */
-function printPlainValues(result: unknown, fields: string, commandPath: string): void {
+function printPlainValues(result: unknown, fields: string): void {
   const effective = runActiveCommandOverride(result).result;
   setActiveCommandResult(effective);
   // A write shows its id and status on its envelope, as in its default output; a read stays as it is.
-  const values = renderPlainValues(resolvePmHistoryOperation(commandPath), projectMutationResult(effective, { compactEnvelope: true }), readPlainFields(fields));
+  const values = renderPlainValues(projectMutationResult(effective, { compactEnvelope: true }), readPlainFields(fields));
   const notice = describeUnprintedRows(effective);
   writeStdout(values);
   if (notice !== undefined) writeStderr(`${notice}\n`);
@@ -1429,7 +1429,7 @@ export function printResult(result: unknown, options: OutputOptions): void {
     process.exitCode = Number(result.exit_code);
   }
   if (options.plainFields !== undefined) {
-    printPlainValues(result, options.plainFields, options.command ?? "");
+    printPlainValues(result, options.plainFields);
     return;
   }
   const rendered = formatOutput(projectPrintedResult(result, options), options);

@@ -573,7 +573,7 @@ async function runValidateAction(
     },
     globalOptions,
   );
-  printResult(projectValidateVerdict(result), globalOptions);
+  printResult(projectValidateVerdict(result, globalOptions.outputInclude), globalOptions);
   const strictExit = Boolean(options.strictExit) || Boolean(options.failOnWarn);
   if (strictExit && (result.has_warnings || !result.ok)) {
     setActiveCommandResult({

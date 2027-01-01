@@ -220,7 +220,7 @@ export function countNameFilteredNodeTests(command: string, output: string): Nam
   // Two reporters give one run twice. Of several runs the report tells neither which entry came from which nor which
   // of them started, so only a report without any test tells something.
   const count = counts.sort((left, right) => right.selected - left.selected)[0];
-  return (isMixed || filtered.length > 1) && count?.selected !== 0 ? undefined : count;
+  return (isMixed || filtered.length > 1) && count?.executed !== 0 ? undefined : count;
 }
 
 /** The receipt of a name-filtered run with the number of tests that ran, and whether the filter selected none. */

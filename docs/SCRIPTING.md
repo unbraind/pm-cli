@@ -68,15 +68,15 @@ pm get "$item" --output-format plain --output-include item_hash
 
 - A command that writes one item prints `id` and `status`. Any other field is refused
   before it writes, so a call that failed this way has changed nothing.
-- `pm list` and `pm search` take every item field, and an item without a value keeps an
-  empty cell. `pm get` and `pm next`, which answer with one item, exit with `2` when a
-  value is missing, so a script does not go on with an empty variable.
+- `pm list` and `pm search` take the fields their `--fields` takes, and an item without a
+  value keeps an empty cell. `pm get` and `pm next`, which answer with one item, exit
+  with `2` when a value is missing, so a script does not go on with an empty variable.
 - A tab, a line break or a carriage return inside a value is written as `\t`, `\n` or
   `\r`. A list is joined by commas, and an object is JSON.
 - Rows that are left out, for example by `--limit`, are announced on stderr with the
   cursor that continues. No output budget cuts the values.
-- Bulk changes, settings and commands that stream their rows refuse it, and so does an
-  option that shapes the output in another way, such as `--json`.
+- Every other command refuses it before it does anything, and so does an option that
+  shapes the output in another way, such as `--json` or `--count`.
 
 ## Stable Structured Fields
 

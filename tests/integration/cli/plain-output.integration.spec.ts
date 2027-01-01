@@ -18,13 +18,15 @@ describe("pm --output-format plain", () => {
         [["search", "setup", ...PLAIN], `${id}\n`],
         [["get", id, ...fields("title")], "Write setup notes\n"],
         [["next", "--output-format=plain"], `${id}\n`],
-        [["deps", id, ...PLAIN], `${id}\n`],
+        [["get", id, ...fields("item.title,item_hash,tags")], expect.stringMatching(/^Write setup notes\t[0-9a-f]{64}\ta,b\n$/u) as unknown as string],
         [["append", id, "--body", "more", ...PLAIN], `${id}\n`],
         [["close", id, "done", ...fields("id,status")], `${id}\tclosed\n`],
         [["list", ...PLAIN], ""],
+        [["item", "reopen", id, "failed again", ...fields("id,status")], `${id}\topen\n`],
       ] as const) expect({ args, ...context.runCli([...args]) }).toMatchObject({ args, code: 0, stdout, stderr: "" });
-      expect(context.runCli(["comments", id, "--add", "hello"]).code).toBe(0);
-      expect(context.runCli(["comments", id, ...fields("index,text")]).stdout).toBe("1\thello\n");
+      // Text behind the id is a comment to write, which plain output cannot answer, so none is written.
+      expect(context.runCli(["comments", id, "not written", ...PLAIN])).toMatchObject({ code: 2, stdout: "" });
+      expect(JSON.parse(context.runCli(["comments", id, "--json"]).stdout).comments).toEqual([]);
     });
   });
 
@@ -48,6 +50,8 @@ describe("pm --output-format plain", () => {
         [["create", "Task", "x", ...PLAIN, "--id-only", "--lean"], "cannot be combined with --lean, --id-only"],
         [["update-many", "--ids", "pm-x", "--priority", "1", ...PLAIN], "does not work with pm update-many"],
         [["comments", "pm-x", "--add", "text", ...PLAIN], "does not work with pm comments"],
+        [["validate", "--prune-missing", ...PLAIN], "does not work with pm validate"],
+        [["search", "x", "--count", ...PLAIN], "cannot be combined with --count"],
         [["init", ...PLAIN], "does not work with pm init"],
         [["events", ...PLAIN], "does not work with pm events"],
         [["package", "list", ...PLAIN], "must be toon or json"],
