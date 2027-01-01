@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- GH-1836: pm validate defaults to the full diagnostic projection although --full is its declared restore flag, so a routine validity check costs about 6k tokens ([pm-gh1836](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1836.toon))
+- GH-1956: print one plain value for shell scripts, for example the id of a new item ([pm-gh1956](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1956.toon))
 - An unwritable tracker folder ends in an unknown error that shows the local path and blocks the release ([pm-host-faults-at-the-boundary](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-host-faults-at-the-boundary.toon))
 - GH-1960: a linked test whose name filter matches no test passes, because Node reports the file as one passed test ([pm-gh1960](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1960.toon))
 - A package command that returns an exit_code above 7 ends with exit 0 ([pm-declared-exit-codes](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-declared-exit-codes.toon))

@@ -2,20 +2,22 @@ id: pm-gh1836
 title: "GH-1836: pm validate defaults to the full diagnostic projection although --full is its declared restore flag, so a routine validity check costs about 6k tokens"
 description: "Reported in GH-1836 and reproduced on pm 2026.12.6: pm validate with no flags returns projection.mode full with included_field_groups [diagnostic_rows], although its projection metadata declares --full as that group's restore flag (src/sdk/governance/validate.ts hard-codes both). On this tracker the default output is 23,871 bytes against 6,354 for --counts, so a routine pre-close validity check fills the default read budget and spills into output cursors. Each checks row also carries details as an escaped JSON string inside TOON (json_columns: details). The counts-only projection shipped in pm-a9mc stays as is; this changes what the default includes."
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[5]: agent-ux,"area:cli","gh:1836",output-economy,validate
 created_at: "2026-12-07T18:48:03.045Z"
-updated_at: "2027-01-01T09:55:53.735Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#88efc87dbb017ddd85d46e62"
+updated_at: "2027-01-01T10:13:16.760Z"
+closed_at: "2027-01-01T10:13:15.278Z"
+completed_at: "2027-01-01T10:13:15.278Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: "pm validate with no projection flag omits the diagnostic_rows field group, reporting projection.mode default with an empty included_field_groups list, consistent with its declared restore_with --full; The default validate output keeps ok, has_warnings, one row per check with its name, status and ok, the counts, and the warning codes, and --full restores the complete diagnostic rows; Nested check details render as structured TOON or JSON values instead of a JSON string inside TOON, or are omitted from the default projection; The CLI, MCP pm_validate and the public SDK validate result share one projection contract with typed overloads, and a quickstart validate call fits well inside the default read budget on a tracker of more than a thousand items"
 parent: pm-mpbb
 risk: medium
 confidence: high
-expected_result: An agent asking whether the tracker is valid gets a compact verdict by default and opts into the full diagnostic rows with --full.
+resolution: "Without a named check, a fix, --fix-hints, a verbose option, --full, --counts or --output-include the command line and MCP leave the rows out and report projection.mode default. PmClient.validate and runValidate keep them for a program. One projection, projectValidateVerdict, is public"
+expected_result: "A compact verdict by default, and the rows with the check that is asked for"
+actual_result: "1,088 bytes in place of 23.6 kB on this tracker; --check-files and its siblings show the rows of one check without a second run of all"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-a9mc,related,"2026-12-07T18:48:03.045Z","harness:claude-code","cli:create:dep",detected
 comments[2]{created_at,author,text}:
@@ -29,6 +31,28 @@ files[5]{path,scope}:
   tests/unit/sdk/governance/validate-verdict.spec.ts,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/sdk/governance/validate-verdict.spec.ts,project,240,"harness:claude-code","2027-01-01T09:55:52.491Z",local_mutation,feat/plain-values-and-lean-validate
+test_runs[1]:
+  - run_id: test-local-mycu4ajn-n0vbnk
+    kind: test
+    status: passed
+    started_at: "2027-01-01T10:12:52.622Z"
+    finished_at: "2027-01-01T10:13:12.419Z"
+    recorded_at: "2027-01-01T10:13:12.419Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/sdk/governance/validate-verdict.spec.ts,schema,schema,source,local_source_ref
 docs[1]{path,scope}:
   docs/COMMANDS.md,project
+close_reason: A plain validate answers with one verdict for each check and names the option that shows a finding
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1836
+  gate_id: validate-verdict
+  negative_control: With 2027.1.1 a plain validate reports projection.mode full and prints the rows of every check
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/governance/validate-verdict.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: ""

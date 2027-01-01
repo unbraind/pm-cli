@@ -2,13 +2,13 @@ id: pm-gh1956
 title: "GH-1956: print one plain value for shell scripts, for example the id of a new item"
 description: "Requested in GH-1956: a shell script or a guide often needs one value of a result, most often the id of a new item, and no output of pm gives it without labels, so every script needs jq or a line of Node. --id-only prints two labelled lines. In seven package guides the reader has to install jq only to use the id that pm just printed."
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[5]: agent-ux,"area:cli","gh:1956",output,scripting
 created_at: "2027-01-01T06:32:56.466Z"
-updated_at: "2027-01-01T10:12:23.250Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#88efc87dbb017ddd85d46e62"
+updated_at: "2027-01-01T10:13:16.085Z"
+closed_at: "2027-01-01T10:13:14.538Z"
+completed_at: "2027-01-01T10:13:14.538Z"
 author: "harness:claude-code"
 estimated_minutes: 150
 acceptance_criteria: "One flag prints the bare values of a field, one row per line, without labels and quotes, for a write and for a list, and nothing else on stdout; An unknown or missing field exits with 2 and prints no value, so a script does not go on with an empty variable; Several fields are separated by a tab, and a value with a line break or a tab cannot be taken for two; A page that leaves rows out says so on stderr with the way to the rest"
@@ -17,8 +17,9 @@ risk: medium
 confidence: medium
 severity: low
 repro_steps: Assign the output of pm create Task Title --id-only to a shell variable
-expected_result: One flag prints the bare value
-actual_result: Two labelled lines
+resolution: "--output-format plain prints only values: the id, or the fields of --output-include with a tab between them, one line for each row. Commands that write one item, list, search, get and next take it; every other command refuses it before it does anything. No flag was added"
+expected_result: "One flag prints the bare value, and a script never goes on with an empty one"
+actual_result: "item=$(pm create Task Title --output-format plain) holds the id. A missing value or an unknown field exits with 2 and prints nothing, and rows left out are announced on stderr"
 affected_version: 2026.12.31
 component: output
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
@@ -38,7 +39,29 @@ files[9]{path,scope}:
   tests/unit/sdk/output/plain-values.spec.ts,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/sdk/output/plain-values.spec.ts tests/unit/cli/runtime/plain-values.spec.ts tests/integration/cli/plain-output.integration.spec.ts,project,240,"harness:claude-code","2027-01-01T09:55:51.819Z",local_mutation,feat/plain-values-and-lean-validate
+test_runs[1]:
+  - run_id: test-local-mycu43k2-uk0shl
+    kind: test
+    status: passed
+    started_at: "2027-01-01T10:12:52.655Z"
+    finished_at: "2027-01-01T10:13:03.362Z"
+    recorded_at: "2027-01-01T10:13:03.362Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/sdk/output/plain-values.spec.ts tests/unit/cli/runtime/plain-values.spec.ts tests/integration/cli/plain-output.integration.spec.ts,schema,schema,source,local_source_ref
 docs[2]{path,scope}:
   docs/COMMANDS.md,project
   docs/SCRIPTING.md,project
+close_reason: "A shell script gets the id of a new item, or the named fields of a read, as bare values"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1956
+  gate_id: plain-output
+  negative_control: With 2027.1.1 --output-format plain is refused and --id-only prints two labelled lines
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/integration/cli/plain-output.integration.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: ""
