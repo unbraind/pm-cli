@@ -3699,9 +3699,9 @@ failed configured assertions still fail. See
 [pm-gh1418](../.agents/pm/issues/pm-gh1418.toon).
 Under `--test-name-pattern` of Node's runner the receipt also carries
 `executed_tests`, which leaves out the files Node lists as passed tests because
-nothing in them matched, and skipped tests. Where each run of Node in the command
-has a filter and the shell fills in none of it, a filter that selects no test is an
-`empty_run`; one that selects only skipped tests passes with `executed_tests: 0`
+nothing in them matched, and skipped tests. A command with several runs of Node
+gets no count once any test ran. A filter that selects no test, and of which the
+shell fills in nothing, is an `empty_run`; one that selects only skipped tests passes with `executed_tests: 0`
 ([pm-gh1960](../.agents/pm/issues/pm-gh1960.toon)).
 
 ```ts

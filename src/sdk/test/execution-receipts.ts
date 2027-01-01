@@ -113,7 +113,7 @@ interface NameFilteredRun {
 interface NodeTestRuns {
   /** Those with a name filter. */
   filtered: NameFilteredRun[];
-  /** Whether another one has none, whose tests the report does not tell apart. */
+  /** Whether another one has none. */
   isMixed: boolean;
 }
 
@@ -202,8 +202,7 @@ export interface NameFilteredTestCount {
  * which nothing matched it reports the file itself as one passed test. An entry is such a
  * file when it is a script path and either the runner ran that path, or the filter does
  * not match it, which a selected test always does. Undefined without a name pattern or a
- * summary of Node. Where the command also runs tests without a filter, only a report
- * without any test tells something, since its runs are not told apart.
+ * summary of Node, and for a command with several runs of Node that ran any test.
  */
 export function countNameFilteredNodeTests(command: string, output: string): NameFilteredTestCount | undefined {
   const { filtered, isMixed } = readNodeTestRuns(command);
@@ -218,11 +217,10 @@ export function countNameFilteredNodeTests(command: string, output: string): Nam
     const selected = Math.max(entries.length > unmatched.length ? 1 : 0, total - unmatched.length);
     return [{ selected, executed: Math.max(0, selected - (sumSummary(output, mark, "skipped") ?? 0)) }];
   });
-  // Two reporters give one run twice, while several runs can each have a report of their own.
-  const count = filtered.length > 1
-    ? counts.reduce<NameFilteredTestCount | undefined>((sum, { selected, executed }) => ({ selected: selected + (sum?.selected ?? 0), executed: executed + (sum?.executed ?? 0) }), undefined)
-    : counts.sort((left, right) => right.selected - left.selected)[0];
-  return isMixed && count?.selected !== 0 ? undefined : count;
+  // Two reporters give one run twice. Of several runs the report tells neither which entry came from which nor which
+  // of them started, so only a report without any test tells something.
+  const count = counts.sort((left, right) => right.selected - left.selected)[0];
+  return (isMixed || filtered.length > 1) && count?.selected !== 0 ? undefined : count;
 }
 
 /** The receipt of a name-filtered run with the number of tests that ran, and whether the filter selected none. */
