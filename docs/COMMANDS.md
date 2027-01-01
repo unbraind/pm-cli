@@ -753,6 +753,7 @@ pm create "Probe item"                       # id + status + changed_field_count
 pm --no-changed-fields create "Probe item"   # item echo + changed_field_count
 pm --full-changed-fields create "Probe item" # item echo + changed_fields array
 pm --id-only create "Probe item"             # output is only id + status
+pm create Task "Probe item" --output-format plain   # only the id, for a shell variable
 ```
 
 For strict JSON consumers, the global `--lean` flag recursively omits null,

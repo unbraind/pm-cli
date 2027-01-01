@@ -1670,9 +1670,11 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     activeSentryCommandContext = null;
     clearActiveExtensionHooks();
     clearResolvedGlobalOptions(actionCommand);
+    const commandPath = resolvePmCommandOperation(getCommandPath(actionCommand));
+    // Loaded only for a call that asks for plain values, so that other commands start as fast as before.
+    if (rootProgram.opts().outputFormat === "plain") (await import("./runtime/plain-values.js")).admitPlainValues(actionCommand, commandPath);
     const rawGlobalOptions = actionCommand.optsWithGlobals() as Record<string, unknown>;
     const bootstrapGlobalOptions = getGlobalOptions(actionCommand);
-    const commandPath = resolvePmCommandOperation(getCommandPath(actionCommand));
     let commandArgs = actionCommand.args.map(String);
     // The invocation as the user typed it, before any extension override rewrites it (pm-gh1576).
     const invocationStage = { args: [...commandArgs], path: bootstrapGlobalOptions.path };

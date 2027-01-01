@@ -198,6 +198,7 @@ export function getGlobalOptions(command: Command): GlobalOptions {
     idOnly: opts.idOnly === true,
     ...(opts.lean === true ? { lean: true } : {}),
     ...(opts.tokenAccounting === true ? { tokenAccounting: true } : {}),
+    plainFields: readStringCommandOption(opts, "plainFields"),
     outputInclude: readStringCommandOption(opts, "outputInclude"),
     outputLimit: readStringCommandOption(opts, "outputLimit"),
     outputBudget: readStringCommandOption(opts, "outputBudget"),

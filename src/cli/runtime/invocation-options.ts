@@ -264,6 +264,7 @@ function extractCommandScopedOptions(
   delete scoped.changedFields;
   delete scoped.fullChangedFields;
   delete scoped.idOnly;
+  delete scoped.plainFields;
   delete scoped.lean;
   delete scoped.tokenAccounting;
   delete scoped.outputInclude;

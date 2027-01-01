@@ -14,6 +14,7 @@ import {
 import { types } from "node:util";
 import { EXIT_CODE } from "../shared/constants.js";
 import { isHostOutputSuppressed } from "./output-control.js";
+import { describeUnprintedRows, readPlainFields, renderPlainValues } from "../../sdk/output/plain-values.js";
 import { projectMutationResult } from "./mutation-projection.js";
 import { projectLinkedTestReply } from "./linked-test-projection.js";
 import { attachReadOutputContracts } from "../../sdk/context-intent-contracts.js";
@@ -61,6 +62,8 @@ export interface OutputOptions {
   fullChangedFields?: boolean;
   /** When true, single-item mutation results print only id and status. */
   idOnly?: boolean;
+  /** Comma-separated fields whose bare values `--output-format plain` prints in place of the result. */
+  plainFields?: string;
   /** When true, JSON output omits null, undefined, and empty containers recursively. */
   lean?: boolean;
   /** Attach a bounded receipt for the emitted output before the receipt itself. */
@@ -1404,6 +1407,17 @@ function withCliLifecycleRootFields<T>(command: string, result: T): T {
   return contract === undefined ? result : ({ ...result, row_contract: { ...contract, fields: "unsupported" } } as T);
 }
 
+/** Write only the values of the named fields (pm-gh1956). No budget cuts them, and what is left out is said on the error stream. */
+function printPlainValues(result: unknown, fields: string, commandPath: string): void {
+  const effective = runActiveCommandOverride(result).result;
+  setActiveCommandResult(effective);
+  // A write shows its id and status on its envelope, as in its default output; a read stays as it is.
+  const values = renderPlainValues(resolvePmHistoryOperation(commandPath), projectMutationResult(effective, { compactEnvelope: true }), readPlainFields(fields));
+  const notice = describeUnprintedRows(effective);
+  writeStdout(values);
+  if (notice !== undefined) writeStderr(`${notice}\n`);
+}
+
 /** Apply declared exit codes and mutation projection before writing a nonquiet result. */
 export function printResult(result: unknown, options: OutputOptions): void {
   if (
@@ -1413,6 +1427,10 @@ export function printResult(result: unknown, options: OutputOptions): void {
     (process.exitCode === undefined || process.exitCode === EXIT_CODE.SUCCESS)
   ) {
     process.exitCode = Number(result.exit_code);
+  }
+  if (options.plainFields !== undefined) {
+    printPlainValues(result, options.plainFields, options.command ?? "");
+    return;
   }
   const rendered = formatOutput(projectPrintedResult(result, options), options);
   if (options.quiet) {

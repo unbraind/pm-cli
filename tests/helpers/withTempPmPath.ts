@@ -298,7 +298,7 @@ function normalizeMutationOutputForTests(
     args.some((token) =>
       ["--full-changed-fields", "--no-changed-fields", "--id-only"].includes(
         token,
-      ),
+      ) || token === "plain",
     )
   ) {
     return args;

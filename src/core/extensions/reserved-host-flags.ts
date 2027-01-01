@@ -41,7 +41,7 @@ export const RESERVED_EXTENSION_HOST_FLAGS: readonly ReservedExtensionHostFlag[]
     { flag: "--output-include", value_name: "fields", extension_command_availability: "read_output" },
     { flag: "--output-limit", value_name: "count", extension_command_availability: "read_output" },
     { flag: "--output-budget", value_name: "tokens", extension_command_availability: "read_output" },
-    { flag: "--output-format", value_name: "toon|json" },
+    { flag: "--output-format", value_name: "toon|json|plain" },
     { flag: "--output-session", value_name: "state", extension_command_availability: "read_output" },
     { flag: "--output-cursor", value_name: "cursor", extension_command_availability: "read_output" },
     { flag: "--output-row-contract", extension_command_availability: "read_output" },

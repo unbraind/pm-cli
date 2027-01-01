@@ -19,6 +19,8 @@ export interface GlobalOptions {
   lean?: boolean;
   /** Attach a bounded receipt attributing the emitted output token cost. */
   tokenAccounting?: boolean;
+  /** Comma-separated fields whose bare values `--output-format plain` prints, one row per line. */
+  plainFields?: string;
   /** Canonical comma-separated fields or sections retained in read output. */
   outputInclude?: string;
   /** Canonical maximum row count retained in read output. */
