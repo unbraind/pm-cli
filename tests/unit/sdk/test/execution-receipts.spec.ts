@@ -149,9 +149,6 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     ["node --test --test-name-pattern=parse", ["test/parse.test.js", "src/parse-test.mjs", "test/deep/parse.cts", "test-parse.js"], 0],
     ["npm test -- --test-name-pattern=parse", ["parse_test.ts"], 0],
     ["node --import ./setup.mjs --test --test-name-pattern=parse", ["parse.test.js"], 0],
-    // Several runs: paths none of the filters fits.
-    ["node --test --test-name-pattern=never a.js && node --test --test-name-pattern=missing test/parse.js", ["a.js", "test/parse.js"], 0],
-    ["node --test --test-name-pattern=never && node --test --test-name-pattern=missing", ["test/a.js", "test/parse.js"], 0],
     ["node --test --test-name-pattern=never run--test-name-pattern.test.js", ["run--test-name-pattern.test.js"], 0],
     ["sh -c 'node --test --test-name-pattern=missing test/a.test.js'", ["test/a.test.js"], 0],
     // Another command of the line names other files.
@@ -180,7 +177,23 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     const command = "node --test --test-name-pattern=never a.js && node --test --test-name-pattern=never b.js";
     expect(selected(command, `${spec(["a.js"])}${spec(["b.js"])}`)).toBe(0);
     expect(selected(command, `${spec(["a.js"])}${spec(["never say never"])}`)).toBeUndefined();
-    expect(selected(command, spec(["a.js", "b.js"], 1))).toBe(0);
+    // One of them printed no summary, so nothing is known about it.
+    expect(selected(command, spec(["a.js", "b.js"], 1))).toBeUndefined();
+    expect(selected("node --test --test-name-pattern=never && node --test --test-name-pattern=missing", `${spec(["test/a.js"])}${spec(["test/parse.js"])}`)).toBe(0);
+    for (const other of ["--test-reporter=junit", "--test-reporter=spec --test-reporter-destination=out.txt"]) {
+      expect(selected(`node --test --test-name-pattern=never a.js && node --test ${other} --test-name-pattern=adds a.js`, spec(["a.js"]))).toBeUndefined();
+    }
+  });
+
+  it("knows nothing about a run that may not have started, and about one a shell runs without a filter", () => {
+    for (const first of ["npm test", "sh -c 'node --test b.js'", "node --test --test-name-pattern=report b.js"]) {
+      expect(selected(`${first} || node --test --test-name-pattern=never a.js`, spec(["report.js"])), first).toBeUndefined();
+    }
+    expect(selected("npm test || sh -c 'node --test --test-name-pattern=never a.js'", spec(["report.js"]))).toBeUndefined();
+    expect(selected("node --test --test-name-pattern=never a.js && sh -c 'node --test b.js'", `${spec(["a.js"])}`)).toBeUndefined();
+    // It is the first one that may fail here.
+    expect(selected("node --test --test-name-pattern=never a.js || true", spec(["a.js"]))).toBe(0);
+    expect(selected("cd app || exit 1; node --test --test-name-pattern=never a.js", spec(["a.js"]))).toBe(0);
   });
 
   it("reads a Windows path and the escapes of TAP", () => {

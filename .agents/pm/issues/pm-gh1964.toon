@@ -6,7 +6,7 @@ status: in_progress
 priority: 1
 tags[4]: agent-ux,evidence-integrity,"gh:1964",linked-tests
 created_at: "2027-01-01T13:31:55.289Z"
-updated_at: "2027-01-01T13:56:23.782Z"
+updated_at: "2027-01-01T14:37:40.191Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#47cd79b910f1f8e516a4cccd"
 author: "harness:claude-code"
@@ -22,8 +22,9 @@ affected_version: 2027.1.1
 component: linked-tests
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1960,recurs_from,"2027-01-01T13:31:55.289Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2027-01-01T13:56:23.782Z","harness:claude-code","The report of several runs holds no mark of which run an entry came from, so a count was a guess. The rule now says at most what is certain: an entry counts as a file without a match when a filtered run names exactly that file, or when every run has a filter and the path fits none of them. Otherwise there is no count and the run keeps its ordinary verdict. A single run is judged as before. The spec drives the real runner with test bodies that leave a mark, so a pass without an executed test would show.\n"
+  "2027-01-01T14:37:40.190Z","harness:claude-code","Each attempt to tell runs apart in the combined report failed on another command line, so the rule got smaller: a count is given only when every run of the command has a name filter and no more summaries appear than those runs print. A command with an unfiltered run gets none any more, also `filtered || unfiltered`, where the second may never have started.\n"
 files[3]{path,scope}:
   src/sdk/test/execution-receipts.ts,project
   tests/integration/test-execution/linked-test-name-filter.integration.spec.ts,project
@@ -33,4 +34,12 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
 docs[2]{path,scope}:
   docs/CONTEXT_RECOVERY_PRIMITIVES.md,project
   docs/SDK.md,project
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1964
+  gate_id: linked-test-several-runs
+  negative_control: On main of 2027-01-01 both commands of the report fail as empty_run although a test body ran
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/test/execution-receipts.spec.ts tests/integration/test-execution/linked-test-name-filter.integration.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: ""

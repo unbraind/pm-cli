@@ -389,6 +389,8 @@ function isImporterOrExporterCommandPath(registrations: ReturnType<typeof create
 const COMMAND_OPTION_TOKENS = Symbol("pm.commandOptionTokens");
 /** Tokens before `--` that the command's own parser did not recognize, for the loose parser. */
 const COMMAND_UNREAD_TOKENS = Symbol("pm.commandUnreadTokens");
+/** Operands a command was given, which decide whether a command below it runs. */
+const COMMAND_OPERANDS = Symbol("pm.commandOperands");
 const CAPTURES_OPTION_TOKENS = Symbol("pm.capturesOptionTokens");
 
 /**
@@ -402,13 +404,29 @@ function captureCommandOptionTokens(command: Command): void {
   Reflect.set(command, CAPTURES_OPTION_TOKENS, true);
   const parseOptions = command.parseOptions.bind(command);
   command.parseOptions = (argv: string[]) => {
-    refuseOptionWithoutValue(command, commandOptionScope(command, argv, false));
     Reflect.set(command, COMMAND_OPTION_TOKENS, [...argv]);
     const parsed = parseOptions(argv);
+    refuseMissingValuesOfRunningCommand(command, argv, parsed.operands);
     const terminator = parsed.unknown.indexOf("--");
     Reflect.set(command, COMMAND_UNREAD_TOKENS, terminator === -1 ? parsed.unknown : parsed.unknown.slice(0, terminator));
     return parsed;
   };
+}
+
+const isChildNamed = (command: Command, name: string | undefined): boolean =>
+  name !== undefined && command.commands.some((child) => child.name() === name || child.aliases().includes(name));
+
+/**
+ * Judge the whole line once the command that runs has read its options. That is the first one whose operands name no
+ * command below it. Commander hands a command the operands its parent found, without the name.
+ */
+function refuseMissingValuesOfRunningCommand(command: Command, argv: readonly string[], found: readonly string[]): void {
+  const inherited = command.parent ? (Reflect.get(command.parent, COMMAND_OPERANDS) as string[] | undefined) ?? [] : [];
+  const operands = [...inherited.slice(1), ...found];
+  Reflect.set(command, COMMAND_OPERANDS, operands);
+  if (isChildNamed(command, operands[0])) return;
+  const line = (Reflect.get(commandLineage(command).at(-1)!, COMMAND_OPTION_TOKENS) as string[] | undefined) ?? argv;
+  refuseOptionWithoutValue(command, line, (optionOf) => ({ tokens: line, optionOf, includesLooseFlags: false, negativeNumbersAreValues: readsNegativeNumbers(command) }));
 }
 
 /** The options a command registered with Commander, by spelling. */
@@ -432,11 +450,15 @@ function resolveCommandOptionStop(command: Command): Pick<ArgvOptionScope, "stop
   if (!passThrough && Reflect.get(command, "_enablePositionalOptions") !== true) return {};
   return {
     stop: {
-      atSubcommand: (token) => command.commands.some((child) => child.name() === token || child.aliases().includes(token)),
+      atSubcommand: (token) => isChildNamed(command, token),
       atFirstUnrecognized: passThrough,
     },
   };
 }
+
+/** Commander reads a negative number as a value unless the command or an ancestor has a numeric short option. */
+const readsNegativeNumbers = (command: Command): boolean =>
+  !commandLineage(command).some((entry) => entry.options.some((option) => option.short !== undefined && /^-\d$/u.test(option.short)));
 
 /** The option scope of one command over the tokens its parser receives. */
 function commandOptionScope(command: Command, tokens: readonly string[], includesLooseFlags: boolean): ArgvOptionScope {
@@ -445,8 +467,7 @@ function commandOptionScope(command: Command, tokens: readonly string[], include
     tokens,
     optionOf: (spelling) => options.get(spelling),
     includesLooseFlags,
-    // Commander reads a negative number as a value unless the command or an ancestor has a numeric short option.
-    negativeNumbersAreValues: !commandLineage(command).some((entry) => entry.options.some((option) => option.short !== undefined && /^-\d$/u.test(option.short))),
+    negativeNumbersAreValues: readsNegativeNumbers(command),
     ...resolveCommandOptionStop(command),
   };
 }
@@ -468,14 +489,6 @@ function collectCommandOptionScopes(command: Command): ArgvOptionScope[] {
     scopes.push(commandOptionScope(scope, tokens, scope === command));
   }
   return scopes;
-}
-
-/** Refuse what a command above the one that runs took as a value although it is an option of that one (GH-1963). */
-function refuseOptionsTakenAbove(running: Command): void {
-  for (const command of commandLineage(running).slice(1)) {
-    const tokens = Reflect.get(command, COMMAND_OPTION_TOKENS) as string[] | undefined;
-    if (tokens !== undefined) refuseOptionWithoutValue(command, commandOptionScope(command, tokens, false), running);
-  }
 }
 
 /** Refuse two spellings of one declared extension flag with different values, across every scope on the dispatch path. */
@@ -585,4 +598,4 @@ function validateDynamicExtensionCommandInvocation(
   validateDynamicExtensionCommandOptions(descriptor, options, extensionFlagDefinitions);
 }
 
-export { captureCommandOptionTokens,refuseOptionsTakenAbove,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,declareCliHandlerOptionView,declareCliHandlerOptionViewTree,readCliHandlerOptions,recordCliDispatchedHandler,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,requireDeclaredOperands,validateDynamicExtensionCommandInvocation };
+export { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,declareCliHandlerOptionView,declareCliHandlerOptionViewTree,readCliHandlerOptions,recordCliDispatchedHandler,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,requireDeclaredOperands,validateDynamicExtensionCommandInvocation };

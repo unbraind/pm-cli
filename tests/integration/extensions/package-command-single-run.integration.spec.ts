@@ -37,8 +37,8 @@ export function activate(api) {
   };
   api.registerCommand({ name: "probe apply", description: "Writes without a preview", flags, run: apply("apply") });
   const output = { long: "--output", value_type: "string", value_name: "path", description: "Path" };
-  api.registerCommand({ name: "shared", description: "Above", flags: [output], run: apply("shared") });
-  api.registerCommand({ name: "shared export", description: "Below", flags: [output, { long: "--dry-run", short: "-d", value_type: "boolean", description: "Writes nothing" }], run: apply("shared export") });
+  api.registerCommand({ name: "shared", description: "Above", flags: [output, { long: "--color", value_type: "boolean", description: "Colors" }], run: apply("shared") });
+  api.registerCommand({ name: "shared export", description: "Below", flags: [output, { long: "--dry-run", short: "-d", value_type: "boolean", description: "Writes nothing" }, { long: "--verbose-run", short: "-v", value_type: "boolean", description: "Says more" }], run: apply("shared export") });
   api.registerImporter("probe", apply("import"), { flags });
   api.registerExporter("probe", apply("export"), { flags });
   for (const code of [1, 9, 255]) register("exit-" + code, () => ({ ok: false, exit_code: code }));
@@ -136,21 +136,28 @@ describe("a package command on the command line", () => {
 
   it("judges what a command above took by the options of the command that runs", async () => {
     await withPackage(async (context, runs) => {
-      for (const words of [["--output", "--dry-run"], ["--output", "-d"], ["--output", "-d=true"]]) {
+      for (const words of [["--output", "--dry-run"], ["--output", "-d"], ["--output", "-d=true"], ["--output", "-vd"]]) {
         const refused = context.runCli(["shared", "export", ...words, "--json"]);
         expect({ words, code: refused.code, runs: runs() }).toEqual({ words, code: 2, runs: 0 });
         expect(refused.stderr).toContain(`the next word is the option ${words[1]!.split("=")[0]}. Write --output=<value>`);
       }
       expect(JSON.parse(context.runCli(["shared", "export", "--output", "report", "-d=true", "--json"]).stdout)).toMatchObject({ dry: true });
       expect([context.runCli(["shared", "export", "--output=--dry-run", "--json"]).code, runs()]).toEqual([0, 1]);
+      // Only the command above reads this one, and it does not run.
+      expect([context.runCli(["shared", "export", "--output", "--no-color", "--json"]).code, runs()]).toEqual([0, 1]);
       // The command above has no such option, so there the word is a value.
       expect([context.runCli(["shared", "--output", "--dry-run", "--json"]).code, runs()]).toEqual([0, 1]);
       // A namespace of pm, and an option of the program itself.
       const id = createTestItemId(context, { title: "Linked" });
-      for (const words of [["files", "discover", id, "--note", "--apply"], ["list", "--output-limit", "--type=Task"]]) {
+      for (const words of [["files", "discover", id, "--note", "--apply"], ["list", "--output-limit", "--type=Task"], ["comments", id, "--add", "--if-absent", "--add", "Resolved"]]) {
         const refused = context.runCli([...words, "--json"]);
         expect([words, refused.code, refused.stderr]).toEqual([words, 2, expect.stringContaining("argument missing: the next word is the option")]);
       }
+      expect(context.runCli(["comments", id, "--json"], { expectJson: true }).json).toMatchObject({ count: 0 });
+      // Without `--json` the words behind it would become the body and the title of a task.
+      const created = context.runCli(["create", "--body", "--json", "Bug", "Broken login"]);
+      expect([created.code, created.stderr]).toEqual([2, expect.stringContaining("the next word is the option --json")]);
+      expect(context.runCli(["list", "--json"], { expectJson: true }).json).toMatchObject({ count: 1 });
     });
   }, 60_000);
 

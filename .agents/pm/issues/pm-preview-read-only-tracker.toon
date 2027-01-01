@@ -6,7 +6,7 @@ status: in_progress
 priority: 3
 tags[4]: "area:sdk","area:storage",preview,transactions
 created_at: "2027-01-01T07:21:39.338Z"
-updated_at: "2027-01-01T13:56:21.125Z"
+updated_at: "2027-01-01T14:37:38.803Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#47cd79b910f1f8e516a4cccd"
 author: "harness:claude-code"
@@ -30,4 +30,12 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   node scripts/run-tests.mjs test -- tests/integration/sdk/host-faults-at-the-boundary.integration.spec.ts,project,240,"harness:claude-code","2027-01-01T13:56:21.069Z",local_mutation,fix/missing-option-values-safe-previews
 docs[1]{path,scope}:
   docs/SDK.md,project
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-preview-read-only-tracker
+  gate_id: preview-read-only-tracker
+  negative_control: On main of 2027-01-01 the preview fails with EACCES and leaves its copy in the temp folder
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/integration/sdk/host-faults-at-the-boundary.integration.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: ""

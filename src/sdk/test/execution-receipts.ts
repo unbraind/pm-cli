@@ -79,12 +79,20 @@ const DISCOVERED_TEST_FILE = /(?:^|\/)(?:test\/(?:.*\/)?[^/]+|test|test-[^/]+|[^
 /** How the files of a glob are named beyond that. */
 const SPEC_FILE = /[._-](?:test|spec)\.[cm]?[jt]sx?$/u;
 
-/** The commands of a command line, each as its words without quotes: enough to read the arguments of a runner, never to run anything. */
-function splitCommandWords(command: string): string[][] {
-  const commands: string[][] = [[]];
+/** One command of a command line. */
+interface ShellCommand {
+  /** Its words without quotes. */
+  words: string[];
+  /** Whether it only runs when the one in front of it failed (`||`), so that it may not have run. */
+  isFallback: boolean;
+}
+
+/** The commands of a command line: enough to read the arguments of a runner, never to run anything. */
+function splitCommands(command: string): ShellCommand[] {
+  const commands: ShellCommand[] = [{ words: [], isFallback: false }];
   for (const [token] of command.matchAll(/(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\;&|])+|[;&|\n]+/gsu)) {
-    if (/^[;&|\n]/u.test(token)) commands.push([]);
-    else commands.at(-1)!.push(token.replace(/"((?:\\.|[^"\\])*)"|'([^']*)'|\\(.)/gsu, (_match, double?: string, single?: string, escaped?: string) => double?.replace(/\\(["\\$`])/gu, "$1") ?? single ?? String(escaped)));
+    if (/^[;&|\n]/u.test(token)) commands.push({ words: [], isFallback: token === "||" });
+    else commands.at(-1)!.words.push(token.replace(/"((?:\\.|[^"\\])*)"|'([^']*)'|\\(.)/gsu, (_match, double?: string, single?: string, escaped?: string) => double?.replace(/\\(["\\$`])/gu, "$1") ?? single ?? String(escaped)));
   }
   return commands;
 }
@@ -118,7 +126,7 @@ interface NameFilteredRun {
 interface NodeTestRuns {
   /** Those with a name filter. */
   filtered: NameFilteredRun[];
-  /** Whether another one has none. */
+  /** Whether another one has none, or may not have run. */
   isMixed: boolean;
 }
 
@@ -143,21 +151,21 @@ function countPrintedSummaries(words: readonly string[]): number {
 /** Read the runs of a command, one a shell runs for it (`sh -c '…'`) included. */
 function readNodeTestRuns(command: string): NodeTestRuns {
   const runs: NodeTestRuns = { filtered: [], isMixed: false };
-  for (const words of splitCommandWords(command)) {
+  for (const { words, isFallback } of splitCommands(command).filter(({ words: [program] }) => !PLAIN_PROGRAMS.has(program))) {
     const run: NameFilteredRun = { patterns: [], files: [], summaries: countPrintedSummaries(words) };
     let previous = "";
     for (const word of words) {
       if (previous === NAME_PATTERN_OPTION) run.patterns.push(...readNamePattern(word));
       else if (word.startsWith(`${NAME_PATTERN_OPTION}=`)) run.patterns.push(...readNamePattern(word.slice(NAME_PATTERN_OPTION.length + 1)));
-      else if (/\s/u.test(word) && word.includes(NAME_PATTERN_OPTION)) {
+      else if (/\s/u.test(word) && word.includes("--test")) {
         const nested = readNodeTestRuns(word);
         runs.filtered.push(...nested.filtered);
-        runs.isMixed ||= nested.isMixed;
+        runs.isMixed ||= nested.isMixed || isFallback;
       } else if (!NODE_VALUE_OPTIONS.has(previous) && namesFile(word)) run.files.push(word);
       previous = word;
     }
     if (run.patterns.length > 0) runs.filtered.push(run);
-    else runs.isMixed ||= words.includes("--test") && !PLAIN_PROGRAMS.has(words[0]);
+    runs.isMixed ||= run.patterns.length > 0 ? isFallback : words.includes("--test");
   }
   return runs;
 }
@@ -226,15 +234,17 @@ export interface NameFilteredTestCount {
  * filter does not match it, which a selected test always does.
  *
  * The report of several runs does not tell which entry came from which of them, and a test
- * can be named like a script (pm-gh1964). When each of them has a filter, an entry is a file
- * only if it fits none, and the report only tells something when no test ran. When one has
- * none, or there are more summaries than the filtered runs print, it tells nothing. Undefined
- * then, and without a name pattern or a summary of Node.
+ * can be named like a script (pm-gh1964). When each of them has a filter and printed its
+ * summaries, an entry is a file only if it fits none, and the report only tells something
+ * when no test ran. Otherwise it tells nothing: one without a filter, one that may not have
+ * run or prints no summary, or summaries of something else. Undefined then, and without a
+ * name pattern or a summary of Node.
  */
 export function countNameFilteredNodeTests(command: string, output: string): NameFilteredTestCount | undefined {
   const { filtered, isMixed } = readNodeTestRuns(command);
   const expected = filtered.reduce((sum, { summaries }) => sum + summaries, 0);
-  if (isMixed || NODE_REPORTS.reduce((sum, { mark }) => sum + readSummary(output, mark, "tests").length, 0) > expected) return undefined;
+  const printed = NODE_REPORTS.reduce((sum, { mark }) => sum + readSummary(output, mark, "tests").length, 0);
+  if (isMixed || printed > expected || (filtered.length > 1 && (printed < expected || filtered.some(({ summaries }) => summaries === 0)))) return undefined;
   const [only, isSeveral] = [filtered[0], filtered.length > 1];
   const isUnmatchedFile = (name: string): boolean => SCRIPT_PATH.test(name) && ((!isSeveral && isRunnerFile(name, only!.files)) || !filtered.some(({ patterns }) => patterns.some((pattern) => pattern.test(name))));
   const counts = NODE_REPORTS.flatMap(({ mark, readLeafEntries }): NameFilteredTestCount[] => {

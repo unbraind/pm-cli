@@ -35,13 +35,19 @@ function registeredOption(command: Command, spelling: string): Option | undefine
   return command.options.find(({ long, short }) => long === spelling || short === spelling);
 }
 
-/** Whether Commander reads a word as an option of the command or of one above it, or pm as a request for help. */
-function isRegisteredWord(command: Command, word: string): boolean {
-  const [spelling, attached] = [word.split("=", 1)[0]!, word.startsWith("--") && word.includes("=")];
-  return word === "--help" || word === "-h" || commandLineage(command).some((entry) => {
-    const option = registeredOption(entry, attached ? spelling : word);
-    return option !== undefined && (!attached || option.required || option.optional);
-  });
+/** The option a word of the line stands for: the outermost command that registered it takes it. */
+function optionOfLine(running: Command, spelling: string): Option | undefined {
+  return commandLineage(running).reverse().map((command) => registeredOption(command, spelling)).find((option) => option !== undefined);
+}
+
+const isSwitch = (option: Option | undefined): boolean => option !== undefined && !option.required && !option.optional;
+
+/** Whether Commander reads a word as options of the line, or pm as a request for help. Switches can share a hyphen (`-vd`). */
+function isRegisteredWord(running: Command, word: string): boolean {
+  if (word === "--help" || word === "-h" || optionOfLine(running, word) !== undefined) return true;
+  if (!word.startsWith("--")) return word.length > 2 && [...word.slice(1)].every((letter) => isSwitch(optionOfLine(running, `-${letter}`)));
+  const option = word.includes("=") ? optionOfLine(running, word.split("=", 1)[0]!) : undefined;
+  return option !== undefined && !isSwitch(option);
 }
 
 /**
@@ -63,14 +69,21 @@ function attachedForm({ long, short }: Option): string {
 }
 
 /**
- * Refuse the first option of a command that would take another option as its value, as one at the end of the line is
- * refused. `running` is the command that runs: one above it reads its own options first, also among the words of the
- * command below, so what it took is judged once more when that one is known.
+ * Refuse the first option of a line that would take another option as its value, as one at the end of the line is
+ * refused. The line is judged as it was typed, by the options of the command that runs: each command above it takes its
+ * own options out first, so behind `--body --json Bug` the next word would be `Bug`, and one that shares an option with
+ * the command below would take a word that only the latter knows as an option.
  */
-export function refuseOptionWithoutValue(command: Command, scope: ArgvOptionScope, running: Command = command): void {
-  const own = OWN_REFUSALS.get(command);
-  const missing = findOptionWithoutValue(scope, (word, spelling) => own?.has(spelling) !== true && (isRegisteredWord(running, word) || isLooseWord(running, word)));
+export function refuseOptionWithoutValue(running: Command, line: readonly string[], scopeOf: (optionOf: ArgvOptionScope["optionOf"]) => ArgvOptionScope): void {
+  const own = OWN_REFUSALS.get(running);
+  // The refusal of the command sees the last value only.
+  const isOwn = (spelling: string): boolean => own?.has(spelling) === true && line.indexOf(spelling) === line.lastIndexOf(spelling);
+  const scope = scopeOf((spelling) => {
+    const option = optionOfLine(running, spelling);
+    return option && { arity: option.required ? "required" : option.optional ? "optional" : "none", key: option.attributeName(), variadic: option.variadic };
+  });
+  const missing = findOptionWithoutValue(scope, (word, spelling) => !isOwn(spelling) && (isRegisteredWord(running, word) || isLooseWord(running, word)));
   if (missing === undefined) return;
-  const option = registeredOption(command, missing.spelling)!;
-  command.error(`error: option '${option.flags}' argument missing: the next word is the option ${missing.word.split("=", 1)[0]!}. Write ${attachedForm(option)} for a value that is the name of an option.`, { code: "commander.optionMissingArgument" });
+  const option = optionOfLine(running, missing.spelling)!;
+  running.error(`error: option '${option.flags}' argument missing: the next word is the option ${missing.word.split("=", 1)[0]!}. Write ${attachedForm(option)} for a value that is the name of an option.`, { code: "commander.optionMissingArgument" });
 }

@@ -4,7 +4,8 @@
  */
 import { Command } from "commander";
 import { describe, expect, it } from "vitest";
-import { captureCommandOptionTokens, refuseOptionsTakenAbove, extractCommandScopedOptions, refuseConflictingCommandOptionSpellings } from "../../../../src/cli/runtime/invocation-options.js";
+import { declareOwnMissingValueRefusal } from "../../../../src/cli/runtime/missing-option-value.js";
+import { captureCommandOptionTokens, extractCommandScopedOptions, refuseConflictingCommandOptionSpellings } from "../../../../src/cli/runtime/invocation-options.js";
 import { applyDynamicExtensionFlagOptions } from "../../../../src/cli/extension-command-help.js";
 
 const FLAGS = [
@@ -63,14 +64,32 @@ describe("pm-wlxf8f command option spelling conflicts", () => {
     expect(() => extractCommandScopedOptions(unknown, unknown.args, FLAGS)).toThrow("Unknown option '--weird'");
   });
 
-  it("judges what a command above took only when its words are known", async () => {
-    const program = new Command().exitOverride().configureOutput({ writeErr: () => undefined }).option("--author <name>");
-    const demo = program.command("demo").option("--title <text>").allowExcessArguments(true).action(() => {});
-    await program.parseAsync(["node", "pm", "--author", "--title", "demo"]);
-    expect(() => refuseOptionsTakenAbove(demo)).not.toThrow();
-    for (const command of [program, demo]) captureCommandOptionTokens(command);
-    await program.parseAsync(["node", "pm", "--author", "--title", "demo"]);
-    expect(() => refuseOptionsTakenAbove(demo)).toThrow("the next word is the option --title. Write --author=<value>");
+  it("judges the line as it was typed, by the options of the command that runs", async () => {
+    const program = new Command().exitOverride().configureOutput({ writeErr: () => undefined }).option("--author <name>").option("--json");
+    const demo = program.command("demo").option("--title <text>").option("--only-here").allowExcessArguments(true).action(() => {});
+    const child = demo.command("child").alias("kid").option("--note <text>").option("-v, --verbose").option("-d, --dry-run").allowExcessArguments(true).action(() => {});
+    for (const command of [program, demo, child]) captureCommandOptionTokens(command);
+    const run = (...words: string[]) => program.parseAsync(["node", "pm", ...words]);
+    for (const [words, refusal] of [
+      // Taken out by the program first, so that the next word would be `Bug`.
+      [["demo", "--title", "--json", "Bug"], "the next word is the option --json. Write --title=<value>"],
+      [["--author", "--title", "demo"], "the next word is the option --title. Write --author=<value>"],
+      [["demo", "kid", "--title", "--note", "x"], "the next word is the option --note. Write --title=<value>"],
+      [["demo", "child", "--note", "-vd"], "the next word is the option -vd. Write --note=<value>"],
+    ] as const) await expect(run(...words), words.join(" ")).rejects.toThrow(refusal);
+    // `-vx` is no group of switches.
+    for (const words of [["demo", "child", "--note", "-vx"], ["demo", "--title", "value", "child"]]) await expect(run(...words), words.join(" ")).resolves.toBeDefined();
+  });
+
+  it("leaves an option to the refusal of its command, which only sees the last value", async () => {
+    const program = new Command().exitOverride().configureOutput({ writeErr: () => undefined });
+    const note = program.command("note").option("--add <text>").option("--author <name>").option("--file <path>").option("--once").allowExcessArguments(true).action(() => {});
+    declareOwnMissingValueRefusal(note, ["--add"]);
+    for (const command of [program, note]) captureCommandOptionTokens(command);
+    const run = (...words: string[]) => program.parseAsync(["node", "pm", "note", ...words]);
+    await expect(run("--add", "--file", "x")).resolves.toBeDefined();
+    await expect(run("--add", "--once", "--add", "x")).rejects.toThrow("the next word is the option --once. Write --add=<value>");
+    await expect(run("--author", "--once")).rejects.toThrow("the next word is the option --once. Write --author=<value>");
   });
 
   it("negative control: without the captured tokens Commander keeps the last value silently", async () => {

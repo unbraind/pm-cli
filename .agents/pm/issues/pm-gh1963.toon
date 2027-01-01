@@ -6,7 +6,7 @@ status: in_progress
 priority: 1
 tags[5]: agent-ux,data-integrity,extensions,"gh:1963",sdk
 created_at: "2027-01-01T13:31:53.510Z"
-updated_at: "2027-01-01T14:10:08.610Z"
+updated_at: "2027-01-01T14:37:41.049Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#47cd79b910f1f8e516a4cccd"
 author: "harness:claude-code"
@@ -22,14 +22,17 @@ affected_version: 2027.1.1
 component: cli-options
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1958,discovered_from,"2027-01-01T13:31:53.510Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2027-01-01T13:56:22.492Z","harness:claude-code","Wider than the report: commands of pm itself had the fault too, and it reached the tracker. With 2027.1.1 `pm update ID --title --priority=1` stored the title `--priority=1`, `pm close ID --reason --force` the reason `--force`, `pm test ID --add --list` a linked test named `--list`, and `pm update ID --title --help` the title `--help`. `pm list --type --all` was only refused because the root program takes `--all` out first.\n\nThe rule sits in front of the option parser of every command, so it runs before extensions, migrations and handlers. At most this is refused: an option that needs a value, followed by a separate word the same command reads as an option, which is a flag it or a command above it registered, help, and for a command of a package also another case of a flag and `--no-<flag>` of a switch. Undeclared words, negative numbers, short groups and everything written with `=` stay values. comments, notes and learnings keep their own refusal for their text options, because it offers the call that was meant.\n"
-files[8]{path,scope}:
+  "2027-01-01T14:37:39.581Z","harness:claude-code","Two reviews changed how the rule decides. It first rebuilt the grammar of the loose parser and was wrong in both directions; now that parser itself reads the word, with every flag the package declares, hidden ones and short letters included. A command above the one that runs reads its options first, so `shared export --output --dry-run` was still taken by `shared`, and `files discover ID --note --apply` by `files`; what such a command took is judged again by the options of the command that runs, before any hook.\n\nThree specs had pinned a swallowed option as accepted. One of them completed an item for real with `--package-note --dry-run`. They now use the attached form and check the refusal.\n"
+files[10]{path,scope}:
   src/cli/extension-command-help.ts,project
+  src/cli/main.ts,project
   src/cli/register-annotations.ts,project
   src/cli/runtime/invocation-options.ts,project
   src/cli/runtime/missing-option-value.ts,project
   src/sdk/extension/command-options.ts,project
+  tests/integration/extensions/direct-caller-option-contract.integration.spec.ts,project
   tests/integration/extensions/package-command-single-run.integration.spec.ts,project
   tests/integration/transactions/semantic-preview.integration.spec.ts,project
   tests/unit/cli/runtime/option-spelling-conflicts.spec.ts,project
@@ -38,4 +41,12 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
 docs[2]{path,scope}:
   docs/COMMANDS.md,project
   docs/EXTENSION_AUTHOR_CONTRACTS.md,project
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1963
+  gate_id: option-value-missing
+  negative_control: With 2027.1.1 a package export writes a file named like the next option and pm update stores the title --priority=1
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts tests/unit/cli/runtime/option-spelling-conflicts.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: ""
