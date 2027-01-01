@@ -218,9 +218,17 @@ export function countNameFilteredNodeTests(command: string, output: string): Nam
     const selected = Math.max(entries.length > unmatched.length ? 1 : 0, total - unmatched.length);
     return [{ selected, executed: Math.max(0, selected - (sumSummary(output, mark, "skipped") ?? 0)) }];
   });
-  // Two reporters give the same run twice.
-  const count = counts.sort((left, right) => right.selected - left.selected)[0];
+  // Two reporters give one run twice, while several runs can each have a report of their own.
+  const count = filtered.length > 1
+    ? counts.reduce<NameFilteredTestCount | undefined>((sum, { selected, executed }) => ({ selected: selected + (sum?.selected ?? 0), executed: executed + (sum?.executed ?? 0) }), undefined)
+    : counts.sort((left, right) => right.selected - left.selected)[0];
   return isMixed && count?.selected !== 0 ? undefined : count;
+}
+
+/** The receipt of a name-filtered run with the number of tests that ran, and whether the filter selected none. */
+export function countNameFilteredReceipt(receipt: LinkedTestExecutionReceipt | undefined, command: string, output: string): { receipt: LinkedTestExecutionReceipt | undefined; isEmpty: boolean } {
+  const count = receipt && countNameFilteredNodeTests(command, output);
+  return receipt && count ? { receipt: { ...receipt, executed_tests: count.executed }, isEmpty: count.selected === 0 } : { receipt, isEmpty: false };
 }
 
 /** Detect explicit empty-run summaries even when another output line reports a positive count. */

@@ -195,6 +195,11 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     expect(selected(command, `${spec(["adds numbers", "b.test.js"])}${tap(["adds numbers", "b.test.js"])}`)).toBe(1);
   });
 
+  it("adds runs that have different reporters", () => {
+    const command = "node --test --test-name-pattern=adds a.test.js && node --test --test-reporter=tap --test-name-pattern=adds b.test.js";
+    expect(countNameFilteredNodeTests(command, `${spec(["adds numbers"])}${tap(["adds lists"])}`)).toEqual({ selected: 2, executed: 2 });
+  });
+
   it("does not count where tests without a filter run as well", () => {
     expect(selected("node --test --test-name-pattern=adds a.test.js && node --test b.test.js", spec(["adds numbers", "other"]))).toBeUndefined();
     expect(selected("sh -c 'node --test --test-name-pattern=adds a.test.js; node --test b.test.js'", spec(["adds numbers", "other"]))).toBeUndefined();

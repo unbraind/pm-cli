@@ -118,6 +118,7 @@ describe("a host fault that leaves pm unhandled (pm-host-faults-at-the-boundary)
     ["C:\\work\\.agents\\pm\\settings.json", "in the settings file of the tracker "],
     ["/home/me/app/.agents/pm/customers/pm-1.toon", "in a folder of the tracker "],
     ["/home/me/app/.agents/pm", "in a folder of the tracker "],
+    [".agents/pm/locks/pm-1.lock", "in the locks folder of the tracker "],
     ["/home/me/elsewhere/file", ""],
     ["/home/me/app/.agents/pm-backup/history/a", ""],
     [undefined, ""],

@@ -6,7 +6,7 @@
 import { readJsonPathValue, splitJsonPathSegments } from "./json-path.js";
 import { isItemRevisionConflict } from "../lifecycle/item-revision.js";
 import {
-  countNameFilteredNodeTests,
+  countNameFilteredReceipt,
   detectEmptyLinkedTestRun,
   findLinkedTestExecutionReceipt,
   renderLinkedTestRestoreCommand,
@@ -2797,15 +2797,6 @@ function buildLinkedTestCommandFailureResult(params: {
   };
 }
 
-/** The receipt of a name-filtered run with the number of tests that ran, and whether the filter selected none. */
-function countNameFilteredReceipt(
-  receipt: LinkedTestExecutionReceipt | undefined,
-  { linkedTest, execution }: { linkedTest: LinkedTest; execution: LinkedTestExecutionResult },
-): { receipt: LinkedTestExecutionReceipt | undefined; isEmpty: boolean } {
-  const count = receipt && countNameFilteredNodeTests(String(linkedTest.command), `${execution.stdout}\n${execution.stderr}`);
-  return receipt && count ? { receipt: { ...receipt, executed_tests: count.executed }, isEmpty: count.selected === 0 } : { receipt, isEmpty: false };
-}
-
 function buildLinkedTestPassedExecutionResult(params: {
   linkedTest: LinkedTest;
   executionContext: NonNullable<TestRunResult["execution_context"]>;
@@ -2833,7 +2824,7 @@ function buildLinkedTestPassedExecutionResult(params: {
       });
     }
   }
-  const counted = nameFiltered ? countNameFilteredReceipt(receipt, params) : { receipt, isEmpty: false };
+  const counted = nameFiltered ? countNameFilteredReceipt(receipt, String(params.linkedTest.command), `${params.execution.stdout}\n${params.execution.stderr}`) : { receipt, isEmpty: false };
   if (counted.isEmpty) {
     return { ...buildLinkedTestEmptyRunResult({ ...params, emptyRunSignal: { code: "name_filter_matched_no_test" } }), execution_receipt: counted.receipt };
   }
