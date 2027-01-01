@@ -1,0 +1,33 @@
+id: pm-strict-history-receipts
+title: A strict history check replays only what it has not verified before
+description: "First step of pm-29ymfn. A strict history check replayed and hashed every entry of every stream on each call, and the drift cache could not help, because it is trusted only by file times in health and every append deletes it. On this tracker (3,687 streams, 152 MB) the scan alone took 28.6 s, also when nothing had changed since the last one."
+type: Task
+status: in_progress
+priority: 1
+tags[3]: "area:history",performance,validate
+created_at: "2027-01-01T15:34:14.541Z"
+updated_at: "2027-01-01T15:34:30.698Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#47cd79b910f1f8e516a4cccd"
+author: "harness:claude-code"
+estimated_minutes: 150
+acceptance_criteria: "validate --check-history-drift reads and digests every byte, keeps the verdict of a stream whose bytes a full replay accepted, and replays only the appended entries of one that grew; every other stream is replayed in full: a changed byte, two lines in another order, a shorter stream, the stream of another item, an appended entry that does not follow; the verdict equals the one of a full replay in each of these cases, in a spec; a receipt of another release, a damaged file and a file that cannot be written cost a full replay and never an error"
+parent: pm-29ymfn
+risk: medium
+confidence: high
+expected_result: A repeated check of an unchanged tracker takes about the time it needs to read it
+comments[1]{created_at,author,text}:
+  "2027-01-01T15:34:30.697Z","harness:claude-code","Measured on a copy of this tracker, the scan alone: 28.6 s for the first one, 1.9 s and 1.9 s for the next two, the same verdict each time. The first scan after an upgrade of pm is a full one, because another release may verify by other rules.\n\nDesign. Receipts are addressed by the SHA-256 and the length of the bytes, so no write has to invalidate them, and they live in a file of their own: the drift cache is deleted with every append. They hold no finding and are not used by the recheck of a single item that reports a discrepancy. The state at the end of the known part is rebuilt by applying its patches to one document without hashing each state, and has to match the recorded hash before the appended entries are judged.\n\nStill open on the parent: the budgets of the scale benchmark, `history --verify`, and the cost of one very long stream on its first replay.\n"
+files[6]{path,scope}:
+  src/core/history/drift-scan.ts,project
+  src/core/history/replay.ts,project
+  src/core/history/verification-receipts.ts,project
+  src/sdk/extension/harness-read-surfaces.ts,project
+  src/sdk/governance/gc.ts,project
+  tests/unit/core/history/verification-receipts.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/core/history/verification-receipts.spec.ts tests/unit/core/history/drift-scan.spec.ts,project,240,"harness:claude-code","2027-01-01T15:34:30.189Z",local_mutation,perf/strict-history-receipts
+docs[2]{path,scope}:
+  docs/COMMANDS.md,project
+  docs/CONTEXT_RECOVERY_PRIMITIVES.md,project
+body: ""

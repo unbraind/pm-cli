@@ -2,7 +2,8 @@
  * pm-29ymfn: a strict scan replays only what no receipt covers, and its verdict is the
  * one of a full replay for every damaged, reordered, shortened or foreign stream.
  */
-import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { appendFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { scanHistoryDrift, scanItemHistoryDrift } from "../../../../src/core/history/drift-scan.js";
@@ -14,7 +15,7 @@ import type { HistoryEntry } from "../../../../src/types/index.js";
 import { createTestItemId } from "../../../helpers/itemFactory.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
 
-interface Stored { format: number; release: string; streams: Record<string, HistoryVerificationReceipt> }
+interface Stored { format: number; release: string; collation: string; streams: Record<string, HistoryVerificationReceipt> }
 const receiptsFile = (context: TempPmContext): string => path.join(context.pmPath, HISTORY_VERIFICATION_RECEIPTS_PATH);
 const readReceipts = async (context: TempPmContext): Promise<Stored> => JSON.parse(await readFile(receiptsFile(context), "utf8")) as Stored;
 const linesOf = (text: string): string[] => text.split("\n").filter(Boolean);
@@ -48,6 +49,7 @@ describe("receipts of history verification", () => {
         "an appended entry with a wrong result": `${clean}${JSON.stringify({ ...last, before_hash: last.after_hash, patch: [] , after_hash: "0".repeat(64) })}\n`,
         "an appended second creation": `${clean}${lines[0]}\n`,
         "an appended line that is no record": `${clean}{"op":"update"}\n`,
+        "an appended entry behind a byte order mark": `${clean}\uFEFF${lines[0]}\n`,
         "a changed byte before an appended entry": `${clean.replace("Second", "Sekond")}${lines.at(-1)}\n`,
       };
       for (const [damage, content] of Object.entries(damages)) {
@@ -90,6 +92,62 @@ describe("receipts of history verification", () => {
     });
   }, 60_000);
 
+  it("agrees with a full walk behind every prefix, also for entries of an older pm that name no epoch", async () => {
+    await withTempPmPath(async (context) => {
+      const { stream } = await seed(context);
+      const current = entriesOf(await readFile(stream, "utf8"));
+      const plain = current.map(({ ts, author, op, patch, before_hash, after_hash }) => ({ ts, author, op, patch, before_hash, after_hash }) as HistoryEntry);
+      const turned = plain.map((entry, index) => (index === 3 ? { ...entry, after_hash: "0".repeat(64) } : entry));
+      for (const entries of [current, plain, [...current.slice(0, 2), ...plain.slice(2)], [...plain.slice(0, 2), ...current.slice(2)], turned]) {
+        const inFull = verifyHistoryChainWithVersion(entries);
+        for (let known = 1; known < entries.length; known += 1) {
+          const accepted = verifyHistoryChainWithVersion(entries.slice(0, known));
+          expect(accepted.ok).toBe(true);
+          expect(continueHistoryChain(entries, { entries: known, item_hash_version: accepted.item_hash_version! })).toEqual(inFull);
+        }
+      }
+      expect(verifyHistoryChainWithVersion(turned).ok).toBe(false);
+    });
+  }, 60_000);
+
+  it("drops what a patch sets beside the item and its body, as a full walk does", async () => {
+    await withTempPmPath(async (context) => {
+      const { stream } = await seed(context);
+      const [created, ...rest] = entriesOf(await readFile(stream, "utf8")).map(({ ts, author, op, patch, before_hash, after_hash }) => ({ ts, author, op, patch, before_hash, after_hash }) as HistoryEntry);
+      const extended = { ...created!, patch: [...created!.patch, { op: "add", path: "/extra", value: 1 }] } as HistoryEntry;
+      const removes = { ...rest[0]!, patch: [{ op: "remove", path: "/extra" }], before_hash: created!.after_hash, after_hash: created!.after_hash } as HistoryEntry;
+      const accepted = verifyHistoryChainWithVersion([extended]);
+      expect(accepted.ok).toBe(true);
+      const inFull = verifyHistoryChainWithVersion([extended, removes]);
+      expect(inFull.errors).toEqual(["verify_failed:patch_apply_failed:entry_2"]);
+      expect(continueHistoryChain([extended, removes], { entries: 1, item_hash_version: accepted.item_hash_version! })).toEqual(inFull);
+    });
+  });
+
+  it("reads the receipts only for a stream that has to be verified", async () => {
+    await withTempPmPath(async (context) => {
+      const { id } = await seed(context);
+      const items = await listAllItemMetadataWithBody(context.pmPath);
+      const quick = () => scanHistoryDrift(context.pmPath, items, { cacheHitVerification: "metadata" });
+      await quick();
+      await writeFile(receiptsFile(context), "left alone");
+      expect((await quick()).driftedItems).toEqual([]);
+      expect(await readFile(receiptsFile(context), "utf8")).toBe("left alone");
+      await writeFile(getHistoryPath(context.pmPath, id), "{}\n");
+      expect((await quick()).driftedItems).toEqual([id]);
+    });
+  });
+
+  it.skipIf(process.platform === "win32")("neither waits for a pipe in place of the file nor replaces it", async () => {
+    await withTempPmPath(async (context) => {
+      await seed(context);
+      await mkdir(path.dirname(receiptsFile(context)), { recursive: true });
+      execFileSync("mkfifo", [receiptsFile(context)]);
+      expect((await scan(context)).driftedItems).toEqual([]);
+      expect((await stat(receiptsFile(context))).isFIFO()).toBe(true);
+    });
+  });
+
   it("covers only complete lines, so that a line the next write continues is replayed", () => {
     const stream = Buffer.from("one\ntwo\n");
     const of = (bytes: number): HistoryVerificationReceipt => ({ bytes, sha256: digestStreamBytes(stream.subarray(0, bytes)), after_hash: "x", item_hash_version: 3, hash_algorithm: "sha256" });
@@ -114,7 +172,7 @@ describe("receipts of history verification", () => {
       expect(await verdictWith(JSON.stringify(forged))).toEqual([]);
       const unusable = { ...forged.streams[id]!, hash_algorithm: "md5" };
       for (const content of [
-        JSON.stringify({ ...forged, release: "2020.1.1" }), JSON.stringify({ ...forged, format: 0 }), JSON.stringify({ ...forged, streams: null }), "{", "null",
+        JSON.stringify({ ...forged, release: "2020.1.1" }), JSON.stringify({ ...forged, collation: "sv 1" }), JSON.stringify({ ...forged, format: 0 }), JSON.stringify({ ...forged, streams: null }), "{", "null",
         JSON.stringify({ ...stored, streams: { [id]: stored.streams[other], [other]: stored.streams[id] } }),
         ...[unusable, null, "x", { ...unusable, hash_algorithm: "sha256", item_hash_version: 99 }, { ...unusable, hash_algorithm: "sha256", bytes: 0 }].map((receipt) => JSON.stringify({ ...forged, streams: { [id]: receipt } })),
       ]) expect(await verdictWith(content), content.slice(0, 80)).toEqual([id]);

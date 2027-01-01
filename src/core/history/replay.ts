@@ -109,6 +109,8 @@ export function replayHashVerificationCandidates(
   return version === 2 ? [fallback, fallback] : [fallback];
 }
 
+const replayHashMemoKey = (version: HistoryItemHashVersion, algorithm: HistoryHashAlgorithm): string => `${version}:${algorithm}`;
+
 interface ReplayHashCandidateMatch {
   beforeHashes: [string, ...string[]];
   afterHashes: [string, ...string[]];
@@ -138,7 +140,7 @@ function matchReplayHashCandidates(
   memo?: ReplayHashMemo,
 ): ReplayHashCandidateMatch {
   const algorithm = resolveHistoryHashAlgorithm(entry.hash_algorithm);
-  const memoKey = `${version}:${algorithm}`;
+  const memoKey = replayHashMemoKey(version, algorithm);
   const beforeHashes =
     memo?.before.get(memoKey) ??
     replayHashVerificationCandidates(before, version, algorithm);
@@ -702,15 +704,22 @@ export interface VerifiedHistoryPrefix {
  * recorded hash of the last entry. Returns whether it does.
  */
 function skipVerifiedPrefix(walk: HistoryChainWalk, entries: HistoryEntry[], prefix: VerifiedHistoryPrefix): boolean {
-  let document: unknown = cloneEmptyReplayDocument();
+  let document = cloneEmptyReplayDocument();
   let explicitVersion: HistoryEntry["item_hash_version"];
   try {
     for (const entry of entries.slice(0, prefix.entries)) {
-      document = jsonPatch.applyPatch(document, normalizeReplayPatchOps(entry.patch) as jsonPatch.Operation[], true, true).newDocument;
+      const applied: unknown = jsonPatch.applyPatch(document, normalizeReplayPatchOps(entry.patch) as jsonPatch.Operation[], true, true).newDocument;
+      if (!isReplayDocumentShape(applied)) return false;
+      // A patch can set something beside these two, which a full walk drops with every entry.
+      document = { metadata: applied.metadata, body: applied.body };
       explicitVersion = entry.item_hash_version ?? explicitVersion;
     }
     const last = entries[prefix.entries - 1]!;
-    if (!isReplayDocumentShape(document) || !replayHashVerificationCandidates(document, prefix.item_hash_version, resolveHistoryHashAlgorithm(last.hash_algorithm)).includes(last.after_hash)) return false;
+    const algorithm = resolveHistoryHashAlgorithm(last.hash_algorithm);
+    const hashes = replayHashVerificationCandidates(document, prefix.item_hash_version, algorithm);
+    if (!hashes.includes(last.after_hash)) return false;
+    // The first appended entry starts from this state, so it is not hashed again.
+    walk.beforeHashMemo = new Map([[replayHashMemoKey(prefix.item_hash_version, algorithm), hashes]]);
   } catch {
     return false;
   }

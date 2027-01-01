@@ -11,7 +11,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { writeFileAtomic } from "../fs/fs-utils.js";
+import { readOptionalRegularFile, writeFileAtomic } from "../fs/fs-utils.js";
 import { resolvePmCliVersion } from "../packages/root.js";
 import { HISTORY_HASH_ALGORITHMS, type HistoryHashAlgorithm } from "./digest.js";
 import { SUPPORTED_HISTORY_ITEM_HASH_VERSIONS, type HistoryItemHashVersion } from "./history.js";
@@ -36,39 +36,15 @@ export interface HistoryVerificationReceipt {
   hash_algorithm: HistoryHashAlgorithm;
 }
 
-/** The build whose rules a receipt stands for. */
-const receiptIssuer = (): { format: number; release: string | null } => ({ format: RECEIPT_FORMAT, release: resolvePmCliVersion(import.meta.url, ["../../.."]) ?? null });
-
-/** The receipts of one tracker during a scan, by stream. */
-export class HistoryVerificationReceipts {
-  #changed = false;
-
-  constructor(private readonly streams = new Map<string, HistoryVerificationReceipt>()) {}
-
-  /** The receipt of a stream. */
-  get(stream: string): HistoryVerificationReceipt | undefined {
-    return this.streams.get(stream);
-  }
-
-  /** Replace the receipt of a stream that verified. One that fails keeps its receipt, which says nothing about other bytes. */
-  set(stream: string, receipt: HistoryVerificationReceipt): void {
-    this.streams.set(stream, receipt);
-    this.#changed = true;
-  }
-
-  /** Store the receipts of the streams that still exist, when any changed. A scan never fails because this local file cannot be written. */
-  async store(pmRoot: string, existing: ReadonlySet<string>): Promise<void> {
-    const kept = [...this.streams].filter(([stream]) => existing.has(stream));
-    if (!this.#changed && kept.length === this.streams.size) return;
-    const file = path.join(pmRoot, HISTORY_VERIFICATION_RECEIPTS_PATH);
-    try {
-      await fs.mkdir(path.dirname(file), { recursive: true });
-      await writeFileAtomic(file, JSON.stringify({ ...receiptIssuer(), streams: Object.fromEntries(kept) }));
-    } catch {
-      // The next scan replays the streams in full.
-    }
-  }
-}
+/**
+ * The build and the surroundings whose rules a receipt stands for. Canonical items sort some of their lists by the
+ * rules of a language, so their hashes depend on the locale and on the version of its data.
+ */
+const receiptIssuer = (): Record<string, unknown> => ({
+  format: RECEIPT_FORMAT,
+  release: resolvePmCliVersion(import.meta.url, ["../../.."]),
+  collation: `${new Intl.Collator().resolvedOptions().locale} ${process.versions.icu}`,
+});
 
 /** Digest of stream bytes as a receipt holds it. */
 export function digestStreamBytes(bytes: Uint8Array): string {
@@ -85,16 +61,61 @@ function isReceipt(value: unknown): value is HistoryVerificationReceipt {
     && (HISTORY_HASH_ALGORITHMS as readonly unknown[]).includes(receipt.hash_algorithm);
 }
 
-/** Read the receipts this release wrote; none when the file is absent, damaged or of another release. */
-export async function loadHistoryVerificationReceipts(pmRoot: string): Promise<HistoryVerificationReceipts> {
+/** Read the receipts this release wrote; none when the file is absent, damaged, no regular file, or of another release. */
+async function loadReceipts(file: string): Promise<Map<string, HistoryVerificationReceipt>> {
   try {
-    const stored = JSON.parse(await fs.readFile(path.join(pmRoot, HISTORY_VERIFICATION_RECEIPTS_PATH), "utf8")) as { format?: unknown; release?: unknown; streams?: Record<string, unknown> };
-    const { format, release } = receiptIssuer();
-    if (stored.format === format && stored.release === release) return new HistoryVerificationReceipts(new Map(Object.entries(stored.streams!).filter((entry): entry is [string, HistoryVerificationReceipt] => isReceipt(entry[1]))));
+    const stored = JSON.parse((await readOptionalRegularFile(file))!) as Record<string, unknown> & { streams: Record<string, unknown> };
+    const isOfThisBuild = Object.entries(receiptIssuer()).every(([key, value]) => stored[key] === value);
+    return new Map(isOfThisBuild ? Object.entries(stored.streams).filter((entry): entry is [string, HistoryVerificationReceipt] => isReceipt(entry[1])) : []);
   } catch {
     // Without receipts every stream is replayed in full.
+    return new Map();
   }
-  return new HistoryVerificationReceipts();
+}
+
+/** The receipts of one tracker during a scan, by stream. They are read with the first stream that needs one. */
+export class HistoryVerificationReceipts {
+  readonly #file: string | undefined;
+  #streams: Promise<Map<string, HistoryVerificationReceipt>> | undefined;
+  #changed = false;
+
+  /** Without a tracker there are no receipts, and none are kept. */
+  constructor(pmRoot?: string) {
+    this.#file = pmRoot === undefined ? undefined : path.join(pmRoot, HISTORY_VERIFICATION_RECEIPTS_PATH);
+  }
+
+  #load(): Promise<Map<string, HistoryVerificationReceipt>> {
+    return (this.#streams ??= this.#file === undefined ? Promise.resolve(new Map<string, HistoryVerificationReceipt>()) : loadReceipts(this.#file));
+  }
+
+  /** The receipt of a stream. */
+  async get(stream: string): Promise<HistoryVerificationReceipt | undefined> {
+    return (await this.#load()).get(stream);
+  }
+
+  /** Replace the receipt of a stream that verified. One that fails keeps its receipt, which says nothing about other bytes. */
+  async set(stream: string, receipt: HistoryVerificationReceipt): Promise<void> {
+    (await this.#load()).set(stream, receipt);
+    this.#changed = true;
+  }
+
+  /**
+   * Store the receipts of the streams that still exist, when any changed. A scan that needed none leaves the file alone,
+   * and no scan fails because this local file cannot be written or something else stands in its place.
+   */
+  async store(existing: ReadonlySet<string>): Promise<void> {
+    if (this.#file === undefined || this.#streams === undefined) return;
+    const streams = await this.#streams;
+    const kept = [...streams].filter(([stream]) => existing.has(stream));
+    if (!this.#changed && kept.length === streams.size) return;
+    try {
+      await readOptionalRegularFile(this.#file);
+      await fs.mkdir(path.dirname(this.#file), { recursive: true });
+      await writeFileAtomic(this.#file, JSON.stringify({ ...receiptIssuer(), streams: Object.fromEntries(kept) }));
+    } catch {
+      // The next scan replays the streams in full.
+    }
+  }
 }
 
 /** How much of a stream a receipt covers: all its bytes, its first ones, or nothing. */

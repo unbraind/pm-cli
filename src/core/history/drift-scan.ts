@@ -32,7 +32,6 @@ import {
 } from "./workspace-history.js";
 import {
   digestStreamBytes,
-  loadHistoryVerificationReceipts,
   matchHistoryVerificationReceipt,
   type HistoryVerificationReceipt,
   HistoryVerificationReceipts,
@@ -284,9 +283,12 @@ function receiptOfVerification(verification: StreamVerification, bytes: number):
   return { bytes, sha256: contentHash, after_hash: latestAfterHash, item_hash_version: itemHashVersion, hash_algorithm: hashAlgorithm };
 }
 
+/** The lines of a stream that hold a record. */
+const recordLines = (raw: string): string[] => raw.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
+
 /** Parse the entries of a stream. Each of them has to record a result. */
 function parseStreamEntries(raw: string): HistoryEntry[] {
-  return raw.split(/\r?\n/).filter((line) => line.trim().length > 0).map((line) => {
+  return recordLines(raw).map((line) => {
     const entry = JSON.parse(line) as HistoryEntry;
     if (typeof entry.after_hash !== "string" || entry.after_hash.trim().length === 0) throw new Error("missing after_hash");
     return entry;
@@ -305,17 +307,17 @@ async function verifyHistoryStream(
 ): Promise<StreamVerification | null> {
   const bytes = await fs.readFile(historyPath);
   const contentHash = digestStreamBytes(bytes);
-  const receipt = receipts.get(stream);
+  const receipt = await receipts.get(stream);
   const covered = matchHistoryVerificationReceipt(receipt, bytes, contentHash);
   if (covered === "all") return verificationOfReceipt(receipt!);
   const entries = parseStreamEntries(bytes.toString("utf8"));
   if (entries.length === 0) return null;
   const chain = covered === "prefix"
-    ? continueHistoryChain(entries, { entries: parseStreamEntries(bytes.toString("utf8", 0, receipt!.bytes)).length, item_hash_version: receipt!.item_hash_version })
+    ? continueHistoryChain(entries, { entries: recordLines(bytes.toString("utf8", 0, receipt!.bytes)).length, item_hash_version: receipt!.item_hash_version })
     : verifyHistoryChainWithVersion(entries);
   const verification = { ...describeVerifiedEntries(entries, chain), contentHash };
   const next = receiptOfVerification(verification, bytes.length);
-  if (next !== undefined) receipts.set(stream, next);
+  if (next !== undefined) await receipts.set(stream, next);
   return verification;
 }
 
@@ -589,7 +591,7 @@ export async function scanHistoryDrift(
     previousEntries,
     nextEntries,
     verifyCacheHitByContent,
-    receipts: await loadHistoryVerificationReceipts(pmRoot),
+    receipts: new HistoryVerificationReceipts(pmRoot),
   };
   for (const item of items) {
     if (await scanItemHistory(pmRoot, item, cacheState, accumulator))
@@ -598,7 +600,7 @@ export async function scanHistoryDrift(
   const workspaceCacheDirty = await scanWorkspaceHistory(pmRoot, cacheState, accumulator);
   cacheDirty ||= workspaceCacheDirty;
   await scanWorkspaceStateAgreement(pmRoot, accumulator);
-  await cacheState.receipts.store(pmRoot, new Set([...items.map(({ id }) => id), WORKSPACE_HISTORY_ID]));
+  await cacheState.receipts.store(new Set([...items.map(({ id }) => id), WORKSPACE_HISTORY_ID]));
 
   if (
     cacheDirty ||
