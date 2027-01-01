@@ -31,9 +31,15 @@ describe("pm-wlxf8f command option spelling conflicts", () => {
     const demo = await parse(["demo", "--status-filter", "open", "--json", "-s", "closed"], true);
     expect(() => refuseConflictingCommandOptionSpellings(demo, FLAGS, "demo")).toThrow("Options '--status-filter' and '-s' both set --status-filter");
     // The root consumed --json, so the command's tokens hold only its own options.
-    const accepted = await parse(["demo", "--status-filter", "open", "--title", "-s", "--json"], true);
+    const accepted = await parse(["demo", "--status-filter", "open", "--title=-s", "--json"], true);
     expect(() => refuseConflictingCommandOptionSpellings(accepted, FLAGS, "demo")).not.toThrow();
     expect(accepted.opts()).toMatchObject({ statusFilter: "open", title: "-s" });
+  });
+
+  it("refuses an option without its value instead of reading the next option as one (GH-1963)", async () => {
+    await expect(parse(["demo", "--title", "-s", "closed"], true)).rejects.toMatchObject({ code: "commander.optionMissingArgument", message: expect.stringContaining("the next word is the option -s. Write --title=<value>") });
+    await expect(parse(["demo", "--title", "--json"], true)).rejects.toMatchObject({ code: "commander.optionMissingArgument" });
+    for (const word of ["-", "-x", "--unknown", "-sclosed"]) expect((await parse(["demo", "--title", word], true)).opts()).toMatchObject({ title: word });
   });
 
   it("reads no option from the operands after the terminator (GH-1927)", async () => {

@@ -1,5 +1,6 @@
 /** A preview never writes and a bulk change never reaches more than its filters allow, however the call spells them (pm-flat-preview-writes). */
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -29,6 +30,17 @@ async function call(context: TempPmContext, input: Record<string, unknown>): Pro
   } catch (error: unknown) {
     const { message, context: details } = error as { message: string; context?: { reason?: string } };
     return { text: message, refusal: details?.reason ?? message };
+  }
+}
+
+/** Call an action as a program does, which gives no warning for a key its contract leaves out; its refusal as `call` tells it. */
+async function refusalOf(context: TempPmContext, input: Record<string, unknown>): Promise<string | undefined> {
+  try {
+    await runAction({ path: context.pmPath, noExtensions: true, ...input } as never);
+    return undefined;
+  } catch (error: unknown) {
+    const { message, context: details } = error as { message: string; context?: { reason?: string } };
+    return details?.reason ?? message;
   }
 }
 
@@ -86,6 +98,57 @@ describe("a preview its command does not have", () => {
       expect(await trackerContent(context.pmPath)).toBe(before);
     });
   });
+
+  it("is refused for what lies beside the project: settings, telemetry, the graph index and packages of the user (pm-preview-outside-tracker)", async () => {
+    await withTempPmPath(async (context) => {
+      expect((await call(context, { action: "graph", subcommand: "index", rebuild: true })).result).toMatchObject({ action: "rebuilt" });
+      const all = async () => [await trackerContent(context.pmPath), existsSync(context.env.PM_GLOBAL_PATH!) && await trackerContent(context.env.PM_GLOBAL_PATH!), existsSync(path.join(context.pmPath, "runtime", "graph-cache.json"))];
+      const before = await all();
+      expect(before[2]).toBe(true);
+      for (const [action, input] of [
+        ["config", { scope: "global", configAction: "set", key: "telemetry-tracking", options: { policy: "disabled" } }],
+        ["config", { scope: "project", configAction: "set", key: "definition-of-done", options: { criterion: ["x"] } }],
+        ["config", { configAction: "set", key: "item-format", value: "toon" }],
+        ["config", { configAction: "set", key: "test-result-tracking", options: { policy: "preview-add" } }],
+        ["config", { configAction: "set", key: "agent-identity-vocabulary", options: { policy: "add", value: "Legacy=codex" } }],
+        ["telemetry", { subcommand: "clear" }],
+        ["telemetry", { options: { subcommand: "flush" } }],
+        ["graph", { subcommand: "index", clear: true }],
+        ["graph", { options: { subcommand: "index", rebuild: true } }],
+        ["package", { target: "x", options: { activate: true, global: true } }],
+      ] as const) {
+        const { options, ...rest } = input as { options?: object };
+        for (const preview of [{ dryRun: true }, { dry_run: true }, { options: { ...options, dryRun: true } }, { options: { ...options, dry_run: true } }]) {
+          expect(await refusalOf(context, { action, ...rest, ...(options === undefined ? {} : { options }), ...preview }), JSON.stringify({ action, input, preview })).toBe("preview_not_available");
+        }
+      }
+      expect(await all()).toEqual(before);
+      // The command line has no such flag for them, and says so before anything changes.
+      for (const words of [["config", "global", "set", "telemetry-tracking", "--policy", "disabled"], ["telemetry", "clear"], ["graph", "index", "--clear"]]) {
+        const refused = context.runCli([...words, "--dry-run", "--json"]);
+        expect([refused.code, (JSON.parse(refused.stderr) as { code: string }).code]).toEqual([2, "unknown_option"]);
+      }
+      expect(await all()).toEqual(before);
+    });
+  }, 60_000);
+
+  it("stays allowed for the reads beside them, and for the previews the identity vocabulary has of its own", async () => {
+    await withTempPmPath(async (context) => {
+      for (const [action, input] of [
+        ["config", { configAction: "list" }],
+        ["config", { configAction: "get", key: "item-format" }],
+        ["config", { configAction: "set", key: "agent-identity-vocabulary", options: { policy: "preview-add", value: "Legacy MCP=codex" } }],
+        ["config", { configAction: "set", key: "agent_identity_vocabulary", value: "Legacy MCP=codex", options: { policy: " PREVIEW_ADD " } }],
+        ["config", { configAction: "set", key: "agent-identity-vocabulary", value: "preview-clear" }],
+        ["telemetry", {}],
+        ["telemetry", { subcommand: "status" }],
+        ["graph", { subcommand: "index" }],
+        ["graph", { subcommand: "audit", clear: false }],
+      ] as const) {
+        expect(await refusalOf(context, { action, ...input, dryRun: true }), JSON.stringify({ action, input })).toBeUndefined();
+      }
+    });
+  }, 60_000);
 
   it("is judged by the verb that runs, not by the name of a package", async () => {
     await withTempPmPath(async (context) => {

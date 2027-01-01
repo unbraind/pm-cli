@@ -177,6 +177,9 @@ function sumSummary(output: string, mark: string, label: string): number | undef
 
 const comparablePath = (value: string): string => path.posix.normalize(value.replaceAll("\\", "/"));
 
+/** Whether a command names a path as one of its test files. */
+const isNamedFile = (name: string, files: readonly string[]): boolean => files.some((file) => comparablePath(file) === comparablePath(name));
+
 /**
  * Whether the runner ran a path as a test file: the command names it, or the command leaves the
  * search to the shell or the runner and the path is named like a test file. A command that names
@@ -184,7 +187,7 @@ const comparablePath = (value: string): string => path.posix.normalize(value.rep
  */
 function isRunnerFile(name: string, files: readonly string[]): boolean {
   const target = comparablePath(name);
-  if (files.some((file) => comparablePath(file) === target)) return true;
+  if (isNamedFile(name, files)) return true;
   if (files.length === 0) return DISCOVERED_TEST_FILE.test(target);
   return files.some(isExpanded) && (DISCOVERED_TEST_FILE.test(target) || SPEC_FILE.test(target));
 }
@@ -199,15 +202,23 @@ export interface NameFilteredTestCount {
 
 /**
  * Count the tests Node's runner selected under a name filter (pm-gh1960). For a file in
- * which nothing matched it reports the file itself as one passed test. An entry is such a
- * file when it is a script path and either the runner ran that path, or the filter does
- * not match it, which a selected test always does. Undefined without a name pattern or a
- * summary of Node, and for a command with several runs of Node that ran any test.
+ * which nothing matched it reports the file itself as one passed test. An entry of a single
+ * run is such a file when it is a script path and either the runner ran that path, or the
+ * filter does not match it, which a selected test always does.
+ *
+ * The report of several runs does not tell which entry came from which of them, and a test
+ * can be named like a script (pm-gh1964). There an entry is such a file only when a filtered
+ * run names it, or when each run has a filter and none fits it, and the report only tells
+ * something when no test ran. Undefined otherwise, and without a name pattern or a summary
+ * of Node.
  */
 export function countNameFilteredNodeTests(command: string, output: string): NameFilteredTestCount | undefined {
   const { filtered, isMixed } = readNodeTestRuns(command);
   if (filtered.length === 0) return undefined;
-  const isUnmatchedFile = (name: string): boolean => SCRIPT_PATH.test(name) && (filtered.some(({ files }) => isRunnerFile(name, files)) || !filtered.some(({ patterns }) => patterns.some((pattern) => pattern.test(name))));
+  const isSeveral = isMixed || filtered.length > 1;
+  const isOfRunner = isSeveral ? isNamedFile : isRunnerFile;
+  const fitsNoFilter = (name: string): boolean => !isMixed && !filtered.some(({ patterns }) => patterns.some((pattern) => pattern.test(name)));
+  const isUnmatchedFile = (name: string): boolean => SCRIPT_PATH.test(name) && (filtered.some(({ files }) => isOfRunner(name, files)) || fitsNoFilter(name));
   const counts = NODE_REPORTS.flatMap(({ mark, readLeafEntries }): NameFilteredTestCount[] => {
     const total = sumSummary(output, mark, "tests");
     if (total === undefined) return [];
@@ -217,10 +228,9 @@ export function countNameFilteredNodeTests(command: string, output: string): Nam
     const selected = Math.max(entries.length > unmatched.length ? 1 : 0, total - unmatched.length);
     return [{ selected, executed: Math.max(0, selected - (sumSummary(output, mark, "skipped") ?? 0)) }];
   });
-  // Two reporters give one run twice. Of several runs the report tells neither which entry came from which nor which
-  // of them started, so only a report without any test tells something.
+  // Two reporters give one run twice.
   const count = counts.sort((left, right) => right.selected - left.selected)[0];
-  return (isMixed || filtered.length > 1) && counts.some(({ executed }) => executed > 0) ? undefined : count;
+  return isSeveral && counts.some(({ executed }) => executed > 0) ? undefined : count;
 }
 
 /** The receipt of a name-filtered run with the number of tests that ran, and whether the filter selected none. */

@@ -69,6 +69,14 @@ handler that overrides a core command as well. Importers and exporters take one
 optional `file` unless they declare something else. A host that dispatches package
 commands itself applies the same rule with `refuseExtraOperands` of the SDK.
 
+An option that needs a value never takes another option of the command as one. `pm
+demo --output --dry-run` is refused with exit code `2` and names `--output`, before
+the handler runs, and so is a declared flag written with `=`, in another case or as
+`--no-<flag>`. Every word that is no option of the command stays a value, such as
+`-5` or text that starts with a hyphen, and `--output=--dry-run` passes the name of
+an option on purpose ([pm-gh1963](../.agents/pm/issues/pm-gh1963.toon)). Commands of
+pm itself follow the same rule.
+
 A handler can also report a failure as its result. A returned `exit_code` from `1`
 through `255` becomes the exit code of the process, in text, JSON and quiet output.
 

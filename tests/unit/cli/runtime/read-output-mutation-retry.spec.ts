@@ -210,7 +210,7 @@ describe("pm-rrwh2o CLI retry replays the caller's invocation without the contro
     expect(READ_OUTPUT_SHAPING_CONTROL_FLAGS).not.toContain("--output-format");
   });
 
-  it("withholds the CLI retry for a misparsed two-tracker invocation and writes to neither tracker", async () => {
+  it("refuses a control that would take the tracker option as its value and writes to neither tracker", async () => {
     await withTempPmPath(async (environment) => {
       await withTempPmPath(async (explicit) => {
         const id = createTestItemId(environment, { title: "Environment tracker item" });
@@ -218,8 +218,9 @@ describe("pm-rrwh2o CLI retry replays the caller's invocation without the contro
         const explicitBefore = trackerFileSizes(explicit.pmPath);
         const refused = environment.runCli(["comments", id, "--add", "kept", "--message", "--output-limit", "--pm-path", explicit.pmPath, "--output-budget", "500", "--json"]);
         expect(refused.code).toBe(2);
-        const body = JSON.parse(refused.stdout || refused.stderr) as { code: string; recovery?: { suggested_retry_args?: string[] } };
-        expect(body.code).toBe(CODE);
+        const body = JSON.parse(refused.stdout || refused.stderr) as { code: string; detail: string; recovery?: { suggested_retry_args?: string[] } };
+        // Until GH-1963 `--output-limit` took `--pm-path`, and the command fell back to the tracker of the environment.
+        expect(body).toMatchObject({ code: "invalid_command_usage", detail: expect.stringContaining("the next word is the option --pm-path") });
         expect(body.recovery?.suggested_retry_args).toBeUndefined();
         const listed = environment.runCli(["comments", id, "--json"], { expectJson: true }).json as { comments: unknown[] };
         expect(listed.comments).toEqual([]);

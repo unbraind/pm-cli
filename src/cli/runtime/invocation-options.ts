@@ -41,6 +41,7 @@ import {
   orderArgvRepeatableSwitchOccurrences,
   validateLooseCommandOptionsWithFlagDefinitions
 } from "../../sdk/extension/command-options.js";
+import { commandLineage, refuseOptionWithoutValue } from "./missing-option-value.js";
 import { refuseExtraOperands, renderOperandUsage } from "../../sdk/extension/action-operands.js";
 import {
   getCommandPath,
@@ -401,6 +402,7 @@ function captureCommandOptionTokens(command: Command): void {
   Reflect.set(command, CAPTURES_OPTION_TOKENS, true);
   const parseOptions = command.parseOptions.bind(command);
   command.parseOptions = (argv: string[]) => {
+    refuseOptionWithoutValue(command, commandOptionScope(command, argv, false));
     Reflect.set(command, COMMAND_OPTION_TOKENS, [...argv]);
     const parsed = parseOptions(argv);
     const terminator = parsed.unknown.indexOf("--");
@@ -436,6 +438,19 @@ function resolveCommandOptionStop(command: Command): Pick<ArgvOptionScope, "stop
   };
 }
 
+/** The option scope of one command over the tokens its parser receives. */
+function commandOptionScope(command: Command, tokens: readonly string[], includesLooseFlags: boolean): ArgvOptionScope {
+  const options = indexCommandOptions(command);
+  return {
+    tokens,
+    optionOf: (spelling) => options.get(spelling),
+    includesLooseFlags,
+    // Commander reads a negative number as a value unless the command or an ancestor has a numeric short option.
+    negativeNumbersAreValues: !commandLineage(command).some((entry) => entry.options.some((option) => option.short !== undefined && /^-\d$/u.test(option.short))),
+    ...resolveCommandOptionStop(command),
+  };
+}
+
 /**
  * The option scopes on a command's dispatch path, each with the tokens its own
  * parser received. Every command between the root and the leaf is a scope,
@@ -450,17 +465,7 @@ function collectCommandOptionScopes(command: Command): ArgvOptionScope[] {
   for (const scope of path) {
     const tokens = Reflect.get(scope, COMMAND_OPTION_TOKENS) as string[] | undefined;
     if (tokens === undefined) continue;
-    const options = indexCommandOptions(scope);
-    // Commander reads a negative number as a value unless the command or an ancestor has a numeric short option.
-    const lineage: Command[] = [];
-    for (let entry: Command | null = scope; entry; entry = entry.parent) lineage.push(entry);
-    scopes.push({
-      tokens,
-      optionOf: (spelling) => options.get(spelling),
-      includesLooseFlags: scope === command,
-      negativeNumbersAreValues: !lineage.some((entry) => entry.options.some((option) => option.short !== undefined && /^-\d$/u.test(option.short))),
-      ...resolveCommandOptionStop(scope),
-    });
+    scopes.push(commandOptionScope(scope, tokens, scope === command));
   }
   return scopes;
 }

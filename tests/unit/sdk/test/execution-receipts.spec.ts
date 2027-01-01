@@ -149,8 +149,9 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     ["node --test --test-name-pattern=parse", ["test/parse.test.js", "src/parse-test.mjs", "test/deep/parse.cts", "test-parse.js"], 0],
     ["npm test -- --test-name-pattern=parse", ["parse_test.ts"], 0],
     ["node --import ./setup.mjs --test --test-name-pattern=parse", ["parse.test.js"], 0],
-    // Each run has files of its own: the first names its file, the second leaves the search to Node.
-    ["node --test --test-name-pattern=never a.js && node --test --test-name-pattern=parse", ["a.js", "test/parse.js"], 0],
+    // Several runs: a file one of them names, and paths none of the filters fits.
+    ["node --test --test-name-pattern=never a.js && node --test --test-name-pattern=parse test/parse.js", ["a.js", "test/parse.js"], 0],
+    ["node --test --test-name-pattern=never && node --test --test-name-pattern=missing", ["test/a.js", "test/parse.js"], 0],
     ["node --test --test-name-pattern=never run--test-name-pattern.test.js", ["run--test-name-pattern.test.js"], 0],
     ["sh -c 'node --test --test-name-pattern=missing test/a.test.js'", ["test/a.test.js"], 0],
     // Another command of the line names other files.
@@ -206,6 +207,17 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     expect(selected("sh -c 'node --test --test-name-pattern=adds a.test.js; node --test b.test.js'", spec(["adds numbers", "other"]))).toBeUndefined();
     // The second run never started.
     expect(selected("node --test --test-name-pattern=missing test/a.test.mjs || node --test test/b.test.mjs", spec(["test/a.test.mjs"]))).toBe(0);
+  });
+
+  it.each([
+    // Of an unfiltered run, of a run that leaves the search to Node, and of one that names another file (GH-1964).
+    ["node --test --test-name-pattern=missing a.test.mjs && node --test b.test.mjs", ["a.test.mjs", "report.js"]],
+    ["node --test --test-name-pattern=fixture outer.test.mjs && node --test --test-name-pattern=missing", ["test/fixture.js"]],
+    ["node --test --test-name-pattern=missing; node --test --test-name-pattern=parse", ["test/a.js", "test/parse.js"]],
+  ])("takes a test named like a script for a test when several runs are in one report: %s", (command, names) => {
+    expect(countNameFilteredNodeTests(command, spec(names))).toBeUndefined();
+    expect(countNameFilteredNodeTests(command, tap(names))).toBeUndefined();
+    expect(countNameFilteredNodeTests(command, `${spec(names)}${tap(names)}`)).toBeUndefined();
   });
 
   it("finds a file behind a line that another file left open", () => {

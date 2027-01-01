@@ -3595,17 +3595,16 @@ async function admitNativeAction(action: string, args: Record<string, unknown>, 
 /**
  * Whether a call asks for a preview that its handler has to be judged by. The options hold the answer where the action
  * publishes one. Where it publishes none, only `true` asks, and the word unless a field of the project can hold it.
- * `config` has previews of its own (pm-preview-outside-tracker).
  */
 function needsPreviewAdmission(action: string, args: Record<string, unknown>, options: Record<string, unknown>): boolean {
   // The options are the copy dispatch took, so the caller's own record is not read again.
-  if (options.dryRun === true || action === "config") return options.dryRun === true;
+  if (options.dryRun === true) return true;
   const isWish = [args.dryRun, args.dry_run].some((value) => value === true || value === "true");
   const isWord = !takesProjectFields(action, args, options);
   return isWish || [options.dryRun, options.dry_run].some((value) => value === true || (isWord && value === "true"));
 }
 
-/** Refuse a preview that the handler would answer with a write to the project. The check is loaded only for a call that asks for one. */
+/** Refuse a preview that the handler would answer with a change. The check is loaded only for a call that asks for one. */
 async function admitNativePreview(action: string, args: Record<string, unknown>, options: Record<string, unknown>): Promise<void> {
   const { assertPreviewIsHonoured } = await import("./runtime/preview-admission.js");
   assertPreviewIsHonoured(action, { args, options });

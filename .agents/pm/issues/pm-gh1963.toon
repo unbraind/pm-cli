@@ -1,0 +1,25 @@
+id: pm-gh1963
+title: "GH-1963: an option without its value takes the next option as the value, so a package export loses --include-closed and a preview flag is never read"
+description: "Reported in GH-1963 and reproduced with the published 2027.1.1: an option that needs a value takes the next word whatever it is. `pm todos export --output --include-closed --json` ends with exit code 0, writes a file named --include-closed and leaves the closed items out. With a declared boolean --dry-run after the option, the safety flag itself is taken and the handler writes. Commands of pm itself have the same fault, although the issue expects them to refuse: `pm update ID --title --priority=1` stores the title --priority=1, `pm close ID --reason --force` stores the reason --force, `pm test ID --add --list` links a test named --list. Only `pm list --type --all` is refused, because the root program takes --all out first. The cause is the option parser of Commander, which gives a required value the next word."
+type: Issue
+status: in_progress
+priority: 1
+tags[5]: agent-ux,data-integrity,extensions,"gh:1963",sdk
+created_at: "2027-01-01T13:31:53.510Z"
+updated_at: "2027-01-01T13:51:59.156Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#47cd79b910f1f8e516a4cccd"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A package command, importer or exporter with a value option followed by a declared option ends with exit code 2 and names the option without a value, its handler does not run and no file is written; the same for an option at the end of the command, for a declared option written with = and its value, and for --help; commands of pm itself follow the same rule, and the annotation commands keep their own refusal with the retry; --option=--text, negative numbers and words that are no option of the command stay values"
+parent: pm-ugqx
+risk: medium
+confidence: high
+severity: high
+repro_steps: pm todos export --output --include-closed --json with the published pm-todos; pm update ID --title --priority=1
+expected_result: "Exit code 2 that names the option without a value, no run of the handler and no write, for commands of packages and of pm itself"
+affected_version: 2027.1.1
+component: cli-options
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1958,discovered_from,"2027-01-01T13:31:53.510Z","harness:claude-code","cli:create:dep",detected
+body: ""

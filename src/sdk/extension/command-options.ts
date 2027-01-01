@@ -57,7 +57,8 @@ interface LooseOptionsWithOccurrences extends Record<string, unknown> {
   [LOOSE_OPTION_OCCURRENCES]?: ParsedLooseOptionToken[];
 }
 
-function toLooseOptionKey(rawKey: string): string {
+/** The key the loose parser reads a flag name as: `dry-run` and `DRY-RUN` are `dryRun`. */
+export function toLooseOptionKey(rawKey: string): string {
   const key = rawKey.trim().toLowerCase();
   return key.replaceAll(/-([a-z0-9])/g, (_match, group: string) =>
     group.toUpperCase(),
@@ -1549,8 +1550,8 @@ const NEGATIVE_NUMBER_ARGV_TOKEN = /^-(\d+|\d*\.\d+)(e[+-]?\d+)?$/u;
 /** Who reads an occurrence: Commander's own option parser, or the loose parser from the leaf's leftover tokens. */
 type ArgvOccurrenceReader = "commander" | "loose";
 
-/** One recognized option occurrence. */
-type ArgvOccurrenceSink = (spelling: string, entry: ArgvSpellingEntry, value: unknown, reader: ArgvOccurrenceReader) => void;
+/** One recognized option occurrence; `tookNext` when its value is the next token. */
+type ArgvOccurrenceSink = (spelling: string, entry: ArgvSpellingEntry, value: unknown, reader: ArgvOccurrenceReader, tookNext?: boolean) => void;
 
 /**
  * Walk one scope's tokens as Commander's parseOptions does: exact spellings
@@ -1625,7 +1626,7 @@ function scanArgvOptionToken(
     const takesNext =
       exact.arity === "required" ||
       (exact.arity === "optional" && next !== undefined && (!isArgvOptionToken(next) || (scope.negativeNumbersAreValues && NEGATIVE_NUMBER_ARGV_TOKEN.test(next))));
-    record(token, exact, exact.negates === true ? false : takesNext ? next : true, "commander");
+    record(token, exact, exact.negates === true ? false : takesNext ? next : true, "commander", takesNext);
     return { consumedByCommander: true, consumed: takesNext ? 1 : 0, variadic: exact.variadic === true };
   }
   if (token[1] !== "-") return { consumed: 0, ...scanShortGroup(token, resolve, record) };
@@ -1731,6 +1732,23 @@ export function refuseConflictingArgvOptionSpellings(
       },
     );
   }
+}
+
+/**
+ * The first option of a command whose value is missing, so that Commander gives it the next word although that is
+ * an option too (GH-1963): `--output --include-closed` would write a file of that name and drop the second option.
+ * `isOption` tells whether the word after a spelling is an option. A value attached with `=` is never one.
+ */
+export function findOptionWithoutValue(scope: ArgvOptionScope, isOption: (word: string, spelling: string) => boolean): { spelling: string; word: string } | undefined {
+  let found: { spelling: string; word: string } | undefined;
+  scanArgvScope(
+    scope,
+    (spelling) => resolveArgvSpelling(scope, new Map(), spelling),
+    (spelling, _entry, value, _reader, tookNext) => {
+      if (found === undefined && tookNext === true && typeof value === "string" && isArgvOptionToken(value) && isOption(value, spelling)) found = { spelling, word: value };
+    },
+  );
+  return found;
 }
 
 /** Record one spelling's coerced value, refusing it when another spelling of the same flag holds a different value. */

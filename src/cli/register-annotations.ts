@@ -13,6 +13,7 @@ import {
 } from "../sdk/runtime-primitives.js";
 import { createFlagLikeAnnotationValueRefusal, isFlagLikeAnnotationValue } from "../sdk/annotations.js";
 import { renderPmCommand } from "../sdk/command-line.js";
+import { declareOwnMissingValueRefusal } from "./runtime/missing-option-value.js";
 import { runComments } from "./commands/annotations/comments.js";
 import { runLearnings } from "./commands/annotations/learnings.js";
 import { runNotes } from "./commands/annotations/notes.js";
@@ -81,6 +82,11 @@ const ANNOTATION_TEXT_ALIASES = {
   notes: ["add", "text", "note"],
   learnings: ["add", "text"],
 } as const;
+
+/** An option taken as the text is refused by {@link assertNoSwallowedAnnotationOption}, which offers the call that was meant. */
+function leaveMissingTextToAnnotations(command: Command, collection: keyof typeof ANNOTATION_TEXT_ALIASES): void {
+  declareOwnMissingValueRefusal(command, ANNOTATION_TEXT_ALIASES[collection].map((alias) => `--${alias}`));
+}
 
 /**
  * Retry tail for a swallowed source option, or undefined when dropping the
@@ -447,6 +453,8 @@ export function registerAnnotationCommands(
     false,
   );
 
+  leaveMissingTextToAnnotations(commentsCommand, "comments");
+
   const notesCommand = program
     .command("notes")
     .argument("<id>", "Item id")
@@ -488,6 +496,8 @@ export function registerAnnotationCommands(
     .description("Manage merge-safe text notes and JSON context events.")
     .action(runNotesAction);
   addHiddenOption(notesCommand, "--text <text>", "Alias for --add", false);
+
+  leaveMissingTextToAnnotations(notesCommand, "notes");
 
   const learningsCommand = program
     .command("learnings")
@@ -531,4 +541,5 @@ export function registerAnnotationCommands(
     .description("List, add, edit, or delete learnings for an item.")
     .action(runLearningsAction);
   addHiddenOption(learningsCommand, "--text <text>", "Alias for --add", false);
+  leaveMissingTextToAnnotations(learningsCommand, "learnings");
 }

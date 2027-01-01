@@ -32,6 +32,13 @@ default output-budget enforcement are tracked by
 [pm-pmrae8](../.agents/pm/issues/pm-pmrae8.toon), and
 [pm-7i97c3](../.agents/pm/issues/pm-7i97c3.toon).
 
+### An option without its value
+
+An option that needs a value does not take the next option as one:
+`pm update <id> --title --priority 1` is refused with exit code `2` and changes
+nothing. Write `--title=--priority` when the value really is the name of an option.
+Other words that start with a hyphen stay values.
+
 ### Universal read-output ceiling
 
 Every SDK-backed read has a format-aware default token ceiling discovered from
