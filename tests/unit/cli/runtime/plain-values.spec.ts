@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { admitPlainValues } from "../../../../src/cli/runtime/plain-values.js";
 import { printResult } from "../../../../src/core/output/output.js";
 import { writesOneItem } from "../../../../src/sdk/cli-contracts/tool-schema.js";
+import { getGlobalOptions, setPlainFields } from "../../../../src/sdk/cli-contracts/registration-helpers.js";
 import { createPmCliProgram } from "../../../../src/sdk/cli-program.js";
 
 /** Parse a call and admit it as the hook in front of every command does. */
@@ -27,16 +28,19 @@ afterEach(() => vi.restoreAllMocks());
 describe("admission of plain output", () => {
   it("hands over the fields and takes the encoding away", () => {
     const { root } = admit("create", ["x", "--output-include", "id, status"]);
-    expect(root.opts()).toMatchObject({ plainFields: "id,status", outputFormat: undefined, outputInclude: undefined });
-    expect(admit("get", ["pm-1"]).root.opts().plainFields).toBe("id");
+    expect(root.opts()).toMatchObject({ outputFormat: undefined, outputInclude: undefined });
+    expect(getGlobalOptions(root).plainFields).toBe("id,status");
+    expect(getGlobalOptions(admit("get", ["pm-1"]).leaf).plainFields).toBe("id");
+    // A field of a project can have the name this is kept under, and it ends with the call.
+    expect(getGlobalOptions(createPmCliProgram("0.0.0").option("--plain-fields <value>").parse(["--plain-fields", "blue"], { from: "user" })).plainFields).toBeUndefined();
+    setPlainFields(root, undefined);
+    expect(getGlobalOptions(root).plainFields).toBeUndefined();
   });
 
   it("lets a read fetch just those fields", () => {
     const withFields = (leaf: Command): Command => leaf.option("--fields <value>").option("--brief").option("--format <value>", "", "toon");
-    expect(admit("list", ["--output-include", "item.id,title"], withFields).leaf.opts()).toMatchObject({ fields: "id,title", format: "toon" });
-    expect(admit("get", ["pm-1", "--output-include", "comments"], withFields).leaf.opts().fields).toBe("comments");
-    // The hash stands beside the item, which a projection would cut away.
-    expect(admit("get", ["pm-1", "--output-include", "title,item_hash"], withFields).leaf.opts().fields).toBeUndefined();
+    expect(admit("list", ["--output-include", "item.id,title"], withFields).leaf.opts()).toMatchObject({ fields: "item.id,title", format: "toon" });
+    expect(admit("get", ["pm-1", "--output-include", "comments,item_hash"], withFields).leaf.opts().fields).toBe("comments,item_hash");
     expect(admit("next", [], withFields).leaf.opts().fields).toBeUndefined();
     expect(refusalOf(() => admit("list", ["--brief", "--fields", "id"], withFields))).toMatchObject({ code: "plain_output_conflict", message: "--output-format plain cannot be combined with --fields, --brief." });
   });
@@ -44,7 +48,8 @@ describe("admission of plain output", () => {
   it("refuses what it cannot print", () => {
     expect(refusalOf(() => admit("create", ["--output-include", "title"]))).toMatchObject({ code: "plain_field_unknown" });
     expect(refusalOf(() => admit("create", ["--json"]))).toMatchObject({ code: "plain_output_conflict" });
-    for (const command of ["comments", "validate", "context", "events", "init", "update-many", "listing"]) expect(refusalOf(() => admit(command, []))).toMatchObject({ code: "plain_output_unsupported" });
+    expect(refusalOf(() => admit("search", ["x", "--limit", "0"], (leaf) => leaf.option("--limit <n>")))).toMatchObject({ message: "--output-format plain cannot be combined with --limit 0." });
+    for (const command of ["restore", "comments", "validate", "context", "events", "init", "update-many", "listing"]) expect(refusalOf(() => admit(command, []))).toMatchObject({ code: "plain_output_unsupported" });
   });
 
   it("knows the operations that write one item", () => {

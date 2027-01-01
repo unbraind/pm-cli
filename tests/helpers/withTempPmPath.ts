@@ -295,10 +295,11 @@ function normalizeMutationOutputForTests(
   if (
     preserveDefaultMutationOutput === true ||
     !LEGACY_FULL_RESULT_COMMANDS.has(parseBootstrapCommandName(args) ?? "") ||
+    args[args.indexOf("--output-format") + 1] === "plain" && args.includes("--output-format") ||
     args.some((token) =>
       ["--full-changed-fields", "--no-changed-fields", "--id-only"].includes(
         token,
-      ) || token === "plain",
+      ) || token === "--output-format=plain",
     )
   ) {
     return args;

@@ -4,8 +4,8 @@ import { assertItemWriteFields, describeUnprintedRows, readPlainFields, renderPl
 
 describe("plain values", () => {
   it("reads the fields in their order and refuses an empty name", () => {
-    expect(readPlainFields(" id , item.title ")).toEqual(["id", "title"]);
-    for (const value of ["", "id,", ",id", " ", "item."]) expect(() => readPlainFields(value)).toThrowError(expect.objectContaining({ code: "plain_fields_invalid", exitCode: 2 }));
+    expect(readPlainFields(" id , item.title ")).toEqual(["id", "item.title"]);
+    for (const value of ["", "id,", ",id", " "]) expect(() => readPlainFields(value)).toThrowError(expect.objectContaining({ code: "plain_fields_invalid", exitCode: 2 }));
   });
 
   it("allows a write only what every write of an item states", () => {
@@ -17,6 +17,23 @@ describe("plain values", () => {
     const items = [{ id: "pm-1", title: "One", tags: ["a", "b"] }, { id: "pm-2", title: "Two" }];
     expect(renderPlainValues({ items }, ["id", "tags", "title"])).toBe("pm-1\ta,b\tOne\npm-2\t\tTwo\n");
     expect(renderPlainValues({ items: [] }, ["id"])).toBe("");
+  });
+
+  it("finds a field where each command puts it", () => {
+    // A list leaves `item.` out of the name of a column, a search keeps it, beside the score of the hit.
+    expect(renderPlainValues({ items: [{ id: "pm-1", title: "One" }] }, ["item.title", "item.parent"])).toBe("One\t\n");
+    expect(renderPlainValues({ items: [{ "item.score": "own", score: 2 }] }, ["item.score", "score"])).toBe("own\t2\n");
+    const got = { item: { id: "pm-1", item_hash: "own", "a.b": "dotted" }, item_hash: "revision", claim_state: { claimed: false }, linked: { files: ["a.ts"] } };
+    expect(renderPlainValues(got, ["item_hash", "item.item_hash", "claim_state.claimed", "linked.files", "a.b"])).toBe("revision\town\tfalse\ta.ts\tdotted\n");
+  });
+
+  it("takes only fields of the answer, not what every object of the language has", () => {
+    expect(renderPlainValues({ items: [{ id: "pm-1" }] }, ["toString", "id.length"])).toBe("\t\n");
+    for (const field of ["toString", "constructor.name", "__proto__"]) expect(() => renderPlainValues({ recommended: { id: "pm-1" } }, [field])).toThrowError(/has no value/u);
+  });
+
+  it("writes no character that steers a terminal", () => {
+    expect(renderPlainValues({ item: { title: "a\u001b[31mb\u0007\u009bc" } }, ["title"])).toBe("a\\x1b[31mb\\x07\\x9bc\n");
   });
 
   it("writes a value on one line", () => {
@@ -35,15 +52,15 @@ describe("plain values", () => {
     for (const field of ["parent", "description", "nope"]) {
       expect(() => renderPlainValues(result, ["id", field])).toThrowError(expect.objectContaining({ code: "plain_field_missing", exitCode: 2, context: expect.objectContaining({ nextSteps: ["Fields with a value: item_hash, id, title."] }) }));
     }
+    expect(() => renderPlainValues({ recommended: null, summary: { ready: 0 } }, ["summary"])).toThrowError(/has no value for summary/u);
     for (const nothing of [null, { recommended: null }]) expect(() => renderPlainValues(nothing, ["id"])).toThrowError(expect.objectContaining({ context: expect.objectContaining({ nextSteps: ["Fields with a value: none."] }) }));
   });
 
   it("says what is not printed", () => {
     const items = [{ id: "pm-1" }];
-    for (const whole of [null, { id: "pm-1", has_more: true }, { items, has_more: false, total: 7 }, { items: [], total: 0 }]) expect(describeUnprintedRows(whole)).toBeUndefined();
+    for (const whole of [null, { id: "pm-1", has_more: true }, { items, has_more: false, total: 7, completeness: { status: "complete" } }]) expect(describeUnprintedRows(whole)).toBeUndefined();
     expect(describeUnprintedRows({ items, has_more: true })).toBe("Plain output: not all rows are printed.");
     expect(describeUnprintedRows({ items, has_more: true, total: 7, next_cursor: "abc" })).toBe("Plain output: not all rows are printed; 7 match. Get the next ones with --after abc.");
-    // A limit of zero rows.
-    expect(describeUnprintedRows({ items: [], total: 7 })).toBe("Plain output: not all rows are printed; 7 match.");
+    expect(describeUnprintedRows({ items, has_more: true, completeness: { status: "partial" } })).toBe("Plain output: not all rows are printed.\nPlain output: some items could not be read. pm health --check-only names them.");
   });
 });

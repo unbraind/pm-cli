@@ -1480,7 +1480,8 @@ pm gc --scope locks --dry-run
 ```
 
 A plain `pm validate` runs every check and answers with one verdict for each
-([pm-gh1836](../.agents/pm/issues/pm-gh1836.toon)): its name, status and `ok`, the
+([pm-gh1836](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1836.toon),
+repository-only, excluded from npm): its name, status and `ok`, the
 counted warning codes, and in `details_with` the option that shows what a check found,
 such as `--check-files`. That runs the one check with its rows instead of all of them
 again. `--full` gives the rows of every check, `--counts` their counts, and

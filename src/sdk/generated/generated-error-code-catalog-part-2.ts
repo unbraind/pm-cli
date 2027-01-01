@@ -290,12 +290,12 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
   {
     code: "plain_output_conflict",
     exit_code: 2,
-    sources: ["cli/runtime/plain-values.ts"],
+    sources: ["sdk/output/plain-values.ts"],
   },
   {
     code: "plain_output_unsupported",
     exit_code: 2,
-    sources: ["cli/runtime/plain-values.ts"],
+    sources: ["sdk/output/plain-values.ts"],
   },
   {
     code: "positional_shape_budget_exceeded",

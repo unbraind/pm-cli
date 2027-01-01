@@ -1407,13 +1407,16 @@ function withCliLifecycleRootFields<T>(command: string, result: T): T {
   return contract === undefined ? result : ({ ...result, row_contract: { ...contract, fields: "unsupported" } } as T);
 }
 
-/** Write only the values of the named fields (pm-gh1956). No budget cuts them, and what is left out is said on the error stream. */
+/**
+ * Write only the values of the named fields (pm-gh1956), taken from the answer of pm itself: an override of a package
+ * can change its shape after a write. No budget cuts them, and what is left out is said on the error stream.
+ */
 function printPlainValues(result: unknown, fields: string): void {
-  const effective = runActiveCommandOverride(result).result;
-  setActiveCommandResult(effective);
+  setActiveCommandResult(result);
+  setActiveCommandResultOmitted(result);
   // A write shows its id and status on its envelope, as in its default output; a read stays as it is.
-  const values = renderPlainValues(projectMutationResult(effective, { compactEnvelope: true }), readPlainFields(fields));
-  const notice = describeUnprintedRows(effective);
+  const values = renderPlainValues(projectMutationResult(result, { compactEnvelope: true }), readPlainFields(fields));
+  const notice = describeUnprintedRows(result);
   writeStdout(values);
   if (notice !== undefined) writeStderr(`${notice}\n`);
 }

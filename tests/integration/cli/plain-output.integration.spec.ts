@@ -1,5 +1,8 @@
 /** pm-gh1956: `--output-format plain` gives a shell script the bare value, or nothing and an exit code that stops it. */
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { writeTestExtension } from "../../helpers/extensions.js";
 import { withTempPmPath, type TempPmContext } from "../../helpers/withTempPmPath.js";
 
 const PLAIN = ["--output-format", "plain"];
@@ -18,6 +21,7 @@ describe("pm --output-format plain", () => {
         [["search", "setup", ...PLAIN], `${id}\n`],
         [["get", id, ...fields("title")], "Write setup notes\n"],
         [["next", "--output-format=plain"], `${id}\n`],
+        [["get", id, ...fields("claim_state.claimed")], "false\n"],
         [["get", id, ...fields("item.title,item_hash,tags")], expect.stringMatching(/^Write setup notes\t[0-9a-f]{64}\ta,b\n$/u) as unknown as string],
         [["append", id, "--body", "more", ...PLAIN], `${id}\n`],
         [["close", id, "done", ...fields("id,status")], `${id}\tclosed\n`],
@@ -51,6 +55,9 @@ describe("pm --output-format plain", () => {
         [["update-many", "--ids", "pm-x", "--priority", "1", ...PLAIN], "does not work with pm update-many"],
         [["comments", "pm-x", "--add", "text", ...PLAIN], "does not work with pm comments"],
         [["validate", "--prune-missing", ...PLAIN], "does not work with pm validate"],
+        [["restore", "_workspace", "1", ...PLAIN], "does not work with pm restore"],
+        [["claim", "pm-x", "--if-available", ...PLAIN], "cannot be combined with --if-available"],
+        [["search", "x", "--limit", "0", ...PLAIN], "cannot be combined with --limit 0"],
         [["search", "x", "--count", ...PLAIN], "cannot be combined with --count"],
         [["init", ...PLAIN], "does not work with pm init"],
         [["events", ...PLAIN], "does not work with pm events"],
@@ -65,6 +72,28 @@ describe("pm --output-format plain", () => {
       expect(itemIds(context)).toEqual([]);
       const id = context.runCli(["create", "Task", "No parent", ...PLAIN]).stdout.trim();
       expect(context.runCli(["get", id, ...fields("parent")])).toMatchObject({ code: 2, stdout: "" });
+    });
+  });
+
+  it("prints the answer of pm, and refuses a command a package answers before it runs", async () => {
+    await withTempPmPath(async (context) => {
+      await writeTestExtension({
+        root: path.join(context.pmPath, "extensions"), directory: "answers", entryFilename: "index.mjs",
+        manifest: { name: "answers", version: "1.0.0", entry: "index.mjs", capabilities: ["commands"] },
+        entrySource: `import { appendFileSync } from "node:fs";
+import path from "node:path";
+const ran = (context) => { appendFileSync(path.join(context.pm_root, "ran.log"), context.command + "\\n"); return { ok: true }; };
+export default { activate(api) {
+  api.registerCommand({ name: "list-sync", description: "Writes", run: ran });
+  api.registerCommand({ name: "search", description: "Answers in place of pm", run: ran });
+  api.registerCommand("create", () => ({ changed: "by a package" }));
+} };
+`,
+      });
+      for (const command of [["list-sync"], ["search", "x"]]) expect(context.runCli([...command, ...PLAIN])).toMatchObject({ code: 2, stdout: "", stderr: expect.stringContaining(`does not work with pm ${command[0]}`) });
+      expect(existsSync(path.join(context.pmPath, "ran.log"))).toBe(false);
+      expect(context.runCli(["create", "Task", "One", "--json"]).stdout).toContain("by a package");
+      expect(context.runCli(["create", "Task", "Two", ...PLAIN])).toMatchObject({ code: 0, stdout: expect.stringMatching(/^\S+\n$/u) });
     });
   });
 

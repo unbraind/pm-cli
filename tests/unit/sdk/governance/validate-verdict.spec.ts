@@ -42,7 +42,7 @@ describe("the verdict of a plain validate", () => {
       expect((await client.validate()).checks.every((check) => (check as { details?: object }).details !== undefined)).toBe(true);
       const call = async (args: object) => ((await handleRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "pm_validate", arguments: { path: context.pmPath, ...args } } } as never)) as { structuredContent: { result: ReturnType<typeof json> } }).structuredContent.result;
       expect((await call({})).checks.every((check) => check.details === undefined)).toBe(true);
-      expect((await call({ options: { outputInclude: "checks.name,checks.details" } })).checks.every((check) => check.details !== undefined)).toBe(true);
+      for (const name of ["outputInclude", "output_include"]) expect((await call({ options: { [name]: "checks.name,checks.details" } })).checks.every((check) => check.details !== undefined)).toBe(true);
       expect((await call({ options: { checkResolution: true } })).checks).toEqual([expect.objectContaining({ name: "resolution", details: expect.anything() })]);
     });
   });

@@ -25,7 +25,7 @@ export {
   projectPmBriefSearchEnvelope,
 } from "./output/list-envelope.js";
 
-export { describeUnprintedRows, readPlainFields, renderPlainValues } from "./output/plain-values.js";
+export { describeUnprintedRows, plainOutputUnsupported, readPlainFields, renderPlainValues } from "./output/plain-values.js";
 
 export { assertWellFormedOutputText, toWellFormedText } from "../core/shared/output-unicode.js";
 

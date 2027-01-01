@@ -170,6 +170,7 @@ import {
   stripLooseCommandOptionTokens
 } from "../sdk/extension/command-options.js";
 import { buildCanonicalExtensionAliases, refuseExtraOperands } from "../sdk/extension/action-operands.js";
+import { plainOutputUnsupported } from "../sdk/output.js";
 import { translateUnhandledHostFault } from "../sdk/environment/host-environment-errors.js";
 import { loadExtensionRecoveryFailures,loadUnknownCommandRecoveryFailures } from "./extension-recovery.js";
 import {
@@ -197,6 +198,7 @@ import {
   getCommandPath,
   getGlobalOptions,
   invalidateSearchCachesForMutation,
+  setPlainFields,
   setResolvedGlobalOptions,
   syncCommanderActionOptions,
 } from "./registration-helpers.js";
@@ -1336,6 +1338,7 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
         });
 
         // A handler of a package acts on the tracker its SDK is bound to, with the options of the override (pm-vo09ia).
+        if (hasActiveCommandHandler(commandPath)) refusePlainPackageAnswer(globalOptions, commandPath);
         if (hasActiveCommandHandler(commandPath)) admitDispatchedCommand(CLI_VERSION, { command: commandPath, args: commandArgs, options: commandOptions, pmRoot, path: globalOptions.path, packageHandler: { readOnly: declaresReadOnly(commandPath) } });
         const extensionCommandResult = await runActiveCommandHandler({
           command: commandPath,
@@ -1661,8 +1664,14 @@ async function loadRuntimeReadDeclarations(actionCommand: Command): Promise<Awai
   return snapshot;
 }
 
+/** A package answers in a shape of its own, which may lack the item, so plain output is refused before its handler runs. */
+function refusePlainPackageAnswer(globalOptions: GlobalOptions, commandPath: string): void {
+  if (globalOptions.plainFields !== undefined) throw plainOutputUnsupported(commandPath);
+}
+
 /** Judge `--output-format plain` before any step reads the options. Loaded only for it, so that other commands start as fast as before. */
 async function admitPlainOutput(rootProgram: Command, actionCommand: Command, commandPath: string): Promise<void> {
+  setPlainFields(rootProgram, undefined);
   if (rootProgram.opts().outputFormat === "plain") (await import("./runtime/plain-values.js")).admitPlainValues(actionCommand, commandPath);
 }
 

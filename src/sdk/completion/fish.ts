@@ -204,7 +204,7 @@ complete -c pm -l quiet -d 'Suppress stdout output'
 complete -c pm -l output-include -d 'Retain comma-separated read fields or sections' -r
 complete -c pm -l output-limit -d 'Set the universal read row ceiling' -r
 complete -c pm -l output-budget -d 'Set the universal estimated-token ceiling' -r
-complete -c pm -l output-format -d 'Select the universal read encoding' -r -a 'toon json'
+complete -c pm -l output-format -d 'Select the universal read encoding' -r -a 'toon json plain'
 complete -c pm -l output-session -d 'Carry cross-call read budget and served-item state' -r
 complete -c pm -l output-row-contract -d 'Include row schema metadata in read output'
 complete -c pm -l no-changed-fields -d 'Omit changed_fields array from mutation output'

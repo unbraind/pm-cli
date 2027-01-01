@@ -324,6 +324,12 @@ function runMcpTelemetryAction(
 }
 
 /** Default health output to a compact summary unless the caller explicitly chooses another detail level. */
+/** What an agent named of a validate answer: parts of it, in either spelling, or the place it stopped reading at. */
+function namedValidateParts({ options, global }: McpActionDispatchContext): unknown {
+  const given = options as Record<string, unknown>;
+  return given.outputInclude ?? given.output_include ?? given.outputCursor ?? given.output_cursor ?? global.outputInclude ?? global.outputCursor;
+}
+
 function runMcpHealthAction(ctx: McpActionDispatchContext): Promise<unknown> {
   const healthOptions: Record<string, unknown> = { ...ctx.options };
   if (healthOptions.summary === undefined && isSwitchOff(healthOptions.brief) && isSwitchOff(healthOptions.full)) healthOptions.summary = true;
@@ -677,7 +683,7 @@ const SDK_ACTION_HANDLERS: Record<string, McpActionHandler> = {
       runUpdate: (id, options, global) => runUpdate(id, options, global),
     });
     // A program reads the rows it got so far; an agent asks for them, as on the command line (pm-9py1e8).
-    return isMcpMutationTransportInput(ctx.args) ? projectValidateVerdict(result, (ctx.options as Record<string, unknown>).outputInclude ?? ctx.global.outputInclude) : result;
+    return isMcpMutationTransportInput(ctx.args) ? projectValidateVerdict(result, namedValidateParts(ctx)) : result;
   },
   health: runMcpHealthAction,
   assurance: (ctx) => runAssuranceDispatch(ctx.args, ctx.options, ctx.global),
