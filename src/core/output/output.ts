@@ -713,9 +713,10 @@ function isBriefList(result: unknown): boolean {
   return isPlainObject(result) && isPlainObject(result.projection) && result.projection.mode === "brief" && Array.isArray(result.items);
 }
 
-/** Length in bytes of the built-in JSON text of a result, {@link formatBuiltInOutput} without `lean`, from the sizes of its rows. */
-export function measureBuiltInJson(result: Record<string, unknown>, sizes: JsonRowSizes): number {
-  return sizes.measure(result, isBriefList(result) ? "compact" : "indented") + 1;
+/** Length in bytes of the built-in JSON text of a result, {@link formatBuiltInOutput} without `lean`, from the sizes of its rows; undefined when they do not give it. */
+export function measureBuiltInJson(result: Record<string, unknown>, sizes: JsonRowSizes): number | undefined {
+  const bytes = sizes.measure(result, (envelope) => (isBriefList(envelope) ? "compact" : "indented"));
+  return bytes === undefined ? undefined : bytes + 1;
 }
 
 /** TOON presentation choices that depend on how the caller selected the result. */

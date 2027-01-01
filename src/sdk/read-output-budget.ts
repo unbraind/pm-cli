@@ -243,17 +243,12 @@ export function withRowSizes<T>(run: () => T): T {
   }
 }
 
-/** Length of a result in bytes from the sizes of its rows; undefined when it is no built-in JSON, or has to be written in full. */
+/** Length of a result in bytes from the sizes of its rows; undefined when it has to be written to measure it. */
 function measureByRows(result: unknown, format: "json" | "toon" | undefined): number | undefined {
-  // A result that converts itself is written as a whole.
-  if (activeRowSizes === undefined || format === "toon" || !isRecord(result) || Object.getPrototypeOf(result) !== Object.prototype || typeof result.toJSON === "function") return undefined;
-  if (format === "json" && activeDeliveredOutput?.format === "json" && !activeDeliveredOutput.writesBuiltInJson()) return undefined;
-  try {
-    return format === "json" ? measureBuiltInJson(result, activeRowSizes) : activeRowSizes.measure(result, "compact");
-  } catch {
-    // Text that cannot be written is refused with its place in the whole result.
-    return undefined;
-  }
+  if (activeRowSizes === undefined || format === "toon" || !isRecord(result)) return undefined;
+  if (format === undefined) return activeRowSizes.measure(result, () => "compact");
+  if (activeDeliveredOutput?.format === "json" && !activeDeliveredOutput.writesBuiltInJson()) return undefined;
+  return measureBuiltInJson(result, activeRowSizes);
 }
 
 /**
@@ -307,11 +302,14 @@ function renderOutsideDeliveredScope(
   delivered: NonNullable<typeof activeDeliveredOutput>,
   result: unknown,
 ): string {
+  const sizes = activeRowSizes;
   activeDeliveredOutput = undefined;
+  activeRowSizes = undefined;
   try {
     return delivered.render(result);
   } finally {
     activeDeliveredOutput = delivered;
+    activeRowSizes = sizes;
   }
 }
 

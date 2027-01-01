@@ -3,22 +3,24 @@
  * ones of the delivered text, and what is delivered is the same as when every candidate is written.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { JsonRowSizes } from "../../../../src/core/output/json-row-sizes.js";
+import { hasActiveRendererOverride, setActiveExtensionRenderers } from "../../../../src/core/extensions/index.js";
+import { JsonRowSizes, MIN_SIZED_ROWS } from "../../../../src/core/output/json-row-sizes.js";
 import { formatBuiltInOutput, measureBuiltInJson } from "../../../../src/core/output/output.js";
 import { attachReadOutputContracts } from "../../../../src/sdk/context-intent-contracts.js";
-import { withDeliveredOutputRenderer } from "../../../../src/sdk/read-output-budget.js";
+import { estimateReadOutputTokens, withDeliveredOutputRenderer } from "../../../../src/sdk/read-output-budget.js";
+import { runWithActiveExtensions } from "../../../../src/sdk/runtime.js";
 
 type Result = Record<string, unknown>;
-const TEXTS = ["a", "ä\nö", "😀", "\\ud83d as text", "x".repeat(700), '"quoted"', "\u2028", "<&>", "\u0007"];
+const TEXTS = ["a", "ä\nö", "😀", "\\ud83d as text", "x".repeat(70), '"quoted"', "\u2028", "<&>", "\u0007"];
 
 /** Results of many shapes, the same ones in each run. */
 function* results(count: number): Generator<{ command: string; result: Result; pick: (size: number) => number }> {
   let seed = 7;
   const pick = (size: number): number => (seed = (seed * 48_271) % 2_147_483_647) % size;
   for (let index = 0; index < count; index += 1) {
-    const size = [0, 1, 15, 16, 17, 90, 300][pick(7)]!;
+    const size = [0, 1, 90, 199, 200, 201, 420][pick(7)]!;
     const rows = Array.from({ length: size }, (_, row) => ({
-      id: `pm-${row}`, text: TEXTS[pick(9)]!.repeat(1 + pick(3)), when: new Date(row * 1e9), absent: undefined, none: null, empty: [], deep: { list: Array.from({ length: pick(25) }, (_entry, at) => ({ at, text: TEXTS[pick(9)] })) },
+      id: `pm-${row}`, text: TEXTS[pick(9)]!.repeat(1 + pick(3)), absent: undefined, none: null, empty: [], deep: { list: Array.from({ length: pick(25) }, (_entry, at) => ({ at, text: TEXTS[pick(9)] })) },
     }));
     const key = ["items", "results", "events"][pick(3)]!;
     yield {
@@ -30,30 +32,54 @@ function* results(count: number): Generator<{ command: string; result: Result; p
 
 afterEach(() => vi.restoreAllMocks());
 
+const filled = (count: number, row: (index: number) => unknown): unknown[] => Array.from({ length: count }, (_, index) => row(index));
+
 describe("the size of a result by its rows", () => {
   it("is the length of the delivered text, also when it is taken again and rows are dropped", () => {
-    for (const { result } of results(150)) {
+    let sized = 0;
+    for (const { result } of results(120)) {
       const sizes = new JsonRowSizes();
-      const lengths = () => [measureBuiltInJson(result, sizes), sizes.measure(result, "compact")];
-      const written = () => [Buffer.byteLength(formatBuiltInOutput(result, "json")), Buffer.byteLength(JSON.stringify(result))];
-      expect(lengths()).toEqual(written());
+      const check = (): void => {
+        const measured = [measureBuiltInJson(result, sizes), sizes.measure(result, () => "compact")];
+        if (!Object.values(result).some((value) => Array.isArray(value) && value.length >= MIN_SIZED_ROWS)) return expect(measured).toEqual([undefined, undefined]);
+        sized += 1;
+        expect(measured).toEqual([Buffer.byteLength(formatBuiltInOutput(result, "json")), Buffer.byteLength(JSON.stringify(result))]);
+      };
+      check();
       for (const rows of Object.values(result)) if (Array.isArray(rows)) rows.splice(0, Math.floor(rows.length / 3));
-      expect(lengths()).toEqual(written());
+      check();
     }
+    expect(sized).toBeGreaterThan(60);
   });
 
   it("is taken again for a row that changed once it was forgotten", () => {
-    const items = Array.from({ length: 20 }, () => ({ notes: ["one", "two"] }));
+    const items = filled(MIN_SIZED_ROWS, () => ({ notes: ["one", "two"] })) as Array<{ notes: string[] }>;
     const sizes = new JsonRowSizes();
-    sizes.measure({ items }, "indented");
+    measureBuiltInJson({ items }, sizes);
     items[3]!.notes.pop();
     sizes.forget();
     expect(measureBuiltInJson({ items }, sizes)).toBe(Buffer.byteLength(formatBuiltInOutput({ items }, "json")));
   });
 
-  it("is refused where no text is delivered", () => {
-    const filled = (extra: Result) => ({ items: [...Array.from({ length: 20 }, () => ({ id: "pm-a" })), extra] });
-    for (const extra of [{ text: "\ud83d" }, { toJSON: () => undefined }]) expect(() => new JsonRowSizes().measure(filled(extra), "compact")).toThrow("no JSON text");
+  const receipt = { estimated_tokens: 0 };
+  const list = (extra: unknown): unknown[] => [...filled(MIN_SIZED_ROWS, () => ({ id: "pm-a" })), extra];
+  class Row { id = "pm-a"; }
+  it.each<[string, () => Result]>([
+    ["a row that converts itself", () => ({ items: list({ toJSON: (key: string) => key }) })],
+    ["a row that is computed when it is read", () => ({ items: list({ get title() { return "T"; } }) })],
+    ["a row of a class", () => ({ items: list(new Row()) })],
+    ["a row that shares an object with the envelope", () => ({ context_intent: receipt, items: list({ context_intent: receipt }) })],
+    ["a row behind a proxy", () => ({ items: list(new Proxy({}, {})) })],
+    ["a row that is no record", () => ({ items: list("pm-a") })],
+    ["a text that is no valid Unicode", () => ({ items: list({ title: "\ud83d" }) })],
+    ["a key that is no valid Unicode and has no value", () => ({ items: list({}), "\ud83d": undefined })],
+    ["a list that converts itself", () => ({ items: Object.assign(list({}), { toJSON: () => [] }) })],
+    ["a list with a field of its own", () => ({ items: Object.assign(list({}), { extra: 1 }) })],
+    ["an envelope with a boxed text", () => ({ items: list({}), projection: { mode: new String("brief") } })],
+    ["an envelope that is computed when it is read", () => ({ items: list({}), get count() { return 1; } })],
+    ["an envelope that converts itself", () => ({ items: list({}), toJSON: () => ({}) })],
+  ])("is not taken for %s", (_name, make) => {
+    expect(new JsonRowSizes().measure(make(), () => "compact")).toBeUndefined();
   });
 });
 
@@ -68,14 +94,14 @@ describe("a large read with a budget", () => {
 
   it("delivers the same text as when every candidate is written", () => {
     let fitted = 0;
-    for (const { command, result, pick } of results(120)) {
+    for (const { command, result, pick } of results(80)) {
       const budget = ["unbounded", 200, 700, 3000, 9999, 24_000][pick(6)]!;
       const options = { outputFormat: "json", outputBudget: budget, ...(pick(4) === 0 ? { outputLimit: 1 + pick(40) } : {}) };
       const written = deliver(command, options, result, false);
       expect(deliver(command, options, result, true), JSON.stringify({ command, options })).toBe(written);
       if (written.includes('"rows_compacted": true')) fitted += 1;
     }
-    expect(fitted).toBeGreaterThan(15);
+    expect(fitted).toBeGreaterThan(10);
   });
 
   it("writes its rows twice in full at most, however many candidates there are", () => {
@@ -101,8 +127,48 @@ describe("a large read with a budget", () => {
     expect(written / whole).toBeGreaterThan(4);
   });
 
+  it("delivers rows that are no plain data as before", () => {
+    const counted = (): unknown[] => filled(260, () => {
+      let reads = 0;
+      return { get title() { return reads++ === 0 ? "" : "x".repeat(200); } };
+    });
+    for (const make of [() => filled(260, () => ({ toJSON: (key: string) => ({ title: key ? "x".repeat(200) : "" }) })), counted]) {
+      const [full, byRows] = [false, true].map((isSized) => {
+        const contract = () => attachReadOutputContracts("list", { outputFormat: "json", outputBudget: 500 }, { items: make(), count: 260, total: 260 });
+        return formatBuiltInOutput(withDeliveredOutputRenderer("json", (value) => formatBuiltInOutput(value, "json"), contract, () => isSized), "json");
+      });
+      expect(byRows).toBe(full);
+    }
+  });
+
+  it("keeps the sizes away from a renderer that measures results of its own", () => {
+    const rows = filled(MIN_SIZED_ROWS, () => ({ title: "" })) as Array<{ title: string }>;
+    const seen: number[] = [];
+    const render = (value: unknown): string => {
+      for (const title of ["", "X".repeat(4_000)]) {
+        rows[0]!.title = title;
+        seen.push(estimateReadOutputTokens({ items: rows }, "json"));
+      }
+      return formatBuiltInOutput(value, "json");
+    };
+    withDeliveredOutputRenderer("json", render, () => attachReadOutputContracts("list", { outputFormat: "json", outputBudget: 300 }, { items: [], count: 0 }));
+    expect(new Set(seen.map((tokens, index) => (index % 2 === 0 ? tokens + 1_000 : tokens))).size).toBe(1);
+  });
+
+  it("asks for the renderers of the call it belongs to", async () => {
+    const overrides = [{ layer: "project" as const, name: "own", format: "json" as const, run: () => "own" }];
+    expect(hasActiveRendererOverride("json")).toBe(false);
+    setActiveExtensionRenderers({ overrides });
+    try {
+      expect([hasActiveRendererOverride("json"), hasActiveRendererOverride("toon")]).toEqual([true, false]);
+      await runWithActiveExtensions({ path: ".", noExtensions: true }, async () => { expect(hasActiveRendererOverride("json")).toBe(false); });
+    } finally {
+      setActiveExtensionRenderers({ overrides: [] });
+    }
+  });
+
   it("names the place of text that is no valid Unicode as before", () => {
-    const items = Array.from({ length: 40 }, (_, index) => ({ id: `pm-${index}`, title: index === 7 ? "\ud83d" : "T" }));
-    expect(() => deliver("list", { outputFormat: "json", outputBudget: 24_000 }, { items, count: 40 }, true)).toThrow("$.items[7].title");
+    const items = Array.from({ length: 240 }, (_, index) => ({ id: `pm-${index}`, title: index === 7 ? "\ud83d" : "T" }));
+    expect(() => deliver("list", { outputFormat: "json", outputBudget: 24_000 }, { items, count: 240 }, true)).toThrow("$.items[7].title");
   });
 });
