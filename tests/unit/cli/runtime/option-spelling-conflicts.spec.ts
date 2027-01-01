@@ -47,6 +47,8 @@ describe("pm-wlxf8f command option spelling conflicts", () => {
     const read = async (...words: string[]) => (await program.parseAsync(["node", "pm", "short", ...words]), short.opts());
     await expect(read("-t", "--force")).rejects.toThrow("Write -t<value> for a value");
     await expect(read("-t", "--list=x")).rejects.toThrow("the next word is the option --list.");
+    for (const word of ["-f=true", "-l=x"]) await expect(read("-t", word)).rejects.toThrow(`the next word is the option ${word.slice(0, 2)}.`);
+    expect(await read("-t", "-x=1")).toMatchObject({ t: "-x=1" });
     // A switch takes no value, so this word is none for Commander, and no package declares one here.
     expect(await read("-t", "--force=true")).toMatchObject({ t: "--force=true" });
     // An option whose value may be left out takes a negative number, whatever its name is elsewhere.

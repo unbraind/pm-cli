@@ -2801,6 +2801,8 @@ async function makeCopyWritable(folder: string): Promise<void> {
   await chmod(folder, 0o700);
   await Promise.all((await readdir(folder, { withFileTypes: true })).map((entry) => {
     const file = path.join(folder, entry.name);
+    // A mode is set through a link, and one that replaced a file while it was copied leads out of the copy.
+    if (entry.isSymbolicLink()) return undefined;
     return entry.isDirectory() ? makeCopyWritable(file) : chmod(file, 0o600);
   }));
 }

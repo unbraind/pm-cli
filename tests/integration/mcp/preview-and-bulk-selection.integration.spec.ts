@@ -102,9 +102,8 @@ describe("a preview its command does not have", () => {
   it("is refused for what lies beside the project: settings, telemetry, the graph index and packages of the user (pm-preview-outside-tracker)", async () => {
     await withTempPmPath(async (context) => {
       expect((await call(context, { action: "graph", subcommand: "index", rebuild: true })).result).toMatchObject({ action: "rebuilt" });
-      const all = async () => [await trackerContent(context.pmPath), existsSync(context.env.PM_GLOBAL_PATH!) && await trackerContent(context.env.PM_GLOBAL_PATH!), existsSync(path.join(context.pmPath, "runtime", "graph-cache.json"))];
+      const all = async () => [await trackerContent(context.pmPath), existsSync(context.env.PM_GLOBAL_PATH!) && await trackerContent(context.env.PM_GLOBAL_PATH!), await readFile(path.join(context.pmPath, "runtime", "graph-cache.json"), "utf8")];
       const before = await all();
-      expect(before[2]).toBe(true);
       for (const [action, input] of [
         ["config", { scope: "global", configAction: "set", key: "telemetry-tracking", options: { policy: "disabled" } }],
         ["config", { scope: "project", configAction: "set", key: "definition-of-done", options: { criterion: ["x"] } }],

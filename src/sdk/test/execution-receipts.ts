@@ -86,15 +86,20 @@ const SPEC_FILE = /[._-](?:test|spec)\.[cm]?[jt]sx?$/u;
 interface ShellCommand {
   /** Its words without quotes. */
   words: string[];
-  /** Whether it stands behind `||`, so that it may not have run. */
+  /** Whether it stands behind `||`, so that it may not have run. The next `;` or line ends that, except for a group. */
   isFallback: boolean;
+}
+
+/** Whether a separator ends what only runs when something failed. A group or a line that is still empty goes on. */
+function endsFallback(commands: readonly ShellCommand[], separator: string): boolean {
+  return /[;\n]/u.test(separator) && commands.at(-1)!.words.length > 0 && !commands.some(({ words, isFallback }) => isFallback && /^[({]/u.test(words.join(" ")));
 }
 
 /** The commands of a command line: enough to read the arguments of a runner, never to run anything. */
 function splitCommands(command: string): ShellCommand[] {
   const commands: ShellCommand[] = [{ words: [], isFallback: false }];
   for (const [token] of command.matchAll(/(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\;&|])+|[;&|\n]+/gsu)) {
-    if (/^[;&|\n]/u.test(token)) commands.push({ words: [], isFallback: commands.at(-1)!.isFallback || token.includes("||") });
+    if (/^[;&|\n]/u.test(token)) commands.push({ words: [], isFallback: token.includes("||") || (commands.at(-1)!.isFallback && !endsFallback(commands, token)) });
     else commands.at(-1)!.words.push(token.replace(/"((?:\\.|[^"\\])*)"|'([^']*)'|\\(.)/gsu, (_match, double?: string, single?: string, escaped?: string) => double?.replace(/\\(["\\$`])/gu, "$1") ?? single ?? String(escaped)));
   }
   return commands;
@@ -148,7 +153,7 @@ function countPrintedSummaries(words: readonly string[]): number {
   const reporters = valuesOf(words, "--test-reporter");
   const destinations = valuesOf(words, "--test-reporter-destination");
   if (reporters.length === 0) return 1;
-  return reporters.filter((reporter, index) => ["spec", "tap"].includes(reporter) && ["stdout", "stderr", undefined].includes(destinations[index])).length;
+  return reporters.filter((reporter, index) => ["spec", "tap"].includes(reporter) && [undefined, "stdout", "stderr", "/dev/stdout", "/dev/stderr"].includes(destinations[index])).length;
 }
 
 /** Read the runs of a command, one a shell runs for it (`sh -c '…'`) included. */

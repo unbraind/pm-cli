@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import type * as fsPromises from "node:fs/promises";
 import path from "node:path";
 import { createServer } from "node:net";
@@ -75,6 +75,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         source: ["snapshot-probe.txt", "changed"],
         staged: ["snapshot-probe.txt", "changed"],
       };
+      if (copying.change === "linked") {
+        await actual.rm(path.join(String(args[1]), "snapshot-probe.txt"));
+        await actual.symlink(copying.configurationSource, path.join(String(args[1]), "snapshot-probe.txt"));
+      }
       const change = changes[copying.change];
       if (change) await actual.writeFile(path.join(String(copying.change === "staged" ? args[1] : args[0]), change[0]), change[1]);
       else if (copying.change === "namespace-cache") await actual.writeFile(path.join(String(args[0]), copying.transientNamespace, "derived-cache.json"), "rebuilt cache");
@@ -108,6 +112,18 @@ describe("semantic preview snapshot consistency", () => {
       settings.item_types.definitions = [{ name: "Dependent", folder: "extensions/installed/node_modules/items" }];
       await writeFile(path.join(context.pmPath, "settings.json"), JSON.stringify(settings));
       await expect(previewItemMutations(options)).rejects.toMatchObject({ code: "transaction_preview_non_regular_file" });
+    });
+  });
+
+  it.skipIf(process.platform === "win32")("changes no mode through a link that got into the copy", async () => {
+    await withTempPmPath(async (context) => {
+      const outside = path.join(context.tempRoot, "outside.txt");
+      await writeFile(outside, "not in the tracker", { mode: 0o444 });
+      await writeFile(path.join(context.pmPath, "snapshot-probe.txt"), "probe");
+      copying.change = "linked";
+      copying.configurationSource = outside;
+      await expect(previewItemMutations({ pmRoot: context.pmPath, transactionId: "linked-copy", author: "snapshot-agent", mutations: [{ op: "create", id: "pm-linked", options: { title: "Linked", type: "Task" } }] })).rejects.toMatchObject({ code: "transaction_preview_non_regular_file" });
+      expect((await stat(outside)).mode & 0o777).toBe(0o444);
     });
   });
 

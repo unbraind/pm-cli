@@ -643,7 +643,8 @@ describe("project runtime compatibility", () => {
         expect(refused.status).toBe(4);
       }
       // As a word of its own the switch is no folder, and the option in front of it has none (GH-1963).
-      expect(run(free.root, ["init", "--workspace", "--quiet", target, "--defaults"]).stderr).toContain("the next word is the option --quiet");
+      const nameless = run(free.root, ["init", "--workspace", "--quiet", target, "--defaults"]);
+      expect([nameless.status, nameless.stderr]).toEqual([2, expect.stringContaining("the next word is the option --quiet")]);
       await expect(readdir(target)).rejects.toMatchObject({ code: "ENOENT" });
       expect(await files(pinned.pmRoot)).toEqual(before);
       // `pm merge install` works on the checkout, not on the sandbox a linked test gives it.

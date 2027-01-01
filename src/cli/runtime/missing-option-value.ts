@@ -42,9 +42,13 @@ function optionOfLine(running: Command, spelling: string): Option | undefined {
 
 const isSwitch = (option: Option | undefined): boolean => option !== undefined && !option.required && !option.optional;
 
-/** Whether Commander reads a word as options of the line, or pm as a request for help. Switches can share a hyphen (`-vd`). */
+/**
+ * Whether Commander reads a word as options of the line, or pm as a request for help. Switches can share a hyphen
+ * (`-vd`), and a letter can have a value behind `=`. A word such as `-ofile` stays a value, because free text looks like it.
+ */
 function isRegisteredWord(running: Command, word: string): boolean {
   if (word === "--help" || word === "-h" || optionOfLine(running, word) !== undefined) return true;
+  if (word[2] === "=" && !word.startsWith("--")) return optionOfLine(running, word.slice(0, 2)) !== undefined;
   if (!word.startsWith("--")) return word.length > 2 && [...word.slice(1)].every((letter) => letter === "h" || isSwitch(optionOfLine(running, `-${letter}`)));
   const option = word.includes("=") ? optionOfLine(running, word.split("=", 1)[0]!) : undefined;
   return option !== undefined && !isSwitch(option);
@@ -52,13 +56,13 @@ function isRegisteredWord(running: Command, word: string): boolean {
 
 /**
  * Whether the loose parser, which reads what Commander leaves over for the command of a package, reads a word as one of
- * the declared flags: it also takes `--Dry-Run`, `-dry-run`, `--no-dry-run`, `--dry-run=true` and `-d=true`. Commander
- * splits a word such as `-ofile` first when it knows the letter, so that stays a value.
+ * the declared flags: it also takes `--Dry-Run`, `-dry-run`, `--no-dry-run` and `--dry-run=true`. Commander splits a
+ * word such as `-ofile` first when it knows the letter, so that stays a value.
  */
 function isLooseWord(command: Command, word: string): boolean {
   const flags = PACKAGE_FLAGS.get(command);
   if (flags === undefined || Reflect.get(command, "_allowUnknownOption") !== true) return false;
-  if (!word.startsWith("--") && word[2] !== "=" && registeredOption(command, word.slice(0, 2)) !== undefined) return false;
+  if (!word.startsWith("--") && registeredOption(command, word.slice(0, 2)) !== undefined) return false;
   const declared = collectLooseCommandOptionKeysForDefinitions(flags);
   return Object.keys(parseLooseCommandOptions([word])).some((key) => declared.has(key));
 }

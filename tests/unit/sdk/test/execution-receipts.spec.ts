@@ -193,8 +193,12 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     expect(selected("node --test --test-name-pattern=never a.js && sh -c 'node --test b.js'", `${spec(["a.js"])}`)).toBeUndefined();
     // It is the first one that may fail here.
     expect(selected("node --test --test-name-pattern=never a.js || true", spec(["a.js"]))).toBe(0);
+    // What follows the fallback does run.
+    for (const first of ["cd app || exit 1;", "cd app || exit 1\n"]) expect(selected(`${first} node --test --test-name-pattern=never a.js`, spec(["a.js"])), first).toBe(0);
     // Behind `||` nothing is certain to have run, also not in a group or on the next line.
-    for (const first of ["npm test || (echo retry &&", "npm test ||\n", "cd app || exit 1;"]) expect(selected(`${first} node --test --test-name-pattern=never a.js`, spec(["a.js"])), first).toBeUndefined();
+    for (const [first, last] of [["npm test || (echo retry &&", ")"], ["npm test || { echo retry;", "; }"], ["npm test ||\n", ""], ["npm test || \n", ""]]) {
+      expect(selected(`${first} node --test --test-name-pattern=never a.js ${last}`, spec(["a.js"])), first).toBeUndefined();
+    }
   });
 
   it("tells a test file with a blank in its name from a command, and a file that runs its own tests from a filtered run", () => {
@@ -260,6 +264,7 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     const twice = "--test-reporter=spec --test-reporter-destination=stdout --test-reporter=spec --test-reporter-destination=stderr";
     expect(count(twice, `${spec(["a.js"])}${spec(["a.js"])}`)).toEqual(none);
     expect(count("--test-reporter spec", spec(["a.js"]))).toEqual(none);
+    expect(count("--test-reporter=tap --test-reporter-destination=/dev/stdout", tap(["a.js"]))).toEqual(none);
     // Only the first one prints, so the second summary is of another run.
     const toFile = "--test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination=out.tap";
     expect(count(toFile, spec(["a.js"]))).toEqual(none);

@@ -127,7 +127,7 @@ contradicting answers the one that writes nothing counts, and a call that has no
 preview, such as `assurance remove` or `graph` with `saveBaseline`, refuses one instead of writing
 (`preview_not_available`; `create` and `update` called from the SDK name `dryRun` as an unknown option, unless the project has such a field). So do
 calls that change something beside the project: `config set`, `clear` and `flush` of `telemetry`, `graph index` with `clear` or `rebuild`, and
-packages of the global scope. The `preview-*` policies of the agent identity vocabulary stay previews of their own
+each action on a package of the global scope that writes with `dryRun` as well, such as `activate`; `install`, `upgrade` and `migrate` have a preview. The `preview-*` policies of the agent identity vocabulary stay previews of their own
 ([pm-preview-outside-tracker](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-preview-outside-tracker.toon)). `close-many` and `update-many` read their selection
 only under `options`; they refuse a filter that would narrow nothing, because it
 is unknown, stands beside `options` or beside a `list`, or holds a value they
