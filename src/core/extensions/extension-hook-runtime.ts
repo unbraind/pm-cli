@@ -422,8 +422,8 @@ export async function runCommandHandler(
       pm_root_rel: context.pm_root_rel,
       ...(context.sdk === undefined ? {} : { sdk: context.sdk }),
     });
-    // A command that wrote its own output reports its outcome inside the envelope that says so.
-    const outcome = isHostOutputSuppressed(result) ? result.result : result;
+    // A command that wrote its own output reports its outcome inside the envelope that says so, or on it.
+    const outcome = isHostOutputSuppressed(result) ? { ...Object(result.result) as object, ...result } : result;
     return {
       handled: true,
       result,

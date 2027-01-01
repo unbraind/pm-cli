@@ -149,6 +149,9 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     ["node --test --test-name-pattern=parse", ["test/parse.test.js", "src/parse-test.mjs", "test/deep/parse.cts", "test-parse.js"], 0],
     ["npm test -- --test-name-pattern=parse", ["parse_test.ts"], 0],
     ["node --import ./setup.mjs --test --test-name-pattern=parse", ["parse.test.js"], 0],
+    // Each run has files of its own: the first names its file, the second leaves the search to Node.
+    ["node --test --test-name-pattern=never a.js && node --test --test-name-pattern=parse", ["a.js", "test/parse.js"], 0],
+    ["node --test --test-name-pattern=never run--test-name-pattern.test.js", ["run--test-name-pattern.test.js"], 0],
     ["sh -c 'node --test --test-name-pattern=missing test/a.test.js'", ["test/a.test.js"], 0],
     // Another command of the line names other files.
     ["node build.js && node --test --test-name-pattern=parse", ["parse.test.js"], 0],
@@ -159,6 +162,8 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     ["node --test --test-name-pattern=fixture '**/*.test.{js,mjs}'", ["fixtures/a.js"], 1],
     ["node --test --test-name-pattern=fixture test/run.test.js", ["test/fixtures/a.js"], 1],
     ["node --test --test-name-pattern=/fixture/g", ["fixtures/a.js", "fixtures/b.js", "fixtures/c.js"], 3],
+    ["node --test --test-name-pattern=parses", ["parses.spec.js"], 1],
+    ["node --test --test-name-pattern=parses test/a.test.js", ["parses ✔ sample.js"], 1],
     // What the shell fills in cannot prove that a name does not match.
     ["node --test --test-name-pattern=\"$CASE\" test/paths.test.mjs", ["fixtures/y.js"], 1],
     ["node --test --test-name-pattern=\"$CASE\" test/paths.test.mjs", ["test/paths.test.mjs"], 0],
@@ -193,6 +198,8 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
   it("does not count where tests without a filter run as well", () => {
     expect(selected("node --test --test-name-pattern=adds a.test.js && node --test b.test.js", spec(["adds numbers", "other"]))).toBeUndefined();
     expect(selected("sh -c 'node --test --test-name-pattern=adds a.test.js; node --test b.test.js'", spec(["adds numbers", "other"]))).toBeUndefined();
+    // The second run never started.
+    expect(selected("node --test --test-name-pattern=missing test/a.test.mjs || node --test test/b.test.mjs", spec(["test/a.test.mjs"]))).toBe(0);
   });
 
   it("finds a file behind a line that another file left open", () => {

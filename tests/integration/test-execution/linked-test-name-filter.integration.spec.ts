@@ -37,8 +37,7 @@ describe.each(["spec", "tap"])("a name filter of node --test, %s report", (repor
   it("is an empty run when it matches nothing, in one file and in several", async () => {
     for (const files of [["a.test.mjs"], ["a.test.mjs", "b.test.mjs"]]) {
       const result = await run(files, filter("multiplies numbers"));
-      expect(result).toMatchObject({ status: "failed", failure_category: "empty_run", error: expect.stringContaining("name_filter_matched_no_test") });
-      expect(result.execution_receipt).toBeUndefined();
+      expect(result).toMatchObject({ status: "failed", failure_category: "empty_run", error: expect.stringContaining("name_filter_matched_no_test"), execution_receipt: { code: "reported_tests", executed_tests: 0 } });
     }
   }, 60_000);
 

@@ -70,8 +70,11 @@ const SCRIPT_PATH = /\.[cm]?[jt]sx?$/u;
 /** Node options that take the next word as their value, which is then no test file. */
 const NODE_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "--test-coverage-exclude", "--test-coverage-include", "--test-global-setup", "--test-reporter", "--test-reporter-destination", "--test-skip-pattern"]);
 
-/** How test files are named: as Node's runner looks for them itself, and with `.spec` as globs often do. */
-const TEST_FILE_NAME = /(?:^|\/)(?:test\/(?:.*\/)?[^/]+|test|test-[^/]+|[^/]+[._-](?:test|spec))\.[cm]?[jt]sx?$/u;
+/** How the files are named that Node's runner looks for itself. */
+const DISCOVERED_TEST_FILE = /(?:^|\/)(?:test\/(?:.*\/)?[^/]+|test|test-[^/]+|[^/]+[._-]test)\.[cm]?[jt]s$/u;
+
+/** How the files of a glob are named beyond that. */
+const SPEC_FILE = /[._-](?:test|spec)\.[cm]?[jt]sx?$/u;
 
 /** The commands of a command line, each as its words without quotes: enough to read the arguments of a runner, never to run anything. */
 function splitCommandWords(command: string): string[][] {
@@ -98,13 +101,19 @@ function readNamePattern(source: string): RegExp[] {
   }
 }
 
-/** What a command gives Node's runner. */
+/** One run of Node's runner with a name filter. */
 interface NameFilteredRun {
   /** Name patterns. */
   patterns: RegExp[];
   /** Scripts it names, and words the shell or the runner expands to some. */
   files: string[];
-  /** Whether the command also runs tests without a name filter, whose tests the report does not tell apart. */
+}
+
+/** The runs of Node's runner in a command. */
+interface NodeTestRuns {
+  /** Those with a name filter. */
+  filtered: NameFilteredRun[];
+  /** Whether another one has none, whose tests the report does not tell apart. */
   isMixed: boolean;
 }
 
@@ -114,29 +123,26 @@ const isExpanded = (word: string): boolean => /[*?{[$]/u.test(word);
 /** Whether a word can name test files. */
 const namesFile = (word: string): boolean => !word.startsWith("-") && (SCRIPT_PATH.test(word) || isExpanded(word));
 
-/** Read the name-filtered runs of a command, one a shell runs for it (`sh -c '…'`) included. */
-function readNameFilteredRun(command: string): NameFilteredRun {
-  const run: NameFilteredRun = { patterns: [], files: [], isMixed: false };
+/** Read the runs of a command, one a shell runs for it (`sh -c '…'`) included. */
+function readNodeTestRuns(command: string): NodeTestRuns {
+  const runs: NodeTestRuns = { filtered: [], isMixed: false };
   for (const words of splitCommandWords(command)) {
-    const files: string[] = [];
-    const known = run.patterns.length;
+    const run: NameFilteredRun = { patterns: [], files: [] };
     let previous = "";
     for (const word of words) {
       if (previous === NAME_PATTERN_OPTION) run.patterns.push(...readNamePattern(word));
       else if (word.startsWith(`${NAME_PATTERN_OPTION}=`)) run.patterns.push(...readNamePattern(word.slice(NAME_PATTERN_OPTION.length + 1)));
-      else if (word !== NAME_PATTERN_OPTION && word.includes(NAME_PATTERN_OPTION)) {
-        const nested = readNameFilteredRun(word);
-        run.patterns.push(...nested.patterns);
-        run.files.push(...nested.files);
-        run.isMixed ||= nested.isMixed;
-      } else if (!NODE_VALUE_OPTIONS.has(previous) && namesFile(word)) files.push(word);
+      else if (/\s/u.test(word) && word.includes(NAME_PATTERN_OPTION)) {
+        const nested = readNodeTestRuns(word);
+        runs.filtered.push(...nested.filtered);
+        runs.isMixed ||= nested.isMixed;
+      } else if (!NODE_VALUE_OPTIONS.has(previous) && namesFile(word)) run.files.push(word);
       previous = word;
     }
-    // A command without a name filter of its own runs other files.
-    if (run.patterns.length > known) run.files.push(...files);
-    else run.isMixed ||= words.includes("--test");
+    if (run.patterns.length > 0) runs.filtered.push(run);
+    else runs.isMixed ||= words.includes("--test");
   }
-  return run;
+  return runs;
 }
 
 /** One of the two reports of Node's runner that give a summary. */
@@ -153,7 +159,7 @@ const NODE_REPORTS: readonly NodeReport[] = [
     readLeafEntries: (output) => {
       const parents = new Set(Array.from(output.matchAll(/^▶ (.+?)(?: \(\d[\d.]*ms\))?\r?$/gmu), (match) => match[1]!));
       // A file can leave its last line open, and the runner goes on behind it. Entries below a parent are indented.
-      return Array.from(output.matchAll(/^(?:\S.*)?✔ (.+) \(\d[\d.]*ms\)\r?$/gmu), (match) => match[1]!).filter((name) => !parents.has(name));
+      return Array.from(output.matchAll(/^(?:(?!✔)\S.*?)?✔ (.+) \(\d[\d.]*ms\)\r?$/gmu), (match) => match[1]!).filter((name) => !parents.has(name));
     },
   },
   {
@@ -179,7 +185,8 @@ const comparablePath = (value: string): string => path.posix.normalize(value.rep
 function isRunnerFile(name: string, files: readonly string[]): boolean {
   const target = comparablePath(name);
   if (files.some((file) => comparablePath(file) === target)) return true;
-  return (files.length === 0 || files.some(isExpanded)) && TEST_FILE_NAME.test(target);
+  if (files.length === 0) return DISCOVERED_TEST_FILE.test(target);
+  return files.some(isExpanded) && (DISCOVERED_TEST_FILE.test(target) || SPEC_FILE.test(target));
 }
 
 /** Tests a name filter selected, and those of them that ran. */
@@ -195,22 +202,25 @@ export interface NameFilteredTestCount {
  * which nothing matched it reports the file itself as one passed test. An entry is such a
  * file when it is a script path and either the runner ran that path, or the filter does
  * not match it, which a selected test always does. Undefined without a name pattern or a
- * summary of Node, and when the command also runs tests without a filter.
+ * summary of Node. Where the command also runs tests without a filter, only a report
+ * without any test tells something, since its runs are not told apart.
  */
 export function countNameFilteredNodeTests(command: string, output: string): NameFilteredTestCount | undefined {
-  const { patterns, files, isMixed } = readNameFilteredRun(command);
-  if (patterns.length === 0 || isMixed) return undefined;
+  const { filtered, isMixed } = readNodeTestRuns(command);
+  if (filtered.length === 0) return undefined;
+  const isUnmatchedFile = (name: string): boolean => SCRIPT_PATH.test(name) && (filtered.some(({ files }) => isRunnerFile(name, files)) || !filtered.some(({ patterns }) => patterns.some((pattern) => pattern.test(name))));
   const counts = NODE_REPORTS.flatMap(({ mark, readLeafEntries }): NameFilteredTestCount[] => {
     const total = sumSummary(output, mark, "tests");
     if (total === undefined) return [];
     const entries = readLeafEntries(output);
-    const unmatched = entries.filter((name) => SCRIPT_PATH.test(name) && (isRunnerFile(name, files) || !patterns.some((pattern) => pattern.test(name))));
+    const unmatched = entries.filter(isUnmatchedFile);
     // A test can print lines of a runner it started itself. One that ran is never taken for none.
     const selected = Math.max(entries.length > unmatched.length ? 1 : 0, total - unmatched.length);
     return [{ selected, executed: Math.max(0, selected - (sumSummary(output, mark, "skipped") ?? 0)) }];
   });
   // Two reporters give the same run twice.
-  return counts.sort((left, right) => right.selected - left.selected)[0];
+  const count = counts.sort((left, right) => right.selected - left.selected)[0];
+  return isMixed && count?.selected !== 0 ? undefined : count;
 }
 
 /** Detect explicit empty-run summaries even when another output line reports a positive count. */

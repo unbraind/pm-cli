@@ -32,6 +32,7 @@ export function activate(api) {
   for (const code of [1, 9, 255]) register("exit-" + code, () => ({ ok: false, exit_code: code }));
   api.registerImporter("leave", async () => ({ ok: false, exit_code: 9 }));
   api.registerExporter("leave", async () => ({ ok: false, exit_code: 9 }), { output: { channel: "stdout" } });
+  api.registerCommand({ name: "leave envelope", description: "States its code on the envelope", run: () => ({ __pm_suppress_host_output: "@unbrained/pm-cli:suppress-host-output:v1", exit_code: 9, result: { exit_code: 1 } }) });
   api.registerCommand({ name: "table export", description: "Takes many", arguments: [{ name: "ids", variadic: true }], run: (context) => ({ args: context.args }) });
   api.registerExporter("table-export", async (context) => ({ args: context.args }));
   api.registerImporter("once", async (context) => { appendFileSync(path.join(context.pm_root, "runs.log"), "import\\n"); throw new Error("import failed"); });
@@ -136,7 +137,7 @@ describe("a package command on the command line", () => {
         for (const format of [[], ["--json"], ["--quiet"]]) expect(context.runCli(["once", `exit-${code}`, ...format]).code).toBe(code);
       }
       // An exporter that writes its own output reports the code as well.
-      for (const adapter of ["import", "export"]) for (const format of [[], ["--json"], ["--quiet"]]) expect(context.runCli(["leave", adapter, ...format]).code).toBe(9);
+      for (const adapter of ["import", "export", "envelope"]) for (const format of [[], ["--json"], ["--quiet"]]) expect(context.runCli(["leave", adapter, ...format]).code).toBe(9);
     });
   });
 });
@@ -161,6 +162,8 @@ describe("a package command from a program", () => {
       const client = new PmClient({ pmRoot: context.pmPath, cwd: context.tempRoot });
       expect(JSON.parse(context.runCli(["--json", "table-export", "export", "a", "b"]).stdout)).toMatchObject({ args: ["a", "b"] });
       await expect(client.run("table-export export", { args: ["a", "b"] })).resolves.toMatchObject({ args: ["a", "b"] });
+      // The action of the exporter still publishes its own `file`.
+      await expect(client.run("table-export export", { file: "a.csv" })).resolves.toMatchObject({ args: ["a.csv"] });
     });
   });
 

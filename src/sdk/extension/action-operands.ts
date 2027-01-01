@@ -101,11 +101,13 @@ export function buildCanonicalExtensionAliases(handlers: readonly OwnedCommand[]
   return aliases;
 }
 
-/** The registration that states the operands of a command, for a flattened name that of the command it stands for. The last one counts. */
+/** The registration that states the operands of the handler a command runs, for a flattened name that of the command it stands for. */
 export function findOperandDeclaration(command: string, handlers: readonly OwnedCommand[], definitions: readonly RegisteredExtensionCommandDefinition[]): RegisteredExtensionCommandDefinition | undefined {
   const path = commandPathOf(command);
-  const stated = buildCanonicalExtensionAliases(handlers, definitions).get(path) ?? path;
-  return definitions.filter((definition) => commandPathOf(definition.command) === stated).at(-1);
+  // The last handler of a path is the one that runs, and only its own package can have named it otherwise.
+  const winner = handlers.filter((handler) => commandPathOf(handler.command) === path).at(-1);
+  const stated = winner && buildCanonicalExtensionAliases([winner], definitions).get(path);
+  return definitions.filter((definition) => (stated === undefined ? commandPathOf(definition.command) === path : commandPathOf(definition.command) === stated && definition.layer === winner?.layer && definition.name === winner.name)).at(-1);
 }
 
 /**
@@ -187,7 +189,7 @@ export function readPackageActionInput(call: PackageActionCall): PackageActionIn
   const inOrder = input.options.args ?? input.args.args;
   const holdsOptionValue = call.takesAnyOption && declared.some(({ name, variadic }) => [input.args, input.options].some((source) => Object.hasOwn(source, name) && operandTexts(source[name], variadic) === undefined));
   if (inOrder !== undefined || holdsOptionValue || !hasNamedOperands(declared, call.isOption)) {
-    const given = Array.isArray(inOrder) ? inOrder.map(String) : [];
+    const given = Array.isArray(inOrder) ? inOrder.flatMap((entry) => [String(entry)]) : [];
     // Judged with its empty values, since one can be the value of the option in front of it.
     call.admitOperands(given);
     return { ...input, operands: given.filter((entry) => entry.length > 0) };

@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { resolveExtensionCommandRefusalListing } from "../../../../src/cli/runtime/invocation-options.js";
-import { refuseExtraOperands, type OperandDeclaration } from "../../../../src/sdk/extension/action-operands.js";
+import { findOperandDeclaration, readPackageActionInput, refuseExtraOperands, type OperandDeclaration } from "../../../../src/sdk/extension/action-operands.js";
 import { _testOnly } from "../../../../src/cli/main.js";
 import { validateLooseCommandOptionsWithFlagDefinitions } from "../../../../src/sdk/extension/command-options.js";
 import { PmCliError } from "../../../../src/sdk/runtime-primitives.js";
@@ -104,5 +104,24 @@ describe("pm-gh1958 operands of a package command", () => {
       [declaration(["from"]), ["--color", "blue", "--", "-draft"]],
       [{ ...declaration([]), arguments: [{ name: "ids", variadic: true }] }, ["a", "b"]],
     ] as const) expect(() => refuseExtraOperands(stated, args)).not.toThrow();
+  });
+
+  it("finds the declaration of the handler that runs", () => {
+    const stated = (command: string, name: string, operands: string[]) => ({ command, name, layer: "project", action: command, examples: [], failure_hints: [], arguments: operands.map((operand) => ({ name: operand })) }) as Parameters<typeof findOperandDeclaration>[2][number];
+    const definitions = [stated("table export", "a", ["ids"]), stated("table-export export", "a", ["file"]), stated("table-export export", "b", ["report"])];
+    const names = (handlers: typeof definitions, command = "table-export export") => findOperandDeclaration(command, handlers, definitions)?.arguments.map(({ name }) => name);
+    // The flattened name of package a stands for its `table export`, but package b replaced that handler.
+    expect(names(definitions.slice(0, 2))).toEqual(["ids"]);
+    expect(names(definitions)).toEqual(["report"]);
+    expect(names([], "table export")).toEqual(["ids"]);
+    expect(names(definitions, "other")).toBeUndefined();
+  });
+
+  it("drops the holes of a sparse list before it is judged", () => {
+    const given: string[][] = [];
+    const args = new Array<string>(2);
+    args[1] = "week";
+    const input = readPackageActionInput({ action: "calendar", command: "calendar", declared: [], admitOperands: (list) => given.push([...list]), isOption: () => false, takesAnyOption: false, args: { args }, options: {} });
+    expect([given, input.operands]).toEqual([[["week"]], ["week"]]);
   });
 });

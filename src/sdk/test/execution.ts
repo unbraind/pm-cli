@@ -2797,6 +2797,15 @@ function buildLinkedTestCommandFailureResult(params: {
   };
 }
 
+/** The receipt of a name-filtered run with the number of tests that ran, and whether the filter selected none. */
+function countNameFilteredReceipt(
+  receipt: LinkedTestExecutionReceipt | undefined,
+  { linkedTest, execution }: { linkedTest: LinkedTest; execution: LinkedTestExecutionResult },
+): { receipt: LinkedTestExecutionReceipt | undefined; isEmpty: boolean } {
+  const count = receipt && countNameFilteredNodeTests(String(linkedTest.command), `${execution.stdout}\n${execution.stderr}`);
+  return receipt && count ? { receipt: { ...receipt, executed_tests: count.executed }, isEmpty: count.selected === 0 } : { receipt, isEmpty: false };
+}
+
 function buildLinkedTestPassedExecutionResult(params: {
   linkedTest: LinkedTest;
   executionContext: NonNullable<TestRunResult["execution_context"]>;
@@ -2824,8 +2833,10 @@ function buildLinkedTestPassedExecutionResult(params: {
       });
     }
   }
-  const count = nameFiltered && receipt ? countNameFilteredNodeTests(String(params.linkedTest.command), `${params.execution.stdout}\n${params.execution.stderr}`) : undefined;
-  if (count?.selected === 0) return buildLinkedTestEmptyRunResult({ ...params, emptyRunSignal: { code: "name_filter_matched_no_test" } });
+  const counted = nameFiltered ? countNameFilteredReceipt(receipt, params) : { receipt, isEmpty: false };
+  if (counted.isEmpty) {
+    return { ...buildLinkedTestEmptyRunResult({ ...params, emptyRunSignal: { code: "name_filter_matched_no_test" } }), execution_receipt: counted.receipt };
+  }
   const assertionFailures = evaluateLinkedTestAssertions(
     params.linkedTest,
     params.execution.stdout,
@@ -2843,7 +2854,7 @@ function buildLinkedTestPassedExecutionResult(params: {
     params.linkedTest,
     params.executionContext,
     params.execution,
-    receipt && count ? { ...receipt, executed_tests: count.executed } : receipt,
+    counted.receipt,
   );
 }
 

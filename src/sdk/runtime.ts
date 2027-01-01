@@ -3297,10 +3297,11 @@ async function dispatchActiveExtensionAction(
   // The last registration of a command is the one that runs and is published.
   const registration = active.registrations.commands.filter((entry) => normalizeCommandPath(entry.command) === commandPath).at(-1);
   const operands = findOperandDeclaration(commandPath, active.commands.handlers, active.registrations.commands);
+  // A call names its operands as the action publishes them; how many it may give is stated as on the command line.
   const input = readPackageActionInput({
     action,
     command: commandPath,
-    declared: operands?.arguments ?? [],
+    declared: registration?.arguments ?? [],
     admitOperands: (given) => refuseExtraOperands(operands, given),
     isOption: (name) => isDirectOptionName(name, flags, policy),
     takesAnyOption: flags.length === 0,
