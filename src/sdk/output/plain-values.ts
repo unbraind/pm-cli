@@ -36,16 +36,16 @@ export function assertItemWriteFields(fields: readonly string[]): void {
   });
 }
 
-/** The value at a dotted path of a result. */
+/** The value at a dotted path of a result. The declared rows of a result name only collections it holds. */
 function readPath(result: unknown, path: string): unknown {
-  return path.split(".").reduce<unknown>((value, key) => (isRecord(value) ? value[key] : undefined), result);
+  return path.split(".").reduce<unknown>((value, key) => (Object(value) as Record<string, unknown>)[key], result);
 }
 
 /** The rows of one declared collection: its entries, a single row of its own, or a map as `key` and `value`. */
 function readCollection(value: unknown): Record<string, unknown>[] {
   if (Array.isArray(value)) return value.map((entry) => (isRecord(entry) ? entry : { value: entry }));
-  if (!isRecord(value)) return [];
-  return typeof value.id === "string" ? [value] : Object.entries(value).map(([key, entry]) => ({ key, value: entry }));
+  const map = Object(value) as Record<string, unknown>;
+  return typeof map.id === "string" ? [map] : Object.entries(map).map(([key, entry]) => ({ key, value: entry }));
 }
 
 /** Whether a command reads just the fields it is asked for, and refuses a name it does not know itself. */
