@@ -82,7 +82,7 @@ import {
   normalizeDirectExtensionCommandOptions,
 } from "./extension/command-options.js";
 import { resolveDirectExtensionOptionPolicy } from "./extension/native-command-options.js";
-import { readPackageActionInput, refuseExtraOperands } from "./extension/action-operands.js";
+import { findOperandDeclaration, readPackageActionInput, refuseExtraOperands } from "./extension/action-operands.js";
 import { translateUnhandledHostFault } from "./environment/host-environment-errors.js";
 import {
   type ExtensionCommandOptions,
@@ -3296,11 +3296,12 @@ async function dispatchActiveExtensionAction(
   const policy = resolveDirectExtensionOptionPolicy(commandPath);
   // The last registration of a command is the one that runs and is published.
   const registration = active.registrations.commands.filter((entry) => normalizeCommandPath(entry.command) === commandPath).at(-1);
+  const operands = findOperandDeclaration(commandPath, active.commands.handlers, active.registrations.commands);
   const input = readPackageActionInput({
     action,
     command: commandPath,
-    declared: registration?.arguments ?? [],
-    admitOperands: (given) => refuseExtraOperands(registration, given),
+    declared: operands?.arguments ?? [],
+    admitOperands: (given) => refuseExtraOperands(operands, given),
     isOption: (name) => isDirectOptionName(name, flags, policy),
     takesAnyOption: flags.length === 0,
     args,

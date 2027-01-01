@@ -195,8 +195,8 @@ processes and sockets.
 An error that carries an exit code was judged by who threw it and stays as it is.
 So does one that the handler of a package throws: it is reported as the failure of
 that command, with the package and its own message, and is not captured as a defect
-of pm. The `recovery` of a refusal repeats what the caller typed, a tracker path
-included.
+of pm. On the command line the `recovery` of a refusal repeats what was typed, a
+tracker path included.
 
 Linked-test tracker seeding uses this boundary. A required sandbox copy that
 exceeds temporary-filesystem capacity fails with a stable recovery contract,

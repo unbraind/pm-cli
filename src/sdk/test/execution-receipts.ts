@@ -5,6 +5,7 @@
  * Explicit empty summaries remain authoritative; positive receipts retain the
  * output stream that supplied evidence for a filtered linked-test selection.
  */
+import path from "node:path";
 import { renderPmCommand } from "../command-line.js";
 
 const EMPTY_LINKED_TEST_RUN_PATTERNS: Array<{ code: string; regex: RegExp }> = [
@@ -67,10 +68,10 @@ const NAME_PATTERN_OPTION = "--test-name-pattern";
 const SCRIPT_PATH = /\.[cm]?[jt]sx?$/u;
 
 /** Node options that take the next word as their value, which is then no test file. */
-const NODE_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "--test-global-setup", "--test-reporter", "--test-skip-pattern"]);
+const NODE_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "--test-coverage-exclude", "--test-coverage-include", "--test-global-setup", "--test-reporter", "--test-reporter-destination", "--test-skip-pattern"]);
 
-/** How Node's runner names the files it looks for itself. */
-const DISCOVERED_TEST_FILE = /(?:^|\/)(?:test\/(?:.*\/)?[^/]+|test|test-[^/]+|[^/]+[._-]test)\.[cm]?[jt]s$/u;
+/** How test files are named: as Node's runner looks for them itself, and with `.spec` as globs often do. */
+const TEST_FILE_NAME = /(?:^|\/)(?:test\/(?:.*\/)?[^/]+|test|test-[^/]+|[^/]+[._-](?:test|spec))\.[cm]?[jt]sx?$/u;
 
 /** The commands of a command line, each as its words without quotes: enough to read the arguments of a runner, never to run anything. */
 function splitCommandWords(command: string): string[][] {
@@ -82,8 +83,12 @@ function splitCommandWords(command: string): string[][] {
   return commands;
 }
 
-/** A name pattern as Node reads it: `/source/flags`, or the source alone. None for one Node refuses. */
+/**
+ * A name pattern as Node reads it: `/source/flags`, or the source alone. None for one Node refuses. A word the
+ * shell fills in first says nothing about a name, so it is taken to match each.
+ */
 function readNamePattern(source: string): RegExp[] {
+  if (/`|\$[\w{(]|%\w+%/u.test(source)) return [/(?:)/u];
   const literal = /^\/(.*)\/([a-z]*)$/su.exec(source);
   try {
     // A global or sticky pattern remembers where it matched last, which would skip every second name.
@@ -99,6 +104,8 @@ interface NameFilteredRun {
   patterns: RegExp[];
   /** Scripts it names, and words the shell or the runner expands to some. */
   files: string[];
+  /** Whether the command also runs tests without a name filter, whose tests the report does not tell apart. */
+  isMixed: boolean;
 }
 
 /** Whether the shell or the runner replaces a word by the files that fit it. */
@@ -109,7 +116,7 @@ const namesFile = (word: string): boolean => !word.startsWith("-") && (SCRIPT_PA
 
 /** Read the name-filtered runs of a command, one a shell runs for it (`sh -c '…'`) included. */
 function readNameFilteredRun(command: string): NameFilteredRun {
-  const run: NameFilteredRun = { patterns: [], files: [] };
+  const run: NameFilteredRun = { patterns: [], files: [], isMixed: false };
   for (const words of splitCommandWords(command)) {
     const files: string[] = [];
     const known = run.patterns.length;
@@ -121,25 +128,48 @@ function readNameFilteredRun(command: string): NameFilteredRun {
         const nested = readNameFilteredRun(word);
         run.patterns.push(...nested.patterns);
         run.files.push(...nested.files);
+        run.isMixed ||= nested.isMixed;
       } else if (!NODE_VALUE_OPTIONS.has(previous) && namesFile(word)) files.push(word);
       previous = word;
     }
     // A command without a name filter of its own runs other files.
     if (run.patterns.length > known) run.files.push(...files);
+    else run.isMixed ||= words.includes("--test");
   }
   return run;
 }
 
-/** Names of the passed entries without children on the top level of Node's spec and TAP reports. */
-function readPassedLeafEntries(output: string): string[] {
-  const parents = new Set(Array.from(output.matchAll(/^▶ (.+?)(?: \(\d[\d.]*ms\))?\r?$/gmu), (match) => match[1]!));
-  const spec = Array.from(output.matchAll(/^✔ (.+) \(\d[\d.]*ms\)\r?$/gmu), (match) => match[1]!).filter((name) => !parents.has(name));
-  // A child stands between the two lines of its parent, so that they follow each other only for a leaf.
-  const tap = Array.from(output.matchAll(/^# Subtest: (.+)\r?\nok \d+ - (.+)\r?$/gmu)).filter((match) => match[1] === match[2]).map((match) => match[1]!.replace(/\\([#\\])/gu, "$1"));
-  return [...spec, ...tap];
+/** One of the two reports of Node's runner that give a summary. */
+interface NodeReport {
+  /** Mark in front of each line of the summary. */
+  mark: string;
+  /** Names of the passed entries without children on the top level. */
+  readLeafEntries: (output: string) => string[];
 }
 
-const comparablePath = (value: string): string => value.replaceAll("\\", "/").replace(/^\.\//u, "");
+const NODE_REPORTS: readonly NodeReport[] = [
+  {
+    mark: "ℹ",
+    readLeafEntries: (output) => {
+      const parents = new Set(Array.from(output.matchAll(/^▶ (.+?)(?: \(\d[\d.]*ms\))?\r?$/gmu), (match) => match[1]!));
+      // A file can leave its last line open, and the runner goes on behind it. Entries below a parent are indented.
+      return Array.from(output.matchAll(/^(?:\S.*)?✔ (.+) \(\d[\d.]*ms\)\r?$/gmu), (match) => match[1]!).filter((name) => !parents.has(name));
+    },
+  },
+  {
+    mark: "#",
+    // A child stands between the two lines of its parent, so that they follow each other only for a leaf.
+    readLeafEntries: (output) => Array.from(output.matchAll(/^# Subtest: (.+)\r?\nok \d+ - (.+)\r?$/gmu)).filter((match) => match[1] === match[2]).map((match) => match[1]!.replace(/\\([#\\])/gu, "$1")),
+  },
+];
+
+/** Add up a number of the summary over every run in the output; undefined when no run states it. */
+function sumSummary(output: string, mark: string, label: string): number | undefined {
+  const counts = Array.from(output.matchAll(new RegExp(`^\\s*${mark}\\s*${label}\\s+(\\d+)\\s*$`, "gmu")), (match) => Number(match[1]));
+  return counts.length === 0 ? undefined : counts.reduce((sum, count) => sum + count, 0);
+}
+
+const comparablePath = (value: string): string => path.posix.normalize(value.replaceAll("\\", "/"));
 
 /**
  * Whether the runner ran a path as a test file: the command names it, or the command leaves the
@@ -149,7 +179,7 @@ const comparablePath = (value: string): string => value.replaceAll("\\", "/").re
 function isRunnerFile(name: string, files: readonly string[]): boolean {
   const target = comparablePath(name);
   if (files.some((file) => comparablePath(file) === target)) return true;
-  return (files.length === 0 || files.some(isExpanded)) && DISCOVERED_TEST_FILE.test(target);
+  return (files.length === 0 || files.some(isExpanded)) && TEST_FILE_NAME.test(target);
 }
 
 /** Tests a name filter selected, and those of them that ran. */
@@ -165,19 +195,22 @@ export interface NameFilteredTestCount {
  * which nothing matched it reports the file itself as one passed test. An entry is such a
  * file when it is a script path and either the runner ran that path, or the filter does
  * not match it, which a selected test always does. Undefined without a name pattern or a
- * summary of Node.
+ * summary of Node, and when the command also runs tests without a filter.
  */
 export function countNameFilteredNodeTests(command: string, output: string): NameFilteredTestCount | undefined {
-  const { patterns, files } = readNameFilteredRun(command);
-  const sumOf = (label: string): number[] => Array.from(output.matchAll(new RegExp(`^\\s*(?:#|ℹ)\\s*${label}\\s+(\\d+)\\s*$`, "gmu")), (match) => Number(match[1]));
-  const totals = sumOf("tests");
-  if (patterns.length === 0 || totals.length === 0) return undefined;
-  const entries = readPassedLeafEntries(output);
-  const unmatched = entries.filter((name) => SCRIPT_PATH.test(name) && (isRunnerFile(name, files) || !patterns.some((pattern) => pattern.test(name))));
-  const add = (sum: number, count: number): number => sum + count;
-  // A test can print lines of a runner it started itself. One that ran is never taken for none.
-  const selected = Math.max(entries.length > unmatched.length ? 1 : 0, totals.reduce(add, 0) - unmatched.length);
-  return { selected, executed: Math.max(0, selected - sumOf("skipped").reduce(add, 0)) };
+  const { patterns, files, isMixed } = readNameFilteredRun(command);
+  if (patterns.length === 0 || isMixed) return undefined;
+  const counts = NODE_REPORTS.flatMap(({ mark, readLeafEntries }): NameFilteredTestCount[] => {
+    const total = sumSummary(output, mark, "tests");
+    if (total === undefined) return [];
+    const entries = readLeafEntries(output);
+    const unmatched = entries.filter((name) => SCRIPT_PATH.test(name) && (isRunnerFile(name, files) || !patterns.some((pattern) => pattern.test(name))));
+    // A test can print lines of a runner it started itself. One that ran is never taken for none.
+    const selected = Math.max(entries.length > unmatched.length ? 1 : 0, total - unmatched.length);
+    return [{ selected, executed: Math.max(0, selected - (sumSummary(output, mark, "skipped") ?? 0)) }];
+  });
+  // Two reporters give the same run twice.
+  return counts.sort((left, right) => right.selected - left.selected)[0];
 }
 
 /** Detect explicit empty-run summaries even when another output line reports a positive count. */

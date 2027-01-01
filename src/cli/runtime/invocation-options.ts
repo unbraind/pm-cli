@@ -41,7 +41,7 @@ import {
   orderArgvRepeatableSwitchOccurrences,
   validateLooseCommandOptionsWithFlagDefinitions
 } from "../../sdk/extension/command-options.js";
-import { refuseOperandsBeyondDeclaration, renderOperandUsage } from "../../sdk/extension/action-operands.js";
+import { refuseExtraOperands, renderOperandUsage } from "../../sdk/extension/action-operands.js";
 import {
   getCommandPath,
   setResolvedGlobalOptions
@@ -568,7 +568,7 @@ function validateDynamicExtensionCommandInvocation(
     return;
   }
   requireDeclaredOperands(descriptor, args);
-  refuseOperandsBeyondDeclaration({ ...descriptor, arguments: dynamicCommandArguments(descriptor) }, args);
+  refuseExtraOperands(descriptor, args);
   validateDynamicExtensionCommandOptions(descriptor, options, extensionFlagDefinitions);
 }
 

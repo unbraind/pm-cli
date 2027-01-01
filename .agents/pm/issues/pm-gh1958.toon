@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[6]: agent-ux,"area:cli","area:sdk",extensions,"gh:1958",validation
 created_at: "2027-01-01T06:32:53.577Z"
-updated_at: "2027-01-01T07:41:10.383Z"
+updated_at: "2027-01-01T08:00:12.620Z"
 closed_at: "2027-01-01T07:41:10.347Z"
 completed_at: "2027-01-01T07:41:10.347Z"
 author: "harness:claude-code"
@@ -26,8 +26,9 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-4of199,related,"2027-01-01T06:32:53.577Z","harness:claude-code","cli:create:dep",detected
   pm-gh1957,related,"2027-01-01T06:32:53.577Z","harness:claude-code","cli:create:dep",detected
   pm-nt1y,recurs_from,"2027-01-01T06:32:53.577Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2027-01-01T07:23:39.871Z","harness:claude-code","An independent review found that two stacked helpers counted operands differently from the command line. One reader replaces them (readLooseOperands): it reads the value contract of each declared flag, takes everything behind `--` as operands, counts no blank value, and is used for commands, importers, exporters and overrides of core commands on every transport. The command line finds the `--` in the tokens of the outermost parser, because Commander takes it out there.\n\nThe count of the published packages behind the rule (37 packages, 466 commands): 252 with a fixed declaration, 30 that state an empty one, 11 variadic, 173 without one. No handler with a fixed declaration reads past it.\n"
+  "2027-01-01T08:00:00.084Z","harness:claude-code","Third review and the pull request bots: what the check may do at most is now a rule. It counts the values in front of the first option left in the arguments and those behind `--`, so a valid call is never refused; a value that an unknown option may own is handed over as before. A flattened name such as `table-export export` keeps the declaration of the command it stands for on every transport. The linked spec drives the command line, PmClient, MCP and the test harness.\n"
 files[14]{path,scope}:
   packages/pm-calendar/extensions/calendar/index.ts,project
   src/cli/extension-command-help.ts,project
@@ -45,13 +46,25 @@ files[14]{path,scope}:
   tests/unit/cli/runtime/extension-command-refusals.spec.ts,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts,project,240,"harness:claude-code","2027-01-01T06:46:06.629Z",local_mutation,fix/one-run-handlers-executed-tests-host-faults
-test_runs[1]:
+test_runs[2]:
   - run_id: test-local-myconq3f-u9p3f1
     kind: test
     status: passed
     started_at: "2027-01-01T07:40:11.733Z"
     finished_at: "2027-01-01T07:40:21.339Z"
     recorded_at: "2027-01-01T07:40:21.339Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts,schema,schema,source,local_source_ref
+  - run_id: test-local-mycpd9a9-bjg0ao
+    kind: test
+    status: passed
+    started_at: "2027-01-01T08:00:02.711Z"
+    finished_at: "2027-01-01T08:00:12.609Z"
+    recorded_at: "2027-01-01T08:00:12.609Z"
     passed: 1
     failed: 0
     skipped: 0

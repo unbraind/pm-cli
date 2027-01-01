@@ -141,6 +141,9 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     ["node --test --test-name-pattern=parse test/parse.test.js", ["test/parse.test.js"], 0],
     ["node --test --test-name-pattern=parse 'test/**/*.test.{js,mjs}'", ["test/unit/parse.test.js"], 0],
     ["node --test --test-name-pattern=parse \"$PWD/test/parse.mjs\"", ["/work/test/parse.mjs"], 0],
+    ["node --test --test-name-pattern=parse test//sub/../parse.js", ["test/parse.js"], 0],
+    ["node --test --test-name-pattern=parse 'specs/*.spec.mjs'", ["specs/parse.spec.mjs"], 0],
+    ["node --test --test-reporter-destination report.js --test-coverage-include src/parse.js --test-name-pattern=parse", ["test/parse.test.js"], 0],
     ["node --test --test-coverage-exclude 'vendor/**' --test-name-pattern=parse", ["test/parse.test.js"], 0],
     ["node --test --test-name-pattern=parse /work/test/*.js", ["/work/test/parse.js"], 0],
     ["node --test --test-name-pattern=parse", ["test/parse.test.js", "src/parse-test.mjs", "test/deep/parse.cts", "test-parse.js"], 0],
@@ -156,6 +159,10 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     ["node --test --test-name-pattern=fixture '**/*.test.{js,mjs}'", ["fixtures/a.js"], 1],
     ["node --test --test-name-pattern=fixture test/run.test.js", ["test/fixtures/a.js"], 1],
     ["node --test --test-name-pattern=/fixture/g", ["fixtures/a.js", "fixtures/b.js", "fixtures/c.js"], 3],
+    // What the shell fills in cannot prove that a name does not match.
+    ["node --test --test-name-pattern=\"$CASE\" test/paths.test.mjs", ["fixtures/y.js"], 1],
+    ["node --test --test-name-pattern=\"$CASE\" test/paths.test.mjs", ["test/paths.test.mjs"], 0],
+    ["node --test --test-name-pattern='^fixtures/y.js$' test/paths.test.mjs", ["fixtures/y.js"], 1],
     ["node --test --test-name-pattern=/NEVER/i", ["never", "test/b.test.cjs"], 1],
     ["node --test --test-name-pattern=never --test-name-pattern=adds", ["adds numbers", "test/b.test.tsx"], 1],
   ])("%s", (command, names, expected) => {
@@ -176,6 +183,20 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
 
   it("never takes a test that prints the lines of another runner for none", () => {
     expect(selected("node --test --test-name-pattern=adds a.test.js", spec(["inner.test.js", "adds numbers"], 1))).toBe(1);
+  });
+
+  it("counts one run that two reporters write once", () => {
+    const command = "node --test --test-name-pattern=adds a.test.js b.test.js";
+    expect(selected(command, `${spec(["adds numbers", "b.test.js"])}${tap(["adds numbers", "b.test.js"])}`)).toBe(1);
+  });
+
+  it("does not count where tests without a filter run as well", () => {
+    expect(selected("node --test --test-name-pattern=adds a.test.js && node --test b.test.js", spec(["adds numbers", "other"]))).toBeUndefined();
+    expect(selected("sh -c 'node --test --test-name-pattern=adds a.test.js; node --test b.test.js'", spec(["adds numbers", "other"]))).toBeUndefined();
+  });
+
+  it("finds a file behind a line that another file left open", () => {
+    expect(selected("node --test --test-name-pattern=missing test/a.test.js", "loading fixtures...✔ test/a.test.js (25ms)\nℹ tests 1\n")).toBe(0);
   });
 
   it("leaves skipped tests out of those that ran", () => {

@@ -62,9 +62,9 @@ An extra value is refused with `too_many_arguments` and exit code `2`; the messa
 names it, the usage and your `failure_hints`. Without a declaration the handler gets
 everything in `context.args` and has to refuse what it does not expect, so declare
 `arguments: []` for a command that takes none. The check counts only what can be
-nothing but an operand: the values in front of the first option it does not know, blank
-ones left out. What stands behind such an option may belong to it, so it is handed over
-unjudged; a program puts options into `options`, not into `args`. The check applies to a
+nothing but an operand: the values in front of the first option it does not know and
+those behind `--`, blank ones left out. What else stands behind such an option may belong
+to it, so it is handed over unjudged; a program puts options into `options`, not into `args`. The check applies to a
 handler that overrides a core command as well. Importers and exporters take one
 optional `file` unless they declare something else. A host that dispatches package
 commands itself applies the same rule with `refuseExtraOperands` of the SDK.

@@ -149,7 +149,6 @@ import {
   type ExtensionCommandHelpDescriptor,
   applyDynamicExtensionArguments,
   applyDynamicExtensionFlagOptions,
-  buildCanonicalExtensionAliases,
   buildDynamicExtensionCommandMetadataHelp,
   buildExtensionInheritedFlagHelp,
   isExtensionCreatedCommand,
@@ -170,7 +169,7 @@ import {
   type LooseOptionRefusalListing,
   stripLooseCommandOptionTokens
 } from "../sdk/extension/command-options.js";
-import { refuseExtraOperands } from "../sdk/extension/action-operands.js";
+import { buildCanonicalExtensionAliases, refuseExtraOperands } from "../sdk/extension/action-operands.js";
 import { translateUnhandledHostFault } from "../sdk/environment/host-environment-errors.js";
 import { loadExtensionRecoveryFailures,loadUnknownCommandRecoveryFailures } from "./extension-recovery.js";
 import {

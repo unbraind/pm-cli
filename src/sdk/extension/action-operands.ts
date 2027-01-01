@@ -8,7 +8,7 @@
 import { renderPmCommand } from "../../core/shared/command-line.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
-import type { ExtensionCommandArgumentDefinition } from "../../core/extensions/extension-types.js";
+import type { ExtensionCommandArgumentDefinition, RegisteredExtensionCommandDefinition } from "../../core/extensions/extension-types.js";
 
 /** Names of an action call that pm takes out of it before a command gets its options, without case and separators. */
 const HOST_PARAMETERS: ReadonlySet<string> = new Set(["action", "args", "author", "cwd", "expecthash", "force", "fullchangedfields", "idonly", "inputresponses", "noextensions", "options", "path", "requeststate", "tokenaccounting"]);
@@ -55,7 +55,7 @@ export function renderOperandUsage(declaration: OperandDeclaration): string {
 }
 
 /** Refuse operands a package command has no place for, naming them and the usage. A blank one, as an unset shell variable leaves it, says nothing. */
-export function refuseOperandsBeyondDeclaration(declaration: OperandDeclaration, operands: readonly string[]): void {
+function refuseOperandsBeyondDeclaration(declaration: OperandDeclaration, operands: readonly string[]): void {
   if (declaration.arguments.some(({ variadic }) => variadic === true)) return;
   const extra = operands.filter((value) => value.trim().length > 0).slice(declaration.arguments.length);
   if (extra.length === 0) return;
@@ -69,14 +69,43 @@ export function refuseOperandsBeyondDeclaration(declaration: OperandDeclaration,
 }
 
 /**
- * The arguments that can be nothing but operands: those in front of the first option. An
- * option left in the arguments is one pm does not know, so each word behind it may belong
- * to it. A number below zero is no option, and behind a leading `--` everything is an operand.
+ * The arguments that can be nothing but operands: those in front of the first option, and
+ * everything behind `--`. An option left in the arguments is one pm does not know, so each
+ * word behind it may belong to it. A number below zero is no option.
  */
 function certainOperands(args: readonly string[]): readonly string[] {
-  const option = args.findIndex((value) => /^-(?!$|\.?\d)/u.test(value));
-  if (option < 0) return args;
-  return args[option] === "--" ? [...args.slice(0, option), ...args.slice(option + 1)] : args.slice(0, option);
+  const terminator = args.indexOf("--");
+  const typed = terminator < 0 ? args : args.slice(0, terminator);
+  const option = typed.findIndex((value) => /^-(?!$|\.?\d)/u.test(value));
+  return [...(option < 0 ? typed : typed.slice(0, option)), ...(terminator < 0 ? [] : args.slice(terminator + 1))];
+}
+
+type OwnedCommand = Pick<RegisteredExtensionCommandDefinition, "command" | "layer" | "name">;
+
+const commandPathOf = (command: string): string => command.trim().toLowerCase().split(/\s+/u).join(" ");
+
+/**
+ * The flattened names of package commands, each with the command it stands for: `csv-export export`
+ * is `csv export` where one package registers both.
+ */
+export function buildCanonicalExtensionAliases(handlers: readonly OwnedCommand[], definitions: readonly OwnedCommand[]): Map<string, string> {
+  const aliases = new Map<string, string>();
+  for (const handler of handlers) {
+    const alias = commandPathOf(handler.command);
+    const canonical = definitions.find((definition) => {
+      const [root, ...rest] = commandPathOf(definition.command).split(" ");
+      return definition.layer === handler.layer && definition.name === handler.name && [`${root}-${rest.at(-1) ?? root}`, ...rest].join(" ") === alias;
+    });
+    if (canonical) aliases.set(alias, commandPathOf(canonical.command));
+  }
+  return aliases;
+}
+
+/** The registration that states the operands of a command, for a flattened name that of the command it stands for. The last one counts. */
+export function findOperandDeclaration(command: string, handlers: readonly OwnedCommand[], definitions: readonly RegisteredExtensionCommandDefinition[]): RegisteredExtensionCommandDefinition | undefined {
+  const path = commandPathOf(command);
+  const stated = buildCanonicalExtensionAliases(handlers, definitions).get(path) ?? path;
+  return definitions.filter((definition) => commandPathOf(definition.command) === stated).at(-1);
 }
 
 /**

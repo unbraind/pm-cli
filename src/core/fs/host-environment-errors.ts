@@ -189,7 +189,7 @@ export function translateHostEnvironmentFault(
 
 /** System calls behind Node's filesystem functions. A process or a socket that was refused is no fault of a file. */
 const FILESYSTEM_CALLS: ReadonlySet<string> = new Set([
-  "access", "chdir", "chmod", "chown", "close", "copyfile", "cp", "fchmod", "fdatasync", "fstat", "fsync", "ftruncate", "futime", "lchown", "link", "lstat", "mkdir", "mkdtemp", "open",
+  "access", "chdir", "chmod", "chown", "close", "copyfile", "cp", "fchmod", "fdatasync", "fstat", "fsync", "ftruncate", "futime", "lchown", "link", "lstat", "lutime", "mkdir", "mkdtemp", "open",
   "opendir", "read", "readlink", "realpath", "rename", "rm", "rmdir", "scandir", "stat", "statfs", "symlink", "truncate", "unlink", "utime", "write",
 ]);
 
@@ -201,7 +201,7 @@ const TRACKER_PARTS: ReadonlyMap<string, string> = new Map([
 
 /** Name the part of a tracker a path lies in, without the path itself; undefined outside of a tracker. */
 function describeTrackerPart(target: unknown): string | undefined {
-  const inside = typeof target === "string" ? /^.*[\\/]\.agents[\\/]pm(?:[\\/]([^\\/]+))?/su.exec(target) : null;
+  const inside = typeof target === "string" ? /^.*[\\/]\.agents[\\/]pm(?:$|[\\/]([^\\/]*))/su.exec(target) : null;
   return inside === null ? undefined : `${TRACKER_PARTS.get(inside[1] ?? "") ?? "in a folder"} of the tracker`;
 }
 

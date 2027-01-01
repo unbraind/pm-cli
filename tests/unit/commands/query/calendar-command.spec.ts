@@ -210,7 +210,7 @@ describe("calendar command module", () => {
       // pm refuses what the command does not declare before its handler runs, with the hint of the package (pm-gh1958).
       expect(JSON.parse(repeatedViews.stderr)).toMatchObject({
         code: "too_many_arguments",
-        detail: "Too many arguments for extension command 'calendar': day. Usage: pm calendar [view] Use one view, agenda, day, week or month, and give a date with --date.",
+        detail: "Too many arguments for extension command 'calendar': day. Usage: pm calendar [view] Use one view: agenda, day, week or month. A day other than today goes into --date.",
       });
 
       const help = context.runCli(["calendar", "--help"]);

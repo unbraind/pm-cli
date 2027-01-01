@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: "area:cli","area:sdk",exit-codes,extensions
 created_at: "2027-01-01T06:35:50.179Z"
-updated_at: "2027-01-01T07:41:11.868Z"
+updated_at: "2027-01-01T08:00:01.948Z"
 closed_at: "2027-01-01T07:41:11.841Z"
 completed_at: "2027-01-01T07:41:11.841Z"
 author: "harness:claude-code"
@@ -25,8 +25,11 @@ component: extensions
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1957,discovered_from,"2027-01-01T06:35:50.179Z","harness:claude-code","cli:create:dep",detected
   pm-ye9v2t,recurs_from,"2027-01-01T06:35:50.179Z","harness:claude-code","cli:create:dep",detected
-files[2]{path,scope}:
+comments[1]{created_at,author,text}:
+  "2027-01-01T08:00:00.669Z","harness:claude-code","An exporter that writes its own output returns its result inside an envelope that keeps pm from printing it. The exit code in there was lost as well; the linked spec covers importers and such exporters too.\n"
+files[3]{path,scope}:
   src/cli/main.ts,project
+  src/core/extensions/extension-hook-runtime.ts,project
   tests/integration/extensions/package-command-single-run.integration.spec.ts,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts,project,240,"harness:claude-code","2027-01-01T06:46:10.128Z",local_mutation,fix/one-run-handlers-executed-tests-host-faults

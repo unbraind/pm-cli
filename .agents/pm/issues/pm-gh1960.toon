@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[4]: agent-ux,evidence-integrity,"gh:1960",linked-tests
 created_at: "2027-01-01T06:32:55.385Z"
-updated_at: "2027-01-01T07:41:13.278Z"
+updated_at: "2027-01-01T08:00:22.754Z"
 closed_at: "2027-01-01T07:41:13.251Z"
 completed_at: "2027-01-01T07:41:13.251Z"
 author: "harness:claude-code"
@@ -24,8 +24,9 @@ affected_version: 2026.12.31
 component: linked-tests
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-ntnv4k,recurs_from,"2027-01-01T06:32:55.385Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2027-01-01T07:23:40.436Z","harness:claude-code","The review found names that fit the filter although they are files, as in `--test-name-pattern=parse` over test/parse.test.js. A script path now counts as a file when the runner ran it: the command names it, a glob of the command fits it, or Node finds it by its name. Both output streams and a command inside `sh -c` are read. Skipped tests keep a run from being empty but are not counted as executed, so evidence of skipped tests alone shows executed_tests 0.\n"
+  "2027-01-01T08:00:01.297Z","harness:claude-code","Limits of reading a text report, settled in review: a test that carries exactly the name of its own file is taken for the file, and a command that also runs tests without a filter gets no count, because the report does not tell its runs apart. A name pattern the shell fills in proves nothing about a name, so it never turns a run into an empty one.\n"
 files[4]{path,scope}:
   src/sdk/test/execution-receipts.ts,project
   src/sdk/test/execution.ts,project
@@ -33,13 +34,25 @@ files[4]{path,scope}:
   tests/unit/sdk/test/execution-receipts.spec.ts,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/sdk/test/execution-receipts.spec.ts tests/integration/test-execution/linked-test-name-filter.integration.spec.ts,project,240,"harness:claude-code","2027-01-01T06:46:13.173Z",local_mutation,fix/one-run-handlers-executed-tests-host-faults
-test_runs[1]:
+test_runs[2]:
   - run_id: test-local-myconfzv-vcuadi
     kind: test
     status: passed
     started_at: "2027-01-01T07:39:40.853Z"
     finished_at: "2027-01-01T07:40:08.251Z"
     recorded_at: "2027-01-01T07:40:08.251Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/sdk/test/execution-receipts.spec.ts tests/integration/test-execution/linked-test-name-filter.integration.spec.ts,schema,schema,source,local_source_ref
+  - run_id: test-local-mycpdh3r-fn1394
+    kind: test
+    status: passed
+    started_at: "2027-01-01T08:00:02.674Z"
+    finished_at: "2027-01-01T08:00:22.743Z"
+    recorded_at: "2027-01-01T08:00:22.743Z"
     passed: 1
     failed: 0
     skipped: 0

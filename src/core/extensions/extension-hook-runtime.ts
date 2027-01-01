@@ -44,6 +44,7 @@ import type {
   RendererOverrideContext,
   RendererOverrideResult,
 } from "./extension-types.js";
+import { isHostOutputSuppressed } from "../output/output-control.js";
 import { stableValueEquals } from "../shared/serialization.js";
 import { EXIT_CODE } from "../shared/constants.js";
 import { PmCliError } from "../shared/errors.js";
@@ -421,15 +422,17 @@ export async function runCommandHandler(
       pm_root_rel: context.pm_root_rel,
       ...(context.sdk === undefined ? {} : { sdk: context.sdk }),
     });
+    // A command that wrote its own output reports its outcome inside the envelope that says so.
+    const outcome = isHostOutputSuppressed(result) ? result.result : result;
     return {
       handled: true,
       result,
       warnings: [],
       ...Object.fromEntries(
         [
-          ["exitCode", readHandlerResultExitCode(result)],
-          ["errorCode", readHandlerStringField(result, "code")],
-          ["remediation", readHandlerStringField(result, "remediation")],
+          ["exitCode", readHandlerResultExitCode(outcome)],
+          ["errorCode", readHandlerStringField(outcome, "code")],
+          ["remediation", readHandlerStringField(outcome, "remediation")],
         ].filter((entry) => entry[1] !== undefined),
       ),
     };

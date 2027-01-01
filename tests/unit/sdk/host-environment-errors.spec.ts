@@ -119,6 +119,7 @@ describe("a host fault that leaves pm unhandled (pm-host-faults-at-the-boundary)
     ["/home/me/app/.agents/pm/customers/pm-1.toon", "in a folder of the tracker "],
     ["/home/me/app/.agents/pm", "in a folder of the tracker "],
     ["/home/me/elsewhere/file", ""],
+    ["/home/me/app/.agents/pm-backup/history/a", ""],
     [undefined, ""],
   ])("names the part of the tracker for %s and nothing else of the path", (target, location) => {
     const raw = fault({ path: target });

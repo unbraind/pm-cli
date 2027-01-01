@@ -86,7 +86,8 @@ describe("pm-gh1958 operands of a package command", () => {
     ["a number below zero", ["a", "-30"], "-30"],
     ["a fraction below zero", ["a", "-.5"], "-.5"],
     ["a lone dash", ["a", "-"], "-"],
-    ["what stands behind a leading terminator", ["a", "--", "--depth"], "--depth"],
+    ["what stands behind a terminator", ["a", "--", "--depth"], "--depth"],
+    ["what stands behind a terminator after an option", ["--color", "blue", "--", "a", "-b"], "-b"],
     ["what stands in front of an option", ["a", "b", "--depth", "2"], "b"],
   ])("counts %s", (_kind, args, extra) => {
     expect(caught(() => refuseExtraOperands(declaration(["from"]), args)).message).toContain(`'demo run': ${extra}. Usage`);

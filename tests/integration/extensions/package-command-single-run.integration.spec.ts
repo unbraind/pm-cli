@@ -6,6 +6,7 @@
 import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { handleRequest } from "../../../src/mcp/server.js";
 import { PmClient } from "../../../src/sdk/index.js";
 import { runRegisteredCommandForTest, activateExtensionForTest } from "../../../src/sdk/testing.js";
 import { writeTestExtension } from "../../helpers/extensions.js";
@@ -29,6 +30,10 @@ export function activate(api) {
   register("rest", (context) => ({ args: context.args }), { arguments: [{ name: "first", required: true }, { name: "more", variadic: true }] });
   register("flagged", (context) => ({ args: context.args, depth: context.options.depth }), { arguments: [{ name: "first" }], flags: [{ long: "--depth", value_type: "number", value_name: "n", description: "Depth" }] });
   for (const code of [1, 9, 255]) register("exit-" + code, () => ({ ok: false, exit_code: code }));
+  api.registerImporter("leave", async () => ({ ok: false, exit_code: 9 }));
+  api.registerExporter("leave", async () => ({ ok: false, exit_code: 9 }), { output: { channel: "stdout" } });
+  api.registerCommand({ name: "table export", description: "Takes many", arguments: [{ name: "ids", variadic: true }], run: (context) => ({ args: context.args }) });
+  api.registerExporter("table-export", async (context) => ({ args: context.args }));
   api.registerImporter("once", async (context) => { appendFileSync(path.join(context.pm_root, "runs.log"), "import\\n"); throw new Error("import failed"); });
   api.registerExporter("once", async (context) => { appendFileSync(path.join(context.pm_root, "runs.log"), "export\\n"); throw new Error("export failed"); });
   api.registerCommand({ name: "search", description: "Narrows a core command", arguments: [{ name: "query" }], run: (context) => ({ args: context.args }) });
@@ -65,6 +70,8 @@ describe("a package command on the command line", () => {
         ["once rejected", 1, "fetch failed"],
         ["once text", 1, "no error object"],
         ["once coded", 4, "refused"],
+        // A fault of the host inside a handler stays the failure of its command, in the words of the package.
+        ["once disk", 1, "no space left on device"],
         ["once import", 1, "import failed"],
         ["once export", 1, "export failed"],
       ] as const) {
@@ -128,6 +135,8 @@ describe("a package command on the command line", () => {
       for (const code of [1, 9, 255]) {
         for (const format of [[], ["--json"], ["--quiet"]]) expect(context.runCli(["once", `exit-${code}`, ...format]).code).toBe(code);
       }
+      // An exporter that writes its own output reports the code as well.
+      for (const adapter of ["import", "export"]) for (const format of [[], ["--json"], ["--quiet"]]) expect(context.runCli(["leave", adapter, ...format]).code).toBe(9);
     });
   });
 });
@@ -143,6 +152,24 @@ describe("a package command from a program", () => {
       await expect(client.run("once free", { args: ["a", "b"] })).resolves.toMatchObject({ args: ["a", "b"] });
       expect(runs()).toBe(2);
       await expect(client.run("once plain", {})).rejects.toThrow("first failure");
+      expect(runs()).toBe(1);
+    });
+  });
+
+  it("keeps the arguments of the command a flattened name stands for", async () => {
+    await withPackage(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, cwd: context.tempRoot });
+      expect(JSON.parse(context.runCli(["--json", "table-export", "export", "a", "b"]).stdout)).toMatchObject({ args: ["a", "b"] });
+      await expect(client.run("table-export export", { args: ["a", "b"] })).resolves.toMatchObject({ args: ["a", "b"] });
+    });
+  });
+
+  it("is refused over MCP with the same code", async () => {
+    await withPackage(async (context, runs) => {
+      const call = (args: string[]) => handleRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "pm_run", arguments: { action: "once-one", path: context.pmPath, options: { args } } } } as never);
+      await expect(call(["a", "b"])).rejects.toMatchObject({ code: "too_many_arguments", exitCode: 2 });
+      expect(runs()).toBe(0);
+      await expect(call(["a"])).resolves.toMatchObject({ structuredContent: { result: { args: ["a"] } } });
       expect(runs()).toBe(1);
     });
   });
