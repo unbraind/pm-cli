@@ -203,6 +203,8 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
 
   it("tells a test file with a blank in its name from a command, and a file that runs its own tests from a filtered run", () => {
     expect(selected('node --test --test-name-pattern=fixture "my tests/cli--test.test.mjs"', spec(["test/fixture.js"]))).toBe(1);
+    expect(selected('node --test --test-name-pattern=fixture "my --test.test.mjs"', spec(["test/fixture.js"]))).toBe(1);
+    for (const skip of ["--test-skip-pattern='skip --test'", "--test-skip-pattern 'skip --test'"]) expect(selected(`node --test --test-name-pattern=missing ${skip} a.test.mjs`, spec(["a.test.mjs"])), skip).toBe(0);
     expect(selected('echo "$(node --test --test-name-pattern=report a.mjs)" && node --test --test-name-pattern=missing b.mjs >/dev/null', spec(["report.js"]))).toBeUndefined();
     // Without `--test` a file can run its tests itself, and this reporter prints no summary of them.
     expect(selected("node --test --test-name-pattern=missing a.mjs && node --test-reporter=dot b.test.mjs", spec(["a.mjs"]))).toBeUndefined();

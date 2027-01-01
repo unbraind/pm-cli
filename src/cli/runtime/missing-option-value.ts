@@ -13,11 +13,19 @@ import type { Command, Option } from "commander";
 import { type ArgvOptionScope, type LooseCommandFlagDefinition, collectLooseCommandOptionKeysForDefinitions, findOptionWithoutValue, parseLooseCommandOptions } from "../../sdk/extension/command-options.js";
 
 const OWN_REFUSALS = new WeakMap<Command, ReadonlySet<string>>();
+/** Commands that handed the rest of the line to the command they found in it, and read no option behind its name. */
+const STOPPED = new WeakSet<Command>();
 const PACKAGE_FLAGS = new WeakMap<Command, LooseCommandFlagDefinition[]>();
 
 /** Leave these options to the command, whose own refusal knows which call was meant. */
 export function declareOwnMissingValueRefusal(command: Command, spellings: readonly string[]): void {
   OWN_REFUSALS.set(command, new Set(spellings));
+}
+
+/** Record for this line whether a command stopped reading at the name of a command below it. */
+export function recordStop(command: Command, hasStopped: boolean): void {
+  if (hasStopped) STOPPED.add(command);
+  else STOPPED.delete(command);
 }
 
 /** Record every flag a package declares for a command, also one Commander does not know, such as a hidden one. */
@@ -35,9 +43,9 @@ function registeredOption(command: Command, spelling: string): Option | undefine
   return command.options.find(({ long, short }) => long === spelling || short === spelling);
 }
 
-/** The option a word of the line stands for: the outermost command that registered it takes it. */
+/** The option a word of the line stands for: the outermost command that reads it and registered it takes it. */
 function optionOfLine(running: Command, spelling: string): Option | undefined {
-  return commandLineage(running).reverse().map((command) => registeredOption(command, spelling)).find((option) => option !== undefined);
+  return commandLineage(running).filter((command) => command === running || !STOPPED.has(command)).reverse().map((command) => registeredOption(command, spelling)).find((option) => option !== undefined);
 }
 
 const isSwitch = (option: Option | undefined): boolean => option !== undefined && !option.required && !option.optional;

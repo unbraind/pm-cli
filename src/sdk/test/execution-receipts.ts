@@ -165,7 +165,7 @@ function readNodeTestRuns(command: string): NodeTestRuns {
     for (const word of words) {
       if (previous === NAME_PATTERN_OPTION) run.patterns.push(...readNamePattern(word));
       else if (word.startsWith(`${NAME_PATTERN_OPTION}=`)) run.patterns.push(...readNamePattern(word.slice(NAME_PATTERN_OPTION.length + 1)));
-      else if (/\s--test/u.test(word)) {
+      else if (!NODE_VALUE_OPTIONS.has(previous) && /^[^-].*\s--test(?:[\s=-]|$)/su.test(word)) {
         const nested = readNodeTestRuns(word);
         runs.filtered.push(...nested.filtered);
         runs.isMixed ||= nested.isMixed || isFallback;

@@ -41,7 +41,7 @@ import {
   orderArgvRepeatableSwitchOccurrences,
   validateLooseCommandOptionsWithFlagDefinitions
 } from "../../sdk/extension/command-options.js";
-import { commandLineage, refuseOptionWithoutValue } from "./missing-option-value.js";
+import { commandLineage, recordStop, refuseOptionWithoutValue } from "./missing-option-value.js";
 import { refuseExtraOperands, renderOperandUsage } from "../../sdk/extension/action-operands.js";
 import {
   getCommandPath,
@@ -406,7 +406,7 @@ function captureCommandOptionTokens(command: Command): void {
   command.parseOptions = (argv: string[]) => {
     Reflect.set(command, COMMAND_OPTION_TOKENS, [...argv]);
     const parsed = parseOptions(argv);
-    refuseMissingValuesOfRunningCommand(command, argv, parsed.operands);
+    refuseMissingValuesOfRunningCommand(command, argv, parsed);
     const terminator = parsed.unknown.indexOf("--");
     Reflect.set(command, COMMAND_UNREAD_TOKENS, terminator === -1 ? parsed.unknown : parsed.unknown.slice(0, terminator));
     return parsed;
@@ -418,15 +418,19 @@ const isChildNamed = (command: Command, name: string | undefined): boolean =>
 
 /**
  * Judge the whole line once the command that runs has read its options. That is the first one whose operands name no
- * command below it. Commander hands a command the operands its parent found, without the name.
+ * command below it. Commander hands a command the operands its parent found, without the name. A command with positional
+ * options that finds the name among its own words stops there, so its options are judged up to the name.
  */
-function refuseMissingValuesOfRunningCommand(command: Command, argv: readonly string[], found: readonly string[]): void {
+function refuseMissingValuesOfRunningCommand(command: Command, argv: readonly string[], parsed: { operands: string[]; unknown: string[] }): void {
   const inherited = command.parent ? (Reflect.get(command.parent, COMMAND_OPERANDS) as string[] | undefined) ?? [] : [];
-  const operands = [...inherited.slice(1), ...found];
+  const operands = [...inherited.slice(1), ...parsed.operands];
   Reflect.set(command, COMMAND_OPERANDS, operands);
-  if (isChildNamed(command, operands[0])) return;
+  const hasStopped = Reflect.get(command, "_enablePositionalOptions") === true && isChildNamed(command, parsed.operands[0]);
+  recordStop(command, hasStopped);
+  if (!hasStopped && isChildNamed(command, operands[0])) return;
   const line = (Reflect.get(commandLineage(command).at(-1)!, COMMAND_OPTION_TOKENS) as string[] | undefined) ?? argv;
-  refuseOptionWithoutValue(command, (optionOf) => ({ tokens: line, optionOf, includesLooseFlags: false, negativeNumbersAreValues: readsNegativeNumbers(command) }));
+  const tokens = hasStopped ? argv.slice(0, argv.length - parsed.unknown.length - 1) : line;
+  refuseOptionWithoutValue(command, (optionOf) => ({ tokens, optionOf, includesLooseFlags: false, negativeNumbersAreValues: readsNegativeNumbers(command) }));
 }
 
 /** The options a command registered with Commander, by spelling. */

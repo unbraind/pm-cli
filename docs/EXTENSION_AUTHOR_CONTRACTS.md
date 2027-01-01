@@ -75,7 +75,10 @@ the handler runs. A flag your package declares also counts when it is written wi
 in another case or as `--no-<flag>`. Every word that is no option of the command stays a value, such as
 `-5` or text that starts with a hyphen, and `--output=--dry-run` passes the name of
 an option on purpose ([pm-gh1963](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1963.toon)). Commands of
-pm itself follow the same rule for the options they have.
+pm itself follow the same rule for the options they have. One gap is left: a flag with a
+value that is itself written in another case, or declared with `visible: false`, and stands
+without its value still reaches the handler as the text `true`
+([pm-bare-loose-value-option](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-bare-loose-value-option.toon)).
 
 A handler can also report a failure as its result. A returned `exit_code` from `1`
 through `255` becomes the exit code of the process, in text, JSON and quiet output.

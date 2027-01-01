@@ -37,7 +37,8 @@ default output-budget enforcement are tracked by
 An option that needs a value does not take the next option as one:
 `pm update <id> --title --priority 1` is refused with exit code `2` and changes
 nothing. Write `--title=--priority` when the value really is the name of an option.
-Other words that start with a hyphen stay values.
+Other words that start with a hyphen stay values. `comments`, `notes` and `learnings`
+take no text that looks like an option at all; write `--add text=--literal` for it.
 
 ### Universal read-output ceiling
 

@@ -84,6 +84,20 @@ describe("pm-wlxf8f command option spelling conflicts", () => {
     for (const words of [["demo", "child", "--note", "-vx"], ["demo", "--title", "value", "child"]]) await expect(run(...words), words.join(" ")).resolves.toBeDefined();
   });
 
+  it("reads a word behind the name of a command as the commands do that still read there", async () => {
+    const program = new Command().exitOverride().configureOutput({ writeErr: () => undefined }).option("--json");
+    const history = program.command("history").enablePositionalOptions().option("--limit <n>").option("--format <value>").option("--verify").argument("[id]").action(() => {});
+    const probe = history.command("probe").option("--format").option("--dry-run").option("--verify <file>").option("--output <file>").action(() => {});
+    for (const command of [program, history, probe]) captureCommandOptionTokens(command);
+    const run = async (...words: string[]) => (await program.parseAsync(["node", "pm", ...words]), probe.opts());
+    // Its own option in front of the name makes the group stop there, so these belong to the command below.
+    expect(await run("history", "--limit", "1", "probe", "--format", "--dry-run")).toMatchObject({ format: true, dryRun: true });
+    await expect(run("history", "--limit", "1", "probe", "--verify", "--dry-run")).rejects.toThrow("the next word is the option --dry-run. Write --verify=<value>");
+    await expect(run("history", "--limit", "--verify", "probe")).rejects.toThrow("the next word is the option --verify. Write --limit=<value>");
+    // Without one the group reads the whole line, also in the next call of the same program.
+    await expect(run("history", "probe", "--format", "--dry-run")).rejects.toThrow("the next word is the option --dry-run. Write --format=<value>");
+  });
+
   it("leaves an option to the refusal of its command, which only sees the last value", async () => {
     const program = new Command().exitOverride().configureOutput({ writeErr: () => undefined }).option("--json");
     const note = program.command("note").option("--add <text>").option("--author <name>").option("--file <path>").option("--once").allowExcessArguments(true).action(() => {});
