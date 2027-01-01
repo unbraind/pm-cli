@@ -371,6 +371,13 @@ function parseScopes(raw: string[] | undefined): GcScope[] {
   return GC_SCOPE_VALUES.filter((scope) => resolved.has(scope));
 }
 
+/** What the next command has to do again after a cache below `runtime/` was removed. */
+const RUNTIME_CACHE_GUIDANCE: ReadonlyArray<readonly [file: string, guidance: string]> = [
+  ["runtime/history-drift-cache.json", 'History drift cache was removed; the next "pm health" run performs a full history-drift re-scan.'],
+  ["runtime/history-verification-receipts.json", 'History verification receipts were removed; the next "pm validate --check-history-drift" replays every stream in full.'],
+  ["runtime/history-stream-summary.json", 'History stream summary was removed; the next "pm activity" or "pm context" read parses every history stream once to rebuild it.'],
+];
+
 function buildGcGuidance(params: {
   dryRun: boolean;
   scopes: GcScope[];
@@ -396,21 +403,7 @@ function buildGcGuidance(params: {
       'Search artifacts were removed; the semantic index (including any queued background refresh) is invalidated. Run "pm install search-advanced --project" if reindex is unavailable, then "pm reindex --mode keyword" (and "--mode semantic" when semantic search is enabled) before search-heavy workflows.',
     );
   }
-  if (params.removed.includes("runtime/history-drift-cache.json")) {
-    guidance.push(
-      'History drift cache was removed; the next "pm health" run performs a full history-drift re-scan.',
-    );
-  }
-  if (params.removed.includes("runtime/history-verification-receipts.json")) {
-    guidance.push(
-      'History verification receipts were removed; the next "pm validate --check-history-drift" replays every stream in full.',
-    );
-  }
-  if (params.removed.includes("runtime/history-stream-summary.json")) {
-    guidance.push(
-      'History stream summary was removed; the next "pm activity" or "pm context" read parses every history stream once to rebuild it.',
-    );
-  }
+  guidance.push(...RUNTIME_CACHE_GUIDANCE.filter(([file]) => params.removed.includes(file)).map(([, text]) => text));
   if (
     !params.dryRun &&
     params.removed.some((entry) => entry.startsWith("checkpoints/"))
