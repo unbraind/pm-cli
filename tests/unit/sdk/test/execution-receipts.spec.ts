@@ -206,6 +206,13 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     expect(selected('node --test --test-name-pattern=fixture "my --test.test.mjs"', spec(["test/fixture.js"]))).toBe(1);
     for (const skip of ["--test-skip-pattern='skip --test'", "--test-skip-pattern 'skip --test'"]) expect(selected(`node --test --test-name-pattern=missing ${skip} a.test.mjs`, spec(["a.test.mjs"])), skip).toBe(0);
     expect(selected('echo "$(node --test --test-name-pattern=report a.mjs)" && node --test --test-name-pattern=missing b.mjs >/dev/null', spec(["report.js"]))).toBeUndefined();
+    // What only a shell follows leaves every count open, also when the line is a plain run otherwise.
+    for (const command of [
+      "npm test || if true; then node --test --test-name-pattern=missing a.mjs; fi",
+      "for file in a.mjs b.mjs; do node --test --test-name-pattern=missing $file; done",
+      'node --test --test-name-pattern=missing --test-skip-pattern "$(node --test b.mjs >&2; printf never)" a.mjs >/dev/null',
+      "node --test --test-name-pattern=missing `git ls-files`",
+    ]) expect(selected(command, spec(["report.js"])), command).toBeUndefined();
     // Without `--test` a file can run its tests itself, and this reporter prints no summary of them.
     expect(selected("node --test --test-name-pattern=missing a.mjs && node --test-reporter=dot b.test.mjs", spec(["a.mjs"]))).toBeUndefined();
   });

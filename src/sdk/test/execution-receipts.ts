@@ -73,8 +73,9 @@ const NODE_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-r", "--require", "--i
 /** Programs that only print or read the word `--test`. Any other one may run tests with it. */
 const PLAIN_PROGRAMS: ReadonlySet<string | undefined> = new Set(["echo", "printf", "grep", "rg"]);
 
-/** Whether a command only prints or reads its words, and the shell runs nothing to get them. */
-const isPlain = (words: readonly string[]): boolean => PLAIN_PROGRAMS.has(words[0]) && !words.some((word) => /`|\$\(/u.test(word));
+/** What a line can hold that only a shell follows: a command inside another one, and the words of a condition or a loop. */
+const COMMAND_SUBSTITUTION = /`|\$\(/u;
+const SHELL_KEYWORDS: ReadonlySet<string | undefined> = new Set(["case", "do", "elif", "else", "for", "if", "then", "until", "while"]);
 
 /** How the files are named that Node's runner looks for itself. */
 const DISCOVERED_TEST_FILE = /(?:^|\/)(?:test\/(?:.*\/)?[^/]+|test|test-[^/]+|[^/]+[._-]test)\.[cm]?[jt]s$/u;
@@ -134,7 +135,7 @@ interface NameFilteredRun {
 interface NodeTestRuns {
   /** Those with a name filter. */
   filtered: NameFilteredRun[];
-  /** Whether another one has none, or may not have run. */
+  /** Whether another one has none, or may not have run, or the line holds what only a shell follows. */
   isMixed: boolean;
 }
 
@@ -158,8 +159,8 @@ function countPrintedSummaries(words: readonly string[]): number {
 
 /** Read the runs of a command, one a shell runs for it (`sh -c '…'`) included. */
 function readNodeTestRuns(command: string): NodeTestRuns {
-  const runs: NodeTestRuns = { filtered: [], isMixed: false };
-  for (const { words, isFallback } of splitCommands(command).filter((entry) => !isPlain(entry.words))) {
+  const runs: NodeTestRuns = { filtered: [], isMixed: COMMAND_SUBSTITUTION.test(command) };
+  for (const { words, isFallback } of splitCommands(command).filter((entry) => !PLAIN_PROGRAMS.has(entry.words[0]))) {
     const run: NameFilteredRun = { patterns: [], files: [], summaries: countPrintedSummaries(words) };
     let previous = "";
     for (const word of words) {
@@ -173,7 +174,7 @@ function readNodeTestRuns(command: string): NodeTestRuns {
       previous = word;
     }
     if (run.patterns.length > 0) runs.filtered.push(run);
-    runs.isMixed ||= run.patterns.length > 0 ? isFallback : words.some((word) => word.startsWith("--test"));
+    runs.isMixed ||= SHELL_KEYWORDS.has(words[0]) || (run.patterns.length > 0 ? isFallback : words.some((word) => word.startsWith("--test")));
   }
   return runs;
 }

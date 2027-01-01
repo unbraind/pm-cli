@@ -74,6 +74,8 @@ describe.each(["spec", "tap"])("a name filter of node --test, %s report", (repor
     for (const [command, ran] of [
       [`${node} --test-name-pattern=missing ${at("a.test.mjs")} && ${node} --test-skip-pattern=fixture ${at("marked.test.mjs")}`, ["report.js"]],
       [`${node} --test-name-pattern=fixture ${at("marked.test.mjs")} && ${node} --test-name-pattern=missing ${at("a.test.mjs")}`, ["test/fixture.js"]],
+      // A condition of a Unix shell, whose command never started.
+      ...(process.platform === "win32" ? [] : [[`${node} --test-skip-pattern=fixture ${at("marked.test.mjs")} || if true; then ${node} --test-name-pattern=missing ${at("a.test.mjs")}; fi`, ["report.js"]]] as const),
       [`${both} --test-name-pattern=report ${at("marked.test.mjs")} && ${node} --test-name-pattern=missing ${at("a.test.mjs")}`, ["report.js"]],
     ] as const) {
       const { result, marks: bodies } = await combine(command);
