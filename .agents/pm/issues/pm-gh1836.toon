@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[5]: agent-ux,"area:cli","gh:1836",output-economy,validate
 created_at: "2026-12-07T18:48:03.045Z"
-updated_at: "2027-01-01T09:30:05.783Z"
+updated_at: "2027-01-01T09:55:53.735Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#88efc87dbb017ddd85d46e62"
 author: "harness:claude-code"
@@ -18,6 +18,17 @@ confidence: high
 expected_result: An agent asking whether the tracker is valid gets a compact verdict by default and opts into the full diagnostic rows with --full.
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-a9mc,related,"2026-12-07T18:48:03.045Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-07T18:48:17.889Z","harness:claude-code","Duplicate check: pm search for the validate default projection and diagnostic_rows found no open item. pm-a9mc (closed) added the counts-only projection, and this item changes what the default projection includes."
+  "2027-01-01T09:55:53.734Z","harness:claude-code","Decision on the acceptance criterion \"no projection flag omits the rows\": it holds for a plain `pm validate`. A call that names a check keeps its rows, because asking for a check is asking what it found, and the guides use the rows only that way. With a lean answer there, a second run would be needed; on this tracker with 3,684 items a run of every check takes 57 seconds, and one check between 2 and 45.\n\nNo published package and no script of this repository reads the rows of a plain call; they read `ok`. The plain answer on this tracker is about 1.2 kB in place of 23.6 kB.\n"
+files[5]{path,scope}:
+  src/cli/register-operations.ts,project
+  src/sdk/governance/validate-verdict.ts,project
+  src/sdk/governance/validate.ts,project
+  src/sdk/runtime/actions.ts,project
+  tests/unit/sdk/governance/validate-verdict.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/governance/validate-verdict.spec.ts,project,240,"harness:claude-code","2027-01-01T09:55:52.491Z",local_mutation,feat/plain-values-and-lean-validate
+docs[1]{path,scope}:
+  docs/COMMANDS.md,project
 body: ""

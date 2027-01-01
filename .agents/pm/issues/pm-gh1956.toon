@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[5]: agent-ux,"area:cli","gh:1956",output,scripting
 created_at: "2027-01-01T06:32:56.466Z"
-updated_at: "2027-01-01T08:46:13.897Z"
+updated_at: "2027-01-01T09:55:53.151Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#88efc87dbb017ddd85d46e62"
 author: "harness:claude-code"
@@ -23,4 +23,21 @@ affected_version: 2026.12.31
 component: output
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-esf6,related,"2027-01-01T06:32:56.466Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2027-01-01T09:55:53.151Z","harness:claude-code","The first version added a root flag `--print`. The flag lexicon refuses that: each command has a ratcheted number of flags, and a root flag raises all of them. The result needs no new flag: `--output-format plain` prints the id, and `--output-include`, which exists for the fields of every read, names others. No published package uses the value, and a package command that declares no rows refuses it.\n\nAn item write prints only id and status, because every write states them, so a refused call has changed nothing. `pm get <id>` reads any other field.\n"
+files[9]{path,scope}:
+  src/cli/main.ts,project
+  src/cli/runtime/plain-values.ts,project
+  src/core/output/output.ts,project
+  src/sdk/cli-contracts/tool-schema.ts,project
+  src/sdk/cli-program.ts,project
+  src/sdk/output/plain-values.ts,project
+  tests/integration/cli/plain-output.integration.spec.ts,project
+  tests/unit/cli/runtime/plain-values.spec.ts,project
+  tests/unit/sdk/output/plain-values.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/output/plain-values.spec.ts tests/unit/cli/runtime/plain-values.spec.ts tests/integration/cli/plain-output.integration.spec.ts,project,240,"harness:claude-code","2027-01-01T09:55:51.819Z",local_mutation,feat/plain-values-and-lean-validate
+docs[2]{path,scope}:
+  docs/COMMANDS.md,project
+  docs/SCRIPTING.md,project
 body: ""
