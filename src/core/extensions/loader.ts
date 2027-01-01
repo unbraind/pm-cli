@@ -152,7 +152,7 @@ import {
   collectPreflightCollisionWarnings,
   normalizePreflightOverride,
 } from "./preflight-ownership.js";
-import { applyProjectProfileDefaults,assertFlagValueTypeAndDefault,normalizeCommandDefinitionArguments,normalizeFlagDefinitions,resolveCommandDefinitionAction,validateFlagDefinitions,validateItemFieldDefinitions,validateItemTypeDefinitions,validateMigrationDefinition,validateProjectProfileDefinition } from "./registration-contracts.js";
+import { applyProjectProfileDefaults,assertFlagValueTypeAndDefault,declareCommandArguments,normalizeCommandDefinitionArguments,normalizeFlagDefinitions,resolveCommandDefinitionAction,validateFlagDefinitions,validateItemFieldDefinitions,validateItemTypeDefinitions,validateMigrationDefinition,validateProjectProfileDefinition } from "./registration-contracts.js";
 import {
   assertOptionalStringField,
   normalizeOptionalStringArrayField
@@ -1525,9 +1525,7 @@ class ExtensionApiRegistrar implements ExtensionApi {
         "registerCommand definition.failure_hints",
         definition.failure_hints,
       );
-      const argumentsDefinition = normalizeCommandDefinitionArguments(
-        definition.arguments,
-      );
+      const argumentsDefinition = declareCommandArguments(definition.arguments);
 
       if (definition.flags !== undefined) {
         assertExtensionCapability(
@@ -1566,8 +1564,7 @@ class ExtensionApiRegistrar implements ExtensionApi {
         action,
         examples,
         failure_hints: failureHints,
-        arguments: argumentsDefinition,
-        ...(definition.arguments === undefined ? {} : { arguments_declared: true as const }),
+        ...argumentsDefinition,
         tier: definition.tier ?? "standard",
         family: definition.family ?? "extensions",
       };
@@ -2073,9 +2070,7 @@ class ExtensionApiRegistrar implements ExtensionApi {
       `${method} options.failure_hints`,
       resolvedOptions.failure_hints,
     );
-    const argumentsDefinition = normalizeCommandDefinitionArguments(
-      resolvedOptions.arguments,
-    );
+    const argumentsDefinition = declareCommandArguments(resolvedOptions.arguments);
 
     this.registerImportExportCommandFlags(method, commandPath, resolvedOptions);
 
@@ -2089,8 +2084,7 @@ class ExtensionApiRegistrar implements ExtensionApi {
       action,
       examples,
       failure_hints: failureHints,
-      arguments: argumentsDefinition,
-      arguments_declared: true,
+      ...argumentsDefinition,
     };
     const description = resolvedOptions.description?.trim();
     if (description) {

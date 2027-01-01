@@ -14746,6 +14746,12 @@
           "signature": "<TAction, TOutput = unknown>(specification: EpisodeSpecification, adapter: EpisodeRuntimeAdapter<TAction, TOutput>) => Promise<PmEpisodeSession<TAction, TOutput>> | calls: <TAction, TOutput = unknown>(specification: EpisodeSpecification, adapter: EpisodeRuntimeAdapter<TAction, TOutput>) => Promise<PmEpisodeSession<TAction, TOutput>>"
         },
         {
+          "classification": "advanced_export",
+          "kind": "interface",
+          "name": "OperandDeclaration",
+          "signature": "export interface OperandDeclaration { command: string; arguments: ReadonlyArray<Pick<ExtensionCommandArgumentDefinition, \"name\" | \"required\" | \"variadic\">>; arguments_declared?: true; failure_hints?: readonly string[]; }"
+        },
+        {
           "classification": "contract_data",
           "kind": "type",
           "name": "OptionsFromContracts",
@@ -19328,6 +19334,12 @@
           "kind": "interface",
           "name": "RefusedObservation",
           "signature": "export interface RefusedObservation { status: \"refused\"; reason: \"no_declared_tier_fits_budget\"; receipt: ObservationReceipt; }"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "refuseExtraOperands",
+          "signature": "(declaration: OperandDeclaration | undefined, args: readonly string[], flags: readonly LooseCommandFlagDefinition[]) => void | calls: (declaration: OperandDeclaration | undefined, args: readonly string[], flags: readonly LooseCommandFlagDefinition[]) => void"
         },
         {
           "classification": "supported",
@@ -43274,10 +43286,10 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1406,
+      "checked_functions": 1407,
       "checked_values": 416,
       "exempt_test_seams": 15,
-      "referenced_types": 1095
+      "referenced_types": 1096
     },
     "./sdk/authoring": {
       "checked_functions": 54,

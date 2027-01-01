@@ -6,7 +6,7 @@ status: in_progress
 priority: 1
 tags[5]: "area:cli","area:sdk",data-loss,extensions,"gh:1957"
 created_at: "2027-01-01T06:32:52.507Z"
-updated_at: "2027-01-01T06:46:03.541Z"
+updated_at: "2027-01-01T07:23:38.622Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#88efc87dbb017ddd85d46e62"
 author: "harness:claude-code"
@@ -23,7 +23,8 @@ affected_version: 2026.12.31
 component: extensions
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-zwl7,related,"2027-01-01T06:32:52.507Z","harness:claude-code","cli:create:dep",detected
-files[2]{path,scope}:
+files[3]{path,scope}:
+  config/defect-recurrence-policy.json,project
   src/cli/main.ts,project
   tests/integration/extensions/package-command-single-run.integration.spec.ts,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:

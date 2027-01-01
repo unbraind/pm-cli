@@ -4,12 +4,12 @@ Tracker: `pm-f05lsg`.
 
 Every catalog code is listed. An `uncovered` row is an explicit closure obligation, never an omission or implied approval.
 
-- Catalog error codes: 520
+- Catalog error codes: 522
 - Executable error codes: 19
 - Executable-code ratchet floor: 18
 - Required executable canonical codes: `bulk_ids_input_empty`, `bulk_ids_input_missing_path`, `bulk_ids_input_unreadable`, `invalid_argument_value`, `manifest_unknown_key`, `missing_lifecycle_target`, `missing_required_argument`, `no_version_bounds_declared`, `projection_options_mutually_exclusive`, `tracker_not_initialized`, `tracker_root_missing`, `tracker_root_not_directory`, `tracker_root_unreadable`, `unknown_context_intent`, `unknown_field_projection`, `unknown_option`, `unknown_subcommand`
-- Uncovered error codes: 501
-- Coverage fraction: 0.036538
+- Uncovered error codes: 503
+- Coverage fraction: 0.036398
 - Closed-domain probes: 19
 - Grammar probes: 117
 
@@ -304,6 +304,7 @@ Every catalog code is listed. An `uncovered` row is an explicit closure obligati
 | `mutation_document_unreadable` | `mutation_document_unreadable` | uncovered | none | 0 |
 | `mutation_option_value_invalid` | `mutation_option_value_invalid` | uncovered | none | 0 |
 | `mutation_secret_guard_blocked` | `mutation_secret_guard_blocked` | uncovered | none | 0 |
+| `name_filter_matched_no_test` | `name_filter_matched_no_test` | uncovered | none | 0 |
 | `no_matching_tests` | `no_matching_tests` | uncovered | none | 0 |
 | `no_projects_matched_filters` | `no_projects_matched_filters` | uncovered | none | 0 |
 | `no_test_files_found` | `no_test_files_found` | uncovered | none | 0 |
@@ -420,6 +421,7 @@ Every catalog code is listed. An `uncovered` row is an explicit closure obligati
 | `test_measure_requires_execution` | `test_measure_requires_execution` | uncovered | none | 0 |
 | `test_measure_requires_run` | `test_measure_requires_run` | uncovered | none | 0 |
 | `text_unpaired_surrogate` | `text_unpaired_surrogate` | uncovered | none | 0 |
+| `too_many_arguments` | `too_many_arguments` | uncovered | none | 0 |
 | `tracked_runtime_cache_files` | `tracked_runtime_cache_files` | uncovered | none | 0 |
 | `tracker_not_initialized` | `tracker_not_initialized` | executable | owned_state | 1 |
 | `tracker_root_missing` | `tracker_root_missing` | executable | owned_state | 1 |

@@ -9,7 +9,7 @@ import { renderPmCommand } from "../../core/shared/command-line.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import type { ExtensionCommandArgumentDefinition } from "../../core/extensions/extension-types.js";
-import { collectLoosePositionalArgs, stripLooseCommandOptionTokens, type LooseCommandFlagDefinition } from "./command-options.js";
+import { readLooseOperands, type LooseCommandFlagDefinition } from "./command-options.js";
 
 /** Names of an action call that pm takes out of it before a command gets its options, without case and separators. */
 const HOST_PARAMETERS: ReadonlySet<string> = new Set(["action", "args", "author", "cwd", "expecthash", "force", "fullchangedfields", "idonly", "inputresponses", "noextensions", "options", "path", "requeststate", "tokenaccounting"]);
@@ -58,7 +58,7 @@ export function renderOperandUsage(declaration: OperandDeclaration): string {
 /** Refuse operands a package command has no place for, naming them and the usage. A blank one, as an unset shell variable leaves it, says nothing. */
 export function refuseOperandsBeyondDeclaration(declaration: OperandDeclaration, operands: readonly string[]): void {
   if (declaration.arguments.some(({ variadic }) => variadic === true)) return;
-  const extra = operands.slice(declaration.arguments.length).filter((value) => value.trim().length > 0);
+  const extra = operands.filter((value) => value.trim().length > 0).slice(declaration.arguments.length);
   if (extra.length === 0) return;
   const count = declaration.arguments.length;
   const hints = (declaration.failure_hints ?? []).map((hint) => ` ${hint}`).join("");
@@ -71,13 +71,11 @@ export function refuseOperandsBeyondDeclaration(declaration: OperandDeclaration,
 
 /**
  * Refuse extra operands before the handler of a package command runs, whoever calls it
- * (pm-gh1958). A handler without a declaration gets what was typed, as it always did. An
- * option the command does not declare can stand in `args`; it and the value behind it are
- * no operands, so a call is refused only for values that can be nothing else.
+ * (pm-gh1958). A handler without a declaration gets what was typed, as it always did.
  */
 export function refuseExtraOperands(declaration: OperandDeclaration | undefined, args: readonly string[], flags: readonly LooseCommandFlagDefinition[]): void {
   if (declaration?.arguments_declared !== true) return;
-  refuseOperandsBeyondDeclaration(declaration, collectLoosePositionalArgs(stripLooseCommandOptionTokens([...args], flags)));
+  refuseOperandsBeyondDeclaration(declaration, readLooseOperands(args, flags));
 }
 
 /** One action call of a package command. */
@@ -88,6 +86,8 @@ export interface PackageActionCall {
   command: string;
   /** Operands the command declares. */
   declared: readonly ExtensionCommandArgumentDefinition[];
+  /** Refuse a list of operands the command has no place for. */
+  admitOperands: (args: readonly string[]) => void;
   /** Whether a call can mean an option of the command by a name. */
   isOption: (name: string) => boolean;
   /** Whether the command gets names it does not declare as options, because it declares no option at all. */
@@ -148,7 +148,10 @@ export function readPackageActionInput(call: PackageActionCall): PackageActionIn
   const inOrder = input.options.args ?? input.args.args;
   const holdsOptionValue = call.takesAnyOption && declared.some(({ name, variadic }) => [input.args, input.options].some((source) => Object.hasOwn(source, name) && operandTexts(source[name], variadic) === undefined));
   if (inOrder !== undefined || holdsOptionValue || !hasNamedOperands(declared, call.isOption)) {
-    return { ...input, operands: Array.isArray(inOrder) ? inOrder.map(String).filter((entry) => entry.length > 0) : [] };
+    const given = Array.isArray(inOrder) ? inOrder.map(String) : [];
+    // Judged with its empty values, since one can be the value of the option in front of it.
+    call.admitOperands(given);
+    return { ...input, operands: given.filter((entry) => entry.length > 0) };
   }
   const values = declared.map((argument) => {
     let value: string[] | undefined;

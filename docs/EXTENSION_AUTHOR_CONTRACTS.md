@@ -61,9 +61,12 @@ runs, on the command line, in `PmClient.run`, over MCP and in the SDK test harne
 An extra value is refused with `too_many_arguments` and exit code `2`; the message
 names it, the usage and your `failure_hints`. Without a declaration the handler gets
 everything in `context.args` and has to refuse what it does not expect, so declare
-`arguments: []` for a command that takes none. An option the command does not declare,
-and the value behind it, are not counted as operands. Importers and exporters take one
-optional `file` unless they declare something else.
+`arguments: []` for a command that takes none. The check counts only what can be
+nothing but an operand: not a blank value, not an option the command does not declare
+nor the value behind it, but everything behind `--`. It applies to a handler that
+overrides a core command as well. Importers and exporters take one
+optional `file` unless they declare something else. A host that dispatches package
+commands itself applies the same rule with `refuseExtraOperands` of the SDK.
 
 A handler can also report a failure as its result. A returned `exit_code` from `1`
 through `255` becomes the exit code of the process, in text, JSON and quiet output.

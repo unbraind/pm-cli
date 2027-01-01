@@ -189,7 +189,7 @@ export function translateHostEnvironmentFault(
 
 /** System calls behind Node's filesystem functions. A process or a socket that was refused is no fault of a file. */
 const FILESYSTEM_CALLS: ReadonlySet<string> = new Set([
-  "access", "chmod", "chown", "close", "copyfile", "cp", "fchmod", "fdatasync", "fstat", "fsync", "ftruncate", "futime", "lchown", "link", "lstat", "mkdir", "mkdtemp", "open",
+  "access", "chdir", "chmod", "chown", "close", "copyfile", "cp", "fchmod", "fdatasync", "fstat", "fsync", "ftruncate", "futime", "lchown", "link", "lstat", "mkdir", "mkdtemp", "open",
   "opendir", "read", "readlink", "realpath", "rename", "rm", "rmdir", "scandir", "stat", "statfs", "symlink", "truncate", "unlink", "utime", "write",
 ]);
 
@@ -205,9 +205,12 @@ function describeTrackerPart(target: unknown): string | undefined {
   return inside === null ? undefined : `${TRACKER_PARTS.get(inside[1] ?? "") ?? "in a folder"} of the tracker`;
 }
 
-/** Whether a thrown value is a filesystem fault of the host as Node raised it, such as a full disk or a folder of another user. */
+/**
+ * Whether a thrown value is a filesystem fault of the host as Node raised it, such as a full disk or a folder of
+ * another user. One with an exit code was judged by who threw it: a refusal of pm, or a package that chose the code.
+ */
 export function isRawHostFilesystemFault(error: unknown): error is NodeJS.ErrnoException {
-  return !(error instanceof PmCliError) && classifyHostEnvironmentFault(error) !== null && FILESYSTEM_CALLS.has(String((error as NodeJS.ErrnoException).syscall));
+  return classifyHostEnvironmentFault(error) !== null && !Number.isFinite((error as { exitCode?: unknown }).exitCode) && FILESYSTEM_CALLS.has(String((error as NodeJS.ErrnoException).syscall));
 }
 
 /**

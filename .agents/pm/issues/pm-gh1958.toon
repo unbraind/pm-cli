@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[6]: agent-ux,"area:cli","area:sdk",extensions,"gh:1958",validation
 created_at: "2027-01-01T06:32:53.577Z"
-updated_at: "2027-01-01T07:00:55.506Z"
+updated_at: "2027-01-01T07:23:39.871Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#88efc87dbb017ddd85d46e62"
 author: "harness:claude-code"
@@ -25,16 +25,23 @@ dependencies[3]{id,kind,created_at,author,source_kind,author_source}:
   pm-4of199,related,"2027-01-01T06:32:53.577Z","harness:claude-code","cli:create:dep",detected
   pm-gh1957,related,"2027-01-01T06:32:53.577Z","harness:claude-code","cli:create:dep",detected
   pm-nt1y,recurs_from,"2027-01-01T06:32:53.577Z","harness:claude-code","cli:create:dep",detected
-files[9]{path,scope}:
+comments[1]{created_at,author,text}:
+  "2027-01-01T07:23:39.871Z","harness:claude-code","An independent review found that two stacked helpers counted operands differently from the command line. One reader replaces them (readLooseOperands): it reads the value contract of each declared flag, takes everything behind `--` as operands, counts no blank value, and is used for commands, importers, exporters and overrides of core commands on every transport. The command line finds the `--` in the tokens of the outermost parser, because Commander takes it out there.\n\nThe count of the published packages behind the rule (37 packages, 466 commands): 252 with a fixed declaration, 30 that state an empty one, 11 variadic, 173 without one. No handler with a fixed declaration reads past it.\n"
+files[14]{path,scope}:
   packages/pm-calendar/extensions/calendar/index.ts,project
   src/cli/extension-command-help.ts,project
+  src/cli/main.ts,project
   src/cli/runtime/invocation-options.ts,project
   src/core/extensions/extension-types.ts,project
   src/core/extensions/loader.ts,project
+  src/core/extensions/registration-contracts.ts,project
   src/sdk/extension/action-operands.ts,project
+  src/sdk/extension/command-options.ts,project
   src/sdk/runtime.ts,project
   src/sdk/testing.ts,project
   tests/integration/extensions/package-command-single-run.integration.spec.ts,project
+  tests/unit/cli/main-loose-options.spec.ts,project
+  tests/unit/cli/runtime/extension-command-refusals.spec.ts,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts,project,240,"harness:claude-code","2027-01-01T06:46:06.629Z",local_mutation,fix/one-run-handlers-executed-tests-host-faults
 docs[2]{path,scope}:

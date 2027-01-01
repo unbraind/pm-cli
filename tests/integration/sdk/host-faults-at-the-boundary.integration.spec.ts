@@ -51,4 +51,18 @@ describe.runIf(canRefuse)("a tracker folder that cannot be written", () => {
       });
     });
   });
+
+  it("is refused alike by a call of a client that runs no action", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, cwd: context.tempRoot });
+      const { item } = await client.create({ type: "Task", title: "Unreadable" });
+      const file = path.join(context.pmPath, "tasks", `${item.id}.toon`);
+      await chmod(file, 0o000);
+      try {
+        await expect(client.readItemRevision(item.id)).rejects.toMatchObject({ code: "host_environment_permission_fault", cause: { code: "EACCES" } });
+      } finally {
+        await chmod(file, 0o600);
+      }
+    });
+  });
 });

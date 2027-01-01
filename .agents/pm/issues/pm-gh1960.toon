@@ -6,7 +6,7 @@ status: in_progress
 priority: 1
 tags[4]: agent-ux,evidence-integrity,"gh:1960",linked-tests
 created_at: "2027-01-01T06:32:55.385Z"
-updated_at: "2027-01-01T06:46:13.228Z"
+updated_at: "2027-01-01T07:23:40.437Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#88efc87dbb017ddd85d46e62"
 author: "harness:claude-code"
@@ -23,6 +23,8 @@ affected_version: 2026.12.31
 component: linked-tests
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-ntnv4k,recurs_from,"2027-01-01T06:32:55.385Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2027-01-01T07:23:40.436Z","harness:claude-code","The review found names that fit the filter although they are files, as in `--test-name-pattern=parse` over test/parse.test.js. A script path now counts as a file when the runner ran it: the command names it, a glob of the command fits it, or Node finds it by its name. Both output streams and a command inside `sh -c` are read. Skipped tests keep a run from being empty but are not counted as executed, so evidence of skipped tests alone shows executed_tests 0.\n"
 files[4]{path,scope}:
   src/sdk/test/execution-receipts.ts,project
   src/sdk/test/execution.ts,project

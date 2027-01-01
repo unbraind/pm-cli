@@ -136,7 +136,7 @@ describe("a host fault that leaves pm unhandled (pm-host-faults-at-the-boundary)
 
   it("gives every other value back as it is", () => {
     const refusal = translateHostEnvironmentFault(fault({}), "write_history");
-    for (const value of [undefined, "text", new TypeError("defect"), fault({ code: "ENOENT" }), fault({ syscall: "spawn git" }), fault({ syscall: "connect" }), fault({ syscall: undefined }), refusal]) {
+    for (const value of [undefined, "text", new TypeError("defect"), fault({ code: "ENOENT" }), fault({ syscall: "spawn git" }), fault({ syscall: "connect" }), fault({ syscall: undefined }), fault({ exitCode: 9 }), refusal]) {
       expect(translateUnhandledHostFault(value)).toBe(value);
     }
   });

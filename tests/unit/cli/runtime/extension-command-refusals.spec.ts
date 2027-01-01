@@ -3,7 +3,9 @@
  * and its unknown-option refusal lists only the flags it accepts.
  */
 import { describe, expect, it } from "vitest";
-import { resolveExtensionCommandRefusalListing } from "../../../../src/cli/runtime/invocation-options.js";
+import { Command } from "commander";
+import { captureCommandOptionTokens, resolveExtensionCommandRefusalListing, restoreOptionTerminator } from "../../../../src/cli/runtime/invocation-options.js";
+import { refuseExtraOperands, type OperandDeclaration } from "../../../../src/sdk/extension/action-operands.js";
 import { _testOnly } from "../../../../src/cli/main.js";
 import { validateLooseCommandOptionsWithFlagDefinitions } from "../../../../src/sdk/extension/command-options.js";
 import { PmCliError } from "../../../../src/sdk/runtime-primitives.js";
@@ -62,5 +64,52 @@ describe("pm-4of199 extension command option refusals", () => {
     const error = caught(() => _testOnly.validateDynamicExtensionCommandInvocation(descriptor, [], { bogus: true }, DECLARED));
     expect(error.message).toContain("--output-limit");
     expect(error.message).not.toContain("--no-extensions");
+  });
+});
+
+describe("pm-gh1958 operands of a package command", () => {
+  const declaration = (names: string[], extra: Partial<OperandDeclaration> = {}): OperandDeclaration => ({ command: "demo run", arguments: names.map((name) => ({ name })), arguments_declared: true, ...extra });
+
+  it("names the extra operands, the limit and the usage", () => {
+    expect(caught(() => refuseExtraOperands(declaration([]), ["a b"], []))).toMatchObject({
+      message: "Too many arguments for extension command 'demo run': a b. Usage: pm demo run",
+      exitCode: 2,
+      context: { code: "too_many_arguments", required: "Leave the arguments out; this command takes none.", nextSteps: ["Run pm demo run --help for its arguments and options."] },
+    });
+    expect(caught(() => refuseExtraOperands(declaration(["from"]), ["a", "b"], [])).context?.required).toBe("Give at most 1 argument, and quote a value that holds spaces.");
+    expect(caught(() => refuseExtraOperands(declaration(["from", "to"], { failure_hints: ["Name two items."] }), ["a", "b", "c", "d"], []))).toMatchObject({
+      message: "Too many arguments for extension command 'demo run': c d. Usage: pm demo run [from] [to] Name two items.",
+      context: { required: "Give at most 2 arguments, and quote a value that holds spaces." },
+    });
+  });
+
+  it("admits what fits, and everything without a declaration", () => {
+    for (const [stated, args] of [
+      [undefined, ["a", "b"]],
+      [declaration([], { arguments_declared: undefined }), ["a"]],
+      [declaration(["from"]), ["a", " ", ""]],
+      [{ ...declaration([]), arguments: [{ name: "ids", variadic: true }] }, ["a", "b"]],
+    ] as const) expect(() => refuseExtraOperands(stated, args, [])).not.toThrow();
+  });
+
+  it("puts the option terminator back where the outermost parser took it out", () => {
+    const root = new Command("pm").exitOverride();
+    const leaf = root.command("demo").argument("[values...]").allowUnknownOption(true);
+    let received: string[] = [];
+    leaf.action(() => { received = restoreOptionTerminator(leaf, leaf.args); });
+    [root, leaf].forEach(captureCommandOptionTokens);
+    for (const [typed, expected] of [
+      [["a", "--", "--depth", "2"], ["a", "--", "--depth", "2"]],
+      [["a", "--", "b"], ["a", "--", "b"]],
+      [["a", "b"], ["a", "b"]],
+      [["a", "--"], ["a"]],
+    ] as const) {
+      root.parse(["demo", ...typed], { from: "user" });
+      expect(received).toEqual(expected);
+    }
+    // A parser override that replaced the arguments left no such part in them.
+    root.parse(["demo", "a", "--", "b"], { from: "user" });
+    expect(restoreOptionTerminator(leaf, ["other"])).toEqual(["other"]);
+    expect(restoreOptionTerminator(new Command("unread"), ["a"])).toEqual(["a"]);
   });
 });

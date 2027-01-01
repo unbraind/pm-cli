@@ -2824,8 +2824,8 @@ function buildLinkedTestPassedExecutionResult(params: {
       });
     }
   }
-  const executedTests = nameFiltered && receipt ? countNameFilteredNodeTests(String(params.linkedTest.command), params.execution[receipt.stream]) : undefined;
-  if (executedTests === 0) return buildLinkedTestEmptyRunResult({ ...params, emptyRunSignal: { code: "name_filter_matched_no_test" } });
+  const count = nameFiltered && receipt ? countNameFilteredNodeTests(String(params.linkedTest.command), `${params.execution.stdout}\n${params.execution.stderr}`) : undefined;
+  if (count?.selected === 0) return buildLinkedTestEmptyRunResult({ ...params, emptyRunSignal: { code: "name_filter_matched_no_test" } });
   const assertionFailures = evaluateLinkedTestAssertions(
     params.linkedTest,
     params.execution.stdout,
@@ -2843,7 +2843,7 @@ function buildLinkedTestPassedExecutionResult(params: {
     params.linkedTest,
     params.executionContext,
     params.execution,
-    receipt && executedTests !== undefined ? { ...receipt, executed_tests: executedTests } : receipt,
+    receipt && count ? { ...receipt, executed_tests: count.executed } : receipt,
   );
 }
 

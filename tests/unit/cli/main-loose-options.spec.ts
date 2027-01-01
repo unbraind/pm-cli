@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   coerceLooseCommandOptionsWithFlagDefinitions,
-  collectLoosePositionalArgs,
   parseLooseCommandOptions,
+  readLooseOperands,
   stripLooseCommandOptionTokens,
   validateLooseCommandOptionsWithFlagDefinitions,
 } from "../../../src/sdk/extension/command-options.js";
@@ -266,20 +266,35 @@ describe("cli extension loose option parser", () => {
     ]);
   });
 
-  it("collects only positional operands, skipping option tokens and their values", () => {
-    // A bare operand with no flags is a positional.
-    expect(collectLoosePositionalArgs(["todos.md"])).toEqual(["todos.md"]);
-    // `--flag value`, `--flag=value`, and `-f value` consume their value; the
-    // trailing operand remains positional.
-    expect(collectLoosePositionalArgs(["--file", "path", "extra"])).toEqual(["extra"]);
-    expect(collectLoosePositionalArgs(["--file=path", "extra"])).toEqual(["extra"]);
-    expect(collectLoosePositionalArgs(["-f", "path", "extra"])).toEqual(["extra"]);
-    // A flag with no following value is a boolean option (consumes nothing else).
-    expect(collectLoosePositionalArgs(["--dry-run"])).toEqual([]);
-    // Everything after a bare `--` separator is positional.
-    expect(collectLoosePositionalArgs(["--file", "path", "--", "--looks-like-flag", "x"])).toEqual(["--looks-like-flag", "x"]);
-    // No operands at all.
-    expect(collectLoosePositionalArgs(["--file", "path"])).toEqual([]);
+  it("reads only operands, skipping option tokens and their values", () => {
+    for (const [args, operands] of [
+      [["todos.md"], ["todos.md"]],
+      // `--flag value`, `--flag=value` and `-f value` take their value; the trailing operand stays one.
+      [["--file", "path", "extra"], ["extra"]],
+      [["--file=path", "extra"], ["extra"]],
+      [["-f", "path", "extra"], ["extra"]],
+      [["--dry-run"], []],
+      [["--no-color", "extra"], ["extra"]],
+      // Everything behind a bare `--` is an operand.
+      [["--file", "path", "--", "--looks-like-flag", "x"], ["--looks-like-flag", "x"]],
+      [["-"], ["-"]],
+    ] as const) expect(readLooseOperands(args, [])).toEqual(operands);
+  });
+
+  it("lets a declared flag take the values its contract states (pm-gh1958)", () => {
+    const flags = [{ long: "--verbose" }, { long: "--all", value_type: "boolean" }, { long: "--depth", short: "-d", value_type: "number", value_name: "n" }, { long: "--cache", value_type: "bool" }];
+    for (const [args, operands] of [
+      // A switch takes no value, so what follows is an operand.
+      [["--verbose", "extra"], ["extra"]],
+      [["--all", "extra"], ["extra"]],
+      [["--all=false", "extra"], ["extra"]],
+      // A value that looks like an option still belongs to the flag that needs one.
+      [["--depth", "-5", "extra"], ["extra"]],
+      [["-d", "2", "extra"], ["extra"]],
+      // The older `bool` type may take a value.
+      [["--cache", "false"], []],
+      [["--cache", "--verbose", "extra"], ["extra"]],
+    ] as const) expect(readLooseOperands(args, flags)).toEqual(operands);
   });
 
   describe("strict scalar value validation (pm-extension-scalar-validation)", () => {

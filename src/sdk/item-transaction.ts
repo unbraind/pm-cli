@@ -2597,10 +2597,12 @@ async function validateMutationOperation<T>(mutation: BulkItemMutation, index: n
     return await run();
   } catch (error) {
     if (error instanceof PmCliError) {
-      throw new PmCliError(error.message, error.exitCode, {
+      const positioned = new PmCliError(error.message, error.exitCode, {
         ...error.context,
         transaction_operation: { index, op: mutation.op, id: mutation.id },
       });
+      if (error.cause !== undefined) Object.defineProperty(positioned, "cause", { value: error.cause, configurable: true, writable: true });
+      throw positioned;
     }
     throw error;
   }

@@ -951,7 +951,7 @@ export class PmClient {
 
   /** Run a call so that its warnings about the running pm reach the listener of this client. */
   private warned<Result>(call: () => Promise<Result>): Promise<Result> {
-    return this.onRuntimeWarning === undefined ? call() : runWithRuntimeWarnings(this.onRuntimeWarning, call);
+    return refusingHostFaults(this.onRuntimeWarning === undefined ? call() : runWithRuntimeWarnings(this.onRuntimeWarning, call));
   }
 
   private runTyped<Result>(
@@ -3300,6 +3300,7 @@ async function dispatchActiveExtensionAction(
     action,
     command: commandPath,
     declared: registration?.arguments ?? [],
+    admitOperands: (given) => refuseExtraOperands(registration, given, flags),
     isOption: (name) => isDirectOptionName(name, flags, policy),
     takesAnyOption: flags.length === 0,
     args,
@@ -3311,7 +3312,6 @@ async function dispatchActiveExtensionAction(
     commandPath,
     policy,
   );
-  refuseExtraOperands(registration, input.operands, flags);
   admitPackageWrites({ command: commandPath, args: input.operands, options: handlerOptions, pmRoot: active.pmRoot, path: global.path, packageHandler: { readOnly: registration !== undefined && publishReadOnlyDeclaration(registration).read_only === true } });
   const handlerResult = await runActiveCommandHandler({
     command: commandPath,
@@ -3426,7 +3426,12 @@ function carryClientContext(args: PmActionInput, global: GlobalOptions): void {
 /** Execute one native or extension-contributed pm action in-process. */
 export async function runAction(args: PmActionInput): Promise<unknown> {
   // A host serves many calls, so each one remembers for itself which tracker it must leave unchanged.
-  return runWithTrackerProtection(() => runProtectedAction(args)).catch((error: unknown) => {
+  return refusingHostFaults(runWithTrackerProtection(() => runProtectedAction(args)));
+}
+
+/** Where a call leaves the SDK, a filesystem fault of the host becomes a refusal (pm-host-faults-at-the-boundary). */
+function refusingHostFaults<T>(call: Promise<T>): Promise<T> {
+  return call.catch((error: unknown) => {
     throw translateUnhandledHostFault(error);
   });
 }

@@ -171,6 +171,11 @@ function normalizeCommandDefinitionArguments(
   return normalized;
 }
 
+/** The validated arguments of a registration, and whether it states them: an empty list says that the command takes none (pm-gh1958). */
+function declareCommandArguments(value: unknown): { arguments: ExtensionCommandArgumentDefinition[]; arguments_declared?: true } {
+  return { arguments: normalizeCommandDefinitionArguments(value), ...(value === undefined ? {} : { arguments_declared: true }) };
+}
+
 /** Reject unknown flag properties, invalid tokens, inconsistent repeatability and defaults incompatible with the declared value type. */
 function validateFlagDefinitions(flags: unknown): void {
   if (!Array.isArray(flags)) {
@@ -598,4 +603,4 @@ function applyProjectProfileDefaults(
   return profile as unknown as ProjectProfileDefinition;
 }
 
-export { applyProjectProfileDefaults,assertFlagValueTypeAndDefault,normalizeCommandDefinitionArguments,normalizeFlagDefinitions,resolveCommandDefinitionAction,validateFlagDefinitions,validateItemFieldDefinitions,validateItemTypeDefinitions,validateMigrationDefinition,validateProjectProfileDefinition };
+export { applyProjectProfileDefaults,assertFlagValueTypeAndDefault,declareCommandArguments,normalizeCommandDefinitionArguments,normalizeFlagDefinitions,resolveCommandDefinitionAction,validateFlagDefinitions,validateItemFieldDefinitions,validateItemTypeDefinitions,validateMigrationDefinition,validateProjectProfileDefinition };

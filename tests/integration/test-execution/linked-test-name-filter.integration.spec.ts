@@ -19,6 +19,7 @@ beforeAll(async () => {
     file("a.test.mjs", 'test("adds numbers", () => {});'),
     file("b.test.mjs", 'describe("group", () => { test("subtracts numbers", () => {}); });'),
     file("paths.test.mjs", 'describe("fixtures/x.js", () => { test("parses inner", () => {}); });\ntest("fixtures/y.js", () => {});'),
+    file("skipped.test.mjs", 'test.skip("adds later", () => {});'),
     writeFile(path.join(root, "test", "script.mjs"), 'console.log("checked");\n'),
   ]);
 });
@@ -49,6 +50,13 @@ describe.each(["spec", "tap"])("a name filter of node --test, %s report", (repor
   it("counts a test and a suite that are named like a script", async () => {
     expect(await run(["paths.test.mjs"], filter("/^fixtures.y/"))).toMatchObject({ status: "passed", execution_receipt: { executed_tests: 1 } });
     expect(await run(["paths.test.mjs"], filter("parses inner"))).toMatchObject({ status: "passed", execution_receipt: { executed_tests: 1 } });
+  }, 60_000);
+
+  it("passes with no executed test when the only match is skipped, and reads a run on the error stream", async () => {
+    expect(await run(["skipped.test.mjs"], filter("adds later"))).toMatchObject({ status: "passed", execution_receipt: { executed_tests: 0 } });
+    const at = (name: string) => quote(path.join(root, "test", name));
+    const [both] = await runLinkedTests([{ command: `node --test ${filter("adds numbers")} ${at("b.test.mjs")} && node --test ${filter("adds numbers")} ${at("a.test.mjs")} 1>&2`, scope: "project" }], 60);
+    expect(both).toMatchObject({ status: "passed", execution_receipt: { executed_tests: 1 } });
   }, 60_000);
 
   it("leaves a command without a name filter as it was", async () => {

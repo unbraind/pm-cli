@@ -887,7 +887,7 @@
     },
     {
       "path": "src/cli/runtime/invocation-options.ts",
-      "expected_count": 5,
+      "expected_count": 4,
       "rule_ownership": "all_occurrences",
       "owner": "pm-gh1368",
       "disposition": "transport_validation",
