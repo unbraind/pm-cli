@@ -1,0 +1,19 @@
+id: pm-gh1970
+title: "GH-1970: let packages verify the histories of many items with the receipts of the strict check"
+description: "Reported in GH-1970: a package that verifies the histories of many items has only readHistorySnapshot and verifyHistoryEntries, which replay every stream in full, and cannot use the receipts a strict check of pm keeps since pm-strict-history-receipts. 17 published packages call verifyHistoryEntries. 600 items take 13 CPU seconds and pm standup --dry-run over all items 50, against about 2 seconds for a repeated scan of validate."
+type: Feature
+status: open
+priority: 2
+tags[5]: "area:history",extensions,"gh:1970",performance,sdk
+created_at: "2027-01-01T19:46:04.168Z"
+updated_at: "2027-01-01T19:46:04.168Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "A second call for an unchanged tracker with 3,700 items takes about as long as the repeated scan of validate; the verdict for each stream is the one of verifyHistoryEntries with the current document, for intact, damaged, missing, compacted and restored streams; a missing stream is a finding and the call never creates it; an option keeps the call from writing receipts; the documentation of verifyHistoryEntries names the call for checks of many items"
+parent: pm-9rxu
+risk: medium
+confidence: high
+expected_result: "A package asks once whether the histories of its items are intact, at the cost of a repeated validate"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-strict-history-receipts,discovered_from,"2027-01-01T19:46:04.168Z","harness:claude-code","cli:create:dep",detected
+body: ""
