@@ -5,7 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { scanHistoryDrift, scanItemHistoryDrift } from "../../../../src/core/history/drift-scan.js";
 import { continueHistoryChain, verifyHistoryChainWithVersion } from "../../../../src/core/history/replay.js";
 import { digestStreamBytes, HISTORY_VERIFICATION_RECEIPTS_PATH, matchHistoryVerificationReceipt, type HistoryVerificationReceipt } from "../../../../src/core/history/verification-receipts.js";
@@ -15,7 +15,7 @@ import type { HistoryEntry } from "../../../../src/types/index.js";
 import { createTestItemId } from "../../../helpers/itemFactory.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
 
-interface Stored { format: number; release: string; collation: string; streams: Record<string, HistoryVerificationReceipt> }
+interface Stored { format: number; release: string; runtime: string; streams: Record<string, HistoryVerificationReceipt> }
 const receiptsFile = (context: TempPmContext): string => path.join(context.pmPath, HISTORY_VERIFICATION_RECEIPTS_PATH);
 const readReceipts = async (context: TempPmContext): Promise<Stored> => JSON.parse(await readFile(receiptsFile(context), "utf8")) as Stored;
 const linesOf = (text: string): string[] => text.split("\n").filter(Boolean);
@@ -172,7 +172,7 @@ describe("receipts of history verification", () => {
       expect(await verdictWith(JSON.stringify(forged))).toEqual([]);
       const unusable = { ...forged.streams[id]!, hash_algorithm: "md5" };
       for (const content of [
-        JSON.stringify({ ...forged, release: "2020.1.1" }), JSON.stringify({ ...forged, collation: "sv 1" }), JSON.stringify({ ...forged, format: 0 }), JSON.stringify({ ...forged, streams: null }), "{", "null",
+        JSON.stringify({ ...forged, release: "2020.1.1" }), JSON.stringify({ ...forged, runtime: "v1.0.0" }), JSON.stringify({ ...forged, format: 0 }), JSON.stringify({ ...forged, streams: null }), "{", "null",
         JSON.stringify({ ...stored, streams: { [id]: stored.streams[other], [other]: stored.streams[id] } }),
         ...[unusable, null, "x", { ...unusable, hash_algorithm: "sha256", item_hash_version: 99 }, { ...unusable, hash_algorithm: "sha256", bytes: 0 }].map((receipt) => JSON.stringify({ ...forged, streams: { [id]: receipt } })),
       ]) expect(await verdictWith(content), content.slice(0, 80)).toEqual([id]);
@@ -182,6 +182,23 @@ describe("receipts of history verification", () => {
       expect((await scanItemHistoryDrift(context.pmPath, item)).chainMismatches).toEqual([id]);
     });
   }, 60_000);
+
+  it("takes no receipt that was written in another time zone", async () => {
+    await withTempPmPath(async (context) => {
+      await seed(context);
+      const written = async (zone: string): Promise<string> => {
+        vi.stubEnv("TZ", zone);
+        await scan(context);
+        return (await readReceipts(context)).runtime;
+      };
+      try {
+        const [utc, york] = [await written("UTC"), await written("America/New_York")];
+        expect([utc.endsWith(" UTC"), york.endsWith(" America/New_York")]).toEqual([true, true]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+  });
 
   it("drops the receipt of a deleted item, and never fails because the file cannot be written", async () => {
     await withTempPmPath(async (context) => {

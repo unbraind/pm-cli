@@ -38,12 +38,13 @@ export interface HistoryVerificationReceipt {
 
 /**
  * The build and the surroundings whose rules a receipt stands for. Canonical items sort some of their lists by the
- * rules of a language, so their hashes depend on the locale and on the version of its data.
+ * rules of a language and by times that can lack a zone, so their hashes depend on both (pm-locale-dependent-history-hashes),
+ * and how deep a value may be nested depends on the version of Node.
  */
 const receiptIssuer = (): Record<string, unknown> => ({
   format: RECEIPT_FORMAT,
   release: resolvePmCliVersion(import.meta.url, ["../../.."]),
-  collation: `${new Intl.Collator().resolvedOptions().locale} ${process.versions.icu}`,
+  runtime: [process.version, process.versions.icu, process.versions.tz, new Intl.Collator().resolvedOptions().locale, new Intl.DateTimeFormat().resolvedOptions().timeZone].join(" "),
 });
 
 /** Digest of stream bytes as a receipt holds it. */
