@@ -730,7 +730,13 @@ function skipVerifiedPrefix(walk: HistoryChainWalk, entries: HistoryEntry[], pre
 }
 
 /** Verify a chain and report the explicit or auto-detected item hash epoch. */
-export function verifyHistoryChainWithVersion(entries: HistoryEntry[]): HistoryChainVerification {
+export function verifyHistoryChainWithVersion(entries: HistoryEntry[]): {
+  ok: boolean;
+  errors: string[];
+  item_hash_version?: HistoryItemHashVersion;
+  /** Segments closed by an append-only bridge, in stream order; absent when none. */
+  bridged_segments?: HistoryBridgedSegment[];
+} {
   return walkHistoryChain(entries);
 }
 
@@ -744,16 +750,7 @@ export function continueHistoryChain(entries: HistoryEntry[], prefix: VerifiedHi
 }
 
 /** Verdict of a chain verification. */
-export interface HistoryChainVerification {
-  /** Whether every entry verified. */
-  ok: boolean;
-  /** Failures in stream order. */
-  errors: string[];
-  /** Epoch the last entry was verified under. */
-  item_hash_version?: HistoryItemHashVersion;
-  /** Segments closed by an append-only bridge, in stream order; absent when none. */
-  bridged_segments?: HistoryBridgedSegment[];
-}
+export type HistoryChainVerification = ReturnType<typeof verifyHistoryChainWithVersion>;
 
 /** Walk a chain from its start, or from behind a prefix that proves itself. */
 function walkHistoryChain(entries: HistoryEntry[], prefix?: VerifiedHistoryPrefix): HistoryChainVerification {
