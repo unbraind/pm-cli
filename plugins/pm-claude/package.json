@@ -2,8 +2,8 @@
   "name": "pm-claude-runtime",
   "private": true,
   "type": "module",
-  "version": "2026.12.31",
+  "version": "2027.1.1",
   "dependencies": {
-    "@unbrained/pm-cli": "2026.12.31"
+    "@unbrained/pm-cli": "2027.1.1"
   }
 }
