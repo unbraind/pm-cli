@@ -75,7 +75,7 @@ const PLAIN_PROGRAMS: ReadonlySet<string | undefined> = new Set(["echo", "printf
 
 /** Whether a shell runs a command inside the words of a line, which it does not for a text in single quotes or behind a backslash. */
 function hasCommandSubstitution(command: string): boolean {
-  return /`|\$\(/u.test(command.replace(/"(?:\\.|[^"\\])*"|'[^']*'|\\./gsu, (text) => (text.startsWith('"') ? text.replace(/\\./gsu, "") : "")));
+  return /`|\$\(/u.test(command.replace(/"(?:\\.|[^"\\])*"|'[^']*'|\\./gsu, (text) => (text.startsWith('"') ? text.replace(/\\./gsu, "_") : "_")));
 }
 
 /** Words of a condition or a loop, which only a shell follows. */
@@ -153,8 +153,12 @@ const namesFile = (word: string): boolean => !word.startsWith("-") && (SCRIPT_PA
 const valuesOf = (words: readonly string[], option: string): string[] =>
   words.flatMap((word, index) => (word === option ? words.slice(index + 1, index + 2) : word.startsWith(`${option}=`) ? [word.slice(option.length + 1)] : []));
 
-/** How many summaries a run of Node's runner prints. Of several reporters each has a destination, in the same order. */
+/** Whether the shell sends what a command prints to a file, which a copy to the other stream (`>&2`, split at its `&`) is not. */
+const isSentAway = (words: readonly string[]): boolean => words.some((word, index) => /^1?>/u.test(word) && (!word.endsWith(">") || index < words.length - 1));
+
+/** How many summaries a run of Node's runner prints where they can be read. Of several reporters each has a destination, in the same order. */
 function countPrintedSummaries(words: readonly string[]): number {
+  if (isSentAway(words)) return 0;
   const reporters = valuesOf(words, "--test-reporter");
   const destinations = valuesOf(words, "--test-reporter-destination");
   if (reporters.length === 0) return 1;

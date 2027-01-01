@@ -209,6 +209,15 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     // The shell runs nothing inside single quotes or behind a backslash, and tests are often named with backticks.
     for (const pattern of ["'renders `draft` for $(x)'", '"renders \\`draft\\`"', "renders\\ \\`draft\\`"]) expect(selected(`node --test --test-name-pattern=${pattern} a.test.mjs`, spec(["a.test.mjs"])), pattern).toBe(0);
     expect(selected(`node --test --test-name-pattern=missing --test-skip-pattern "it's $(node --test b.mjs)" a.mjs # it's`, spec(["report.js"]))).toBeUndefined();
+    expect(selected('echo "cost $\\\\(USD)" && node --test --test-name-pattern=missing a.test.mjs', spec(["a.test.mjs"]))).toBe(0);
+    // A report that is sent away is not the one that was read.
+    const filtered = "node --test --test-reporter=spec --test-name-pattern=missing a.mjs";
+    for (const command of [
+      `node b.mjs && echo 'node --test --test-name-pattern=report b.mjs' && ${filtered} >/dev/null`,
+      `sh -c "printf '%s' \\$(node b.mjs >&2)" && ${filtered} > out.txt`,
+      `npm test && ${filtered} 1>>out.txt`,
+    ]) expect(selected(command, spec(["report.js"])), command).toBeUndefined();
+    for (const stream of ["1>&2", ">&2", "2>/dev/null", "2>&1 | tee out.txt"]) expect(selected(`${filtered} ${stream}`, spec(["a.mjs"])), stream).toBe(0);
     // What only a shell follows leaves every count open, also when the line is a plain run otherwise.
     for (const command of [
       "npm test || if true; then node --test --test-name-pattern=missing a.mjs; fi",

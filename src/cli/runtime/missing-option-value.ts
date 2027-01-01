@@ -56,6 +56,9 @@ function optionOfLine(running: Command, spelling: string): Option | undefined {
 
 const isSwitch = (option: Option | undefined): boolean => option !== undefined && !option.required && !option.optional;
 
+/** Whether a letter can stand behind a shared hyphen: a switch, and as the last one also an option that takes the next word. */
+const isMember = (option: Option | undefined, isLast: boolean): boolean => (isLast ? option !== undefined : isSwitch(option));
+
 /**
  * Whether Commander reads a word as options of the line, or pm as a request for help. Switches can share a hyphen
  * (`-vd`), and a letter can have a value behind `=`. A word such as `-ofile` stays a value, because free text looks like it.
@@ -63,7 +66,7 @@ const isSwitch = (option: Option | undefined): boolean => option !== undefined &
 function isRegisteredWord(running: Command, word: string): boolean {
   if (word === "--help" || word === "-h" || optionOfLine(running, word) !== undefined) return true;
   if (word[2] === "=" && !word.startsWith("--")) return optionOfLine(running, word.slice(0, 2)) !== undefined;
-  if (!word.startsWith("--")) return word.length > 2 && [...word.slice(1)].every((letter) => letter === "h" || isSwitch(optionOfLine(running, `-${letter}`)));
+  if (!word.startsWith("--")) return word.length > 2 && [...word.slice(1)].every((letter, index, letters) => letter === "h" || isMember(optionOfLine(running, `-${letter}`), index === letters.length - 1));
   const option = word.includes("=") ? optionOfLine(running, word.split("=", 1)[0]!) : undefined;
   return option !== undefined && !isSwitch(option);
 }

@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import type * as fsPromises from "node:fs/promises";
 import path from "node:path";
 import { createServer } from "node:net";
@@ -121,7 +121,8 @@ describe("semantic preview snapshot consistency", () => {
   it.skipIf(process.platform === "win32")("changes no mode through a link that got into the copy", async () => {
     await withTempPmPath(async (context) => {
       const outside = path.join(context.tempRoot, "outside.txt");
-      await writeFile(outside, "not in the tracker", { mode: 0o444 });
+      await writeFile(outside, "not in the tracker");
+      await chmod(outside, 0o444);
       await writeFile(path.join(context.pmPath, "snapshot-probe.txt"), "probe");
       copying.change = "linked";
       copying.configurationSource = outside;
