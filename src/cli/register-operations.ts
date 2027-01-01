@@ -40,6 +40,7 @@ import {
   runTestRunsWorker,
 } from "./commands/test/test-runs.js";
 import { runValidate } from "./commands/governance/validate.js";
+import { projectValidateVerdict } from "../sdk/governance/validate-verdict.js";
 import {
   buildBackgroundTestAllCommandArgs,
   applyActiveCommandResultService,
@@ -572,7 +573,7 @@ async function runValidateAction(
     },
     globalOptions,
   );
-  printResult(result, globalOptions);
+  printResult(projectValidateVerdict(result), globalOptions);
   const strictExit = Boolean(options.strictExit) || Boolean(options.failOnWarn);
   if (strictExit && (result.has_warnings || !result.ok)) {
     setActiveCommandResult({

@@ -46,6 +46,7 @@ import {
 import {
   runValidate
 } from "../governance/validate.js";
+import { projectValidateVerdict } from "../governance/validate-verdict.js";
 import {
   runGraph
 } from "../graph/run.js";
@@ -671,10 +672,13 @@ const SDK_ACTION_HANDLERS: Record<string, McpActionHandler> = {
   test: (ctx) => runTest(requireMcpItemId(ctx), normalizeAnnotationTransportOptions(ctx.options), ctx.global),
   "test-all": (ctx) => runTestAll(ctx.options, ctx.global),
   telemetry: runMcpTelemetryAction,
-  validate: (ctx) =>
-    runValidate(ctx.options, ctx.global, {
+  validate: async (ctx) => {
+    const result = await runValidate(ctx.options, ctx.global, {
       runUpdate: (id, options, global) => runUpdate(id, options, global),
-    }),
+    });
+    // A program reads the rows it got so far; an agent asks for them, as on the command line (pm-9py1e8).
+    return isMcpMutationTransportInput(ctx.args) ? projectValidateVerdict(result) : result;
+  },
   health: runMcpHealthAction,
   assurance: (ctx) => runAssuranceDispatch(ctx.args, ctx.options, ctx.global),
   contracts: (ctx) => runContracts(contractsOptions(ctx), ctx.global),

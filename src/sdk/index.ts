@@ -196,6 +196,12 @@ export {
   type HealthCheck,
 } from "./governance/health.js";
 export {
+  asksForValidateRows,
+  projectValidateVerdict,
+  type ValidateVerdictCheck,
+  type ValidateVerdictResult,
+} from "./governance/validate-verdict.js";
+export {
   _testOnlyValidateCommand,
   projectValidateCounts,
   runValidate,
