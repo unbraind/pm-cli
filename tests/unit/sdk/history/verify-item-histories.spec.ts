@@ -1,5 +1,5 @@
 /** GH-1970: many histories are verified with the receipts of the strict check, and the verdict stays that of verifyHistoryEntries. */
-import fs, { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import fs, { appendFile, chmod, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { HISTORY_VERIFICATION_RECEIPTS_PATH } from "../../../../src/core/history/verification-receipts.js";
@@ -59,7 +59,8 @@ describe("verification of many item histories", () => {
         const verdicts = await oneByOne(context);
         const failing = Object.entries(verdicts).filter(([, { ok }]) => !ok);
         expect(Object.fromEntries(report.findings.map(({ id, errors }) => [id, errors])), attempt).toEqual(Object.fromEntries(failing.map(([id, { errors }]) => [id, errors])));
-        expect(report, attempt).toMatchObject({ ok: false, checked: 8 });
+        // Both histories that can be replayed and do not match count as such, and the two that are not there do not.
+        expect(report, attempt).toMatchObject({ ok: false, checked: 8, replayed: 3 });
         expect(codesOf(report).sort(), attempt).toEqual([
           `${ids.changedByte}:history_chain_invalid`,
           `${ids.droppedLine}:history_chain_invalid`,
@@ -106,7 +107,7 @@ describe("verification of many item histories", () => {
       // Asked for by id, an item is the one every lookup finds.
       const requested = await verifyItemHistories(context.pmPath, { ids: [broken, "absent", moved, "elsewhere"] });
       expect(codesOf(requested).sort()).toEqual([`${broken}:item_unreadable`, "pm-absent:item_missing", `${moved}:item_missing`, "pm-elsewhere:history_missing"].sort());
-      expect(requested).toMatchObject({ ok: false, checked: 2 });
+      expect(requested).toMatchObject({ ok: false, checked: 1 });
       // Nobody can say whether a folder that cannot be listed holds a damaged item.
       await rename(path.join(context.pmPath, "issues"), path.join(context.pmPath, "issues-away")).catch(() => undefined);
       await writeFile(path.join(context.pmPath, "issues"), "no folder");
@@ -251,6 +252,15 @@ describe("verification of many item histories", () => {
       const verifying = verify();
       setTimeout(() => void rm(moved).then(release), 120);
       expect(await verifying).toMatchObject({ ok: true, checked: 2 });
+      // An imported item has no prefix, and its lock and history go without one as well.
+      const [plain, plainMoved] = [itemOf(context, "legacy"), path.join(context.pmPath, "issues", "legacy.toon")];
+      await writeFile(plain, text.replaceAll(id, "legacy"));
+      await writeFile(plainMoved, text.replaceAll(id, "legacy"));
+      const plainRelease = await acquireLock(context.pmPath, "legacy", 60, "writer", false, false, 0);
+      const verifyingPlain = verifyItemHistories(context.pmPath, { ids: ["legacy"] });
+      setTimeout(() => void rm(plainMoved).then(plainRelease), 120);
+      expect(codesOf(await verifyingPlain)).toEqual(["legacy:history_missing"]);
+      await rm(plain);
       // Twice for good is an item nobody can tell apart, and the other one keeps its verdict.
       await writeFile(moved, text);
       expect(await verify()).toMatchObject({ ok: false, checked: 1, findings: [{ id, code: "item_unreadable" }] });
@@ -260,6 +270,31 @@ describe("verification of many item histories", () => {
       const held = await acquireLock(context.pmPath, id, 60, "writer", false, false, 0);
       expect(await verify()).toMatchObject({ ok: true, checked: 2 });
       await held();
+    });
+  }, 60_000);
+
+  it("does not take an item for damaged that a writer moved while it was listed, nor one behind a closed folder for missing", async () => {
+    await withTempPmPath(async (context) => {
+      const [id, other] = [await seed(context, "Moving"), await seed(context, "Staying")];
+      const moved = path.join(context.pmPath, "issues", `${id}.toon`);
+      // The folder was listed with the file, which is gone when the listing looks at it, and the other folder was listed before.
+      const original = fs.stat.bind(fs) as (...args: unknown[]) => Promise<never>;
+      const looking = vi.spyOn(fs, "stat").mockImplementation((async (...args: unknown[]) => {
+        if (args[0] === itemOf(context, id)) await rename(itemOf(context, id), moved).catch(() => undefined);
+        return original(...args);
+      }) as typeof fs.stat);
+      try {
+        expect(await verifyItemHistories(context.pmPath)).toMatchObject({ ok: true, checked: 2, findings: [] });
+      } finally {
+        looking.mockRestore();
+      }
+      if (process.platform === "win32" || process.getuid?.() === 0) return;
+      await chmod(path.join(context.pmPath, "tasks"), 0o000);
+      try {
+        expect(codesOf(await verifyItemHistories(context.pmPath, { ids: [other] }))).toEqual([`${other}:item_missing`, "null:item_folder_unreadable"]);
+      } finally {
+        await chmod(path.join(context.pmPath, "tasks"), 0o755);
+      }
     });
   }, 60_000);
 
@@ -275,8 +310,9 @@ describe("verification of many item histories", () => {
       setTimeout(() => void writeFile(itemOf(context, id), item).then(() => writeFile(streamOf(context, id), history)).then(release), 120);
       expect(await verifying).toMatchObject({ ok: true, checked: 1, findings: [] });
 
-      const state = { pmRoot: context.pmPath, lockId: id, file: streamOf(context, id), waitMs: 5_000 };
+      const state = { pmRoot: context.pmPath, lockId: id, files: [streamOf(context, id), itemOf(context, id)], waitMs: 5_000 };
       const held = await acquireLock(context.pmPath, id, 60, "writer", false, false, 0);
+      const lockText = await readFile(path.join(context.pmPath, "locks", `${id}.lock`), "utf8");
       await expect(readBetweenWrites({ ...state, waitMs: 30 }, async () => "read")).rejects.toMatchObject({ code: "lock_conflict" });
       // An item that stays busy is a finding, and the others keep their verdict.
       const other = await seed(context, "Idle");
@@ -284,7 +320,7 @@ describe("verification of many item histories", () => {
       const settingsFile = path.join(context.pmPath, "settings.json");
       const settings = JSON.parse(await readFile(settingsFile, "utf8")) as { locks?: object };
       await writeFile(settingsFile, JSON.stringify({ ...settings, locks: { ...settings.locks, wait_ms: 50 } }));
-      expect(await verifyItemHistories(context.pmPath)).toMatchObject({ ok: false, checked: 2, findings: [{ id, code: "item_busy" }] });
+      expect(await verifyItemHistories(context.pmPath)).toMatchObject({ ok: false, checked: 1, findings: [{ id, code: "item_busy" }] });
       await writeFile(itemOf(context, id), item);
       expect(await verifyItemHistories(context.pmPath, { ids: [other] })).toMatchObject({ ok: true });
       await held();
@@ -303,6 +339,38 @@ describe("verification of many item histories", () => {
       });
       await expect(recovered).resolves.toBe("whole");
       await expect(readBetweenWrites(state, () => Promise.reject(new Error("for good")))).rejects.toThrow("for good");
+      // A commit that outlives its lease holds the cleanup gate until it ends, and one that is taken back leaves no history.
+      const owner = JSON.stringify({ ...(JSON.parse(lockText) as object), created_at: "2020-01-01T00:00:00.000Z" });
+      await writeFile(lock, owner);
+      await expect(readBetweenWrites({ ...state, waitMs: 30 }, async () => "read")).resolves.toBe("read");
+      await mkdir(`${lock}.stale-cleanup`);
+      await expect(readBetweenWrites({ ...state, waitMs: 30 }, async () => "read")).rejects.toMatchObject({ code: "lock_conflict" });
+      await utimes(`${lock}.stale-cleanup`, 0, 0);
+      await expect(readBetweenWrites({ ...state, waitMs: 30 }, async () => "read")).resolves.toBe("read");
+      const { host_identity: host, process_start_identity: start } = JSON.parse(lockText) as { host_identity?: string; process_start_identity?: string };
+      const gateOwner = (pid: number): Promise<void> => writeFile(path.join(`${lock}.stale-cleanup`, "owner.json"), JSON.stringify({ pid, token: "gate", host_identity: host, process_start_identity: start }));
+      await gateOwner(process.pid);
+      await expect(readBetweenWrites({ ...state, waitMs: 30 }, async () => "read")).rejects.toMatchObject({ code: "lock_conflict" });
+      await gateOwner(2 ** 22 + 3);
+      // Only a platform that names its host and the start of a process can prove that the owner is gone.
+      const abandoned = readBetweenWrites({ ...state, waitMs: 30 }, async () => "read");
+      if (host !== undefined && start !== undefined) await expect(abandoned).resolves.toBe("read");
+      else await expect(abandoned).rejects.toMatchObject({ code: "lock_conflict" });
+      await rm(`${lock}.stale-cleanup`, { recursive: true });
+      await writeFile(`${lock}.stale-cleanup`, "no gate");
+      await expect(readBetweenWrites({ ...state, waitMs: 30 }, async () => "read")).rejects.toMatchObject({ code: "lock_conflict" });
+      await rm(`${lock}.stale-cleanup`);
+      await rm(lock);
+      let looks = 0;
+      const takenBack = await readBetweenWrites(state, async () => {
+        looks += 1;
+        if (looks === 1) {
+          await writeFile(itemOf(context, id), item.replace("a comment", "never kept"));
+          await writeFile(itemOf(context, id), item);
+        }
+        return looks;
+      });
+      expect(takenBack).toBe(2);
       // A history that changes while it is read is read again.
       let reads = 0;
       const settled = await readBetweenWrites(state, async () => {

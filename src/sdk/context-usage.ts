@@ -305,9 +305,14 @@ export async function finalizeContextUsageDelivery(options: {
   return true;
 }
 
-/** Whether nothing is recorded: switched off for the process or the call, or inside a read that writes no cache. */
+/** Whether the log of served context is switched off for the process or the call. */
+function isUsageSwitchedOff(options: Pick<ContextUsageLedgerOptions, "enabled">): boolean {
+  return process.env.PM_CONTEXT_USAGE_DISABLED === "1" || options.enabled === false;
+}
+
+/** Whether nothing is recorded. A read that writes no cache records nothing either, and still goes by what is there. */
 function recordsNoUsage(options: Pick<ContextUsageLedgerOptions, "enabled">): boolean {
-  return process.env.PM_CONTEXT_USAGE_DISABLED === "1" || options.enabled === false || !mayWriteCaches();
+  return isUsageSwitchedOff(options) || !mayWriteCaches();
 }
 
 /** Records a bounded prefix of ranked context candidates with explicit sampling counts. */
@@ -543,7 +548,7 @@ export async function readContextUsageAffinity(
   },
 ): Promise<ContextUsageAffinity> {
   if (
-    recordsNoUsage(options)
+    isUsageSwitchedOff(options)
   )
     return {
       affinity: {},

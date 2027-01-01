@@ -586,7 +586,17 @@ export async function isLockHeld(pmRoot: string, id: string): Promise<boolean> {
   const entryPath = getLockPath(pmRoot, id);
   const read = await readLockInfo(entryPath, false);
   if (read.info === null) return isOwnerlessLockHeld(read, entryPath, { ttlSeconds: 0, force: false });
-  return !(await isReclaimableLock(read.info, { ttlSeconds: read.info.ttl_seconds }));
+  return !(await isReclaimableLock(read.info, { ttlSeconds: read.info.ttl_seconds })) || (await isCommitRunning(`${entryPath}${STALE_CLEANUP_GATE_SUFFIX}`));
+}
+
+/** Whether a commit can still be running under a lock whose lease is over. It holds the cleanup gate until it has ended. */
+async function isCommitRunning(gatePath: string): Promise<boolean> {
+  const owner = await readStaleCleanupGateOwner(gatePath);
+  if (owner === undefined) return true;
+  if (owner !== null) return (await inspectProcessOwner(owner)) !== "dead";
+  // There is no gate, or one without an owner, which is being made or was left behind.
+  const madeAt = await fs.lstat(gatePath).then(({ mtimeMs }) => mtimeMs, () => Number.NEGATIVE_INFINITY);
+  return Date.now() - madeAt <= STALE_CLEANUP_GATE_STALE_MS;
 }
 
 function lockOwnerSuffix(info: LockInfo | null): string {

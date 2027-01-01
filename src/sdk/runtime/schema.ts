@@ -264,7 +264,7 @@ function runMcpSchemaAddAction(schema: McpSchemaContext): Promise<unknown> | nul
     case "add-field":
       return runMcpSchemaAddFieldAction(schema);
     case "add-fields":
-      return runSchemaAddFields((ctx.args.definition ?? ctx.options.definition) as Parameters<typeof runSchemaAddFields>[0], { author, force }, ctx.global);
+      return runSchemaAddFields((ctx.args.definition === undefined ? ctx.options.definition : ctx.args.definition) as Parameters<typeof runSchemaAddFields>[0], { author, force }, ctx.global);
     case "add-status":
       return runMcpSchemaAddStatusAction(schema);
     case "add-type":

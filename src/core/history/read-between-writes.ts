@@ -12,30 +12,38 @@ import { PmCliError } from "../shared/errors.js";
 
 const RETRY_DELAY_MS = 25;
 
-/** What a lock protects, and the file every one of its writers changes. */
+/** What a lock protects, and the files its writers change. */
 export interface ProtectedState {
   /** Tracker root that holds the lock. */
   pmRoot: string;
   /** Name of the lock: the id of an item, or that of a store. */
   lockId: string;
-  /** File each writer under this lock changes: for an item its history. */
-  file: string;
+  /**
+   * Files and folders a writer under this lock changes, one of them in every case: for an item its history. A writer
+   * that fails takes its changes back, which only the other files show.
+   */
+  files: readonly string[];
   /** How long other writers are waited for. */
   waitMs: number;
 }
 
-/** The revision of the protected file, or the reason there is none, or undefined while a writer holds the lock. */
-async function observeUnlocked({ pmRoot, lockId, file }: ProtectedState): Promise<string | undefined> {
-  if (await isLockHeld(pmRoot, lockId)) return undefined;
+/** The revision of a file, or the reason there is none. */
+async function revisionOf(file: string): Promise<string> {
   return fs.stat(file, { bigint: true }).then(
     ({ dev, ino, size, mtimeNs, ctimeNs }) => [dev, ino, size, mtimeNs, ctimeNs].join(":"),
     (error: unknown) => String((error as { code?: unknown }).code),
   );
 }
 
+/** The revisions of the protected files, or undefined while a writer holds the lock. */
+async function observeUnlocked({ pmRoot, lockId, files }: ProtectedState): Promise<string | undefined> {
+  if (await isLockHeld(pmRoot, lockId)) return undefined;
+  return (await Promise.all(files.map(revisionOf))).join(" ");
+}
+
 /**
  * Run a read that no writer interleaves. A writer holds the lock from its first byte to its last and always changes
- * the protected file, so a read between two looks that see no lock and the same file saw one state. It is repeated
+ * one of the protected files, so a read between two looks that see no lock and the same files saw one state. It is repeated
  * until it did, also when it failed, because a half-written state can fail as well. After `waitMs` of other writers it refuses with `lock_conflict`, as waiting for the lock does, because
  * neither state could be told from damage.
  */

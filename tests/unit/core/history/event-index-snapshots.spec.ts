@@ -2,7 +2,7 @@
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   _testOnly,
   appendHistoryEntryWithEventIndex,
@@ -599,10 +599,14 @@ describe("history index read snapshots", () => {
       await fs.mkdir(path.dirname(marker), { recursive: true });
       await fs.writeFile(marker, "committed\n");
       const contended = await entriesOf();
+      const opened: unknown[] = [];
+      onTestFinished(_testOnly.setDatabaseSync(new Proxy(DatabaseSync, { construct: (target, args: ConstructorParameters<typeof DatabaseSync>) => { opened.push(args[1]); return new target(...args); } })));
       expect(await runWithoutCacheWrites(() => queryHistoryEventIndex(pmPath, { limit: 10 }))).toBeNull();
       const latest = () => runWithoutCacheWrites(() => readLatestSubstantiveHistoryEvents(pmPath, ["pm-snapshot"]));
       expect(await latest()).toMatchObject({ "pm-snapshot": { entry: first } });
       expect(await entriesOf()).toEqual(contended);
+      // The probe would open the projection for writing.
+      expect(opened.every((options) => (options as { readOnly?: boolean } | undefined)?.readOnly === true)).toBe(true);
       await fs.rm(runtime, { recursive: true });
       await fs.mkdir(runtime);
       expect(await latest()).toMatchObject({ "pm-snapshot": { entry: first } });

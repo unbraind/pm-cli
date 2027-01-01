@@ -9,11 +9,11 @@
  * rebuild of an index, leaves the scope and runs as it does without it.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import path from "node:path";
+import { resolvePhysicalPath } from "./paths.js";
 
 /** What reads inside the scope found out for those that follow them. */
 interface QuietReads {
-  /** Trackers whose items a read found otherwise than the published index has them. */
+  /** Places of the trackers, with every link followed, whose items a read found otherwise than the published index has them. */
   unpublished: Set<string>;
 }
 
@@ -44,10 +44,10 @@ export function mayWriteCaches(): boolean {
 
 /** Remember that a read saw items the published index does not have like that. Any other read would publish them. */
 export function noteUnpublishedItems(pmRoot: string): void {
-  quietReads.getStore()?.unpublished.add(path.resolve(pmRoot));
+  quietReads.getStore()?.unpublished.add(resolvePhysicalPath(pmRoot));
 }
 
 /** Whether the published index, and so its cursor, describes other items than a read before this one returned. */
 export function hasUnpublishedItems(pmRoot: string): boolean {
-  return quietReads.getStore()?.unpublished.has(path.resolve(pmRoot)) === true;
+  return quietReads.getStore()?.unpublished.has(resolvePhysicalPath(pmRoot)) === true;
 }

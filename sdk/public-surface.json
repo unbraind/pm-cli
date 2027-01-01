@@ -43131,6 +43131,7 @@
     "item_document_encoding_invalid",
     "item_document_invalid",
     "item_document_roundtrip_failed",
+    "item_folder_unreadable",
     "item_format_version_unsupported",
     "item_id_collision",
     "item_identity_ambiguous",

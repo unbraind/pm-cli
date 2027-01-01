@@ -18,7 +18,7 @@ import { evictOldestMemoEntries } from "../shared/memo.js";
 import { ownCopy } from "../shared/own-copy.js";
 import { decodeUtf8File, isFileMissingError, writeFileAtomic } from "../fs/fs-utils.js";
 import { acquireLock } from "../lock/lock.js";
-import { hasUnpublishedItems, mayWriteCaches, noteUnpublishedItems } from "./cache-write-scope.js";
+import { hasUnpublishedItems, mayWriteCaches, noteUnpublishedItems, runWithoutCacheWrites } from "./cache-write-scope.js";
 import { ITEM_FILE_EXTENSIONS, getItemFormatFromPath } from "./paths.js";
 import {
   rebuildItemMetadataQueryIndex,
@@ -1692,6 +1692,7 @@ async function publishedUnderContext(
 }
 
 function canUseDerivedIndex(params: {
+  pmRoot: string;
   forceSourceScan: boolean;
   contextFingerprint: string;
   existingCache: CacheEnvelope | null;
@@ -1707,6 +1708,8 @@ function canUseDerivedIndex(params: {
 }): boolean {
   if (
     params.forceSourceScan ||
+    // A read before this one, which may not publish what it saw, found other items than the index has.
+    hasUnpublishedItems(params.pmRoot) ||
     hasActiveOnReadHooks() ||
     params.existingCache?.context_fingerprint !== params.contextFingerprint ||
     params.entryKeys.length < params.minimumIndexedItems ||
@@ -1800,7 +1803,8 @@ export async function openItemFileCoverage(
   // How a file is read does not depend on the format the tracker prefers, but its index is kept under it.
   for (const format of ["toon", "json_markdown"] as const) {
     const fingerprint = computeContextFingerprint(format, context.typeToFolder, context.schema, context.extensionFieldNames);
-    const { existingCache } = await loadCurrentCaches(pmRoot, fingerprint, { includeBody: false, includeCollections: false, cacheDiagnostics: undefined });
+    // Asking changes nothing, also where the index turns out to be damaged.
+    const { existingCache } = await runWithoutCacheWrites(() => loadCurrentCaches(pmRoot, fingerprint, { includeBody: false, includeCollections: false, cacheDiagnostics: undefined }));
     if (existingCache?.context_fingerprint !== fingerprint) continue;
     return (relativePath, bytes) => {
       const known = existingCache.entries[relativePath]?.content_hash;
@@ -1975,6 +1979,7 @@ export async function listSharedDocumentCandidates(
   );
   if (
     canUseDerivedIndex({
+      pmRoot,
       forceSourceScan: options.forceSourceScan === true,
       contextFingerprint,
       existingCache,

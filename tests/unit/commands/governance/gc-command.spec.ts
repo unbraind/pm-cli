@@ -194,7 +194,7 @@ describe("runGc", () => {
         'History drift cache was removed; the next "pm health" run performs a full history-drift re-scan.',
         'History verification receipts were removed; the next "pm validate --check-history-drift" replays every stream in full.',
         'History stream summary was removed; the next "pm activity" or "pm context" read parses every history stream once to rebuild it.',
-        'History stream digests were removed; the next "pm events" page hashes every history stream once.',
+        'History stream digests were removed; the next process that reads "pm events" hashes every history stream once.',
       ]);
       await expect(fs.stat(path.join(context.pmPath, "runtime", "history-stream-summary.json"))).rejects.toBeTruthy();
       await expect(fs.stat(path.join(context.pmPath, "runtime", "test-runs"))).rejects.toBeTruthy();

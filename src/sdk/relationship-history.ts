@@ -564,7 +564,7 @@ function acquireRelationshipStoreLock(
 
 /** Read the store without a writer in between: under its lock, or, for a read that writes nothing, between two looks that see none. */
 async function readRelationshipStore<T>(pmRoot: string, target: string, read: () => Promise<T>): Promise<T> {
-  if (!mayWriteCaches()) return readBetweenWrites({ pmRoot, lockId: RELATIONSHIP_STORE_LOCK_ID, file: target, waitMs: RELATIONSHIP_STORE_LOCK_WAIT_MS }, read);
+  if (!mayWriteCaches()) return readBetweenWrites({ pmRoot, lockId: RELATIONSHIP_STORE_LOCK_ID, files: [target], waitMs: RELATIONSHIP_STORE_LOCK_WAIT_MS }, read);
   const release = await acquireRelationshipStoreLock(pmRoot);
   try {
     return await read();

@@ -11,12 +11,14 @@ import { getBackgroundTestRunStatus, listBackgroundTestRuns, stopBackgroundTestR
 import { normalizeRuntimeSchemaSettings, resolveRuntimeStatusRegistry } from "../../../../src/core/schema/runtime-schema.js";
 import { _testOnly as summarySeams } from "../../../../src/core/history/stream-summary.js";
 import { getTestRunRecordPath } from "../../../../src/core/store/paths.js";
+import { readSettings } from "../../../../src/core/store/settings.js";
+import { scanStorageIntegrity } from "../../../../src/sdk/governance/storage-integrity.js";
 import { runReindex } from "../../../../src/sdk/governance/reindex.js";
 import { listMutationEvents, PmClient, RelationshipEventStore, runWithoutCacheWrites, verifyItemHistories } from "../../../../src/sdk/index.js";
 import { readWorkspaceContextSignals } from "../../../../src/sdk/context-signal-store.js";
-import { recordContextUsageServing } from "../../../../src/sdk/context-usage.js";
+import { readContextUsageAffinity, recordContextUsageDelivery, recordContextUsageServing, recordContextUsageTouch } from "../../../../src/sdk/context-usage.js";
 import { readWorkspaceMemory } from "../../../../src/sdk/workspace-memory.js";
-import { clearItemMetadataEnvelopeMemo } from "../../../../src/core/store/item-metadata-cache.js";
+import { clearItemMetadataEnvelopeMemo, listAllDocumentCandidatesCached } from "../../../../src/core/store/item-metadata-cache.js";
 import { createTestItemId } from "../../../helpers/itemFactory.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
 
@@ -130,6 +132,7 @@ describe("reads that write no cache", () => {
       // A tracker large enough for a summary of its histories, which have not changed for a while.
       for (const restore of [summarySeams.setMinimumStreams(1), summarySeams.setWallClock(() => Date.now() + 10_000)]) onTestFinished(restore);
       const before = await snapshot(context.pmPath);
+      await expect(runWithoutCacheWrites(() => RelationshipEventStore.open({ pmRoot: path.join(context.pmPath, "settings.json", "below"), nodes: [] }))).rejects.toMatchObject({ code: "ENOTDIR" });
       for (const [name, read] of Object.entries(others)) {
         const quiet = await runWithoutCacheWrites(read);
         expect(await snapshot(context.pmPath), name).toEqual(before);
@@ -188,9 +191,26 @@ describe("reads that write no cache", () => {
       const quiet = await runWithoutCacheWrites(derived);
       expect(quiet).toMatchObject({ signals: "rebuilt", source: "scan_fallback", memory: "rebuilt", warnings: ["workspace_memory_stale"] });
       expect(quiet.cursor).not.toBe(warm.cursor);
+      // A listing behind a read that found another item does not go back to the index, whatever the size that lets one skip the files.
+      await ordinary.listAllItemMetadataLight();
+      const { schema } = await readSettings(context.pmPath);
+      const folders = { Task: "tasks" };
+      const titles = async (options: object): Promise<string[]> => (await listAllDocumentCandidatesCached(context.pmPath, "toon", folders, undefined, schema, { derivedIndexMinimumItems: 1, ...options })).map(({ metadata }) => metadata.title);
+      await titles({});
+      await writeFile(item, (await readFile(item, "utf8")).replace("title: Seen", "title: Seen again"));
+      expect(await runWithoutCacheWrites(() => titles({}))).toEqual(["Seen"]);
+      expect(await runWithoutCacheWrites(async () => [await titles({ forceSourceScan: true }), await titles({})])).toEqual([["Seen again"], ["Seen again"]]);
       const serving = { pmRoot: context.pmPath, author: "someone", surface: "next" as const, profile: "balanced", rows: [{ id, rank: 1, included: true }] };
       expect(await runWithoutCacheWrites(() => recordContextUsageServing(serving))).toBeNull();
-      expect(await recordContextUsageServing(serving)).toMatchObject({ recorded_item_ids: [id] });
+      const receipt = await recordContextUsageServing(serving);
+      expect(receipt).toMatchObject({ recorded_item_ids: [id] });
+      await recordContextUsageDelivery({ pmRoot: context.pmPath, receipt, deliveredItemIds: [id], resultOmitted: false });
+      await recordContextUsageTouch({ pmRoot: context.pmPath, author: "someone", itemId: id, intent: "update" });
+      // What was recorded before counts for a read that records nothing itself.
+      const affinity = () => readContextUsageAffinity({ pmRoot: context.pmPath, author: "someone" });
+      const recorded = await affinity();
+      expect(recorded.serving_events).toBe(1);
+      expect(await runWithoutCacheWrites(affinity)).toEqual(recorded);
     });
   }, 60_000);
 
@@ -202,6 +222,10 @@ describe("reads that write no cache", () => {
       const { context_fingerprint: fingerprint, source_cursor: cursor, directory_signatures: folders, version } = JSON.parse(await readFile(path.join(runtimeOf(context), "metadata-cache.json"), "utf8")) as Record<string, unknown>;
       await writeFile(path.join(runtimeOf(context), "metadata-cache-delta.json"), JSON.stringify({ version, context_fingerprint: fingerprint, base_source_cursor: cursor, source_cursor: "later", directory_signatures: folders, changes: { [path.join("tasks", `${id}.toon`)]: null } }));
       clearItemMetadataEnvelopeMemo();
+      // A scan that only asks the index leaves it as it is, and a listing replaces it.
+      const { schema } = await readSettings(context.pmPath);
+      expect((await scanStorageIntegrity(context.pmPath, new Set([id]), { Task: "tasks" }, { schema })).unreadable_item_files).toEqual([]);
+      await expect(lstat(path.join(runtimeOf(context), "metadata-cache-delta.json"))).resolves.toBeTruthy();
       await expect(client.schemaAddField("after_damage")).resolves.toMatchObject({ registered: true });
       expect((await client.listAllItemMetadataLight()).map((item) => item.id)).toEqual([id]);
     });
@@ -227,6 +251,7 @@ describe("reads that write no cache", () => {
       expect(JSON.parse(await readFile(getTestRunRecordPath(context.pmPath, run.id), "utf8"))).toMatchObject({ status: "failed" });
       // The wish to end it at once arrives as well.
       const worker = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+      onTestFinished(() => void worker.kill("SIGKILL"));
       const ended = new Promise((resolve) => { worker.once("exit", (_code, signal) => resolve(signal)); });
       await writeFile(getTestRunRecordPath(context.pmPath, run.id), JSON.stringify({ ...run, worker_pid: worker.pid }));
       await expect(runWithoutCacheWrites(() => stopBackgroundTestRun(context.pmPath, run.id, true))).resolves.toMatchObject({ signal_sent: "SIGKILL" });

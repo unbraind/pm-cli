@@ -25895,6 +25895,23 @@
     },
     {
       "aliases": [],
+      "canonical_code": "item_folder_unreadable",
+      "class": "generic_failure",
+      "code": "item_folder_unreadable",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "Item folder unreadable condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/history/verify-items.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "item_format_version_unsupported",
       "class": "conflict",
       "code": "item_format_version_unsupported",

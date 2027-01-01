@@ -296,6 +296,7 @@ import {
   formatSchemaAddStatusHuman,
   formatSchemaAddTypeHuman,
   formatSchemaAddFieldHuman,
+  formatSchemaAddFieldsHuman,
   formatSchemaRemoveFieldHuman,
   formatSchemaListFieldsHuman,
   formatSchemaShowFieldHuman,
@@ -2650,6 +2651,7 @@ describe("mutation command actions", () => {
 
     await runCliRaw("schema", "add-fields", "--definition", '[{"key":"team"}]', "--force");
     expect(runSchemaAddFields).toHaveBeenLastCalledWith('[{"key":"team"}]', expect.objectContaining({ force: true }), expect.anything());
+    expect(vi.mocked(formatSchemaAddFieldsHuman)).toHaveBeenCalledTimes(1);
 
     await runCliRaw(
       "schema",

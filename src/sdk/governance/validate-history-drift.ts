@@ -28,7 +28,7 @@ const DEFAULT_DIAGNOSTIC_LIMIT = 5;
  * between two looks that see no writer.
  */
 async function checkUndisturbed<T>(pmRoot: string, id: string, locks: PmSettings["locks"], check: () => Promise<T>): Promise<T> {
-  if (!mayWriteCaches()) return readBetweenWrites({ pmRoot, lockId: id, file: path.join(pmRoot, "history", `${id}.jsonl`), waitMs: locks.wait_ms }, check);
+  if (!mayWriteCaches()) return readBetweenWrites({ pmRoot, lockId: id, files: [path.join(pmRoot, "history", `${id}.jsonl`)], waitMs: locks.wait_ms }, check);
   const release = await acquireLock(pmRoot, id, locks.ttl_seconds, "history-drift-read", false, true, locks.wait_ms);
   try {
     return await check();

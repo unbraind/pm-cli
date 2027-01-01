@@ -1241,6 +1241,11 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     sources: ["core/item/item-format.ts"],
   },
   {
+    code: "item_folder_unreadable",
+    exit_code: 1,
+    sources: ["sdk/history/verify-items.ts"],
+  },
+  {
     code: "item_format_version_unsupported",
     exit_code: 4,
     sources: ["core/item/item-format.ts"],
@@ -1545,10 +1550,5 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     code: "merge_receipt_not_portable",
     exit_code: 4,
     sources: ["sdk/merge/receipts.ts"],
-  },
-  {
-    code: "merge_receipts_pending",
-    exit_code: 1,
-    sources: ["core/diagnostics/remediation.ts"],
   },
 ];

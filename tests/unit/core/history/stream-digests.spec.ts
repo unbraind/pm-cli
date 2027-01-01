@@ -108,7 +108,9 @@ describe("digests of unchanged history streams", () => {
 
   it("does not trust the digest of a stream that had just changed", async () => {
     await withTempPmPath(async (context) => {
-      undo.push(observation.setWallClock(() => Date.now()));
+      // The time stands still, however long the preparation takes.
+      const now = Date.now();
+      undo.push(observation.setWallClock(() => now));
       await seed(context);
       for (let page = 0; page < 2; page += 1) expect((await streamsReadBy(() => listMutationEvents({ pmRoot: context.pmPath, limit: 1 }))).streams).toHaveLength(STREAMS);
       await expect(stat(digestsOf(context))).rejects.toMatchObject({ code: "ENOENT" });
