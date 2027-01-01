@@ -149,10 +149,17 @@ describe("receipts of history verification", () => {
   });
 
   it("covers only complete lines, so that a line the next write continues is replayed", () => {
-    const stream = Buffer.from("one\ntwo\n");
-    const of = (bytes: number): HistoryVerificationReceipt => ({ bytes, sha256: digestStreamBytes(stream.subarray(0, bytes)), after_hash: "x", item_hash_version: 3, hash_algorithm: "sha256" });
+    const line = (after: string, extra: object = {}): string => `${JSON.stringify({ after_hash: after, ...extra })}\n`;
+    const [first, second] = [line("a"), line("b", { item_hash_version: 3, hash_algorithm: "sha256" })];
+    const stream = Buffer.from(first + second);
+    const [all, part] = [stream.length, first.length];
+    const of = (bytes: number): HistoryVerificationReceipt => ({ bytes, sha256: digestStreamBytes(stream.subarray(0, bytes)), after_hash: bytes === all ? "b" : "a", item_hash_version: 3, hash_algorithm: "sha256" });
     const match = (receipt?: HistoryVerificationReceipt) => matchHistoryVerificationReceipt(receipt, stream, digestStreamBytes(stream));
-    expect([match(), match(of(8)), match(of(4)), match(of(3)), match({ ...of(8), bytes: 9 }), match({ ...of(4), sha256: "x" }), match({ ...of(8), sha256: "x" })]).toEqual(["none", "all", "prefix", "none", "none", "none", "none"]);
+    expect([match(), match(of(all)), match(of(part)), match(of(part - 1)), match({ ...of(all), bytes: all + 1 }), match({ ...of(part), sha256: "x" }), match({ ...of(all), sha256: "x" })]).toEqual(["none", "all", "prefix", "none", "none", "none", "none"]);
+    // What a receipt says about the last record has to be true as well.
+    for (const wrong of [{ after_hash: "" }, { item_hash_version: 2 as const }, { hash_algorithm: "sha512" as const }]) expect(match({ ...of(all), ...wrong }), JSON.stringify(wrong)).toBe("none");
+    const text = Buffer.from("no record\n");
+    expect(matchHistoryVerificationReceipt({ ...of(all), bytes: text.length, sha256: digestStreamBytes(text) }, text, digestStreamBytes(text))).toBe("none");
   });
 
   it("takes no receipt of another release or format, of another stream, or from a damaged file", async () => {
@@ -174,6 +181,7 @@ describe("receipts of history verification", () => {
       for (const content of [
         JSON.stringify({ ...forged, release: "2020.1.1" }), JSON.stringify({ ...forged, runtime: "v1.0.0" }), JSON.stringify({ ...forged, format: 0 }), JSON.stringify({ ...forged, streams: null }), "{", "null",
         JSON.stringify({ ...stored, streams: { [id]: stored.streams[other], [other]: stored.streams[id] } }),
+        JSON.stringify({ ...forged, streams: { [id]: { ...forged.streams[id]!, after_hash: "" } } }),
         ...[unusable, null, "x", { ...unusable, hash_algorithm: "sha256", item_hash_version: 99 }, { ...unusable, hash_algorithm: "sha256", bytes: 0 }].map((receipt) => JSON.stringify({ ...forged, streams: { [id]: receipt } })),
       ]) expect(await verdictWith(content), content.slice(0, 80)).toEqual([id]);
       // The recheck of one item under its lock takes none at all.

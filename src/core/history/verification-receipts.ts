@@ -4,8 +4,8 @@
  * Remembers which bytes of a history stream a full verification accepted, so that
  * a strict check replays only what was appended since (pm-29ymfn). A receipt is
  * bound to the SHA-256 of those bytes: a changed, reordered, truncated or foreign
- * stream has other bytes and is replayed in full. It holds no finding, only the
- * success of a check, and for the release that wrote it, because another release
+ * stream has other bytes and is replayed in full. What it says about the last record
+ * has to agree with that record. It holds no finding, only the success of a check, and for the release that wrote it, because another release
  * may verify by other rules. So no write to a stream has to invalidate it.
  */
 import { createHash } from "node:crypto";
@@ -13,7 +13,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { readOptionalRegularFile, writeFileAtomic } from "../fs/fs-utils.js";
 import { resolvePmCliVersion } from "../packages/root.js";
-import { HISTORY_HASH_ALGORITHMS, type HistoryHashAlgorithm } from "./digest.js";
+import type { HistoryEntry } from "../../types/index.js";
+import { HISTORY_HASH_ALGORITHMS, resolveHistoryHashAlgorithm, type HistoryHashAlgorithm } from "./digest.js";
 import { SUPPORTED_HISTORY_ITEM_HASH_VERSIONS, type HistoryItemHashVersion } from "./history.js";
 
 /** File of the receipts below the tracker root. */
@@ -119,10 +120,26 @@ export class HistoryVerificationReceipts {
   }
 }
 
+/** Whether the last record of the bytes a receipt covers says the same as the receipt about its hash, its epoch and its algorithm. */
+function agreesWithLastRecord(receipt: HistoryVerificationReceipt, covered: Buffer): boolean {
+  const text = covered.toString("utf8", covered.lastIndexOf(0x0a, covered.length - 2) + 1).trim();
+  try {
+    const last = JSON.parse(text) as HistoryEntry;
+    return last.after_hash === receipt.after_hash
+      && (last.item_hash_version ?? receipt.item_hash_version) === receipt.item_hash_version
+      && resolveHistoryHashAlgorithm(last.hash_algorithm) === receipt.hash_algorithm;
+  } catch {
+    return false;
+  }
+}
+
 /** How much of a stream a receipt covers: all its bytes, its first ones, or nothing. */
 export function matchHistoryVerificationReceipt(receipt: HistoryVerificationReceipt | undefined, stream: Buffer, sha256: string): "all" | "prefix" | "none" {
   if (receipt === undefined || receipt.bytes > stream.length) return "none";
-  if (receipt.bytes === stream.length) return receipt.sha256 === sha256 ? "all" : "none";
-  // A line without its end can be continued by the next write, so the receipt has to end with one.
-  return stream[receipt.bytes - 1] === 0x0a && digestStreamBytes(stream.subarray(0, receipt.bytes)) === receipt.sha256 ? "prefix" : "none";
+  const covered = stream.subarray(0, receipt.bytes);
+  const isWhole = covered.length === stream.length;
+  // A line without its end can be continued by the next write, so a receipt for the first bytes has to end with one.
+  const isSame = isWhole ? receipt.sha256 === sha256 : stream[receipt.bytes - 1] === 0x0a && digestStreamBytes(covered) === receipt.sha256;
+  if (!isSame || !agreesWithLastRecord(receipt, covered)) return "none";
+  return isWhole ? "all" : "prefix";
 }
