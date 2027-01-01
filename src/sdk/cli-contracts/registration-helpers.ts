@@ -62,6 +62,8 @@ export async function applyActiveCommandResultService(
   global: GlobalOptions,
   result: unknown,
 ): Promise<unknown> {
+  // Plain output prints the receipt of pm itself: after the write no other one may take its id away (pm-gh1956).
+  if (global.plainFields !== undefined) return result;
   const pmRoot = resolvePmRoot(process.cwd(), global.path);
   const override = await runActiveServiceOverride("command_result", {
     command,
@@ -194,6 +196,8 @@ export function getGlobalOptions(command: Command): GlobalOptions {
   if (resolved) {
     return {
       ...resolved,
+      // An override of the parser can replace the options, but not what the caller asked to read.
+      plainFields: readPlainOutputFields(command),
       ...(commandPath.length > 0 ? { command: commandPath } : {}),
     };
   }

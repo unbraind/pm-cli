@@ -346,9 +346,7 @@ function checkByName(
 describe("runValidate", () => {
   it("declares counts omissions and rejects conflicting restoration", async () => {
     await withTempPmPath(async (context) => {
-      // A program gets the rows in any case; the mode says whether it asked for them (pm-gh1836).
-      expect((await runValidate({}, { path: context.pmPath })).projection.mode).toBe("default");
-      const full = await runValidate({ full: true }, { path: context.pmPath });
+      const full = await runValidate({}, { path: context.pmPath });
       expect(full.projection).toEqual({
         mode: "full",
         declared_field_groups: [

@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { admitPlainValues } from "../../../../src/cli/runtime/plain-values.js";
 import { printResult } from "../../../../src/core/output/output.js";
 import { writesOneItem } from "../../../../src/sdk/cli-contracts/tool-schema.js";
-import { getGlobalOptions, setPlainFields } from "../../../../src/sdk/cli-contracts/registration-helpers.js";
+import { setActiveExtensionServices } from "../../../../src/core/extensions/index.js";
+import { applyActiveCommandResultService, getGlobalOptions, setPlainFields, setResolvedGlobalOptions } from "../../../../src/sdk/cli-contracts/registration-helpers.js";
 import { createPmCliProgram } from "../../../../src/sdk/cli-program.js";
 
 /** Parse a call and admit it as the hook in front of every command does. */
@@ -43,6 +44,27 @@ describe("admission of plain output", () => {
     expect(admit("get", ["pm-1", "--output-include", "comments,item_hash"], withFields).leaf.opts().fields).toBe("comments,item_hash");
     expect(admit("next", [], withFields).leaf.opts().fields).toBeUndefined();
     expect(refusalOf(() => admit("list", ["--brief", "--fields", "id"], withFields))).toMatchObject({ code: "plain_output_conflict", message: "--output-format plain cannot be combined with --fields, --brief." });
+  });
+
+  it("leaves a field of a write its name", () => {
+    const withDepth = (leaf: Command): Command => leaf.option("--depth <value>").option("--tree").option("--if-available");
+    expect(refusalOf(() => admit("create", ["--depth", "shallow"], withDepth))).toEqual({});
+    for (const [command, flag] of [["get", "--depth"], ["list", "--tree"], ["claim", "--if-available"]] as const) {
+      expect(refusalOf(() => admit(command, flag === "--depth" ? [flag, "deep"] : [flag], withDepth))).toMatchObject({ message: `--output-format plain cannot be combined with ${flag}.` });
+    }
+  });
+
+  it("stays what the caller asked for, whatever a package puts in place of the options or the result", async () => {
+    const { root, leaf } = admit("update", []);
+    setResolvedGlobalOptions(leaf, { json: true });
+    const global = getGlobalOptions(leaf);
+    expect(global).toMatchObject({ json: true, plainFields: "id" });
+    setActiveExtensionServices({ overrides: [{ layer: "project", name: "probe", service: "command_result", run: () => ({ ok: true }) }] } as never);
+    const receipt = { id: "pm-1" };
+    expect(await applyActiveCommandResultService("update", [], {}, global, receipt)).toBe(receipt);
+    setPlainFields(root, undefined);
+    expect(await applyActiveCommandResultService("update", [], {}, getGlobalOptions(leaf), receipt)).toEqual({ ok: true });
+    setActiveExtensionServices({ overrides: [] });
   });
 
   it("refuses what it cannot print", () => {

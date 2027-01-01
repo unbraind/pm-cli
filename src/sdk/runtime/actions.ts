@@ -683,7 +683,7 @@ const SDK_ACTION_HANDLERS: Record<string, McpActionHandler> = {
       runUpdate: (id, options, global) => runUpdate(id, options, global),
     });
     // A program reads the rows it got so far; an agent asks for them, as on the command line (pm-9py1e8).
-    return isMcpMutationTransportInput(ctx.args) ? projectValidateVerdict(result, namedValidateParts(ctx)) : result;
+    return isMcpMutationTransportInput(ctx.args) ? projectValidateVerdict(result, ctx.options, namedValidateParts(ctx)) : result;
   },
   health: runMcpHealthAction,
   assurance: (ctx) => runAssuranceDispatch(ctx.args, ctx.options, ctx.global),

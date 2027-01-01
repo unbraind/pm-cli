@@ -73,7 +73,7 @@ function findField(record: unknown, field: string): { value: unknown } | undefin
 const ITEM_PREFIX = "item.";
 
 /** A field of a row. A search keeps the `item.` in front of a field as part of its name, a list leaves it out. */
-const readRowField = (row: unknown, field: string): unknown => (findField(row, field) ?? findField(row, field.startsWith(ITEM_PREFIX) ? field.slice(ITEM_PREFIX.length) : ""))?.value;
+const readRowField = (row: unknown, field: string): unknown => (findField(row, field) ?? (field.startsWith(ITEM_PREFIX) ? findField(row, field.slice(ITEM_PREFIX.length)) : undefined))?.value;
 
 /**
  * A field of one record. Behind `item.` it is one of the item, or one of the parts `pm get` states beside it,
@@ -117,12 +117,14 @@ export function renderPlainValues(result: unknown, fields: readonly string[]): s
 /** What a script has to know when the printed rows are not all, for the error stream; undefined when they are. */
 export function describeUnprintedRows(result: unknown): string | undefined {
   if (!isRecord(result) || !Array.isArray(result.items)) return undefined;
-  const { items, total, has_more: hasMore, next_cursor: cursor, completeness } = result;
+  const { items, total, has_more: hasMore, next_cursor: cursor, completeness, warnings } = result;
   // A last page holds fewer rows than match, but none only when the call looked past them.
   const leavesOut = hasMore === true || (items.length === 0 && Number(total) > 0);
+  // A list states it, a search only warns of each item it could not read.
+  const isPartial = (isRecord(completeness) && completeness.status === "partial") || (Array.isArray(warnings) && warnings.some((warning) => String(warning).startsWith("item_list_")));
   const notices = [
     ...(leavesOut ? [`not all rows are printed${typeof total === "number" ? `; ${total} match` : ""}.${typeof cursor === "string" ? ` Get the next ones with --after ${cursor}.` : ""}`] : []),
-    ...(isRecord(completeness) && completeness.status === "partial" ? ["some items are missing, because they could not be read or have an unknown type. The command names them without --output-format plain."] : []),
+    ...(isPartial ? ["some items are missing, because they could not be read or have an unknown type. The command names them without --output-format plain."] : []),
   ];
   return notices.length === 0 ? undefined : notices.map((notice) => `Plain output: ${notice}`).join("\n");
 }

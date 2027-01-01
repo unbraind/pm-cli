@@ -39,7 +39,9 @@ describe("the verdict of a plain validate", () => {
   it("keeps the rows for a program and leaves them out for an agent over MCP", async () => {
     await withFinding(async (context) => {
       const client = new PmClient({ pmRoot: context.pmPath, cwd: context.tempRoot });
-      expect((await client.validate()).checks.every((check) => (check as { details?: object }).details !== undefined)).toBe(true);
+      const program = await client.validate();
+      expect(program.checks.every((check) => (check as { details?: object }).details !== undefined)).toBe(true);
+      expect(program.projection).toMatchObject({ mode: "full", included_field_groups: ["diagnostic_rows"] });
       const call = async (args: object) => ((await handleRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "pm_validate", arguments: { path: context.pmPath, ...args } } } as never)) as { structuredContent: { result: ReturnType<typeof json> } }).structuredContent.result;
       expect((await call({})).checks.every((check) => check.details === undefined)).toBe(true);
       for (const name of ["outputInclude", "output_include"]) expect((await call({ options: { [name]: "checks.name,checks.details" } })).checks.every((check) => check.details !== undefined)).toBe(true);
@@ -54,9 +56,12 @@ describe("the verdict of a plain validate", () => {
 
   it("points to --full where a check has no option of its own", () => {
     const check = (name: string) => ({ name, status: "warn", ok: false, details: {} });
-    const result = { ok: true, checks: [check("format_version"), check("dependency_references"), check("history_drift")], projection: { mode: "default" } } as unknown as ValidateResult;
-    expect((projectValidateVerdict(result).checks as Array<{ details_with?: string }>).map(({ details_with }) => details_with)).toEqual(["--full", "--check-lifecycle", "--check-history-drift"]);
-    const asked = { ...result, projection: { mode: "full" } } as unknown as ValidateResult;
-    expect(projectValidateVerdict(asked)).toBe(asked);
+    const result = { ok: true, checks: [check("format_version"), check("dependency_references"), check("history_drift")], projection: { mode: "full" } } as unknown as ValidateResult;
+    const verdict = projectValidateVerdict(result, {});
+    expect((verdict.checks as Array<{ details_with?: string }>).map(({ details_with }) => details_with)).toEqual(["--full", "--check-lifecycle", "--check-history-drift"]);
+    expect(verdict.projection).toMatchObject({ mode: "default", included_field_groups: [] });
+    const counts = { ...result, projection: { mode: "counts" } } as unknown as ValidateResult;
+    for (const unchanged of [projectValidateVerdict(result, { checkFiles: true }), projectValidateVerdict(result, {}, "checks")]) expect(unchanged).toBe(result);
+    expect(projectValidateVerdict(counts, { counts: true })).toBe(counts);
   });
 });

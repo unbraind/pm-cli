@@ -18543,7 +18543,7 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "projectValidateVerdict",
-          "signature": "(result: ValidateResult | ValidateCountsResult, include?: unknown) => ValidateResult | ValidateCountsResult | ValidateVerdictResult | calls: (result: ValidateResult | ValidateCountsResult, include?: unknown) => ValidateResult | ValidateCountsResult | ValidateVerdictResult"
+          "signature": "(result: ValidateResult | ValidateCountsResult, options: ValidateCommandOptions, include?: unknown) => ValidateResult | ValidateCountsResult | ValidateVerdictResult | calls: (result: ValidateResult | ValidateCountsResult, options: ValidateCommandOptions, include?: unknown) => ValidateResult | ValidateCountsResult | ValidateVerdictResult"
         },
         {
           "classification": "supported",

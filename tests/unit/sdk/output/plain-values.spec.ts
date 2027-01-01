@@ -32,7 +32,7 @@ describe("plain values", () => {
   });
 
   it("takes only fields of the answer, not what every object of the language has", () => {
-    expect(renderPlainValues({ items: [{ id: "pm-1" }] }, ["toString", "id.length"])).toBe("\t\n");
+    expect(renderPlainValues({ items: [{ id: "pm-1", "": "nameless" }] }, ["toString", "id.length"])).toBe("\t\n");
     for (const field of ["toString", "constructor.name", "__proto__"]) expect(() => renderPlainValues({ recommended: { id: "pm-1" } }, [field])).toThrowError(/has no value/u);
   });
 
@@ -71,6 +71,8 @@ describe("plain values", () => {
     expect(describeUnprintedRows({ items, has_more: true, total: 7, next_cursor: "abc" })).toBe("Plain output: not all rows are printed; 7 match. Get the next ones with --after abc.");
     expect(describeUnprintedRows({ items, has_more: true, completeness: { status: "partial" } })).toBe("Plain output: not all rows are printed.\nPlain output: some items are missing, because they could not be read or have an unknown type. The command names them without --output-format plain.");
     expect(describeUnprintedRows({ items, has_more: false, completeness: { status: "partial" } })).toMatch(/^Plain output: some items are missing/u);
+    for (const warnings of [["item_list_item_read_failed:tasks/pm-1.toon"], ["item_list_directory_read_failed:tasks"]]) expect(describeUnprintedRows({ items, warnings })).toMatch(/^Plain output: some items are missing/u);
+    expect(describeUnprintedRows({ items, warnings: ["search_index_stale"] })).toBeUndefined();
     // An offset behind the last row.
     expect(describeUnprintedRows({ items: [], total: 2, has_more: false })).toBe("Plain output: not all rows are printed; 2 match.");
   });

@@ -32,21 +32,17 @@ export function asksForValidateRows(options: ValidateCommandOptions): boolean {
   return ROW_OPTIONS.some((key) => options[key] === true);
 }
 
-/** How a result with rows names its projection: `default` where nobody asked for them. */
-export function resolveValidateRowMode(options: ValidateCommandOptions): "default" | "full" {
-  return asksForValidateRows(options) ? "full" : "default";
-}
-
 /**
  * Leave the rows out of a result nobody asked them for; any other result comes back as it is.
  *
+ * @param options - Options the result was made with.
  * @param include - Parts of the answer the caller named. Whoever names them gets them, rows included.
  */
-export function projectValidateVerdict(result: ValidateResult | ValidateCountsResult, include?: unknown): ValidateResult | ValidateCountsResult | ValidateVerdictResult {
-  if (result.projection.mode !== "default" || include !== undefined) return result;
+export function projectValidateVerdict(result: ValidateResult | ValidateCountsResult, options: ValidateCommandOptions, include?: unknown): ValidateResult | ValidateCountsResult | ValidateVerdictResult {
+  if (result.projection.mode === "counts" || include !== undefined || asksForValidateRows(options)) return result;
   return {
     ...result,
     checks: result.checks.map(({ details: _details, ...check }) => ({ ...check, ...(check.ok ? {} : { details_with: CHECK_OPTIONS[check.name] ?? `--check-${check.name.replaceAll("_", "-")}` }) })),
-    projection: { ...result.projection, included_field_groups: [] },
+    projection: { ...result.projection, mode: "default", included_field_groups: [] },
   };
 }
