@@ -637,11 +637,13 @@ describe("project runtime compatibility", () => {
       }
       // `pm init` is judged by the folder its parsed arguments name (pm-rjcxnk).
       const target = path.join(pinned.root, "sub");
-      for (const args of [["init", target], ["workspace", "init", "--defaults", "--workspace", target], ["init", "--workspace", "--quiet", target, "--defaults"], ["init", target, "--path="], ["--", "workspace", "init", target], ["init", "--pm-path", target]]) {
+      for (const args of [["init", target], ["workspace", "init", "--defaults", "--workspace", target], ["init", target, "--path="], ["--", "workspace", "init", target], ["init", "--pm-path", target]]) {
         const refused = run(free.root, args);
         expect(refused.stderr, args.join(" ")).toContain("project_runtime_stale_mutation");
         expect(refused.status).toBe(4);
       }
+      // As a word of its own the switch is no folder, and the option in front of it has none (GH-1963).
+      expect(run(free.root, ["init", "--workspace", "--quiet", target, "--defaults"]).stderr).toContain("the next word is the option --quiet");
       await expect(readdir(target)).rejects.toMatchObject({ code: "ENOENT" });
       expect(await files(pinned.pmRoot)).toEqual(before);
       // `pm merge install` works on the checkout, not on the sandbox a linked test gives it.
