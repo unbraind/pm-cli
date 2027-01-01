@@ -2704,7 +2704,8 @@ coordinator and lifecycle primitives as apply, using a disposable copy of the
 tracker. Earlier staged creates, evidence updates and closures participate in
 later validation. Existing journals retain the coordinator's replay and
 plan-identity behavior. The preview coordinator writes no source item, history,
-claim, lock or journal data. Active declarative extension registrations are preserved;
+claim, lock or journal data, so it also works in a tracker that can only be read
+([pm-preview-read-only-tracker](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-preview-read-only-tracker.toon); tracker record, not in the npm package). Active declarative extension registrations are preserved;
 executable extension guards, hooks, service overrides, and package command
 handlers remain disabled. Package-backed `--template` create input cannot be
 semantically previewed through its package handler; expand it into explicit core
@@ -3700,7 +3701,8 @@ failed configured assertions still fail. See
 Under `--test-name-pattern` of Node's runner the receipt also carries
 `executed_tests`, which leaves out the files Node lists as passed tests because
 nothing in them matched, and skipped tests. A command with several runs of Node
-gets no count once any test ran. A filter that selects no test, and of which the
+gets no count once any test ran, and is an `empty_run` only when it is certain
+that none did ([pm-gh1964](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1964.toon); tracker record, not in the npm package). A filter that selects no test, and of which the
 shell fills in nothing, is an `empty_run`; one that selects only skipped tests passes with `executed_tests: 0`
 ([pm-gh1960](../.agents/pm/issues/pm-gh1960.toon)).
 

@@ -149,8 +149,6 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     ["node --test --test-name-pattern=parse", ["test/parse.test.js", "src/parse-test.mjs", "test/deep/parse.cts", "test-parse.js"], 0],
     ["npm test -- --test-name-pattern=parse", ["parse_test.ts"], 0],
     ["node --import ./setup.mjs --test --test-name-pattern=parse", ["parse.test.js"], 0],
-    // Each run has files of its own: the first names its file, the second leaves the search to Node.
-    ["node --test --test-name-pattern=never a.js && node --test --test-name-pattern=parse", ["a.js", "test/parse.js"], 0],
     ["node --test --test-name-pattern=never run--test-name-pattern.test.js", ["run--test-name-pattern.test.js"], 0],
     ["sh -c 'node --test --test-name-pattern=missing test/a.test.js'", ["test/a.test.js"], 0],
     // Another command of the line names other files.
@@ -179,7 +177,56 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     const command = "node --test --test-name-pattern=never a.js && node --test --test-name-pattern=never b.js";
     expect(selected(command, `${spec(["a.js"])}${spec(["b.js"])}`)).toBe(0);
     expect(selected(command, `${spec(["a.js"])}${spec(["never say never"])}`)).toBeUndefined();
-    expect(selected(command, spec(["a.js", "b.js"], 1))).toBe(0);
+    // One of them printed no summary, so nothing is known about it.
+    expect(selected(command, spec(["a.js", "b.js"], 1))).toBeUndefined();
+    expect(selected("node --test --test-name-pattern=never && node --test --test-name-pattern=missing", `${spec(["test/a.js"])}${spec(["test/parse.js"])}`)).toBe(0);
+    for (const other of ["--test-reporter=junit", "--test-reporter=spec --test-reporter-destination=out.txt"]) {
+      expect(selected(`node --test --test-name-pattern=never a.js && node --test ${other} --test-name-pattern=adds a.js`, spec(["a.js"]))).toBeUndefined();
+    }
+  });
+
+  it("knows nothing about a run that may not have started, and about one a shell runs without a filter", () => {
+    for (const first of ["npm test", "sh -c 'node --test b.js'", "node --test --test-name-pattern=report b.js"]) {
+      expect(selected(`${first} || node --test --test-name-pattern=never a.js`, spec(["report.js"])), first).toBeUndefined();
+    }
+    expect(selected("npm test || sh -c 'node --test --test-name-pattern=never a.js'", spec(["report.js"]))).toBeUndefined();
+    expect(selected("node --test --test-name-pattern=never a.js && sh -c 'node --test b.js'", `${spec(["a.js"])}`)).toBeUndefined();
+    // It is the first one that may fail here.
+    expect(selected("node --test --test-name-pattern=never a.js || true", spec(["a.js"]))).toBe(0);
+    // What follows the fallback does run.
+    for (const first of ["cd app || exit 1;", "cd app || exit 1\n"]) expect(selected(`${first} node --test --test-name-pattern=never a.js`, spec(["a.js"])), first).toBe(0);
+    // Behind `||` nothing is certain to have run, also not in a group or on the next line.
+    for (const [first, last] of [["npm test || (echo retry &&", ")"], ["npm test || { echo retry;", "; }"], ["npm test ||\n", ""], ["npm test || \n", ""], ["npm test || cat |\n", ""], ["npm test || true &&\n", ""]]) {
+      expect(selected(`${first} node --test --test-name-pattern=never a.js ${last}`, spec(["a.js"])), first).toBeUndefined();
+    }
+  });
+
+  it("tells a test file with a blank in its name from a command, and a file that runs its own tests from a filtered run", () => {
+    expect(selected('node --test --test-name-pattern=fixture "my tests/cli--test.test.mjs"', spec(["test/fixture.js"]))).toBe(1);
+    expect(selected('node --test --test-name-pattern=fixture "my --test.test.mjs"', spec(["test/fixture.js"]))).toBe(1);
+    for (const skip of ["--test-skip-pattern='skip --test'", "--test-skip-pattern 'skip --test'"]) expect(selected(`node --test --test-name-pattern=missing ${skip} a.test.mjs`, spec(["a.test.mjs"])), skip).toBe(0);
+    expect(selected('echo "$(node --test --test-name-pattern=report a.mjs)" && node --test --test-name-pattern=missing b.mjs >/dev/null', spec(["report.js"]))).toBeUndefined();
+    // The shell runs nothing inside single quotes or behind a backslash, and tests are often named with backticks.
+    for (const pattern of ["'renders `draft` for $(x)'", '"renders \\`draft\\`"', "renders\\ \\`draft\\`"]) expect(selected(`node --test --test-name-pattern=${pattern} a.test.mjs`, spec(["a.test.mjs"])), pattern).toBe(0);
+    expect(selected(`node --test --test-name-pattern=missing --test-skip-pattern "it's $(node --test b.mjs)" a.mjs # it's`, spec(["report.js"]))).toBeUndefined();
+    expect(selected('echo "cost $\\\\(USD)" && node --test --test-name-pattern=missing a.test.mjs', spec(["a.test.mjs"]))).toBe(0);
+    // A report that is sent away is not the one that was read.
+    const filtered = "node --test --test-reporter=spec --test-name-pattern=missing a.mjs";
+    for (const command of [
+      `node b.mjs && echo 'node --test --test-name-pattern=report b.mjs' && ${filtered} >/dev/null`,
+      `sh -c "printf '%s' \\$(node b.mjs >&2)" && ${filtered} > out.txt`,
+      `npm test && ${filtered} 1>>out.txt`,
+    ]) expect(selected(command, spec(["report.js"])), command).toBeUndefined();
+    for (const stream of ["1>&2", ">&2", "2>/dev/null", "2>&1 | tee out.txt"]) expect(selected(`${filtered} ${stream}`, spec(["a.mjs"])), stream).toBe(0);
+    // What only a shell follows leaves every count open, also when the line is a plain run otherwise.
+    for (const command of [
+      "npm test || if true; then node --test --test-name-pattern=missing a.mjs; fi",
+      "for file in a.mjs b.mjs; do node --test --test-name-pattern=missing $file; done",
+      'node --test --test-name-pattern=missing --test-skip-pattern "$(node --test b.mjs >&2; printf never)" a.mjs >/dev/null',
+      "node --test --test-name-pattern=missing `git ls-files`",
+    ]) expect(selected(command, spec(["report.js"])), command).toBeUndefined();
+    // Without `--test` a file can run its tests itself, and this reporter prints no summary of them.
+    expect(selected("node --test --test-name-pattern=missing a.mjs && node --test-reporter=dot b.test.mjs", spec(["a.mjs"]))).toBeUndefined();
   });
 
   it("reads a Windows path and the escapes of TAP", () => {
@@ -191,7 +238,7 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
   });
 
   it("counts one run that two reporters write once", () => {
-    const command = "node --test --test-name-pattern=adds a.test.js b.test.js";
+    const command = "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter tap --test-reporter-destination stderr --test-name-pattern=adds a.test.js b.test.js";
     expect(selected(command, `${spec(["adds numbers", "b.test.js"])}${tap(["adds numbers", "b.test.js"])}`)).toBe(1);
   });
 
@@ -204,8 +251,47 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     expect(selected("node --test --test-name-pattern=adds a.test.js && node --test --test-reporter=tap --test-name-pattern=adds b.test.js", `${spec(["adds numbers"])}${tap(["adds lists"])}`)).toBeUndefined();
     expect(selected("node --test --test-name-pattern=adds a.test.js && node --test b.test.js", spec(["adds numbers", "other"]))).toBeUndefined();
     expect(selected("sh -c 'node --test --test-name-pattern=adds a.test.js; node --test b.test.js'", spec(["adds numbers", "other"]))).toBeUndefined();
-    // The second run never started.
-    expect(selected("node --test --test-name-pattern=missing test/a.test.mjs || node --test test/b.test.mjs", spec(["test/a.test.mjs"]))).toBe(0);
+    // The report does not tell which of the two started.
+    expect(selected("node --test --test-name-pattern=missing test/a.test.mjs || node --test test/b.test.mjs", spec(["test/a.test.mjs"]))).toBeUndefined();
+  });
+
+  it.each([
+    // Of an unfiltered run, of a run that leaves the search to Node, and of one that names another file (GH-1964).
+    ["node --test --test-name-pattern=missing a.test.mjs && node --test b.test.mjs", ["a.test.mjs", "report.js"]],
+    ["node --test --test-name-pattern=fixture outer.test.mjs && node --test --test-name-pattern=missing", ["test/fixture.js"]],
+    ["node --test --test-name-pattern=missing; node --test --test-name-pattern=parse", ["test/a.js", "test/parse.js"]],
+  ])("takes a test named like a script for a test when several runs are in one report: %s", (command, names) => {
+    expect(countNameFilteredNodeTests(command, spec(names))).toBeUndefined();
+    expect(countNameFilteredNodeTests(command, tap(names))).toBeUndefined();
+    expect(countNameFilteredNodeTests(command, `${spec(names)}${tap(names)}`)).toBeUndefined();
+  });
+
+  it("counts a single run beside commands that run no tests, and none beside a script that reports a run of its own", () => {
+    for (const other of ["echo --test", "echo node --test", "printf '%s\\n' --test", "grep -- --test README.md", "node build.js"]) {
+      expect(countNameFilteredNodeTests(`${other} && node --test --test-name-pattern=never a.js`, spec(["a.js"])), other).toEqual({ selected: 0, executed: 0 });
+    }
+    // `npm test` can start the runner too, and its report holds a test named like a script.
+    expect(countNameFilteredNodeTests("npm test && node --test --test-name-pattern=never a.js", `${spec(["report.js"])}${spec(["a.js"])}`)).toBeUndefined();
+    for (const runner of ["/usr/bin/node", "node.exe --no-warnings", '"$NODE"', "npx tsx", "(node"]) {
+      expect(countNameFilteredNodeTests(`node --test --test-name-pattern=never a.js && ${runner} --test b.js`, spec(["a.js", "b.js"])), runner).toBeUndefined();
+    }
+    // A test of another run can have the name of the file as well.
+    expect(countNameFilteredNodeTests("node --test --test-name-pattern=never a.js && node --test b.js", spec(["a.js", "a.js"]))).toBeUndefined();
+  });
+
+  it("expects one summary of a run, or one for each reporter that prints one", () => {
+    const count = (flags: string, output: string) => countNameFilteredNodeTests(`node --test --test-name-pattern=never ${flags} a.js`, output);
+    const none = { selected: 0, executed: 0 };
+    const twice = "--test-reporter=spec --test-reporter-destination=stdout --test-reporter=spec --test-reporter-destination=stderr";
+    expect(count(twice, `${spec(["a.js"])}${spec(["a.js"])}`)).toEqual(none);
+    expect(count("--test-reporter spec", spec(["a.js"]))).toEqual(none);
+    expect(count("--test-reporter=tap --test-reporter-destination=/dev/stdout", tap(["a.js"]))).toEqual(none);
+    // Only the first one prints, so the second summary is of another run.
+    const toFile = "--test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination=out.tap";
+    expect(count(toFile, spec(["a.js"]))).toEqual(none);
+    expect(count(toFile, `${spec(["a.js"])}${tap(["report.js"])}`)).toBeUndefined();
+    expect(count("--test-reporter=./own.mjs", spec(["a.js"]))).toBeUndefined();
+    expect(count("", `${spec(["a.js"])}${tap(["report.js"])}`)).toBeUndefined();
   });
 
   it("finds a file behind a line that another file left open", () => {

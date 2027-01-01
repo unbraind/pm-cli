@@ -1,0 +1,82 @@
+id: pm-gh1963
+title: "GH-1963: an option without its value takes the next option as the value, so a package export loses --include-closed and a preview flag is never read"
+description: "Reported in GH-1963 and reproduced with the published 2027.1.1: an option that needs a value takes the next word whatever it is. `pm todos export --output --include-closed --json` ends with exit code 0, writes a file named --include-closed and leaves the closed items out. With a declared boolean --dry-run after the option, the safety flag itself is taken and the handler writes. Commands of pm itself have the same fault, although the issue expects them to refuse: `pm update ID --title --priority=1` stores the title --priority=1, `pm close ID --reason --force` stores the reason --force, `pm test ID --add --list` links a test named --list. Only `pm list --type --all` is refused, because the root program takes --all out first. The cause is the option parser of Commander, which gives a required value the next word."
+type: Issue
+status: closed
+priority: 1
+tags[5]: agent-ux,data-integrity,extensions,"gh:1963",sdk
+created_at: "2027-01-01T13:31:53.510Z"
+updated_at: "2027-01-01T17:20:23.157Z"
+closed_at: "2027-01-01T15:04:02.088Z"
+completed_at: "2027-01-01T15:04:02.088Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A package command, importer or exporter with a value option followed by a declared option ends with exit code 2 and names the option without a value, its handler does not run and no file is written; the same for an option at the end of the command, for a declared option written with = and its value, and for --help; commands of pm itself follow the same rule, and the annotation commands keep their own refusal with the retry; --option=--text, negative numbers and words that are no option of the command stay values"
+parent: pm-ugqx
+risk: medium
+confidence: high
+severity: high
+repro_steps: pm todos export --output --include-closed --json with the published pm-todos; pm update ID --title --priority=1
+resolution: "The typed line is judged once by the command that runs: an option with a required value followed by an option of the line, help, or a declared flag of the package is refused with exit code 2 before extensions, migrations and handlers"
+expected_result: "A package command, importer or exporter and a command of pm refuse the call, name both options and write nothing; attached values, negative numbers and undeclared words stay values"
+actual_result: "Specs cover package commands, importers, exporters, shared options of nested commands, native commands and the annotation commands, each with a log that shows that no handler ran; four reviews, two rare cases left with the reason"
+affected_version: 2027.1.1
+component: cli-options
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1958,discovered_from,"2027-01-01T13:31:53.510Z","harness:claude-code","cli:create:dep",detected
+comments[4]{created_at,author,text}:
+  "2027-01-01T13:56:22.492Z","harness:claude-code","Wider than the report: commands of pm itself had the fault too, and it reached the tracker. With 2027.1.1 `pm update ID --title --priority=1` stored the title `--priority=1`, `pm close ID --reason --force` the reason `--force`, `pm test ID --add --list` a linked test named `--list`, and `pm update ID --title --help` the title `--help`. `pm list --type --all` was only refused because the root program takes `--all` out first.\n\nThe rule sits in front of the option parser of every command, so it runs before extensions, migrations and handlers. At most this is refused: an option that needs a value, followed by a separate word the same command reads as an option, which is a flag it or a command above it registered, help, and for a command of a package also another case of a flag and `--no-<flag>` of a switch. Undeclared words, negative numbers, short groups and everything written with `=` stay values. comments, notes and learnings keep their own refusal for their text options, because it offers the call that was meant.\n"
+  "2027-01-01T14:37:39.581Z","harness:claude-code","Two reviews changed how the rule decides. It first rebuilt the grammar of the loose parser and was wrong in both directions; now that parser itself reads the word, with every flag the package declares, hidden ones and short letters included. A command above the one that runs reads its options first, so `shared export --output --dry-run` was still taken by `shared`, and `files discover ID --note --apply` by `files`; what such a command took is judged again by the options of the command that runs, before any hook.\n\nThree specs had pinned a swallowed option as accepted. One of them completed an item for real with `--package-note --dry-run`. They now use the attached form and check the refusal.\n"
+  "2027-01-01T14:45:15.397Z","harness:claude-code","A third review led to the final form. Each command had judged its own words, after the commands above it had taken theirs out of the line, so `pm create --body --json Bug \"Broken login\"` still created a task with the body `Bug`. Now the whole line is judged once, as it was typed, as soon as Commander has settled which command runs. Switches behind one hyphen (`-vd`) count as options too. The annotation commands keep their own refusal for the last value of a text option, because they see no other. A declared flag in another case that stands without a value is a fault of its own (pm-bare-loose-value-option).\n"
+  "2027-01-01T15:00:36.458Z","harness:claude-code","A fourth review. Fixed: help behind a shared hyphen (`-dh`), and the refusal of the annotation commands is used only when the word is the value that is left. Not changed, with the reason: a package that declares a switch on a namespace of pm, such as `item`, with the name of a value option of a command below it makes that name mean two things, and only then the wrong one is judged; and repeated list flags around an empty value (`create --tags=ui --body --tags=bug Bug \"Title\"`) are joined before any command is parsed, so the words are no longer next to each other.\n"
+files[10]{path,scope}:
+  src/cli/extension-command-help.ts,project
+  src/cli/main.ts,project
+  src/cli/register-annotations.ts,project
+  src/cli/runtime/invocation-options.ts,project
+  src/cli/runtime/missing-option-value.ts,project
+  src/sdk/extension/command-options.ts,project
+  tests/integration/extensions/direct-caller-option-contract.integration.spec.ts,project
+  tests/integration/extensions/package-command-single-run.integration.spec.ts,project
+  tests/integration/transactions/semantic-preview.integration.spec.ts,project
+  tests/unit/cli/runtime/option-spelling-conflicts.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts tests/unit/cli/runtime/option-spelling-conflicts.spec.ts,project,240,"harness:claude-code","2027-01-01T13:56:15.388Z",local_mutation,fix/missing-option-values-safe-previews
+test_runs[2]:
+  - run_id: test-local-myd4fsiy-ah92u0
+    kind: test
+    status: passed
+    started_at: "2027-01-01T15:01:31.456Z"
+    finished_at: "2027-01-01T15:02:05.098Z"
+    recorded_at: "2027-01-01T15:02:05.098Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts tests/unit/cli/runtime/option-spelling-conflicts.spec.ts,schema,schema,source,local_source_ref
+  - run_id: test-local-myd9dnc7-qneyfe
+    kind: test
+    status: passed
+    started_at: "2027-01-01T17:20:12.108Z"
+    finished_at: "2027-01-01T17:20:23.143Z"
+    recorded_at: "2027-01-01T17:20:23.143Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts tests/unit/cli/runtime/option-spelling-conflicts.spec.ts,schema,schema,source,local_source_ref
+docs[2]{path,scope}:
+  docs/COMMANDS.md,project
+  docs/EXTENSION_AUTHOR_CONTRACTS.md,project
+close_reason: An option without its value is refused instead of taking the next option as the value
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1963
+  gate_id: option-value-missing
+  negative_control: With 2027.1.1 a package export writes a file named like the next option and pm update stores the title --priority=1
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts tests/unit/cli/runtime/option-spelling-conflicts.spec.ts
+  hosted_checks[1]: Gates (coverage)
+body: ""

@@ -5,6 +5,7 @@
  */
 import { publishReadOnlyDeclaration } from "../sdk/runtime-primitives.js";
 import { Command, Option } from "commander";
+import { recordPackageFlags } from "./runtime/missing-option-value.js";
 import { PM_RELOCATED_COMMAND_ALIASES, resolvePmCommandOperation } from "../sdk/cli-contracts/command-aliases.js";
 import { findBootstrapCommandTokenIndex } from "../sdk/cli-bootstrap.js";
 import { expectHashAdmissionCondition, isExpectHashAdmissibleAction } from "../sdk/lifecycle/item-revision.js";
@@ -627,6 +628,7 @@ export function applyDynamicExtensionFlagOptions(
   command: Command,
   definitions: FlagDefinition[],
 ): void {
+  recordPackageFlags(command, definitions);
   for (const definition of definitions) {
     const option = availableExtensionOption(command, definition);
     if (option === undefined) {

@@ -9,9 +9,9 @@ import crypto from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { runGet, type GetResult } from "./query/get.js";
 import { constants, readFileSync, type Stats } from "node:fs";
-import { isFileMissingError, isSameFile, readRegularFile, transactionPreviewNonRegularFileError } from "../core/fs/fs-utils.js";
+import { isFileMissingError, isSameFile, pathExists, readRegularFile, transactionPreviewNonRegularFileError } from "../core/fs/fs-utils.js";
 import { isRawHostFilesystemFault } from "../core/fs/host-environment-errors.js";
-import { cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { getActiveExtensionHooks, getActiveExtensionRegistrations, runWithPreviewMutationGuards, setActiveExtensionRegistrations } from "../core/extensions/index.js";
 import path from "node:path";
@@ -2793,6 +2793,20 @@ async function resolvePreviewStorage(root: string, configurationRoot: string, re
   return { configuration, ownedPaths, stagedSettings, registryFolders: registry.folders };
 }
 
+/**
+ * Let the owner write a copied tracker. The copy takes the modes of its source, and in a read-only checkout the staged
+ * write and then the removal of the copy would fail (pm-preview-read-only-tracker).
+ */
+async function makeCopyWritable(folder: string): Promise<void> {
+  await chmod(folder, 0o700);
+  await Promise.all((await readdir(folder, { withFileTypes: true })).map((entry) => {
+    const file = path.join(folder, entry.name);
+    // A mode is set through a link, and one that replaced a file while it was copied leads out of the copy.
+    if (entry.isSymbolicLink()) return undefined;
+    return entry.isDirectory() ? makeCopyWritable(file) : chmod(file, 0o600);
+  }));
+}
+
 /** Copy a stable tracker without source writes and normalize concurrent disappearance failures. */
 async function stagePreviewTracker(sourceRoot: string, stagedRoot: string, registrations: ReturnType<typeof getActiveExtensionRegistrations>): Promise<void> {
   // Preserve an initially missing root's existing error; disappearance after
@@ -2812,6 +2826,8 @@ async function stagePreviewTracker(sourceRoot: string, stagedRoot: string, regis
         await previewEntryStat(resolvedRoot, source);
         return true;
       },
+    }).finally(async () => {
+      if (await pathExists(stagedRoot)) await makeCopyWritable(stagedRoot);
     });
     const [currentFingerprint, stagedFingerprint] = await Promise.all([
       previewTrackerFingerprint(resolvedRoot, storage.ownedPaths, retainedPaths), previewTrackerFingerprint(stagedRoot, storage.ownedPaths, retainedPaths),

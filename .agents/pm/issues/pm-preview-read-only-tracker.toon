@@ -2,11 +2,13 @@ id: pm-preview-read-only-tracker
 title: "A preview of a batch needs write permission in the tracker it only reads, and leaves its copy in the temp folder"
 description: "Found while the boundary for host faults was tried with client.previewItemMutations on the build of main. The preview copies the tracker with its modes into a temp folder and runs the batch there. Where a folder of the tracker is read-only, as in a read-only checkout or in a tracker of another user, the copy is read-only too: the staged write fails, and then the removal of the copy fails with EACCES of unlink, which hides the first error and leaves the folder in the temp folder for good. A preview reads only, so it should work there. Duplicate check: searched preview read-only tracker temporary copy left behind over all statuses."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[4]: "area:sdk","area:storage",preview,transactions
 created_at: "2027-01-01T07:21:39.338Z"
-updated_at: "2027-01-01T07:21:39.338Z"
+updated_at: "2027-01-01T15:04:15.975Z"
+closed_at: "2027-01-01T15:04:09.512Z"
+completed_at: "2027-01-01T15:04:09.512Z"
 author: "harness:claude-code"
 estimated_minutes: 60
 acceptance_criteria: "A preview works on a tracker whose folders cannot be written, and the tracker stays as it is; The copy is removed after a preview that worked and after one that failed, and the error of the preview is the one reported"
@@ -15,10 +17,40 @@ risk: low
 confidence: high
 severity: low
 repro_steps: Remove the write permission of .agents/pm/tasks and call client.previewItemMutations with one create
-expected_result: "The preview of the create, and no folder left"
-actual_result: "EACCES of unlink, and a folder pm-transaction-preview-* stays in the temp folder"
+resolution: "The staged copy is made writable for its owner, also when copying it failed halfway"
+expected_result: "The preview validates, the tracker keeps its modes, and the temp folder is empty after a success and after a failure"
+actual_result: "The spec makes a tracker read-only, previews a plan that works and one that fails, and finds the error of the plan and an empty temp folder"
 affected_version: 2026.12.31
 component: transactions
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-host-faults-at-the-boundary,discovered_from,"2027-01-01T07:21:39.338Z","harness:claude-code","cli:create:dep",detected
+files[2]{path,scope}:
+  src/sdk/item-transaction.ts,project
+  tests/integration/sdk/host-faults-at-the-boundary.integration.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/integration/sdk/host-faults-at-the-boundary.integration.spec.ts,project,240,"harness:claude-code","2027-01-01T13:56:21.069Z",local_mutation,fix/missing-option-values-safe-previews
+test_runs[1]:
+  - run_id: test-local-myd4i1gq-httqup
+    kind: test
+    status: passed
+    started_at: "2027-01-01T15:03:23.373Z"
+    finished_at: "2027-01-01T15:03:49.994Z"
+    recorded_at: "2027-01-01T15:03:49.994Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/integration/sdk/host-faults-at-the-boundary.integration.spec.ts,schema,schema,source,local_source_ref
+docs[1]{path,scope}:
+  docs/SDK.md,project
+close_reason: The preview of a batch works in a tracker that can only be read and leaves no copy behind
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-preview-read-only-tracker
+  gate_id: preview-read-only-tracker
+  negative_control: On main of 2027-01-01 the preview fails with EACCES and leaves its copy in the temp folder
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/integration/sdk/host-faults-at-the-boundary.integration.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: ""

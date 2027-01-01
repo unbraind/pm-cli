@@ -36,6 +36,8 @@ export interface ActionCommand {
   options: ParameterRecord;
   /** The command with the verb it runs, for messages. */
   name: string;
+  /** That verb as the call spells it. */
+  verb?: string;
   /** Where the handler looks for its tracker, when that is not the selection of the call. */
   selection?: TrackerSelection;
 }
@@ -66,7 +68,7 @@ const given = (keys: readonly string[], record: ParameterRecord): ParameterRecor
   Object.fromEntries(keys.filter((key) => ![undefined, null, false].includes(record[key] as undefined) && !(Array.isArray(record[key]) && record[key].length === 0)).map((key) => [key, "given"]));
 
 /** A text parameter of a handler that looks beside the options first. */
-function readBesideFirst({ args, options }: ActionCall, key: string): string | undefined {
+export function readBesideFirst({ args, options }: ActionCall, key: string): string | undefined {
   return readRuntimeString(args, key) ?? readRuntimeString(options, key);
 }
 
@@ -140,7 +142,7 @@ const ACTION_READINGS: Readonly<Record<string, (call: ActionCall) => ActionReadi
   "files-discover": ({ options }) => ({ command: "files discover", options: switches(["apply"], options) }),
   "files-lookup": () => ({ command: "files lookup" }),
   focus: ({ args, options }) => ({ operands: [readRuntimeString(args, "id")], options: switches(["clear"], args, options) }),
-  graph: merged((input) => ({ options: switches(["saveBaseline"], input) })),
+  graph: merged((input) => ({ options: switches(["saveBaseline"], input), verb: readRuntimeString(input, "subcommand") })),
   health: ({ options }) => ({ options: switches(["full", "refreshVectors", "skipVectors"], options) }),
   "history-attest": ({ options }) => ({ options: { output: readRuntimeString(options, "output") } }),
   init: ({ args, options }) => ({
@@ -158,6 +160,7 @@ const ACTION_READINGS: Readonly<Record<string, (call: ActionCall) => ActionReadi
   schema: (call) => ({ ...readVerb(call), options: switches(["apply", "infer"], call.args, call.options) }),
   // The command line gives a measurement inside a document.
   stats: ({ options }) => ({ options: { analytics: JSON.stringify({ observe: statsCommandOptionsFromRuntime(options).observe }) } }),
+  telemetry: readVerb,
   test: ({ options }) => ({ options: { ...given(["add", "addJson", "measure", "remove", "removeIndex", "update", "updateIndex"], options), ...switches(["acknowledgeLinkedTests", "run"], options) } }),
   upgrade: readTarget,
   validate: ({ options }) => ({ options: switches(["autoFix", "pruneMissing"], options) }),
@@ -172,6 +175,7 @@ export function describeActionCommand(action: string, call: ActionCall): ActionC
     operands: operands.filter((operand) => operand !== undefined),
     options: { ...options, ...switches(["dryRun"], call.options) },
     name: verb === undefined ? command : `${command} ${verb}`,
+    verb,
     selection,
   };
 }

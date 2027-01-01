@@ -10,6 +10,7 @@ import { handleRequest } from "../../../src/mcp/server.js";
 import { PmClient } from "../../../src/sdk/index.js";
 import { runRegisteredCommandForTest, activateExtensionForTest } from "../../../src/sdk/testing.js";
 import { writeTestExtension } from "../../helpers/extensions.js";
+import { createTestItemId } from "../../helpers/itemFactory.js";
 import { withTempPmPath, type TempPmContext } from "../../helpers/withTempPmPath.js";
 
 const SOURCE = `import { appendFileSync } from "node:fs";
@@ -29,6 +30,17 @@ export function activate(api) {
   register("one", (context) => ({ args: context.args }), { arguments: [{ name: "first", required: true }], failure_hints: ["Separate patterns with a comma."] });
   register("rest", (context) => ({ args: context.args }), { arguments: [{ name: "first", required: true }, { name: "more", variadic: true }] });
   register("flagged", (context) => ({ args: context.args, depth: context.options.depth }), { arguments: [{ name: "first" }], flags: [{ long: "--depth", value_type: "number", value_name: "n", description: "Depth" }] });
+  const flags = [{ long: "--name", short: "-n", value_type: "string", value_name: "text", description: "Name" }, { long: "--dry-run", value_type: "boolean", description: "Writes nothing" }, { long: "--level", value_type: "number", value_name: "n", description: "Level" }, { long: "--quiet-run", short: "-q", value_type: "bool", visible: false, description: "Hidden" }, { short: "-S", value_type: "string", value_name: "order", description: "Order" }];
+  const apply = (kind) => (context) => {
+    if (context.options.dryRun !== true) appendFileSync(path.join(context.pm_root, "runs.log"), kind + "\\n");
+    return { dry: context.options.dryRun === true, name: context.options.name, level: context.options.level, order: context.options.S };
+  };
+  api.registerCommand({ name: "probe apply", description: "Writes without a preview", flags, run: apply("apply") });
+  const output = { long: "--output", value_type: "string", value_name: "path", description: "Path" };
+  api.registerCommand({ name: "shared", description: "Above", flags: [output, { long: "--color", value_type: "boolean", description: "Colors" }], run: apply("shared") });
+  api.registerCommand({ name: "shared export", description: "Below", flags: [output, { long: "--dry-run", short: "-d", value_type: "boolean", description: "Writes nothing" }, { long: "--verbose-run", short: "-v", value_type: "boolean", description: "Says more" }], run: apply("shared export") });
+  api.registerImporter("probe", apply("import"), { flags });
+  api.registerExporter("probe", apply("export"), { flags });
   for (const code of [1, 9, 255]) register("exit-" + code, () => ({ ok: false, exit_code: code }));
   api.registerImporter("leave", async () => ({ ok: false, exit_code: 9 }));
   api.registerExporter("leave", async () => ({ ok: false, exit_code: 9 }), { output: { channel: "stdout" } });
@@ -92,6 +104,95 @@ describe("a package command on the command line", () => {
       expect(JSON.parse(result.stdout)).toHaveProperty("totals");
     });
   });
+
+  it("refuses an option that would take the next option as its value, before the handler runs (GH-1963)", async () => {
+    await withPackage(async (context, runs) => {
+      const names = ["probe apply", "probe import", "probe export"];
+      for (const [words, missing, next] of [
+        [["--name", "--dry-run"], "--name <text>", "--dry-run"],
+        [["-n", "--dry-run=true"], "--name <text>", "--dry-run"],
+        [["--name", "--Dry-Run"], "--name <text>", "--Dry-Run"],
+        [["--name", "--no-dry-run"], "--name <text>", "--no-dry-run"],
+        [["--name", "-dry-run"], "--name <text>", "-dry-run"],
+        // One that help leaves out is declared all the same, and its letter is read behind two hyphens as well.
+        [["--name", "--quiet-run"], "--name <text>", "--quiet-run"],
+        [["--name", "--q"], "--name <text>", "--q"],
+        [["--name", "--no-quiet-run"], "--name <text>", "--no-quiet-run"],
+        [["--dry-run", "--level", "-n", "x"], "--level <n>", "-n"],
+        [["--name", "--name", "x"], "--name <text>", "--name"],
+        [["--dry-run", "--name"], "--name <text>", ""],
+      ] as const) {
+        const command = names[words.length % names.length]!;
+        for (const name of words.join(" ") === "--name --dry-run" ? names : [command]) {
+          const result = context.runCli([...name.split(" "), ...words, "--json"]);
+          expect({ name, words, code: result.code, runs: runs() }).toEqual({ name, words, code: 2, runs: 0 });
+          const { code, detail } = JSON.parse(result.stderr.slice(result.stderr.indexOf("{"))) as { code: string; detail: string };
+          expect(code).toBe("invalid_command_usage");
+          expect(detail).toMatch(new RegExp(`option '(?:-n, )?${missing}' argument missing${next === "" ? "$" : `: the next word is the option ${next}\\.`}`, "u"));
+        }
+      }
+    });
+  }, 60_000);
+
+  it("judges what a command above took by the options of the command that runs", async () => {
+    await withPackage(async (context, runs) => {
+      for (const words of [["--output", "--dry-run"], ["--output", "-d"], ["--output", "-d=true"], ["--output", "-vd"]]) {
+        const refused = context.runCli(["shared", "export", ...words, "--json"]);
+        expect({ words, code: refused.code, runs: runs() }).toEqual({ words, code: 2, runs: 0 });
+        expect(refused.stderr).toContain(`the next word is the option ${words[1]!.split("=")[0]}. Write --output=<value>`);
+      }
+      expect(JSON.parse(context.runCli(["shared", "export", "--output", "report", "-d=true", "--json"]).stdout)).toMatchObject({ dry: true });
+      expect([context.runCli(["shared", "export", "--output=--dry-run", "--json"]).code, runs()]).toEqual([0, 1]);
+      // Only the command above reads this one, and it does not run.
+      expect([context.runCli(["shared", "export", "--output", "--no-color", "--json"]).code, runs()]).toEqual([0, 1]);
+      // The command above has no such option, so there the word is a value.
+      expect([context.runCli(["shared", "--output", "--dry-run", "--json"]).code, runs()]).toEqual([0, 1]);
+      // A namespace of pm, and an option of the program itself.
+      const id = createTestItemId(context, { title: "Linked" });
+      for (const words of [["files", "discover", id, "--note", "--apply"], ["list", "--output-limit", "--type=Task"], ["comments", id, "--add", "--if-absent", "--add", "Resolved"]]) {
+        const refused = context.runCli([...words, "--json"]);
+        expect([words, refused.code, refused.stderr]).toEqual([words, 2, expect.stringContaining("argument missing: the next word is the option")]);
+      }
+      expect(context.runCli(["comments", id, "--json"], { expectJson: true }).json).toMatchObject({ count: 0 });
+      // Without `--json` the words behind it would become the body and the title of a task.
+      const created = context.runCli(["create", "--body", "--json", "Bug", "Broken login"]);
+      expect([created.code, created.stderr]).toEqual([2, expect.stringContaining("the next word is the option --json")]);
+      expect(context.runCli(["list", "--json"], { expectJson: true }).json).toMatchObject({ count: 1 });
+    });
+  }, 60_000);
+
+  it("never runs the handler for a request for help behind an option without a value", async () => {
+    await withPackage(async (context, runs) => {
+      for (const help of ["--help", "-h"]) {
+        const refused = context.runCli(["probe", "apply", "--name", help]);
+        expect({ help, code: refused.code, runs: runs() }).toEqual({ help, code: 2, runs: 0 });
+        expect(refused.stderr).toContain(`the next word is the option ${help}`);
+      }
+      // Help as JSON is answered before any option is read.
+      expect([context.runCli(["probe", "apply", "--name", "--help", "--json"]).code, runs()]).toEqual([0, 0]);
+    });
+  });
+
+  it("keeps every other word a value, also one that starts with a hyphen", async () => {
+    await withPackage(async (context, runs) => {
+      for (const [words, answer, count] of [
+        [["--name=--dry-run", "--dry-run"], { dry: true, name: "--dry-run" }, 0],
+        [["--name", "ordinary", "--dry-run"], { dry: true, name: "ordinary" }, 0],
+        [["--name", "-5", "--dry-run", "--level", "-3"], { dry: true, name: "-5", level: -3 }, 0],
+        [["--name", "--nobody declares this", "--dry-run"], { dry: true, name: "--nobody declares this" }, 0],
+        [["--name", "--undeclared"], { dry: false, name: "--undeclared" }, 1],
+        // Words that look like an option of the command, which neither parser reads as one.
+        [["--name", "--no-dry-run=true"], { dry: false, name: "--no-dry-run=true" }, 1],
+        [["--name", "--help=topic"], { dry: false, name: "--help=topic" }, 1],
+        [["--name", "-none"], { dry: false, name: "-none" }, 1],
+        [["-S", "--"], { dry: false, order: "--" }, 1],
+      ] as const) {
+        const result = context.runCli(["probe", "apply", ...words, "--json"]);
+        expect({ words, code: result.code, runs: runs() }).toEqual({ words, code: 0, runs: count });
+        expect(JSON.parse(result.stdout)).toMatchObject(answer);
+      }
+    });
+  }, 60_000);
 
   it("refuses extra operands before the handler runs, with the usage and a stable code", async () => {
     await withPackage(async (context, runs) => {

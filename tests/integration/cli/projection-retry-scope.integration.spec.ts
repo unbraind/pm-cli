@@ -23,10 +23,10 @@ describe("scope-preserving projection retries (GH-1364)", () => {
         ["--explain", "--path", other, "get", "pm-collision", "--fields", "title,titlle,close_reason", "--json"],
         ["get", "pm-collision", "--path", other, "--for", "inspect", "--full", "--token_budget", "1000", "--json"],
         ["get", "pm-collision", "--path", other, "--explain", "--fields", "title,titlle,close_reason", "--json"],
-        ["--path", "--fields", "get", "pm-collision", "--fields", "title,titlle,close_reason", "--json"],
+        ["--path=--fields", "get", "pm-collision", "--fields", "title,titlle,close_reason", "--json"],
         ["--path", "--", "get", "pm-collision", "--fields", "title,titlle,close_reason", "--json"],
         ["--pm-path", "--", "get", "pm-collision", "--fields", "title,titlle,close_reason", "--json"],
-        ["--pm-path", "--fields", "get", "pm-collision", "--fields", "title,titlle,close_reason", "--json"],
+        ["--pm-path=--fields", "get", "pm-collision", "--fields", "title,titlle,close_reason", "--json"],
         ["--pm-path", other, "get", "pm-collision", "--fields", "title,titlle,close_reason", "--json"],
         ["get", "pm-collision", `--pm-path=${other}`, "--fields=title,titlle,close_reason", "--json"],
         ["--path", other, "show", "pm-collision", "--fields", "title", "--fields", "titlle,close_reason", "--json"],
@@ -48,7 +48,7 @@ describe("scope-preserving projection retries (GH-1364)", () => {
           expect(replay.json).toMatchObject({ items: [{ title: "Selected tracker" }] });
           expect(args).toContain("--limit");
         } else {
-          const explicitScope = invocation.some((token) => token === "--path" || token.startsWith("--pm-path"));
+          const explicitScope = invocation.some((token) => token.startsWith("--path") || token.startsWith("--pm-path"));
           expect(replay.json).toMatchObject({ item: { id: "pm-collision", title: explicitScope ? "Selected tracker" : "Default tracker" } });
         }
         if (invocation.some((token) => token.startsWith("--fields")) && !invocation.includes("--full")) {

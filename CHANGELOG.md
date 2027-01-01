@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- A preview of a batch needs write permission in the tracker it only reads, and leaves its copy in the temp folder ([pm-preview-read-only-tracker](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-preview-read-only-tracker.toon))
+- A preview of config, of telemetry and of the graph index beside the options is dropped, and the command changes what it was asked to preview ([pm-preview-outside-tracker](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-preview-outside-tracker.toon))
+- GH-1964: a linked command with several runs of Node's test runner fails as an empty run when the title of a test looks like a script path ([pm-gh1964](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1964.toon))
+- GH-1963: an option without its value takes the next option as the value, so a package export loses --include-closed and a preview flag is never read ([pm-gh1963](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1963.toon))
 - GH-1836: pm validate defaults to the full diagnostic projection although --full is its declared restore flag, so a routine validity check costs about 6k tokens ([pm-gh1836](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1836.toon))
 - GH-1956: print one plain value for shell scripts, for example the id of a new item ([pm-gh1956](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1956.toon))
 - An unwritable tracker folder ends in an unknown error that shows the local path and blocks the release ([pm-host-faults-at-the-boundary](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-host-faults-at-the-boundary.toon))

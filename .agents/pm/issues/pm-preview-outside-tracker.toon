@@ -2,24 +2,72 @@ id: pm-preview-outside-tracker
 title: "A preview of config, of telemetry and of the graph index beside the options is dropped, and the command changes what it was asked to preview"
 description: "Verified on the published 2026.12.31 in a sandbox: runAction with action graph, subcommand index, clear and dryRun deletes runtime/graph-cache.json, and config set of a key of the user with dryRun stores the value. The check for a preview asks for the project files a command writes, and these are left out there on purpose, because an older pm may change them in a pinned project. telemetry clear and flush read no dryRun either. Found by the review of pm-flat-read-parameters."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[3]: agent-ux,"area:mcp","area:sdk"
 created_at: "2026-12-31T13:15:06.382Z"
-updated_at: "2026-12-31T14:12:51.446Z"
+updated_at: "2027-01-01T17:20:49.888Z"
+closed_at: "2027-01-01T15:04:07.032Z"
+completed_at: "2027-01-01T15:04:07.032Z"
 author: "harness:claude-code"
 estimated_minutes: 90
-acceptance_criteria: "A preview of config, for the project and for the user, of telemetry clear and flush and of graph index with clear or rebuild changes nothing and is refused with preview_not_available, over the SDK, the MCP server and the command line; the preview policies of the identity vocabulary stay available in every spelling its handler reads, and no other key passes with one; the check of the version pin stays as it is; a spec tries each of them"
+acceptance_criteria: "A preview of config, for the project and for the user, of telemetry clear and flush, of graph index with clear or rebuild, and of an action on a package of the user changes nothing and is refused with preview_not_available by the dispatcher the SDK and the MCP server share; the command line has no such flag for these commands and refuses it before anything changes; the preview policies of the identity vocabulary stay available in every spelling its handler reads, and no other key passes with one; the check of the version pin stays as it is; a spec tries each of them"
 parent: pm-5k4v
 risk: low
 confidence: high
 severity: medium
 repro_steps: "Call runAction with action graph, subcommand index and options clear and dryRun in a tracker with a graph cache"
-expected_result: "A refusal, and the cache is still there"
-actual_result: The cache is deleted
+resolution: "The admission of previews also counts what the version pin leaves out on purpose, and the preview policies of the identity vocabulary stay available under every alias"
+expected_result: "Nothing changes, and the call is refused with preview_not_available in every spelling"
+actual_result: "The spec compares the tracker, the folder of the user and the graph index before and after each refused call; the command line refuses the flag as unknown"
 affected_version: 2026.12.31
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-flat-read-parameters,discovered_from,"2026-12-31T13:15:06.382Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-31T14:12:51.446Z","harness:claude-code","config belongs here as a whole: its vocabulary key reads preview policies in several spellings, also from the positional value, while every other key ignores the policy and writes. Judging it from the outside let one through or refused a genuine preview, so the handler has to say whether a call writes. Until then config behaves as in 2026.12.31: dryRun below options is refused, and beside them it is dropped."
+  "2027-01-01T13:56:25.973Z","harness:claude-code","Packages of the global scope had the same gap and are covered too: `package` with `activate`, `global` and `dryRun` changed the folder of the user. The command line has no `--dry-run` for any of these commands and refuses it as an unknown option before anything changes, so nothing was added there. The check of the version pin reads its declarations as before.\n"
+files[5]{path,scope}:
+  src/sdk/config.ts,project
+  src/sdk/runtime.ts,project
+  src/sdk/runtime/action-command.ts,project
+  src/sdk/runtime/preview-admission.ts,project
+  tests/integration/mcp/preview-and-bulk-selection.integration.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/integration/mcp/preview-and-bulk-selection.integration.spec.ts,project,240,"harness:claude-code","2027-01-01T13:56:19.557Z",local_mutation,fix/missing-option-values-safe-previews
+test_runs[2]:
+  - run_id: test-local-myd4hfa8-vxh1in
+    kind: test
+    status: passed
+    started_at: "2027-01-01T15:02:44.970Z"
+    finished_at: "2027-01-01T15:03:21.248Z"
+    recorded_at: "2027-01-01T15:03:21.248Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/integration/mcp/preview-and-bulk-selection.integration.spec.ts,schema,schema,source,local_source_ref
+  - run_id: test-local-myd9e7yr-2v7170
+    kind: test
+    status: passed
+    started_at: "2027-01-01T17:20:38.005Z"
+    finished_at: "2027-01-01T17:20:49.875Z"
+    recorded_at: "2027-01-01T17:20:49.875Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/integration/mcp/preview-and-bulk-selection.integration.spec.ts,schema,schema,source,local_source_ref
+docs[1]{path,scope}:
+  docs/SDK_ACTION_CONFORMANCE.md,project
+close_reason: "A preview of settings, telemetry, the graph index and packages of the user is refused instead of being dropped"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-preview-outside-tracker
+  gate_id: preview-beside-the-project
+  negative_control: "With 2026.12.31 graph index with clear and dryRun deletes the index, and config set with dryRun stores the value"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/integration/mcp/preview-and-bulk-selection.integration.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: ""

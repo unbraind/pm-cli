@@ -302,12 +302,15 @@ describe("direct-caller extension option contract", () => {
           [["--many", "--many=false", "--many"], [true, false, true]],
           [["--many=true", "--many=false"], [true, false]],
           // A token another option consumes as its value is never a switch occurrence.
-          [["--many", "--from-tracker", "--many=false"], [true]],
+          [["--many", "--from-tracker=--many=false"], [true]],
         ] as const) {
           const result = await context.runCliInProcess(["probe", "option", "--from-tracker", "x", "--tags", "a", ...argv, "--json"], { expectJson: true });
           expect(result.code, `${argv.join(" ")}: ${result.stderr}`).toBe(0);
           expect((result.json as { options: { many: unknown } }).options.many, argv.join(" ")).toEqual(expected);
         }
+        // As a word of its own it is the switch, and the option in front of it has no value (GH-1963).
+        const refused = await context.runCliInProcess(["probe", "option", "--tags", "a", "--many", "--from-tracker", "--many=false", "--json"]);
+        expect([refused.code, refused.stderr]).toEqual([2, expect.stringContaining("the next word is the option --many.")]);
       } finally {
         await harness.deactivate();
       }

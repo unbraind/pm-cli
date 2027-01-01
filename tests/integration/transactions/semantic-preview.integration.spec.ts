@@ -256,7 +256,7 @@ describe("semantic transaction previews (GH-1370)", () => {
   });
 
   it.each([
-    { name: "extension consumes dry-run as a value", command: "item complete", beforeLeaf: [], flags: ["--package-note", "--dry-run"], preview: false },
+    { name: "extension takes dry-run as an attached value", command: "item complete", beforeLeaf: [], flags: ["--package-note=--dry-run"], preview: false },
     { name: "real dry-run follows an extension value", command: "item complete", beforeLeaf: [], flags: ["--package-note", "package", "--dry-run"], preview: true },
     { name: "namespace contributes inherited preview", command: "item", beforeLeaf: ["--dry-run"], flags: [], preview: true },
     { name: "namespace option precedes the selected action", command: "item", beforeLeaf: ["--package-note", "package"], flags: ["--dry-run"], preview: true },
@@ -281,6 +281,12 @@ describe("semantic transaction previews (GH-1370)", () => {
       await writeFile(path.join(globalRoot, "settings.json"), JSON.stringify(settings));
       const beforeGlobal = await durableSnapshot(globalRoot);
       const beforeProject = await durableSnapshot(context.pmPath);
+      if (command === "item complete") {
+        // Without its value the option would take the preview flag, and the item would be completed for real (GH-1963).
+        const refused = context.runCli(["item", "complete", "pm-parser-preview", "Delivered", "--transaction-id", "registered-parser", "--json", "--package-note", "--dry-run"]);
+        expect([refused.code, refused.stderr]).toEqual([2, expect.stringContaining("the next word is the option --dry-run")]);
+        expect(await durableSnapshot(context.pmPath)).toEqual(beforeProject);
+      }
       const env = { ...context.env, PM_TELEMETRY_DISABLED: "0", PM_NO_TELEMETRY: "0", DO_NOT_TRACK: "0", PM_TELEMETRY_SEND_TEST_EVENTS: "1", PM_TELEMETRY_INLINE_FLUSH: "1" };
       const result = await runInProcessDistCli(["item", ...beforeLeaf, "complete", "pm-parser-preview", "Delivered", "--transaction-id", "registered-parser", "--json", "--validate-close", "off", ...flags], { env, expectJson: true }, runPmCli);
       expect(result.code, result.stderr).toBe(EXIT_CODE.SUCCESS);

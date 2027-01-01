@@ -1,0 +1,75 @@
+id: pm-gh1964
+title: "GH-1964: a linked command with several runs of Node's test runner fails as an empty run when the title of a test looks like a script path"
+description: "Reported in GH-1964 and reproduced on main: a linked command with several runs of Node's test runner, one of them with a name filter, fails as empty_run with executed_tests 0 although a test ran, when the title of that test looks like a script path (`report.js`, `test/fixture.js`). The report of several runs does not tell which entry came from which run, and a path that the filter does not match is taken for a file in which nothing matched. Follow-up of pm-gh1960, whose refusal of a single run without a match is right and stays."
+type: Issue
+status: closed
+priority: 1
+tags[4]: agent-ux,evidence-integrity,"gh:1964",linked-tests
+created_at: "2027-01-01T13:31:55.289Z"
+updated_at: "2027-01-01T17:20:37.318Z"
+closed_at: "2027-01-01T15:04:04.721Z"
+completed_at: "2027-01-01T15:04:04.721Z"
+author: "harness:claude-code"
+estimated_minutes: 60
+acceptance_criteria: "Both commands of the report pass without a count, each with a marker that proves the test body ran; several filtered runs in which nothing matched are still an empty_run, and so is a single run without a match; a single run with one match keeps its count; spec, TAP and two reporters give the same verdicts"
+parent: pm-33cw
+risk: low
+confidence: high
+severity: medium
+repro_steps: "node --test --test-name-pattern=missing a.test.mjs && node --test b.test.mjs, where b holds a test named report.js"
+resolution: "A count is given only when every run of the command has a name filter, certainly started and printed its summaries, and no other summary appears; for several runs only when no test ran"
+expected_result: "Both commands of the report pass without a count, and runs in which no test ran still fail as empty_run"
+actual_result: The spec drives the real runner in spec and TAP output and with two reporters; marker files prove which test bodies ran
+affected_version: 2027.1.1
+component: linked-tests
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1960,recurs_from,"2027-01-01T13:31:55.289Z","harness:claude-code","cli:create:dep",detected
+comments[4]{created_at,author,text}:
+  "2027-01-01T13:56:23.782Z","harness:claude-code","The report of several runs holds no mark of which run an entry came from, so a count was a guess. The rule now says at most what is certain: an entry counts as a file without a match when a filtered run names exactly that file, or when every run has a filter and the path fits none of them. Otherwise there is no count and the run keeps its ordinary verdict. A single run is judged as before. The spec drives the real runner with test bodies that leave a mark, so a pass without an executed test would show.\n"
+  "2027-01-01T14:37:40.190Z","harness:claude-code","Each attempt to tell runs apart in the combined report failed on another command line, so the rule got smaller: a count is given only when every run of the command has a name filter and no more summaries appear than those runs print. A command with an unfiltered run gets none any more, also `filtered || unfiltered`, where the second may never have started.\n"
+  "2027-01-01T15:00:37.301Z","harness:claude-code","A fourth review. The verdict now takes nothing behind `||` for certain, sees a command inside `$(…)`, a file that runs its tests without `--test`, and a file name that contains a blank and `--test`. The cost is on the safe side: such a command gets no count, and its ordinary verdict stays.\n"
+  "2027-01-01T17:00:14.047Z","harness:claude-code","An independent test of the pull request found a regression against 2027.1.1: `npm test || if true; then node --test --test-name-pattern=missing a.test.mjs; fi` was called empty although the test of `npm test` ran. Its advice replaced a special case: once the line holds something only a shell follows, a command inside `$(…)` or backticks or a condition or loop, there is no count.\n"
+files[3]{path,scope}:
+  src/sdk/test/execution-receipts.ts,project
+  tests/integration/test-execution/linked-test-name-filter.integration.spec.ts,project
+  tests/unit/sdk/test/execution-receipts.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/test/execution-receipts.spec.ts tests/integration/test-execution/linked-test-name-filter.integration.spec.ts,project,240,"harness:claude-code","2027-01-01T13:56:17.553Z",local_mutation,fix/missing-option-values-safe-previews
+test_runs[2]:
+  - run_id: test-local-myd4gly2-1dyc5a
+    kind: test
+    status: passed
+    started_at: "2027-01-01T15:02:07.225Z"
+    finished_at: "2027-01-01T15:02:43.226Z"
+    recorded_at: "2027-01-01T15:02:43.226Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/sdk/test/execution-receipts.spec.ts tests/integration/test-execution/linked-test-name-filter.integration.spec.ts,schema,schema,source,local_source_ref
+  - run_id: test-local-myd9dy9j-rts6nx
+    kind: test
+    status: passed
+    started_at: "2027-01-01T17:20:23.807Z"
+    finished_at: "2027-01-01T17:20:37.303Z"
+    recorded_at: "2027-01-01T17:20:37.303Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/sdk/test/execution-receipts.spec.ts tests/integration/test-execution/linked-test-name-filter.integration.spec.ts,schema,schema,source,local_source_ref
+docs[2]{path,scope}:
+  docs/CONTEXT_RECOVERY_PRIMITIVES.md,project
+  docs/SDK.md,project
+close_reason: Several linked runs of Node's test runner are an empty run only when that is certain
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1964
+  gate_id: linked-test-several-runs
+  negative_control: On main of 2027-01-01 both commands of the report fail as empty_run although a test body ran
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/test/execution-receipts.spec.ts tests/integration/test-execution/linked-test-name-filter.integration.spec.ts
+  hosted_checks[1]: Gates (coverage)
+body: ""

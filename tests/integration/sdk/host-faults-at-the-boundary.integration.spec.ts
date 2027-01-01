@@ -2,7 +2,7 @@
  * pm-host-faults-at-the-boundary: a folder pm may not write to is a fault of the
  * host. Whoever calls gets a declared refusal without a path, not a raw Node error.
  */
-import { chmod, mkdir, readdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { processRpcLine } from "../../../src/mcp/server.js";
@@ -88,4 +88,37 @@ describe.runIf(canRefuse)("a tracker folder that cannot be written", () => {
       expect(answers.join("")).not.toContain("permission denied");
     });
   });
+});
+
+describe.runIf(canRefuse)("a preview of a batch in a tracker that can only be read (pm-preview-read-only-tracker)", () => {
+  it("works, leaves the tracker as it is and no copy behind, and reports its own error when it fails", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath, noExtensions: true });
+      const created = context.runCli(["create", "Task", "Only read", "--id", "only-read", "--json"]);
+      expect(created.code).toBe(0);
+      const entries = (await readdir(context.pmPath, { recursive: true, withFileTypes: true })).map((entry) => ({ isFolder: entry.isDirectory(), file: path.join(entry.parentPath, entry.name) }));
+      const modes = async () => Promise.all(entries.map(async ({ file }) => (await stat(file)).mode));
+      // A temp folder of its own, because other specs preview at the same time.
+      const temporary = path.join(context.tempRoot, "temporary");
+      await mkdir(temporary);
+      for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, temporary);
+      // Files first: a folder that only can be read still lets their modes change, and the way back needs no order either.
+      for (const { file, isFolder } of entries) await chmod(file, isFolder ? 0o500 : 0o400);
+      await chmod(context.pmPath, 0o500);
+      try {
+        const readOnly = await modes();
+        const mutations = [{ op: "update" as const, id: "pm-only-read", options: { title: "Changed in the copy" } }, { op: "create" as const, id: "pm-staged", options: { title: "Staged", type: "Task" } }];
+        await expect(client.previewItemMutations({ transactionId: "read-only", mutations })).resolves.toMatchObject({ validated: true, records: [{ item: { title: "Changed in the copy" } }, { id: "pm-staged" }] });
+        const failing = [...mutations, { op: "update" as const, id: "pm-missing", options: { title: "Nothing" } }];
+        await expect(client.previewItemMutations({ transactionId: "read-only-failing", mutations: failing })).rejects.toMatchObject({ message: expect.stringContaining("pm-missing") });
+        expect(await readdir(temporary)).toEqual([]);
+        expect(await modes()).toEqual(readOnly);
+        expect(JSON.parse(context.runCli(["get", "pm-only-read", "--json"]).stdout)).toMatchObject({ item: { title: "Only read" } });
+      } finally {
+        vi.unstubAllEnvs();
+        await chmod(context.pmPath, 0o700);
+        for (const { file, isFolder } of entries) await chmod(file, isFolder ? 0o700 : 0o600);
+      }
+    });
+  }, 60_000);
 });
