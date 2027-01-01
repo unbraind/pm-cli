@@ -4,7 +4,8 @@
  * Implements deterministic, bounded result compaction for the universal
  * read-output contract without expanding its public declaration module.
  */
-import { formatBuiltInOutput } from "../core/output/output.js";
+import { JsonRowSizes } from "../core/output/json-row-sizes.js";
+import { formatBuiltInOutput, measureBuiltInJson } from "../core/output/output.js";
 import {
   COMPACTED_STRING_LENGTH,
   compactExplanatoryString,
@@ -222,8 +223,38 @@ export function readOutputMeasurementFormat(
 
 /** The renderer and encoding the host is delivering inside {@link withDeliveredOutputRenderer}. */
 let activeDeliveredOutput:
-  | { format: "json" | "toon"; render: (result: unknown) => string }
+  | { format: "json" | "toon"; render: (result: unknown) => string; writesBuiltInJson: () => boolean }
   | undefined;
+
+/** Sizes of the rows of the result that is fitted to a budget right now. */
+let activeRowSizes: JsonRowSizes | undefined;
+
+/**
+ * Write each row of a large JSON result once while `run` fits it to a budget (pm-gh1966). Rows may be dropped
+ * there and the envelope may change, but whatever cuts something inside a row has to forget the sizes.
+ */
+export function withRowSizes<T>(run: () => T): T {
+  const previous = activeRowSizes;
+  activeRowSizes = new JsonRowSizes();
+  try {
+    return run();
+  } finally {
+    activeRowSizes = previous;
+  }
+}
+
+/** Length of a result in bytes from the sizes of its rows; undefined when it is no built-in JSON, or has to be written in full. */
+function measureByRows(result: unknown, format: "json" | "toon" | undefined): number | undefined {
+  // A result that converts itself is written as a whole.
+  if (activeRowSizes === undefined || format === "toon" || !isRecord(result) || Object.getPrototypeOf(result) !== Object.prototype || typeof result.toJSON === "function") return undefined;
+  if (format === "json" && activeDeliveredOutput?.format === "json" && !activeDeliveredOutput.writesBuiltInJson()) return undefined;
+  try {
+    return format === "json" ? measureBuiltInJson(result, activeRowSizes) : activeRowSizes.measure(result, "compact");
+  } catch {
+    // Text that cannot be written is refused with its place in the whole result.
+    return undefined;
+  }
+}
 
 /**
  * Measure every read-output estimate in `format` inside `run` with the
@@ -231,14 +262,17 @@ let activeDeliveredOutput:
  * override's string, a markdown default or lean JSON), so receipts,
  * compaction and omission describe the delivered bytes (GH-1678). The scope is
  * synchronous: rendering never awaits, so another invocation cannot observe it.
+ * `writesBuiltInJson` says that `render` gives the built-in JSON right now, whose
+ * length is then the sum of its rows (pm-gh1966).
  */
 export function withDeliveredOutputRenderer<T>(
   format: "json" | "toon",
   render: (result: unknown) => string,
   run: () => T,
+  writesBuiltInJson: () => boolean = () => false,
 ): T {
   const previous = activeDeliveredOutput;
-  activeDeliveredOutput = { format, render };
+  activeDeliveredOutput = { format, render, writesBuiltInJson };
   try {
     return run();
   } finally {
@@ -251,6 +285,8 @@ export function estimateReadOutputTokens(
   result: unknown,
   format?: "json" | "toon",
 ): number {
+  const measured = measureByRows(result, format);
+  if (measured !== undefined) return Math.ceil(measured / 4);
   const rendered =
     format === undefined
       ? JSON.stringify(result)
@@ -456,6 +492,8 @@ function compactRowsToBudget(
     // A newest-tail collection keeps its last rows; every other keeps its first.
     const tail = retainsTail(candidate.path);
     const retainRows = (length: number): void => {
+      // A nested collection is part of a row, whose size changes with it.
+      if (candidate.path.includes(".")) activeRowSizes?.forget();
       const start = tail ? values.length - length : 0;
       if (Array.isArray(candidate.value)) {
         candidate.value.length = length;
