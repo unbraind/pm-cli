@@ -206,6 +206,9 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     expect(selected('node --test --test-name-pattern=fixture "my --test.test.mjs"', spec(["test/fixture.js"]))).toBe(1);
     for (const skip of ["--test-skip-pattern='skip --test'", "--test-skip-pattern 'skip --test'"]) expect(selected(`node --test --test-name-pattern=missing ${skip} a.test.mjs`, spec(["a.test.mjs"])), skip).toBe(0);
     expect(selected('echo "$(node --test --test-name-pattern=report a.mjs)" && node --test --test-name-pattern=missing b.mjs >/dev/null', spec(["report.js"]))).toBeUndefined();
+    // The shell runs nothing inside single quotes or behind a backslash, and tests are often named with backticks.
+    for (const pattern of ["'renders `draft` for $(x)'", '"renders \\`draft\\`"', "renders\\ \\`draft\\`"]) expect(selected(`node --test --test-name-pattern=${pattern} a.test.mjs`, spec(["a.test.mjs"])), pattern).toBe(0);
+    expect(selected(`node --test --test-name-pattern=missing --test-skip-pattern "it's $(node --test b.mjs)" a.mjs # it's`, spec(["report.js"]))).toBeUndefined();
     // What only a shell follows leaves every count open, also when the line is a plain run otherwise.
     for (const command of [
       "npm test || if true; then node --test --test-name-pattern=missing a.mjs; fi",

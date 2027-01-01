@@ -73,8 +73,12 @@ const NODE_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-r", "--require", "--i
 /** Programs that only print or read the word `--test`. Any other one may run tests with it. */
 const PLAIN_PROGRAMS: ReadonlySet<string | undefined> = new Set(["echo", "printf", "grep", "rg"]);
 
-/** What a line can hold that only a shell follows: a command inside another one, and the words of a condition or a loop. */
-const COMMAND_SUBSTITUTION = /`|\$\(/u;
+/** Whether a shell runs a command inside the words of a line, which it does not for a text in single quotes or behind a backslash. */
+function hasCommandSubstitution(command: string): boolean {
+  return /`|\$\(/u.test(command.replace(/"(?:\\.|[^"\\])*"|'[^']*'|\\./gsu, (text) => (text.startsWith('"') ? text.replace(/\\./gsu, "") : "")));
+}
+
+/** Words of a condition or a loop, which only a shell follows. */
 const SHELL_KEYWORDS: ReadonlySet<string | undefined> = new Set(["case", "do", "elif", "else", "for", "if", "then", "until", "while"]);
 
 /** How the files are named that Node's runner looks for itself. */
@@ -159,7 +163,7 @@ function countPrintedSummaries(words: readonly string[]): number {
 
 /** Read the runs of a command, one a shell runs for it (`sh -c '…'`) included. */
 function readNodeTestRuns(command: string): NodeTestRuns {
-  const runs: NodeTestRuns = { filtered: [], isMixed: COMMAND_SUBSTITUTION.test(command) };
+  const runs: NodeTestRuns = { filtered: [], isMixed: hasCommandSubstitution(command) };
   for (const { words, isFallback } of splitCommands(command).filter((entry) => !PLAIN_PROGRAMS.has(entry.words[0]))) {
     const run: NameFilteredRun = { patterns: [], files: [], summaries: countPrintedSummaries(words) };
     let previous = "";
