@@ -4,7 +4,7 @@
  */
 import { Command } from "commander";
 import { describe, expect, it } from "vitest";
-import { captureCommandOptionTokens, extractCommandScopedOptions, refuseConflictingCommandOptionSpellings } from "../../../../src/cli/runtime/invocation-options.js";
+import { captureCommandOptionTokens, refuseOptionsTakenAbove, extractCommandScopedOptions, refuseConflictingCommandOptionSpellings } from "../../../../src/cli/runtime/invocation-options.js";
 import { applyDynamicExtensionFlagOptions } from "../../../../src/cli/extension-command-help.js";
 
 const FLAGS = [
@@ -61,6 +61,16 @@ describe("pm-wlxf8f command option spelling conflicts", () => {
     // Before the terminator an undeclared option is still refused.
     const unknown = await parse(["demo", "--weird", "--", "x"], true);
     expect(() => extractCommandScopedOptions(unknown, unknown.args, FLAGS)).toThrow("Unknown option '--weird'");
+  });
+
+  it("judges what a command above took only when its words are known", async () => {
+    const program = new Command().exitOverride().configureOutput({ writeErr: () => undefined }).option("--author <name>");
+    const demo = program.command("demo").option("--title <text>").allowExcessArguments(true).action(() => {});
+    await program.parseAsync(["node", "pm", "--author", "--title", "demo"]);
+    expect(() => refuseOptionsTakenAbove(demo)).not.toThrow();
+    for (const command of [program, demo]) captureCommandOptionTokens(command);
+    await program.parseAsync(["node", "pm", "--author", "--title", "demo"]);
+    expect(() => refuseOptionsTakenAbove(demo)).toThrow("the next word is the option --title. Write --author=<value>");
   });
 
   it("negative control: without the captured tokens Commander keeps the last value silently", async () => {
