@@ -10,7 +10,7 @@ import {
 } from "../../../core/extensions/index.js";
 import { collectRegisteredItemFieldNames } from "../../../core/extensions/item-fields.js";
 import { isPathWithinDirectory } from "../../../core/fs/path-utils.js";
-import { parseItemDocument } from "../../../core/item/item-format.js";
+import { parseItemDocument, withResolvedItemSchema } from "../../../core/item/item-format.js";
 import { listSharedDocumentCandidates } from "../../../core/store/item-metadata-cache.js";
 import { listAllItemMetadata } from "../../../core/store/item-store.js";
 import {
@@ -155,9 +155,10 @@ async function loadDocuments(
   typeToFolder: Record<string, string>,
   schema: PmSettings["schema"],
 ): Promise<{ documents: ItemDocument[]; warnings: string[] }> {
-  const extensionFieldNames = collectRegisteredItemFieldNames(
-    getActiveExtensionRegistrations(),
-  );
+  const itemSchema = withResolvedItemSchema({
+    schema,
+    extensionFieldNames: collectRegisteredItemFieldNames(getActiveExtensionRegistrations()),
+  });
   const readDocumentBody = async (
     metadata: ItemMetadata,
     preferredPath: string,
@@ -170,9 +171,8 @@ async function loadDocuments(
       await runActiveOnReadHooks({ path: targetPath, scope: "project" });
       const raw = await fs.readFile(targetPath, "utf8");
       const parsed = parseItemDocument(raw, {
+        ...itemSchema,
         format,
-        schema,
-        extensionFieldNames,
         onWarning: (warning) => listWarnings.push(warning),
       });
       return parsed.body;

@@ -1,0 +1,149 @@
+/**
+ * @module core/history/stream-digests
+ *
+ * Remembers which digest the bytes of a history stream have, so that whoever
+ * compares streams with a projection of them hashes only the ones that changed
+ * (GH-1967). A digest is trusted under the rules of stream-observation: while
+ * the stat signature of the stream is the one it was taken under, and only when
+ * it was taken long enough after the last change. A strict check never asks
+ * here; it reads every byte.
+ */
+import { createHash } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { isFileMissingError } from "../fs/fs-utils.js";
+import { mayWriteCaches } from "../store/cache-write-scope.js";
+import { currentReader, isSettled, observationTimeNs, signatureOf, StreamRecordsFile, type StreamRecordsFormat } from "./stream-observation.js";
+
+/** Tracker-relative location of the digests, for cleanup registries. */
+export const HISTORY_STREAM_DIGESTS_RELATIVE_PATH = "runtime/history-stream-digests.json";
+
+/** Full-stream byte identity, independent of filesystem timestamps. */
+export interface HistoryStreamContentReceipt {
+  /** Number of bytes in the stream. */
+  byte_size: number;
+  /** SHA-256 of those bytes. */
+  content_hash: string;
+}
+
+interface StoredDigest extends HistoryStreamContentReceipt {
+  signature: string;
+}
+
+const SHA256_HEX = /^[0-9a-f]{64}$/u;
+
+/** One short row a stream: under which signature its bytes had which digest. */
+const DIGESTS_FORMAT: StreamRecordsFormat<StoredDigest> = {
+  relativePath: HISTORY_STREAM_DIGESTS_RELATIVE_PATH,
+  version: 1,
+  encode: ({ signature, byte_size: byteSize, content_hash: contentHash }) => [signature, byteSize, contentHash],
+  decode: (stored) => {
+    if (!Array.isArray(stored) || stored.length !== 3) return undefined;
+    const [signature, byteSize, contentHash] = stored as unknown[];
+    const isDigest = typeof signature === "string" && Number.isSafeInteger(byteSize) && (byteSize as number) >= 0 && typeof contentHash === "string" && SHA256_HEX.test(contentHash);
+    return isDigest ? { signature, byte_size: byteSize as number, content_hash: contentHash } : undefined;
+  },
+};
+
+/** Fewer streams are hashed in less time than the stored digests take to load. */
+const MINIMUM_STREAMS_TO_LOAD = 64;
+/** Hashing less than this again costs a later process less than storing the digests costs this one. */
+const DEFAULT_BYTES_WORTH_STORING = 4 * 1024 * 1024;
+let bytesWorthStoring = DEFAULT_BYTES_WORTH_STORING;
+
+/** Trackers whose digests one process keeps; a server can read many. */
+const TRACKER_LIMIT = 8;
+
+interface TrackerDigests {
+  streams: Map<string, StoredDigest>;
+  /** Set once the stored digests were read, or were not worth reading again. */
+  isLoaded: boolean;
+  /** Bytes hashed since the digests were stored. */
+  unstoredBytes: number;
+}
+
+const trackers = new Map<string, TrackerDigests>();
+
+/** The digests this process knows for a tracker, the most recently used tracker last. */
+function digestsOf(pmRoot: string): TrackerDigests {
+  const known = trackers.get(pmRoot) ?? { streams: new Map<string, StoredDigest>(), isLoaded: false, unstoredBytes: 0 };
+  trackers.delete(pmRoot);
+  trackers.set(pmRoot, known);
+  if (trackers.size > TRACKER_LIMIT) trackers.delete(trackers.keys().next().value as string);
+  return known;
+}
+
+const digestOf = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
+
+/** Asks for the digests of the streams of one tracker during one read. */
+export class HistoryStreamDigests {
+  readonly #pmRoot: string;
+  readonly #known: TrackerDigests;
+  readonly #reader = currentReader();
+
+  private constructor(pmRoot: string, known: TrackerDigests) {
+    this.#pmRoot = pmRoot;
+    this.#known = known;
+  }
+
+  /** Open the digests for a read that needs this many of them. */
+  static async open(pmRoot: string, streamCount: number): Promise<HistoryStreamDigests> {
+    const known = digestsOf(pmRoot);
+    if (!known.isLoaded && streamCount >= MINIMUM_STREAMS_TO_LOAD) {
+      known.isLoaded = true;
+      const { streams } = await new StreamRecordsFile(pmRoot, DIGESTS_FORMAT).read(streamCount);
+      // What this process hashed itself is newer.
+      for (const [stream, digest] of streams) if (!known.streams.has(stream)) known.streams.set(stream, digest);
+    }
+    return new HistoryStreamDigests(pmRoot, known);
+  }
+
+  /**
+   * The digest of the bytes a stream holds now. They are read only when the stream changed since its digest was taken.
+   * An absent stream counts as empty; null stands for a name that is no stream and for one that changed meanwhile.
+   */
+  async read(streamId: string): Promise<HistoryStreamContentReceipt | null> {
+    if (path.basename(streamId) !== streamId) return null;
+    try {
+      const historyPath = path.join(this.#pmRoot, "history", `${streamId}.jsonl`);
+      const observedAtNs = observationTimeNs();
+      const stats = await fs.stat(historyPath, { bigint: true });
+      const observed = signatureOf(stats, this.#reader);
+      const known = this.#known.streams.get(streamId);
+      if (observed !== undefined && known?.signature === observed.signature) return known;
+      const raw = await fs.readFile(historyPath);
+      if (Number(stats.size) !== raw.length) return null;
+      const receipt = { byte_size: raw.length, content_hash: digestOf(raw) };
+      if (observed !== undefined && isSettled(observed, observedAtNs)) {
+        this.#known.streams.set(streamId, { ...receipt, signature: observed.signature });
+        this.#known.unstoredBytes += raw.length;
+      }
+      return receipt;
+    } catch (error: unknown) {
+      if (isFileMissingError(error)) return { byte_size: 0, content_hash: digestOf(Buffer.alloc(0)) };
+      throw error;
+    }
+  }
+
+  /** Store the digests for the next process when they save it more than they cost. `existing` names every stream there is. */
+  async commit(existing: readonly string[]): Promise<void> {
+    if (this.#known.unstoredBytes < bytesWorthStoring || !mayWriteCaches()) return;
+    this.#known.unstoredBytes = 0;
+    const present = new Set(existing);
+    for (const stream of this.#known.streams.keys()) if (!present.has(stream)) this.#known.streams.delete(stream);
+    await new StreamRecordsFile(this.#pmRoot, DIGESTS_FORMAT).write(this.#known.streams);
+  }
+}
+
+/** Test-only seams: a new process, and a tracker too small to be worth storing. */
+export const _testOnly = {
+  DIGESTS_FORMAT,
+  forgetTrackers: (): void => trackers.clear(),
+  setBytesWorthStoring(bytes: number): () => void {
+    const previous = bytesWorthStoring;
+    bytesWorthStoring = bytes;
+    return () => {
+      bytesWorthStoring = previous;
+    };
+  },
+};

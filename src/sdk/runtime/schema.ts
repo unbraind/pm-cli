@@ -14,6 +14,7 @@ import {
 import {
   SCHEMA_SUBCOMMANDS,
   runSchemaAddField,
+  runSchemaAddFields,
   runSchemaAddStatus,
   runSchemaAddType,
   runSchemaApplyPreset,
@@ -240,6 +241,39 @@ function runMcpSchemaMigrationAction(
   );
 }
 
+/** Register the types inferred from item titles, or preview them. */
+function runMcpSchemaInferAction({ ctx, author, force }: McpSchemaContext): Promise<unknown> {
+  return runSchemaInferTypes(
+    {
+      minCount: parseMcpInteger(
+        ctx.args.minCount ?? ctx.options.minCount,
+        "schema infer minCount",
+      ),
+      apply: ctx.args.apply === true || ctx.options.apply === true,
+      author,
+      force,
+    },
+    ctx.global,
+  );
+}
+
+/** Run a verb that adds definitions, or answer null for any other verb. */
+function runMcpSchemaAddAction(schema: McpSchemaContext): Promise<unknown> | null {
+  const { ctx, author, force, subcommand } = schema;
+  switch (subcommand) {
+    case "add-field":
+      return runMcpSchemaAddFieldAction(schema);
+    case "add-fields":
+      return runSchemaAddFields((ctx.args.definition ?? ctx.options.definition) as Parameters<typeof runSchemaAddFields>[0], { author, force }, ctx.global);
+    case "add-status":
+      return runMcpSchemaAddStatusAction(schema);
+    case "add-type":
+      return ctx.args.infer === true || ctx.options.infer === true ? runMcpSchemaInferAction(schema) : runMcpSchemaAddTypeAction(schema);
+    default:
+      return null;
+  }
+}
+
 /** Translate schema transport arguments into the matching SDK schema or workflow-policy operation. */
 function runMcpSchemaAction(
   ctx: McpActionDispatchContext,
@@ -263,29 +297,8 @@ function runMcpSchemaAction(
   ) {
     return runMcpSchemaMigrationAction(schema);
   }
-  if (schema.subcommand === "add-field") {
-    return runMcpSchemaAddFieldAction(schema);
-  }
-  if (schema.subcommand === "add-status") {
-    return runMcpSchemaAddStatusAction(schema);
-  }
-  if (schema.subcommand === "add-type") {
-    if (ctx.args.infer === true || ctx.options.infer === true) {
-      return runSchemaInferTypes(
-        {
-          minCount: parseMcpInteger(
-            ctx.args.minCount ?? ctx.options.minCount,
-            "schema infer minCount",
-          ),
-          apply: ctx.args.apply === true || ctx.options.apply === true,
-          author: schema.author,
-          force: schema.force,
-        },
-        ctx.global,
-      );
-    }
-    return runMcpSchemaAddTypeAction(schema);
-  }
+  const addResult = runMcpSchemaAddAction(schema);
+  if (addResult !== null) return addResult;
   throw createUnknownSubcommandError({
     command_path: "schema",
     token: schema.subcommand,

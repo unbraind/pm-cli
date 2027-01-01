@@ -149,6 +149,7 @@ const POSITIONAL_MUTATION_VERBS = new Set([
   "activate",
   "add",
   "add-field",
+  "add-fields",
   "add-status",
   "add-type",
   "apply",

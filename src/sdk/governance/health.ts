@@ -66,7 +66,7 @@ import type { GlobalOptions } from "../../core/shared/command-types.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { toNonEmptyStringOrUndefined } from "../../core/shared/primitives.js";
 import { nowIso } from "../../core/shared/time.js";
-import { parseItemDocument } from "../../core/item/item-format.js";
+import { parseItemDocument, withResolvedItemSchema } from "../../core/item/item-format.js";
 import {
   BASELINE_ITEM_FORMAT_VERSION,
   CURRENT_ITEM_FORMAT_VERSION,
@@ -641,9 +641,10 @@ async function scanItemIntegrity(
   const conflictMarkers: ItemIntegrityScan["conflictMarkers"] = [];
   const parseFailures: string[] = [];
   const formatVersions: ItemIntegrityScan["formatVersions"] = [];
-  const extensionFieldNames = collectRegisteredItemFieldNames(
-    getActiveExtensionRegistrations(),
-  );
+  const itemSchema = withResolvedItemSchema({
+    schema,
+    extensionFieldNames: collectRegisteredItemFieldNames(getActiveExtensionRegistrations()),
+  });
   for (const itemPath of paths) {
     const relativePath = normalizeRelativePath(pmRoot, itemPath);
     let raw: string;
@@ -659,11 +660,7 @@ async function scanItemIntegrity(
       continue;
     }
     try {
-      const parsed = parseItemDocument(raw, {
-        format: getItemFormatFromPath(itemPath) as ItemFormat,
-        schema,
-        extensionFieldNames,
-      });
+      const parsed = parseItemDocument(raw, { ...itemSchema, format: getItemFormatFromPath(itemPath) as ItemFormat });
       formatVersions.push({
         ref: relativePath,
         version: effectiveItemFormatVersion(parsed.metadata),

@@ -189,7 +189,7 @@ const CONTRACTS_FLAGS = toCompletionFlagString(CONTRACTS_FLAG_CONTRACTS);
 
 const PLAN_FLAGS = toCompletionFlagString(PLAN_FLAG_CONTRACTS);
 
-const SCHEMA_SUBCOMMAND_CHOICES = `${WORKFLOW_POLICY_ACTIONS.join(" ")} list show show-status add-type remove-type add-status remove-status add-field remove-field list-fields show-field apply-preset rename-type rename-field remap-status`;
+const SCHEMA_SUBCOMMAND_CHOICES = `${WORKFLOW_POLICY_ACTIONS.join(" ")} list show show-status add-type remove-type add-status remove-status add-field add-fields remove-field list-fields show-field apply-preset rename-type rename-field remap-status`;
 
 const PLAN_SUBCOMMANDS_LIST =
   "create show add-step update-step complete-step block-step reorder-step remove-step link unlink decision discovery validation resume approve materialize";

@@ -1,0 +1,21 @@
+id: pm-gh1971
+title: "GH-1971: an SDK read that uses the index and writes no cache"
+description: "Reported in GH-1971: a read through the SDK writes the metadata caches of the tracker, so a caller that must not change a byte, such as a preview or a diagnosis, has to copy the tracker and read the copy. The index is bound to the change time of each file and is not valid in a copy, so such a read costs 15.9 CPU seconds instead of 1.7 with 3,688 items. pm-github does this for identity, labels and refresh --dry-run, and a tracker on a read-only file system has the same need."
+type: Feature
+status: in_progress
+priority: 2
+tags[4]: "area:storage","gh:1971",performance,sdk
+created_at: "2027-01-01T20:55:18.811Z"
+updated_at: "2027-01-01T20:55:22.530Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#eced0538c3c1d1f6c26d9906"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "With the option no file below the tracker root changes, also when the index is missing, old or damaged, and no folder is created; with a valid index the read takes as long as without the option; the rows and the completeness receipt are the same as without the option; a spec compares the bytes and the times of all files before and after for a valid, an old and a missing index"
+parent: pm-9rxu
+risk: medium
+confidence: high
+expected_result: "A client option keeps every read of that client from writing below the tracker root, at the cost of an ordinary read"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1970,related,"2027-01-01T20:55:18.811Z","harness:claude-code","cli:create:dep",detected
+body: ""

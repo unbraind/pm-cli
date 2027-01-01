@@ -3409,6 +3409,50 @@ complete. The host applies the budget to what the command returns when the
 command declares [`read_output`](#minimal-command-extension). Declare it for a
 command that hands rows on, because without it the answer is not cut.
 
+#### Reads that change nothing
+
+A read keeps caches below the tracker root for the next one. A preview, a
+diagnosis, or a tracker on a read-only file system needs a read that leaves
+every byte as it is ([pm-gh1971](../.agents/pm/features/pm-gh1971.toon)):
+
+```ts
+const pm = new PmClient({ pmRoot, cacheWrites: false });
+const { items } = await pm.listAllComplete({ includeBody: true });
+```
+
+No read of this client writes, repairs or removes a file, or creates a folder.
+The rows, the completeness receipt and the cost are those of any other client
+while the index is valid; what the index does not cover is read from the item
+files, each time. A missing history is reported as a warning instead of being
+created. A mutation still stores what it changes and keeps the index in step.
+`runWithoutCacheWrites(() => ...)` gives the same to functions without a client,
+such as `listMutationEvents`.
+
+#### Histories of many items
+
+`verifyItemHistories` answers whether the histories of these items, or of all,
+are intact and match the stored items
+([pm-gh1970](../.agents/pm/features/pm-gh1970.toon)):
+
+```ts
+const report = await pm.verifyItemHistories(); // or verifyItemHistories(pmRoot, { ids })
+if (!report.ok) for (const { id, code, errors } of report.findings) refuse(id, code, errors);
+```
+
+The verdict for each item is the one of `verifyHistoryEntries` with the current
+item, which stays the call for one history a program already holds. This one
+reads every byte too, but replays only what no earlier check verified: with
+3,700 items a repeated call takes 1.5 CPU seconds, where
+`readHistorySnapshot` and `verifyHistoryEntries` in a loop take 50. `code` is
+`item_missing`, `item_unreadable`, `item_folder_unreadable`, `history_missing`,
+`history_unreadable`, `history_chain_invalid` or `history_item_mismatch`. An item
+that is being written is waited for, not reported. `cacheWrites: false` keeps the
+call from storing what it verified.
+
+A program that parses many item files itself resolves the schema once with
+`withResolvedItemSchema({ schema })` and spreads the result into the options of
+each `parseItemDocument` call, which otherwise resolves it for every file.
+
 Migration note: up to 2026.12.28 these reads applied the agent budget of about
 4,000 tokens without being asked. A listing stopped after roughly a hundred rows
 and an item with a long body was withheld. A tracker of 10,000 items or more

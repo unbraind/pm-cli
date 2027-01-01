@@ -143,12 +143,29 @@ export interface ItemDocumentFormatOptions {
   requireSupportedFormat?: boolean;
 }
 
+/** Carries what a schema was resolved to through the options of a read, so that it is resolved once. */
+const RESOLVED_ITEM_SCHEMA = Symbol("pm.resolved-item-schema");
+
+type ResolvedItemSchemaOptions = ItemDocumentFormatOptions & { [RESOLVED_ITEM_SCHEMA]?: RuntimeSchemaValidationContext };
+
+/**
+ * Resolve the schema of the options once, for a scan that reads many item files under it. Pass the result, or a spread
+ * of it, to each {@link parseItemDocument}. Resolving the schema costs more than reading a small file, and the files
+ * of one scan share it. The schema must not be edited while the scan runs (pm-gh1969).
+ */
+export function withResolvedItemSchema(options: ItemDocumentFormatOptions): ItemDocumentFormatOptions {
+  const resolved = resolveRuntimeSchemaValidationContext(options);
+  return resolved === undefined ? options : ({ ...options, [RESOLVED_ITEM_SCHEMA]: resolved } as ResolvedItemSchemaOptions);
+}
+
 function resolveRuntimeSchemaValidationContext(
   options: ItemDocumentFormatOptions | undefined,
 ): RuntimeSchemaValidationContext | undefined {
   if (!options?.schema) {
     return undefined;
   }
+  const resolved = (options as ResolvedItemSchemaOptions)[RESOLVED_ITEM_SCHEMA];
+  if (resolved !== undefined) return { ...resolved, onWarning: options.onWarning };
   return {
     statusRegistry: resolveRuntimeStatusRegistry(options.schema),
     fieldRegistry: resolveRuntimeFieldRegistry(options.schema),
@@ -202,10 +219,15 @@ function documentSyntaxError(format: ItemFormat, message: string): never {
 }
 
 /** Admit the storage marker before schema/body validation can misclassify a future document as recoverable corruption. */
+/** Whether this runtime supports the format version an item is stored in. */
+export function isSupportedItemFormat(metadata: Pick<ItemMetadata, "pm_format_version">): boolean {
+  return effectiveItemFormatVersion(metadata) <= CURRENT_ITEM_FORMAT_VERSION;
+}
+
 function assertSupportedItemFormat(metadata: unknown, required: boolean | undefined): void {
   if (!required || typeof metadata !== "object" || metadata === null) return;
-  const formatVersion = effectiveItemFormatVersion(metadata as Pick<ItemMetadata, "pm_format_version">);
-  if (formatVersion <= CURRENT_ITEM_FORMAT_VERSION) return;
+  if (isSupportedItemFormat(metadata)) return;
+  const formatVersion = effectiveItemFormatVersion(metadata);
   throw new PmCliError(
     `Stored item uses format version ${formatVersion}; this runtime supports up to ${CURRENT_ITEM_FORMAT_VERSION}. Upgrade pm before reading or changing this item.`,
     EXIT_CODE.CONFLICT,
@@ -1255,7 +1277,8 @@ function isPlainObjectRecord(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-function isUnsafeObjectKey(key: string): boolean {
+/** Whether a name reaches the prototype of an object instead of a value of its own. */
+export function isUnsafeObjectKey(key: string): boolean {
   return key === "__proto__" || key === "constructor" || key === "prototype";
 }
 
@@ -2330,11 +2353,12 @@ export function parseItemDocument(
       },
     );
   }
-  const format = options.format ?? "toon";
-  const runtimeContext = resolveRuntimeSchemaValidationContext(options);
-  return format === "toon"
-    ? parseToonItemDocument(content, runtimeContext, options)
-    : parseJsonMarkdownItemDocument(content, runtimeContext, options);
+  // Checking the document and normalizing it both need the schema.
+  const resolved = withResolvedItemSchema(options);
+  const runtimeContext = resolveRuntimeSchemaValidationContext(resolved);
+  return (resolved.format ?? "toon") === "toon"
+    ? parseToonItemDocument(content, runtimeContext, resolved)
+    : parseJsonMarkdownItemDocument(content, runtimeContext, resolved);
 }
 
 /** Implements serialize item document for the public runtime surface of this module. */

@@ -94,6 +94,10 @@ export interface HistoryVerificationResult {
  * Omitting the current document is useful for workspace-scoped streams, which
  * aggregate multiple configuration files and therefore have no single item
  * document to compare.
+ *
+ * This replays the whole chain on every call. For the histories of many items
+ * use `verifyItemHistories`, which gives the same verdict and replays only what
+ * no earlier check verified (GH-1970).
  */
 export function verifyHistoryEntries(
   history: HistoryEntry[],

@@ -3269,7 +3269,7 @@ describe("CLI integration (sandboxed PM_PATH)", () => {
         "runtime/history-drift-cache.json",
         "runtime/history-verification-receipts.json",
       ]);
-      expect(gcJson.retained).toEqual(["search/pending-refresh.json", "search/pending-refresh.gate.lock", "runtime/test-runs", "runtime/history-stream-summary.json"]);
+      expect(gcJson.retained).toEqual(["search/pending-refresh.json", "search/pending-refresh.gate.lock", "runtime/test-runs", "runtime/history-stream-summary.json", "runtime/history-stream-digests.json"]);
       expect(gcJson.warnings).toEqual([]);
 
       const testAll = context.runCli(["test-all", "--json", "--status", "in_progress"], { expectJson: true });

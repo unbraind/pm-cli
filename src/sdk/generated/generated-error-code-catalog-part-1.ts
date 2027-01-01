@@ -905,6 +905,11 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     aliases: ["validate_history_unknown_author_events"],
   },
   {
+    code: "history_unreadable",
+    exit_code: 1,
+    sources: ["sdk/history/verify-items.ts"],
+  },
+  {
     code: "history_version_mapping_unavailable",
     exit_code: 2,
     sources: ["core/history/version-address.ts"],
@@ -1080,6 +1085,7 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
       "sdk/runtime/preview-admission.ts",
       "sdk/runtime/schema-preview.ts",
       "sdk/runtime/tracker-admission.ts",
+      "sdk/schema.ts",
       "sdk/test/run-phases.ts",
       "sdk/workspace.ts",
     ],
@@ -1267,6 +1273,11 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     sources: ["core/history/history.ts"],
   },
   {
+    code: "item_missing",
+    exit_code: 1,
+    sources: ["sdk/history/verify-items.ts"],
+  },
+  {
     code: "item_not_found",
     exit_code: 3,
     stable: true,
@@ -1281,6 +1292,11 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     code: "item_revision_conflict",
     exit_code: 4,
     sources: ["core/store/item-mutation-precondition.ts"],
+  },
+  {
+    code: "item_unreadable",
+    exit_code: 1,
+    sources: ["sdk/history/verify-items.ts"],
   },
   {
     code: "likely_duplicate",
@@ -1377,7 +1393,12 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     code: "lock_conflict",
     exit_code: 4,
     stable: true,
-    sources: ["cli/error-guidance.ts", "core/lock/lock.ts", "core/telemetry/observability.ts"],
+    sources: [
+      "cli/error-guidance.ts",
+      "core/history/read-between-writes.ts",
+      "core/lock/lock.ts",
+      "core/telemetry/observability.ts",
+    ],
   },
   {
     code: "lock_lost",
@@ -1524,15 +1545,5 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     code: "merge_receipt_not_portable",
     exit_code: 4,
     sources: ["sdk/merge/receipts.ts"],
-  },
-  {
-    code: "merge_receipts_pending",
-    exit_code: 1,
-    sources: ["core/diagnostics/remediation.ts"],
-  },
-  {
-    code: "merge_reconcile_receipt_evidence_untrusted",
-    exit_code: 4,
-    sources: ["sdk/history-repair.ts"],
   },
 ];

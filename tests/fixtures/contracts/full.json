@@ -24962,6 +24962,23 @@
     },
     {
       "aliases": [],
+      "canonical_code": "history_unreadable",
+      "class": "generic_failure",
+      "code": "history_unreadable",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "History unreadable condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/history/verify-items.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "history_version_mapping_unavailable",
       "class": "usage",
       "code": "history_version_mapping_unavailable",
@@ -25441,6 +25458,7 @@
         "sdk/runtime/preview-admission.ts",
         "sdk/runtime/schema-preview.ts",
         "sdk/runtime/tracker-admission.ts",
+        "sdk/schema.ts",
         "sdk/test/run-phases.ts",
         "sdk/workspace.ts"
       ],
@@ -25965,6 +25983,23 @@
     },
     {
       "aliases": [],
+      "canonical_code": "item_missing",
+      "class": "generic_failure",
+      "code": "item_missing",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "Item missing condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/history/verify-items.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "item_not_found",
       "class": "not_found",
       "code": "item_not_found",
@@ -25997,6 +26032,23 @@
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [
         "core/store/item-mutation-precondition.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
+      "canonical_code": "item_unreadable",
+      "class": "generic_failure",
+      "code": "item_unreadable",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "Item unreadable condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/history/verify-items.ts"
       ],
       "stability": "provisional"
     },
@@ -26303,6 +26355,7 @@
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [
         "cli/error-guidance.ts",
+        "core/history/read-between-writes.ts",
         "core/lock/lock.ts",
         "core/telemetry/observability.ts"
       ],
@@ -44264,7 +44317,7 @@
       ]
     },
     {
-      "description": "Inspect or modify the workspace item-type/status/field schema (pm schema). subcommand selects the operation; name carries the item type name (show/add-type/remove-type), status id (show-status/add-status/remove-status), or field key (show-field/add-field/remove-field). apply-preset adopts a domain type preset; add-type with infer=true derives types from title-prefix conventions. Policy verbs author declarations, preview changes, set enforcement, and record content-bound approvals. Registry mutations write workspace history; approvals write item history.",
+      "description": "Inspect or modify the workspace item-type/status/field schema (pm schema). subcommand selects the operation; name carries the item type name (show/add-type/remove-type), status id (show-status/add-status/remove-status), or field key (show-field/add-field/remove-field). add-fields registers every field of the list in definition at once, or none. apply-preset adopts a domain type preset; add-type with infer=true derives types from title-prefix conventions. Policy verbs author declarations, preview changes, set enforcement, and record content-bound approvals. Registry mutations write workspace history; approvals write item history.",
       "input_schema": {
         "additionalProperties": true,
         "allOf": [
@@ -44470,6 +44523,23 @@
             "then": {
               "required": [
                 "name"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "subcommand": {
+                  "const": "add-fields"
+                }
+              },
+              "required": [
+                "subcommand"
+              ]
+            },
+            "then": {
+              "required": [
+                "definition"
               ]
             }
           },
@@ -44955,6 +45025,7 @@
               "add-status",
               "remove-status",
               "add-field",
+              "add-fields",
               "remove-field",
               "list-fields",
               "show-field",
@@ -59386,6 +59457,23 @@
             "if": {
               "properties": {
                 "subcommand": {
+                  "const": "add-fields"
+                }
+              },
+              "required": [
+                "subcommand"
+              ]
+            },
+            "then": {
+              "required": [
+                "definition"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "subcommand": {
                   "const": "remove-field"
                 }
               },
@@ -59692,7 +59780,7 @@
             "type": "string"
           },
           "definition": {
-            "description": "Workflow policy declaration for policy-put, proposed item fields for policy-check, or the value schema for add-field.",
+            "description": "Workflow policy declaration for policy-put, proposed item fields for policy-check, the value schema for add-field, or the list of fields for add-fields.",
             "type": [
               "object",
               "string"

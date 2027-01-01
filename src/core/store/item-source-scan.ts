@@ -1,8 +1,8 @@
 /**
  * @module core/store/item-source-scan
  *
- * Judges every item source file under a proposed schema against today's,
- * without the listing caches, so a schema that is only proposed can be judged
+ * Judges every item source file under a proposed schema against today's, as the
+ * files store their values, so a schema that is only proposed can be judged
  * before it is stored.
  */
 import { isUtf8 } from "node:buffer";
@@ -12,7 +12,10 @@ import path from "node:path";
 import { getActiveExtensionRegistrations } from "../extensions/index.js";
 import { collectRegisteredItemFieldNames } from "../extensions/item-fields.js";
 import { isFileMissingError } from "../fs/fs-utils.js";
-import { parseItemDocument } from "../item/item-format.js";
+import { isSupportedItemFormat, isUnsafeObjectKey, parseItemDocument, withResolvedItemSchema } from "../item/item-format.js";
+import { ITEM_FILE_KEYS } from "../schema/runtime-schema.js";
+import { ITEM_METADATA_KEY_ORDER } from "../shared/constants.js";
+import { openItemFileIndex } from "./item-metadata-cache.js";
 import { ITEM_FILE_EXTENSIONS, getItemFormatFromPath } from "./paths.js";
 import type { ItemFormat, RuntimeSchemaSettings } from "../../types/index.js";
 
@@ -49,18 +52,44 @@ function itemReader(
   schema: RuntimeSchemaSettings,
   extensionFieldNames: readonly string[],
 ): (text: string, file: string) => string | undefined {
+  const itemSchema = withResolvedItemSchema({ schema, extensionFieldNames, requireSupportedFormat: true });
   return (text, file) => {
     try {
-      parseItemDocument(text, {
-        format: getItemFormatFromPath(file) as ItemFormat,
-        requireSupportedFormat: true,
-        schema,
-        extensionFieldNames,
-      });
+      parseItemDocument(text, { ...itemSchema, format: getItemFormatFromPath(file) as ItemFormat });
       return undefined;
     } catch (error: unknown) {
       return refusalReason(error);
     }
+  };
+}
+
+/** What a caller knows about the difference between both schemas, so that files it cannot concern need no reading. */
+export interface ItemSourceDifference {
+  /** The schema the listings of the tracker use today, under which its index is kept. */
+  listedSchema: RuntimeSchemaSettings;
+  /** The metadata keys of every field the schemas read differently, none of which the proposed one requires. */
+  optionalKeys: readonly string[];
+}
+
+/** Names whose stored value the reader can leave out of the metadata or keep elsewhere, so that the index does not tell whether a file holds one. */
+const KEYS_THE_INDEX_CANNOT_RULE_OUT: ReadonlySet<string> = new Set([...ITEM_METADATA_KEY_ORDER, ...ITEM_FILE_KEYS]);
+
+/**
+ * Tell which files read the same under both schemas: today's reads the file, as the index shows, and it holds no value
+ * under a key they read differently. An optional field says nothing about an item without a value for it.
+ */
+async function findUnaffectedFiles(
+  pmRoot: string,
+  typeToFolder: Record<string, string>,
+  extensionFieldNames: readonly string[],
+  difference: ItemSourceDifference | undefined,
+): Promise<(source: string) => Promise<boolean>> {
+  if (difference === undefined || difference.optionalKeys.some((key) => KEYS_THE_INDEX_CANNOT_RULE_OUT.has(key) || isUnsafeObjectKey(key))) return async () => false;
+  const indexed = await openItemFileIndex(pmRoot, { typeToFolder, schema: difference.listedSchema, extensionFieldNames });
+  return async (source) => {
+    const stats = await fs.stat(path.join(pmRoot, source)).catch(() => undefined);
+    const metadata = stats && indexed(path.normalize(source), stats);
+    return metadata !== undefined && isSupportedItemFormat(metadata) && !difference.optionalKeys.some((key) => Object.hasOwn(metadata, key));
   };
 }
 
@@ -71,21 +100,24 @@ function itemReader(
  * the format version one this runtime supports. A file counts as stranded only
  * when today's schema reads the bytes the proposed schema refuses; a file that
  * could not be read, or that today's schema refuses too, was never shown to be
- * read today (Codex review rounds 24 and 25 on PR #1848). The files are read
- * from disk: no listing cache is consulted and nothing is persisted, so a
- * schema that is only proposed publishes nothing an ordinary read could be
- * served afterwards.
+ * read today (Codex review rounds 24 and 25 on PR #1848). Every value is judged
+ * as the file stores it, and nothing is persisted, so a schema that is only
+ * proposed publishes nothing an ordinary read could be served afterwards. With
+ * a `difference` the index of the listings names the files that both schemas
+ * read alike, and only the others are read (pm-gh1969).
  */
 export async function compareItemSourceFiles(
   pmRoot: string,
   typeToFolder: Record<string, string>,
   current: RuntimeSchemaSettings,
   proposed: RuntimeSchemaSettings,
+  difference?: ItemSourceDifference,
 ): Promise<ItemSourceComparison> {
   const extensionFieldNames = collectRegisteredItemFieldNames(
     getActiveExtensionRegistrations(),
   );
   const readers = { today: itemReader(current, extensionFieldNames), proposed: itemReader(proposed, extensionFieldNames) };
+  const isUnaffected = await findUnaffectedFiles(pmRoot, typeToFolder, extensionFieldNames, difference);
   const result: ItemSourceComparison = { unreadable_folders: [], unchecked_files: [], stranded: [] };
   for (const folder of await typeFolders(pmRoot, typeToFolder)) {
     let entries: Dirent[];
@@ -106,6 +138,7 @@ export async function compareItemSourceFiles(
       )
       .sort();
     for (const file of itemFiles) {
+      if (await isUnaffected(`${folder}/${file}`)) continue;
       const text = await readSourceText(path.join(pmRoot, folder, file));
       // A link to a directory is listed as a link: reading it tells.
       if (text !== DIRECTORY) judgeSource(result, readers, `${folder}/${file}`, text);

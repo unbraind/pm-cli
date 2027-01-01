@@ -18,6 +18,7 @@ import {
   type ContextSignalProvenance,
   type ItemContextRelevanceCandidate,
 } from "./context-relevance.js";
+import { mayWriteCaches } from "../core/store/cache-write-scope.js";
 import type { ItemMetadata } from "../types/index.js";
 import { readItemMetadataDerivedIndexState } from "./item-metadata-index.js";
 import { readLatestSubstantiveHistoryEvents } from "../core/history/event-index.js";
@@ -568,7 +569,7 @@ export class ContextSignalStore {
         authoritativeFingerprint,
       );
       try {
-        await this.adapter.write(resolvedSnapshot);
+        if (mayWriteCaches()) await this.adapter.write(resolvedSnapshot);
       } catch {
         warnings.push("context_signal_store_write_failed");
       }

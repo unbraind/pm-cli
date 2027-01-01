@@ -279,7 +279,14 @@ node scripts/run-tests.mjs test -- tests/unit/core/history/event-index-snapshots
 ```
 
 Event catch-up reads from a persistent ordered projection and follows only new
-rows. Similarity governance is zero-cost when off and index-bounded when
+rows. Each page compares that projection with the histories. A history is hashed
+when it changed since its digest was last taken, also by hand and also when its
+size stays the same; the digests are kept in the process and, for the next one,
+in `runtime/history-stream-digests.json`, under the stat signature, the two-second
+margin and the trust rules of the stream summary. On 3,700 histories of 152 MB a
+page takes 0.1 CPU seconds instead of 0.9
+([pm-gh1967](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1967.toon)).
+`verify: true` still reads every byte for each page. Similarity governance is zero-cost when off and index-bounded when
 enabled on an indexed workspace. Production bundles are syntax-, whitespace-,
 and identifier-minified, and command-family registration loads only the create
 surface for a cold `pm create`.

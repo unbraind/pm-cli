@@ -722,7 +722,7 @@ const RAW_TOOLS: ToolDefinition[] = [
     description:
       "Inspect or modify the workspace item-type/status/field schema (pm schema). " +
       "subcommand selects the operation; name carries the item type name (show/add-type/remove-type), status id (show-status/add-status/remove-status), or field key (show-field/add-field/remove-field). " +
-      "apply-preset adopts a domain type preset; add-type with infer=true derives types from title-prefix conventions. " +
+      "add-fields registers every field of the list in definition at once, or none. apply-preset adopts a domain type preset; add-type with infer=true derives types from title-prefix conventions. " +
       "Policy verbs author declarations, preview changes, set enforcement, and record content-bound approvals. Registry mutations write workspace history; approvals write item history.",
     inputSchema: objectSchema(
       {
@@ -738,6 +738,7 @@ const RAW_TOOLS: ToolDefinition[] = [
             "add-status",
             "remove-status",
             "add-field",
+            "add-fields",
             "remove-field",
             "list-fields",
             "show-field",

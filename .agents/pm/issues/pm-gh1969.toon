@@ -2,11 +2,13 @@ id: pm-gh1969
 title: "GH-1969: schema add-field and the storage scan read and decode every item file several times, 11 CPU seconds for each field"
 description: "Reported in GH-1969 with pm 2027.1.1 on a copy of this tracker with a warm index: pm schema add-field takes 11 CPU seconds for each new field, against 1.7 for list --all --full --json. In a profile the same path that reads and decodes the item documents appears three times below the schema change. A package that registers five fields at its first use pays more than 60 seconds. scanStorageIntegrity of the SDK decodes every item file again on each call as well, 10.7 and 9.0 seconds for two calls in one process."
 type: Issue
-status: open
+status: in_progress
 priority: 2
 tags[4]: "gh:1969",performance,schema,sdk
 created_at: "2027-01-01T19:46:03.040Z"
-updated_at: "2027-01-01T19:46:03.040Z"
+updated_at: "2027-01-01T20:55:20.908Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#eced0538c3c1d1f6c26d9906"
 author: "harness:claude-code"
 estimated_minutes: 300
 acceptance_criteria: "schema add-field on a tracker with 3,700 items and a warm index is not slower than list --all --full --json; an SDK call adds several fields at once and refuses all of them when one is invalid; an item whose stored value does not fit the new field is still found and reported; scanStorageIntegrity does not decode a file again whose bytes a valid index entry covers, and still reports one that cannot be read; a spec counts how many item files are read"

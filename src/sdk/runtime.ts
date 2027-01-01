@@ -45,6 +45,7 @@ import { readSettings, runWithConfigurationOnlySettings } from "../core/store/se
 import { resolveAuthor } from "../core/shared/author.js";
 import type { BulkItemMutation, CommitItemMutationsOptions, CommitItemMutationsResult, ItemMutationPreviewValidation, ItemTransactionPlanMatch, ItemTransactionStatus, AbandonItemTransactionOptions } from "./item-transaction.js";
 import type { ItemMetadata } from "../types/index.js";
+import type { ItemHistoriesReport, VerifyItemHistoriesOptions } from "./history/verify-items.js";
 import {
   type AcknowledgeUnknownAuthorEventsOptions,
   type UnknownAuthorAcknowledgmentResult
@@ -241,6 +242,7 @@ import { SDK_ACTION_HANDLERS } from "./runtime/actions.js";
 import type { ActiveExtensionRuntime,ExtensionActivationResult,McpActionDispatchContext } from "./runtime/context.js";
 import { getOwnHandler,readRequiredString } from "./runtime/context.js";
 import { publishReadOnlyDeclaration } from "../core/extensions/command-visibility-tier.js";
+import { runWithoutCacheWrites } from "../core/store/cache-write-scope.js";
 import { runWithTrackerProtection } from "../core/store/tracker-protection.js";
 import { admitActionWrites, admitPackageWrites, admitTracker } from "./runtime/pin-admission.js";
 import { assertTrackerIsSelected, takesProjectFields } from "./runtime/tracker-admission.js";
@@ -249,6 +251,9 @@ import {
   type RunSchemaEvolutionMigrationOptions,
   type SchemaAddFieldCommandOptions,
   type SchemaAddFieldResult,
+  type SchemaAddFieldsCommandOptions,
+  type SchemaAddFieldsResult,
+  type SchemaFieldRegistration,
   type SchemaAddStatusCommandOptions,
   type SchemaAddStatusResult,
   type SchemaAddTypeCommandOptions,
@@ -916,10 +921,12 @@ function runsWithoutExtensions(defaults: PmClientDefaults): boolean {
 export class PmClient {
   private readonly defaults: PmClientDefaults;
   private readonly onRuntimeWarning: PmClientOptions["onRuntimeWarning"];
+  private readonly writesCaches: boolean;
 
   /** Create a client with workspace, author, and extension-loading defaults. */
   constructor(options: PmClientOptions = {}) {
     this.onRuntimeWarning = options.onRuntimeWarning;
+    this.writesCaches = options.cacheWrites !== false;
     this.defaults = {
       ...(options.pmRoot === undefined ? {} : { path: options.pmRoot }),
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
@@ -949,9 +956,10 @@ export class PmClient {
     return this.warned(() => runAction(input));
   }
 
-  /** Run a call so that its warnings about the running pm reach the listener of this client. */
+  /** Run a call so that its warnings about the running pm reach the listener of this client, and without writing caches where the client asks for that. */
   private warned<Result>(call: () => Promise<Result>): Promise<Result> {
-    return refusingHostFaults(this.onRuntimeWarning === undefined ? call() : runWithRuntimeWarnings(this.onRuntimeWarning, call));
+    const scoped = this.writesCaches ? call : () => runWithoutCacheWrites(call);
+    return refusingHostFaults(this.onRuntimeWarning === undefined ? scoped() : runWithRuntimeWarnings(this.onRuntimeWarning, scoped));
   }
 
   private runTyped<Result>(
@@ -1055,6 +1063,14 @@ export class PmClient {
       abandon,
       supersede: (transactionId, newId, options) => abandon(transactionId, { ...options, supersededBy: newId }),
     };
+  }
+
+  /**
+   * Verify the histories of these items, or of all, against the stored items, with the types and fields this client
+   * reads. See {@link verifyItemHistories}.
+   */
+  verifyItemHistories(options: Pick<VerifyItemHistoriesOptions, "ids" | "cacheWrites"> = {}): Promise<ItemHistoriesReport> {
+    return this.withItemTransactionContext(async ({ pmRoot }) => (await import("./history/verify-items.js")).verifyItemHistories(pmRoot, options));
   }
 
   /** Read an item's current revision (`item_hash`) inside this client's extension context, without writing. */
@@ -1359,6 +1375,16 @@ export class PmClient {
     return this.runTyped("schema", {
       name,
       options: { ...mutationOptions, fieldType: type, subcommand: "add-field" },
+    });
+  }
+
+  /** Register several runtime custom fields at once, or none of them; the stored items are looked at once. */
+  schemaAddFields(
+    fields: readonly SchemaFieldRegistration[],
+    options: SchemaAddFieldsCommandOptions = {},
+  ): Promise<SchemaAddFieldsResult> {
+    return this.runTyped("schema", {
+      options: { ...options, definition: fields, subcommand: "add-fields" },
     });
   }
 
@@ -2367,6 +2393,15 @@ export function schemaAddField(
   clientOptions: PmClientOptions = {},
 ): Promise<SchemaAddFieldResult> {
   return new PmClient(clientOptions).schemaAddField(name, options);
+}
+
+/** Register several custom fields at once, or none of them, without constructing a reusable client. */
+export function schemaAddFields(
+  fields: readonly SchemaFieldRegistration[],
+  options: SchemaAddFieldsCommandOptions = {},
+  clientOptions: PmClientOptions = {},
+): Promise<SchemaAddFieldsResult> {
+  return new PmClient(clientOptions).schemaAddFields(fields, options);
 }
 
 /** Remove a custom field without constructing a reusable client. */
@@ -3737,6 +3772,9 @@ export type { ContractsCommandOptions,ContractsResult };
     ProfileSubcommand,
     RunHealthOptions,RunSchemaEvolutionMigrationOptions,SchemaAddFieldCommandOptions,
     SchemaAddFieldResult,
+    SchemaAddFieldsCommandOptions,
+    SchemaAddFieldsResult,
+    SchemaFieldRegistration,
     SchemaAddStatusCommandOptions,
     SchemaAddStatusResult,
     SchemaAddTypeCommandOptions,

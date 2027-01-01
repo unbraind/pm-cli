@@ -2,11 +2,13 @@ id: pm-gh1967
 title: "GH-1967: every page of history events hashes the whole history, so one event costs as much as a thousand"
 description: "Reported in GH-1967 with pm 2027.1.1 on a copy of this tracker (3,688 items, 89,246 history records, 152 MB): every page of listMutationEvents takes 0.8 to 0.9 CPU seconds, whether it holds one event or 1,000, because the index is checked against the digest of the complete history for each page. Reading all events takes 91 pages and about 75 CPU seconds, and a consumer that polls pays 0.8 seconds to learn that nothing happened."
 type: Issue
-status: open
+status: in_progress
 priority: 2
 tags[5]: "area:history",events,"gh:1967",performance,sdk
 created_at: "2027-01-01T19:46:02.175Z"
-updated_at: "2027-01-01T19:46:17.157Z"
+updated_at: "2027-01-01T20:55:20.062Z"
+assignee: "harness:claude-code"
+claim_principal: "harness:claude-code#eced0538c3c1d1f6c26d9906"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "The second and every later page in one process reads only the files that changed since the page before; a page with one event in a fresh process with a valid index does not read the whole history; a history file that was changed by hand is still noticed, also when its size stays the same; a spec counts the bytes or files that are read"

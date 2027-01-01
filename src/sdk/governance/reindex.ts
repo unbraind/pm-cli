@@ -18,6 +18,7 @@ import {
   writeFileAtomic,
   resolveItemTypeRegistry,
   parseItemDocument,
+  withResolvedItemSchema,
   acquireLock,
   buildSearchCorpus,
   buildSemanticCorpusInput,
@@ -157,9 +158,10 @@ async function hydrateDocuments(
   warnings: string[],
   itemIds?: Set<string>,
 ): Promise<ItemDocument[]> {
-  const extensionFieldNames = collectRegisteredItemFieldNames(
-    getActiveExtensionRegistrations(),
-  );
+  const itemSchema = withResolvedItemSchema({
+    schema,
+    extensionFieldNames: collectRegisteredItemFieldNames(getActiveExtensionRegistrations()),
+  });
   const hydrated: ItemDocument[] = [];
   for (const candidate of candidates) {
     if (itemIds && !itemIds.has(candidate.metadata.id)) {
@@ -175,9 +177,8 @@ async function hydrateDocuments(
     try {
       const raw = decodeUtf8File(await fs.readFile(candidate.item_path));
       const parsed = parseItemDocument(raw, {
+        ...itemSchema,
         format: candidate.item_format,
-        schema,
-        extensionFieldNames,
         onWarning: (warning) => warnings.push(warning),
       });
       hydrated.push({

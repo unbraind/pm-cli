@@ -18,6 +18,7 @@ import path from "node:path";
 import { isReproducibleExecutionActive } from "../../core/reproducibility/context.js";
 import { acquireLockLease } from "../../core/lock/lock.js";
 import { writeFileAtomic } from "../../core/fs/fs-utils.js";
+import { mayWriteCaches } from "../../core/store/cache-write-scope.js";
 import { normalizeManagedState, resolveManagedExtensionStatePath, type ManagedExtensionRecord } from "./managed-state.js";
 import { isFileMissingError } from "../../core/fs/fs-utils.js";
 import { isExactNpmVersion, isNewerRegistryVersion, isRegistryNpmSource } from "./npm-spec.js";
@@ -381,7 +382,7 @@ export async function recordCheckedUpdateObservations(
 ): Promise<string | undefined> {
   // A pinned reproducible clock stamps check times that cannot order a wall-clock cache, nor tell two installs
   // apart that share a pinned updated_at, so such a run records nothing (Codex review round 16).
-  if (offline || isReproducibleExecutionActive()) return undefined;
+  if (offline || isReproducibleExecutionActive() || !mayWriteCaches()) return undefined;
   try {
     await recordExtensionUpdateObservations(scopeRoot, extensionsRoot, collectExtensionUpdateObservations(entries));
     return undefined;

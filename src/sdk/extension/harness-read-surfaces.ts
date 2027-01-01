@@ -95,6 +95,7 @@ const READ_MAINTAINED_PATHS: readonly RegExp[] = [
   /^runtime\/history-event-index\.sqlite(?:-wal|-shm|-journal)?$/u,
   /^runtime\/history-event-index-repair-deferred$/u,
   /^runtime\/history-stream-summary\.json$/u,
+  /^runtime\/history-stream-digests\.json$/u,
   /^runtime\/graph-cache\.json$/u,
   /^runtime\/extension-update-observations\.json$/u,
 ];

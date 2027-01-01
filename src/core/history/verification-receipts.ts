@@ -13,6 +13,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { readOptionalRegularFile, writeFileAtomic } from "../fs/fs-utils.js";
 import { resolvePmCliVersion } from "../packages/root.js";
+import { mayWriteCaches } from "../store/cache-write-scope.js";
 import { HISTORY_HASH_ALGORITHMS, type HistoryHashAlgorithm } from "./digest.js";
 import { SUPPORTED_HISTORY_ITEM_HASH_VERSIONS, type HistoryItemHashVersion } from "./history.js";
 
@@ -107,12 +108,13 @@ export class HistoryVerificationReceipts {
 
   /**
    * Store the receipts of the streams that still exist, when any changed. A scan that needed none leaves the file alone,
-   * and no scan fails because this local file cannot be written or something else stands in its place.
+   * and no scan fails because this local file cannot be written or something else stands in its place. A scan of some
+   * streams does not know which others exist, leaves that out, and keeps the receipts of all.
    */
-  async store(existing: ReadonlySet<string>): Promise<void> {
-    if (this.#file === undefined || this.#streams === undefined) return;
+  async store(existing?: ReadonlySet<string>): Promise<void> {
+    if (this.#file === undefined || this.#streams === undefined || !mayWriteCaches()) return;
     const streams = await this.#streams;
-    const kept = [...streams].filter(([stream]) => existing.has(stream));
+    const kept = [...streams].filter(([stream]) => existing?.has(stream) ?? true);
     if (!this.#changed && kept.length === streams.size) return;
     try {
       await readOptionalRegularFile(this.#file);

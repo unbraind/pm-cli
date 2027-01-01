@@ -135,7 +135,7 @@ const config: WriteRule = ({ operands: [first = "", second] }) => {
 /** Schema actions whose handler writes nothing with `--dry-run`; the other writing actions refuse the flag or ignore it. */
 const PREVIEWED_SCHEMA_ACTIONS = ["policy-mode", "policy-put", "policy-remove", "remap-status", "rename-field", "rename-type"];
 /** Every other schema action that writes. Any other word is the name of a type to add (`pm schema Bug`). */
-const SCHEMA_WRITES = ["add-field", "add-status", "apply-preset", "policy-approve", "remove-field", "remove-status", "remove-type"];
+const SCHEMA_WRITES = ["add-field", "add-fields", "add-status", "apply-preset", "policy-approve", "remove-field", "remove-status", "remove-type"];
 /** A type has a folder, which the merge drivers of the checkout list. */
 const TYPE_CHANGE: readonly CommandWriteTarget[] = [...TRACKER, { kind: "merge-fence" }];
 const schema = writesExcept(["", "list", "list-fields", "policies", "policy-check", "policy-presets", "show", "show-field", "show-status"], (input) => {

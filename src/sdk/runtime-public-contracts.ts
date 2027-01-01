@@ -16,6 +16,7 @@ import type { CloseResult } from "./lifecycle/close.js";
 import type { WorkflowPolicyActionResult } from "./governance/workflow-policy.js";
 import type {
   SchemaAddFieldResult,
+  SchemaAddFieldsResult,
   SchemaAddStatusResult,
   SchemaAddTypeInferResult,
   SchemaAddTypeResult,
@@ -94,6 +95,7 @@ export type SchemaResult =
   | SchemaAddStatusResult
   | SchemaRemoveStatusResult
   | SchemaAddFieldResult
+  | SchemaAddFieldsResult
   | SchemaRemoveFieldResult
   | SchemaApplyPresetResult
   | SchemaAddTypeInferResult
@@ -185,6 +187,12 @@ export interface PmClientOptions {
   author?: string;
   /** Disable extension loading for every action. */
   noExtensions?: boolean;
+  /**
+   * `false` keeps every read of this client from writing below the tracker root: no cache, no log and no folder. A read
+   * uses the caches that are there and takes as long as without the option; without a valid index it reads the item
+   * files each time. A mutation still stores what it changes, with the index it has to keep in step.
+   */
+  cacheWrites?: boolean;
   /**
    * Called when a read runs with a pm that is older than the project pins, at most once
    * per call and pin. The read returns its result all the same; a change is refused with
