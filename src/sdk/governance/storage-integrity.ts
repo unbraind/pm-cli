@@ -14,12 +14,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { INVALID_UTF8_REASON, isFileMissingError, readFileIfExists, decodeUtf8File } from "../../core/fs/fs-utils.js";
 import {
-  isSupportedItemFormat,
   parseItemDocument,
   withResolvedItemSchema,
   type ItemDocumentFormatOptions,
 } from "../../core/item/item-format.js";
-import { openItemFileIndex, type IndexedItemFileLookup } from "../../core/store/item-metadata-cache.js";
+import { openItemFileCoverage, type ItemFileCoverage } from "../../core/store/item-metadata-cache.js";
 import { findFirstMergeConflictMarker } from "../../core/shared/conflict-markers.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import {
@@ -174,24 +173,10 @@ function describeUnreadableItem(error: unknown): string {
   return describeFileReadFailure("the item file", error);
 }
 
-/** How the item reader takes these files, and which of them the index read already. */
-interface ItemFileReader {
-  parseOptions: ItemDocumentFormatOptions;
-  indexed: IndexedItemFileLookup;
-}
-
-/** The id of the item a file holds. Throws when the item reader refuses the file. */
-async function readStoredItemId(pmRoot: string, relativePath: string, reader: ItemFileReader): Promise<string> {
-  const absolutePath = path.join(pmRoot, relativePath);
-  const indexed = reader.indexed(path.normalize(relativePath), await fs.stat(absolutePath));
-  // A listing keeps an item in a newer format, which the read of one item refuses.
-  if (indexed !== undefined && isSupportedItemFormat(indexed)) return indexed.id;
-  const document = parseItemDocument(decodeUtf8File(await fs.readFile(absolutePath)), {
-    ...reader.parseOptions,
-    format: absolutePath.toLowerCase().endsWith(".md") ? "json_markdown" : "toon",
-    requireSupportedFormat: true,
-  });
-  return document.metadata.id;
+/** What a listing returned: the ids of its items, and the files its index read already. */
+interface ListedItemFiles {
+  ids: ReadonlySet<string>;
+  isCovered: ItemFileCoverage;
 }
 
 /**
@@ -202,15 +187,23 @@ async function readStoredItemId(pmRoot: string, relativePath: string, reader: It
 async function findUnreadableReason(
   pmRoot: string,
   file: ItemFileOnDisk,
-  parsedItemIds: ReadonlySet<string> | undefined,
-  reader: ItemFileReader,
+  listed: ListedItemFiles | undefined,
+  parseOptions: ItemDocumentFormatOptions,
 ): Promise<string | undefined> {
+  const absolutePath = path.join(pmRoot, file.relativePath);
   try {
-    const storedId = await readStoredItemId(pmRoot, file.relativePath, reader);
-    if (parsedItemIds?.has(file.id)) return undefined;
+    const bytes = await fs.readFile(absolutePath);
+    const isListed = listed?.ids.has(file.id) === true;
+    if (isListed && listed.isCovered(path.normalize(file.relativePath), bytes)) return undefined;
+    const document = parseItemDocument(decodeUtf8File(bytes), {
+      ...parseOptions,
+      format: absolutePath.toLowerCase().endsWith(".md") ? "json_markdown" : "toon",
+      requireSupportedFormat: true,
+    });
+    if (isListed) return undefined;
     // A file system that ignores case can hold the file in another spelling.
-    if (storedId.toLowerCase() !== file.id.toLowerCase()) return `the file holds the item ${storedId}`;
-    return parsedItemIds && "the listing left the item out";
+    if (document.metadata.id.toLowerCase() !== file.id.toLowerCase()) return `the file holds the item ${document.metadata.id}`;
+    return listed && "the listing left the item out";
   } catch (error: unknown) {
     return describeUnreadableItem(error);
   }
@@ -223,13 +216,13 @@ const READ_BATCH = 64;
 async function findUnreadableItemFiles(
   pmRoot: string,
   files: readonly ItemFileOnDisk[],
-  parsedItemIds: ReadonlySet<string> | undefined,
-  reader: ItemFileReader,
+  listed: ListedItemFiles | undefined,
+  parseOptions: ItemDocumentFormatOptions,
 ): Promise<UnreadableItemFileRow[]> {
   const rows: UnreadableItemFileRow[] = [];
   for (let start = 0; start < files.length; start += READ_BATCH) {
     const batch = files.slice(start, start + READ_BATCH);
-    const reasons = await Promise.all(batch.map((file) => findUnreadableReason(pmRoot, file, parsedItemIds, reader)));
+    const reasons = await Promise.all(batch.map((file) => findUnreadableReason(pmRoot, file, listed, parseOptions)));
     rows.push(...batch.flatMap(({ relativePath, id }, index) => (reasons[index] === undefined ? [] : [{ path: relativePath, id, reason: reasons[index] }])));
   }
   return rows;
@@ -497,13 +490,10 @@ export async function scanStorageIntegrity(
   // No listing holds the items of an unregistered type, so each of their files only has to be readable and hold its own item.
   const unregisteredFiles = unregistered.item_files.map((relativePath) => ({ relativePath, id: path.parse(relativePath).name }));
   const { schema, extensionFieldNames = [] } = itemParseOptions;
+  const listed: ListedItemFiles = { ids: parsedItemIds, isCovered: await openItemFileCoverage(pmRoot, { typeToFolder, schema, extensionFieldNames }) };
   const unreadableItemFiles = [
-    ...(await findUnreadableItemFiles(pmRoot, itemFiles, parsedItemIds, {
-      parseOptions: withResolvedItemSchema({ schema, extensionFieldNames }),
-      indexed: await openItemFileIndex(pmRoot, { typeToFolder, schema, extensionFieldNames }),
-    })),
-    // No index holds these items.
-    ...(await findUnreadableItemFiles(pmRoot, unregisteredFiles, undefined, { parseOptions: withResolvedItemSchema({ schema: unregisteredItemSchema(schema) }), indexed: () => undefined })),
+    ...(await findUnreadableItemFiles(pmRoot, itemFiles, listed, withResolvedItemSchema({ schema, extensionFieldNames }))),
+    ...(await findUnreadableItemFiles(pmRoot, unregisteredFiles, undefined, withResolvedItemSchema({ schema: unregisteredItemSchema(schema) }))),
   ];
   // "Live" for resurrection detection means an item file exists on disk —
   // deleted items keep their history stream but lose the document, so a

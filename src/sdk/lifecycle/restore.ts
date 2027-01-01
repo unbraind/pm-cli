@@ -3,6 +3,7 @@
  *
  * Implements the SDK-owned restore lifecycle operation shared by every surface.
  */
+import { runWithCacheWrites } from "../../core/store/cache-write-scope.js";
 import { collectRegisteredItemFieldNames } from "../../core/extensions/item-fields.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { withItemText } from "../../core/item/item-format.js";
@@ -329,6 +330,16 @@ async function runRestoreWriteHooks(params: {
 
 /** Implements run restore for the public runtime surface of this module. */
 export async function runRestore(
+  id: string,
+  target: string,
+  options: RestoreCommandOptions,
+  global: GlobalOptions,
+): Promise<RestoreResult> {
+  return runWithCacheWrites(() => restoreVersion(id, target, options, global));
+}
+
+/** Restore one item, or the governed documents, to a recorded version. */
+async function restoreVersion(
   id: string,
   target: string,
   options: RestoreCommandOptions,

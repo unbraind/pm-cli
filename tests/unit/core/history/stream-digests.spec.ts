@@ -18,16 +18,18 @@ const entry = (index: number, op = "create") => ({ ts: new Date(Date.UTC(2026, 0
 
 /** Run a read and name the streams whose bytes it took. */
 async function streamsReadBy<T>(read: () => Promise<T>): Promise<{ result: T; streams: string[] }> {
-  const original = fs.readFile.bind(fs) as (...args: unknown[]) => Promise<never>;
   const streams: string[] = [];
-  const spy = vi.spyOn(fs, "readFile").mockImplementation(((...args: unknown[]) => {
-    if (String(args[0]).endsWith(".jsonl") && String(args[0]).includes("history")) streams.push(path.basename(String(args[0]), ".jsonl"));
-    return original(...args);
-  }) as typeof fs.readFile);
+  const spies = (["open", "readFile"] as const).map((name) => {
+    const original = fs[name].bind(fs) as (...args: unknown[]) => Promise<never>;
+    return vi.spyOn(fs, name).mockImplementation(((...args: unknown[]) => {
+      if (String(args[0]).endsWith(".jsonl") && String(args[0]).includes("history")) streams.push(path.basename(String(args[0]), ".jsonl"));
+      return original(...args);
+    }) as never);
+  });
   try {
     return { result: await read(), streams: streams.sort() };
   } finally {
-    spy.mockRestore();
+    spies.forEach((spy) => spy.mockRestore());
   }
 }
 
@@ -60,6 +62,8 @@ describe("digests of unchanged history streams", () => {
       expect([first.result.source, second.result.source]).toEqual(["derived_index", "derived_index"]);
 
       startProcess();
+      // A process that took one digest itself keeps it beside the stored ones.
+      await (await HistoryStreamDigests.open(context.pmPath, 1)).read(nameOf(0));
       const fresh = await streamsReadBy(() => listMutationEvents({ pmRoot: context.pmPath, limit: 1 }));
       expect(fresh.streams).toEqual([]);
       expect(fresh.result.source).toBe("derived_index");
@@ -85,6 +89,20 @@ describe("digests of unchanged history streams", () => {
         expect(page.events.map(({ item_id: id }) => id), read).toEqual([nameOf(7)]);
         startProcess();
       }
+    });
+  });
+
+  it("keeps a digest for the file it was taken from, whatever the path leads to meanwhile", async () => {
+    await withTempPmPath(async (context) => {
+      await seed(context);
+      const other = path.join(context.tempRoot, "other.jsonl");
+      await writeFile(other, (await readFile(streamOf(context, 3), "utf8")).replace("create", "crEate"));
+      const open = fs.open.bind(fs);
+      const redirected = vi.spyOn(fs, "open").mockImplementationOnce(() => open(other, "r"));
+      const digests = await HistoryStreamDigests.open(context.pmPath, 1);
+      const misled = await digests.read(nameOf(3));
+      redirected.mockRestore();
+      expect(await digests.read(nameOf(3))).not.toMatchObject({ content_hash: misled!.content_hash });
     });
   });
 
@@ -151,11 +169,13 @@ describe("digests of unchanged history streams", () => {
       const { streams } = await streamsReadBy(async () => (await HistoryStreamDigests.open(context.pmPath, 1)).read(nameOf(1)));
       expect(streams).toEqual([nameOf(1)]);
       // A stream that grows between the two looks has no digest.
-      const reading = vi.spyOn(fs, "readFile").mockResolvedValueOnce(Buffer.from("other") as never);
+      const handle = await fs.open(streamOf(context, 2), "r");
+      const opening = vi.spyOn(fs, "open").mockResolvedValueOnce({ stat: () => handle.stat({ bigint: true }), readFile: async () => Buffer.from("other"), close: async () => undefined } as never);
       expect(await (await HistoryStreamDigests.open(context.pmPath, 1)).read(nameOf(2))).toBeNull();
-      reading.mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EACCES" }));
+      await handle.close();
+      opening.mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EACCES" }));
       await expect((await HistoryStreamDigests.open(context.pmPath, 1)).read(nameOf(2))).rejects.toMatchObject({ code: "EACCES" });
-      reading.mockRestore();
+      opening.mockRestore();
     });
   });
 });

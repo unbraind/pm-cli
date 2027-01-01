@@ -1,14 +1,18 @@
 /** GH-1969: several fields are registered at once or not at all, and the stored items are looked at once, as far as the index does not cover them. */
-import fs, { readdir, readFile, utimes, stat, writeFile } from "node:fs/promises";
+import fs, { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { parseItemDocument, withResolvedItemSchema } from "../../../../src/core/item/item-format.js";
+import * as itemFormat from "../../../../src/core/item/item-format.js";
 import { readSettings } from "../../../../src/core/store/settings.js";
 import { scanStorageIntegrity } from "../../../../src/sdk/governance/storage-integrity.js";
 import { PmClient, schemaAddFields, type SchemaFieldRegistration } from "../../../../src/sdk/index.js";
 import { formatSchemaAddFieldsHuman, runSchemaAddField, runSchemaAddFields } from "../../../../src/cli/commands/workspace/schema.js";
 import { createTestItemId } from "../../../helpers/itemFactory.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
+
+const { parseItemDocument, withResolvedItemSchema } = itemFormat;
+/** The error a registration is refused with. */
+const refusalOf = (call: Promise<unknown>): Promise<unknown> => call.then(() => "no refusal", (error: unknown) => error);
 
 const FIELDS: SchemaFieldRegistration[] = [
   { key: "team", description: "Who owns it", commands: ["create", "update", "list"], cliFlag: "--owning-team", alias: ["squad"] },
@@ -23,18 +27,21 @@ const historyOf = async (context: TempPmContext): Promise<Array<{ op: string }>>
   (await readFile(path.join(context.pmPath, "history", "_workspace.jsonl"), "utf8").catch(() => "")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as { op: string });
 const itemOf = (context: TempPmContext, id: string): string => path.join(context.pmPath, "tasks", `${id}.toon`);
 
-/** Run a call and name the item files whose bytes it took. */
-async function itemFilesReadBy<T>(call: () => Promise<T>): Promise<{ result: T; files: string[] }> {
+/** Run a call and name the items whose file it read, and those it decoded. */
+async function itemFilesUsedBy<T>(call: () => Promise<T>): Promise<{ result: T; read: string[]; decoded: string[] }> {
   const original = fs.readFile.bind(fs) as (...args: unknown[]) => Promise<never>;
-  const files: string[] = [];
-  const spy = vi.spyOn(fs, "readFile").mockImplementation(((...args: unknown[]) => {
-    if (String(args[0]).endsWith(".toon")) files.push(path.basename(String(args[0]), ".toon"));
+  const read: string[] = [];
+  const reading = vi.spyOn(fs, "readFile").mockImplementation(((...args: unknown[]) => {
+    if (String(args[0]).endsWith(".toon")) read.push(path.basename(String(args[0]), ".toon"));
     return original(...args);
   }) as typeof fs.readFile);
+  const decoding = vi.spyOn(itemFormat, "parseItemDocument");
   try {
-    return { result: await call(), files: files.sort() };
+    const result = await call();
+    return { result, read: read.sort(), decoded: decoding.mock.calls.map(([text]) => /^id: "?([\w-]+)/mu.exec(text)?.[1] ?? "?").sort() };
   } finally {
-    spy.mockRestore();
+    reading.mockRestore();
+    decoding.mockRestore();
   }
 }
 
@@ -113,38 +120,63 @@ describe("registration of several fields", () => {
 });
 
 describe("item files a new field has to look at", () => {
-  it("are none the index covers, whatever the number of fields, and every one that holds the name", async () => {
+  it("are read once for any number of fields, and decoded only where they can hold a value or the index does not know them", async () => {
     await withTempPmPath(async (context) => {
       const { ids, client } = await seed(context);
-      const quiet = await itemFilesReadBy(() => runSchemaAddFields(FIELDS, {}, { path: context.pmPath }));
-      expect(quiet.files).toEqual([]);
-      // The index belongs to the schema it was read under, so until the next listing each file is read, once for all fields.
-      const cold = await itemFilesReadBy(() => runSchemaAddFields([{ key: "first" }, { key: "second" }], {}, { path: context.pmPath }));
-      expect(cold.files).toEqual(ids);
+      expect(await itemFilesUsedBy(() => runSchemaAddFields(FIELDS, {}, { path: context.pmPath }))).toMatchObject({ read: ids, decoded: [] });
+      // The index belongs to the schema it was read under, so until the next listing every file is decoded, once for all fields.
+      expect(await itemFilesUsedBy(() => runSchemaAddFields([{ key: "first" }, { key: "second" }], {}, { path: context.pmPath }))).toMatchObject({ read: ids, decoded: ids });
 
       const held = itemOf(context, ids[0]!);
       await writeFile(held, `${(await readFile(held, "utf8")).trimEnd()}\nphase: hello\n`);
       await client.listAllComplete();
-      const stranding = await itemFilesReadBy(() => runSchemaAddField("phase", { type: "number" }, { path: context.pmPath }).catch((error: unknown) => error));
-      expect(stranding.files).toEqual([ids[0]]);
-      expect(stranding.result).toMatchObject({ context: { code: "schema_field_unreadable_items", details: { sample: [{ id: ids[0] }] } } });
-      expect((await itemFilesReadBy(() => runSchemaAddField("phase", { type: "string" }, { path: context.pmPath }))).files).toEqual([ids[0]]);
+      const stranding = await itemFilesUsedBy(() => refusalOf(runSchemaAddField("phase", { type: "number" }, { path: context.pmPath })));
+      expect(stranding).toMatchObject({ read: ids, result: { context: { code: "schema_field_unreadable_items", details: { sample: [{ id: ids[0] }] } } } });
+      // Once under the proposed schema and once under today's.
+      expect(stranding.decoded).toEqual([ids[0], ids[0]]);
+      expect((await itemFilesUsedBy(() => runSchemaAddField("phase", { type: "string" }, { path: context.pmPath }))).decoded).toEqual([ids[0]]);
 
-      // An edit by hand, also one that keeps size and time, takes the file out of the index.
+      // A required field concerns every item, and so does a name every object inherits.
       await client.listAllComplete();
-      const edited = itemOf(context, ids[2]!);
-      const { atime, mtime } = await stat(edited);
-      await writeFile(edited, (await readFile(edited, "utf8")).replace("Three", "Threa"));
-      await utimes(edited, atime, mtime);
-      expect((await itemFilesReadBy(() => runSchemaAddField("later", {}, { path: context.pmPath }))).files).toEqual([ids[2]]);
-
-      // A required field concerns every item, and a core name can be stored in a form the listing leaves out.
-      await client.listAllComplete();
-      expect((await itemFilesReadBy(() => runSchemaAddField("severity", { type: "string" }, { path: context.pmPath }))).files).toEqual(ids);
-      await client.listAllComplete();
-      const required = await itemFilesReadBy(() => runSchemaAddField("needed", { required: true }, { path: context.pmPath }).catch((error: unknown) => error));
-      expect(required.files).toEqual(ids);
+      const required = await itemFilesUsedBy(() => refusalOf(runSchemaAddField("needed", { required: true }, { path: context.pmPath })));
+      expect(new Set(required.decoded)).toEqual(new Set(ids));
       expect(required.result).toMatchObject({ context: { code: "schema_field_unreadable_items", details: { total: 3 } } });
+      expect(new Set((await itemFilesUsedBy(() => refusalOf(runSchemaAddField("constructor", {}, { path: context.pmPath })))).decoded)).toEqual(new Set(ids));
+    });
+  }, 120_000);
+
+  it("are judged by their bytes: an escaped name, a value the reader drops, an edit that keeps size and times, a damaged index", async () => {
+    await withTempPmPath(async (context) => {
+      const { ids, client } = await seed(context);
+      const markdown = (id: string, extra: string): string => `{"id":"${id}","title":"t","description":"","type":"Task","status":"open","priority":2,"tags":[],"created_at":"2026-07-19T00:00:00.000Z","updated_at":"2026-07-19T00:00:00.000Z"${extra}}\n`;
+      const write = async (id: string, extra: string): Promise<void> => writeFile(path.join(context.pmPath, "tasks", `${id}.md`), markdown(id, extra));
+      const stranded = async (key: string, type: string): Promise<unknown> => {
+        const refusal = (await refusalOf(runSchemaAddField(key, { type }, { path: context.pmPath }))) as { context?: { details?: { sample?: Array<{ id: string }> } } };
+        return refusal.context?.details?.sample?.map(({ id }) => id);
+      };
+      await write("pm-escaped", ',"p\\u006fints":"many"');
+      await client.listAllComplete();
+      expect(await stranded("points", "number")).toEqual(["pm-escaped"]);
+      await writeFile(path.join(context.pmPath, "tasks", "pm-escaped.md"), markdown("pm-escaped", ""));
+
+      // An empty list reads as no value under a text field, so the index does not show it.
+      await runSchemaAddField("shape", { type: "string" }, { path: context.pmPath });
+      await write("pm-dropped", ',"shape":[]');
+      await client.listAllComplete();
+      expect(await stranded("shape", "object")).toEqual(["pm-dropped"]);
+
+      await write("pm-swapped", ',"extras":"many"');
+      const swapped = path.join(context.pmPath, "tasks", "pm-swapped.md");
+      await client.listAllComplete();
+      const index = path.join(context.pmPath, "runtime", "metadata-cache.json");
+      const stored = JSON.parse(await readFile(index, "utf8")) as { entries: Record<string, { mtime_ms: number; ctime_ms: number }> };
+      await writeFile(swapped, markdown("pm-swapped", ',"points":"many"'));
+      // As on a file system whose clock had not moved on.
+      const { mtimeMs, ctimeMs } = await stat(swapped);
+      Object.assign(stored.entries[path.join("tasks", "pm-swapped.md")]!, { mtime_ms: mtimeMs, ctime_ms: ctimeMs });
+      await writeFile(index, JSON.stringify(stored));
+      expect(await stranded("points", "number")).toEqual(["pm-swapped"]);
+      expect(ids).toHaveLength(3);
     });
   }, 120_000);
 
@@ -154,12 +186,25 @@ describe("item files a new field has to look at", () => {
       const future = itemOf(context, ids[1]!);
       await writeFile(future, `${(await readFile(future, "utf8")).replace(/^pm_format_version: .*\n/mu, "").trimEnd()}\npm_format_version: 99\n`);
       await client.listAllItemMetadataLight();
-      const refused = await itemFilesReadBy(() => runSchemaAddField("later", {}, { path: context.pmPath }).catch((error: unknown) => error));
-      expect(refused.files).toEqual([ids[1]]);
+      const refused = await itemFilesUsedBy(() => refusalOf(runSchemaAddField("later", {}, { path: context.pmPath })));
+      expect(new Set(refused.decoded)).toEqual(new Set([ids[1]]));
       expect(refused.result).toMatchObject({ context: { code: "schema_field_unchecked_items" } });
       const { schema } = await readSettings(context.pmPath);
-      const scan = await itemFilesReadBy(() => scanStorageIntegrity(context.pmPath, new Set(ids), { Task: "tasks" }, { schema }));
-      expect(scan.result.unreadable_item_files).toMatchObject([{ id: ids[1], reason: expect.stringContaining("format version 99") as string }]);
+      const scan = await scanStorageIntegrity(context.pmPath, new Set(ids), { Task: "tasks" }, { schema });
+      expect(scan.unreadable_item_files).toMatchObject([{ id: ids[1], reason: expect.stringContaining("format version 99") as string }]);
+    });
+  }, 60_000);
+
+  it("do not matter when the stored entry keeps a member that makes the registry drop the field", async () => {
+    await withTempPmPath(async (context) => {
+      const file = path.join(context.pmPath, "schema", "fields.json");
+      await mkdir(path.dirname(file), { recursive: true });
+      const damaged = JSON.stringify({ fields: [{ key: "points", value_schema: { min_length: -1 } }] });
+      await writeFile(file, damaged);
+      const refusal = { context: { code: "schema_field_definition_dropped", field: "points" } };
+      await expect(runSchemaAddFields([{ key: "team" }, { key: "points", type: "number" }], {}, { path: context.pmPath })).rejects.toMatchObject(refusal);
+      expect(await readFile(file, "utf8")).toBe(damaged);
+      await expect(runSchemaAddFields([{ key: "team" }, { key: "points", type: "number", definition: { type: "number" } }], {}, { path: context.pmPath })).resolves.toMatchObject({ registered: true });
     });
   }, 60_000);
 });
@@ -171,15 +216,20 @@ describe("item files a storage scan decodes", () => {
       const settings = await readSettings(context.pmPath);
       const folders = Object.fromEntries((await client.schemaList()).builtin.map(({ name, folder }) => [name, folder]));
       const scan = () => scanStorageIntegrity(context.pmPath, new Set(ids), folders, { schema: settings.schema });
-      const covered = await itemFilesReadBy(scan);
-      expect(covered).toMatchObject({ files: [], result: { item_files_on_disk: 3, unreadable_item_files: [] } });
+      expect(await itemFilesUsedBy(scan)).toMatchObject({ read: ids, decoded: [], result: { item_files_on_disk: 3, unreadable_item_files: [] } });
       await writeFile(itemOf(context, ids[1]!), "title: [unterminated\n");
-      const damaged = await itemFilesReadBy(scan);
-      expect(damaged.files).toEqual([ids[1]]);
+      const damaged = await itemFilesUsedBy(scan);
+      expect(damaged.decoded).toEqual(["?"]);
       expect(damaged.result.unreadable_item_files).toMatchObject([{ id: ids[1], path: `tasks/${ids[1]}.toon` }]);
-      // Without the schema the index belongs to another reading of the files.
-      expect((await itemFilesReadBy(() => scanStorageIntegrity(context.pmPath, new Set(ids), folders))).files).toEqual(ids);
-      expect((await readdir(path.join(context.pmPath, "tasks"))).length).toBe(3);
+      if (process.platform !== "win32" && process.getuid?.() !== 0) {
+        // The index of another account says nothing about what this one may read.
+        await chmod(itemOf(context, ids[2]!), 0o000);
+        expect((await scan()).unreadable_item_files.map(({ id }) => id)).toEqual([ids[1], ids[2]].sort());
+        await chmod(itemOf(context, ids[2]!), 0o644);
+      }
+      // Without the schema the index belongs to another reading of the files, and an item no listing has is decoded.
+      expect((await itemFilesUsedBy(() => scanStorageIntegrity(context.pmPath, new Set(ids), folders))).decoded).toHaveLength(3);
+      expect((await itemFilesUsedBy(() => scanStorageIntegrity(context.pmPath, new Set(), folders, { schema: settings.schema }))).decoded).toHaveLength(3);
     });
   }, 60_000);
 
@@ -198,6 +248,11 @@ describe("item files a storage scan decodes", () => {
       expect(warnings).toEqual(["item_unknown_schema_fields:other"]);
       const plain = {};
       expect(withResolvedItemSchema(plain)).toBe(plain);
+      // A spread that replaces an input does not keep what the other one was resolved to.
+      const rejecting = withResolvedItemSchema({ schema: { ...schema, unknown_field_policy: "reject" }, extensionFieldNames: ["other"] });
+      expect(parseItemDocument(`${text}other: 1\n`, rejecting).metadata).toMatchObject({ other: 1 });
+      expect(() => parseItemDocument(`${text}other: 1\n`, { ...rejecting, extensionFieldNames: [] })).toThrow(/unknown schema fields/u);
+      expect(parseItemDocument(`${text}other: 1\n`, { ...rejecting, extensionFieldNames: [], schema }).metadata).toMatchObject({ other: 1 });
     });
   }, 60_000);
 });

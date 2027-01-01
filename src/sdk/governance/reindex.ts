@@ -3,6 +3,7 @@
  *
  * Implements the pm reindex command surface and its agent-facing runtime behavior.
  */
+import { runWithCacheWrites } from "../../core/store/cache-write-scope.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -1354,6 +1355,14 @@ async function writeReindexArtifacts(params: {
 
 /** Implements run reindex for the public runtime surface of this module. */
 export async function runReindex(
+  options: ReindexOptions,
+  global: GlobalOptions,
+): Promise<ReindexResult> {
+  return runWithCacheWrites(() => rebuildSearchIndexes(options, global));
+}
+
+/** Read every item file again and rebuild what searches and listings use. */
+async function rebuildSearchIndexes(
   options: ReindexOptions,
   global: GlobalOptions,
 ): Promise<ReindexResult> {

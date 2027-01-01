@@ -686,7 +686,7 @@ export const PM_TOOL_ACTION_SCOPED_PARAMETER_PROPERTIES: Partial<
   Record<PmToolAction, Record<string, unknown>>
 > = {
   schema: {
-    definition: { type: ["object", "string"] },
+    definition: { type: ["object", "array", "string"] },
   },
   assurance: {
     definition: ASSURANCE_DEFINITION_SCHEMA,

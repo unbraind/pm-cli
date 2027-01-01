@@ -85,8 +85,8 @@ const cases = [
     sourcePath: "src/sdk/governance/validate-history-drift.ts",
     testName: "reads the corpus cache once while rechecking multiple advanced items",
     extraPaths: ["tests/helpers", "dist"],
-    before: "const verified = await scanItemHistoryDrift(\n        pmRoot,\n        { ...document.metadata, body: document.body },\n      );",
-    after: "const verified = await scanHistoryDrift(pmRoot, [{ ...document.metadata, body: document.body }]);",
+    before: "return scanItemHistoryDrift(\n        pmRoot,\n        { ...document.metadata, body: document.body },\n      );",
+    after: "return scanHistoryDrift(pmRoot, [{ ...document.metadata, body: document.body }]);",
   },
   {
     sourcePath: "src/sdk/governance/validate-history-drift.ts",

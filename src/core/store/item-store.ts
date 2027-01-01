@@ -46,6 +46,7 @@ import { resolveItemTypeRegistry, toDefaultFolder } from "../item/type-registry.
 import { effectiveItemFormatVersion, requiredItemFormatVersion } from "../item/item-format-version.js";
 import { assertTrackerItemFormatGuard } from "../../sdk/environment/project-runtime-pins.js";
 import { acquireLockLease, type LockLease } from "../lock/lock.js";
+import { runWithCacheWrites } from "./cache-write-scope.js";
 import { isFileMissingError, writeFileAtomic } from "../fs/fs-utils.js";
 import { isUtf8 } from "node:buffer";
 import { normalizeItemId, normalizeRawItemId } from "../item/id.js";
@@ -1119,7 +1120,7 @@ async function performOperations(
 }
 
 function mutateItemWithDeferredHistoryContext(params: DeferredItemMutationParams): Promise<ItemMutationResult> {
-  return withOwnAttribution((attributed) => mutateLockedItem(params, attributed));
+  return runWithCacheWrites(() => withOwnAttribution((attributed) => mutateLockedItem(params, attributed)));
 }
 
 /** Perform one locked item mutation; `attributed` reads what the bulk operation or transaction step around it says about it. */
@@ -1438,8 +1439,8 @@ export const itemStoreTestOnly = {
   isErrno,
 };
 
-/** Implements delete item for the public runtime surface of this module. */
-export async function deleteItem(params: {
+/** Which item to delete, and for whom. */
+interface DeleteItemParams {
   pmRoot: string;
   settings: PmSettings;
   id: string;
@@ -1447,12 +1448,23 @@ export async function deleteItem(params: {
   message?: string;
   force?: boolean;
   dryRun?: boolean;
-}): Promise<{
+}
+
+/** What a deletion did, or would do. */
+interface DeleteItemResult {
   item: ItemMetadata;
   changedFields: string[];
   warnings: string[];
   targetPath?: string;
-}> {
+}
+
+/** Implements delete item for the public runtime surface of this module. */
+export async function deleteItem(params: DeleteItemParams): Promise<DeleteItemResult> {
+  return runWithCacheWrites(() => deleteLockedItem(params));
+}
+
+/** Delete one item under its lock, or say what that would do. */
+async function deleteLockedItem(params: DeleteItemParams): Promise<DeleteItemResult> {
   const prepared = await prepareLockedItem({
     pmRoot: params.pmRoot,
     settings: params.settings,

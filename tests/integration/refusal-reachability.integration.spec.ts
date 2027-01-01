@@ -403,7 +403,7 @@ describe("real-entrypoint refusal reachability", () => {
       };
       expect(envelope.code).toBe("unknown_subcommand");
       expect(envelope.recovery?.allowed_values).toContain("add-type");
-      expect(envelope.recovery?.allowed_values).toHaveLength(15);
+      expect(envelope.recovery?.allowed_values).toHaveLength(16);
       expect(envelope.recovery?.suggested_retry).toBe(
         "pm workspace schema add-type Example --json",
       );

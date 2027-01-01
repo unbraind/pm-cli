@@ -3424,7 +3424,9 @@ No read of this client writes, repairs or removes a file, or creates a folder.
 The rows, the completeness receipt and the cost are those of any other client
 while the index is valid; what the index does not cover is read from the item
 files, each time. A missing history is reported as a warning instead of being
-created. A mutation still stores what it changes and keeps the index in step.
+created. Work that is asked to write, such as a mutation, its preview, a reindex
+or `graph index` with `rebuild`, runs as it does for any other client: a preview
+changes no item, but it takes and releases the lock of the item.
 `runWithoutCacheWrites(() => ...)` gives the same to functions without a client,
 such as `listMutationEvents`.
 

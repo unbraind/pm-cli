@@ -3,10 +3,16 @@
  * and returns what every other client returns.
  */
 import { createHash } from "node:crypto";
-import { lstat, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
-import { listMutationEvents, PmClient, runWithoutCacheWrites, verifyItemHistories } from "../../../../src/sdk/index.js";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { getBackgroundTestRunStatus, listBackgroundTestRuns } from "../../../../src/core/test/background-runs.js";
+import { normalizeRuntimeSchemaSettings, resolveRuntimeStatusRegistry } from "../../../../src/core/schema/runtime-schema.js";
+import { _testOnly as summarySeams } from "../../../../src/core/history/stream-summary.js";
+import { getTestRunRecordPath } from "../../../../src/core/store/paths.js";
+import { runReindex } from "../../../../src/sdk/governance/reindex.js";
+import { listMutationEvents, PmClient, RelationshipEventStore, runWithoutCacheWrites, verifyItemHistories } from "../../../../src/sdk/index.js";
+import { readWorkspaceMemory } from "../../../../src/sdk/workspace-memory.js";
 import { clearItemMetadataEnvelopeMemo } from "../../../../src/core/store/item-metadata-cache.js";
 import { createTestItemId } from "../../../helpers/itemFactory.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
@@ -96,4 +102,63 @@ describe("reads that write no cache", () => {
       });
     }, 120_000);
   }
+
+  it("change nothing either where only some trackers have a cache to write: a large one, one with relationships, one with a test run that ended", async () => {
+    await withTempPmPath(async (context) => {
+      const [first, second] = [createTestItemId(context, { title: "First" }), createTestItemId(context, { title: "Second" })];
+      const store = await RelationshipEventStore.open({ pmRoot: context.pmPath, nodes: [first, second] });
+      await store.append({ eventId: "event-1", relationshipId: "relation-1", action: "add", edge: { source: first, target: second, kind: "related" }, author: "someone", timestamp: "2027-01-01T00:00:00.000Z" });
+      const items = await new PmClient({ pmRoot: context.pmPath }).listAllItemMetadataLight();
+      const run = { id: "run-ended", kind: "single", status: "running", worker_pid: 2 ** 22 + 1, child_pid: 2 ** 22 + 2, created_at: "2027-01-01T00:00:00.000Z", updated_at: "2027-01-01T00:00:00.000Z", started_at: "2027-01-01T00:00:00.000Z", command: [], command_args: [], stdout_path: "", stderr_path: "", result_path: "", request: {} };
+      await mkdir(path.dirname(getTestRunRecordPath(context.pmPath, run.id)), { recursive: true });
+      await writeFile(getTestRunRecordPath(context.pmPath, run.id), JSON.stringify(run));
+      const client = new PmClient({ pmRoot: context.pmPath });
+      await client.graph("index", {}, { rebuild: true });
+      const others: Record<string, () => Promise<unknown>> = {
+        graphWithIndex: () => client.graph("impact", { id: first }),
+        boundedActivity: () => client.run("activity", { options: { limit: "1", from: "2000-01-01T00:00:00.000Z" } }),
+        workspaceMemory: () => readWorkspaceMemory(items, { pmRoot: context.pmPath, minimumItems: 1, now: "2027-01-01T00:00:00.000Z", statusRegistry: resolveRuntimeStatusRegistry(normalizeRuntimeSchemaSettings(undefined)) }),
+        relationshipVersion: () => store.currentVersion(),
+        relationshipStore: () => RelationshipEventStore.open({ pmRoot: context.pmPath, nodes: [first, second] }),
+        testRuns: () => listBackgroundTestRuns(context.pmPath, {}),
+        testRun: () => getBackgroundTestRunStatus(context.pmPath, run.id),
+      };
+      // A tracker large enough for a summary of its histories, which have not changed for a while.
+      for (const restore of [summarySeams.setMinimumStreams(1), summarySeams.setWallClock(() => Date.now() + 10_000)]) onTestFinished(restore);
+      const before = await snapshot(context.pmPath);
+      for (const [name, read] of Object.entries(others)) {
+        const quiet = await runWithoutCacheWrites(read);
+        expect(await snapshot(context.pmPath), name).toEqual(before);
+        if (name === "relationshipVersion") expect(quiet).toBe(1);
+        if (name === "testRun") expect(quiet).toMatchObject({ run: { status: "failed" } });
+      }
+      // Without the scope they write: all but those that find what an earlier look left in the process or in the file.
+      for (const [name, read] of Object.entries(others).filter(([other]) => !["testRuns", "graphWithIndex"].includes(other))) {
+        await read();
+        expect(await snapshot(context.pmPath), name).not.toEqual(before);
+      }
+    });
+  }, 60_000);
+
+  it("leave work that is asked to write as it is for any other client", async () => {
+    await withTempPmPath(async (context) => {
+      const [changed, removed, edited] = [createTestItemId(context, { title: "Changed" }), createTestItemId(context, { title: "Removed" }), createTestItemId(context, { title: "Edited" })];
+      const [client, other] = [new PmClient({ pmRoot: context.pmPath, cacheWrites: false }), new PmClient({ pmRoot: context.pmPath })];
+      await other.listAllComplete();
+      const stream = (id: string): string => path.join(context.pmPath, "history", `${id}.jsonl`);
+      await rm(stream(changed));
+      const update = await client.update(changed, { title: "Changed here" });
+      expect(update.warnings).toContain(`history_stream_auto_created:${changed}`);
+      await client.delete(removed);
+      expect((await other.listAllItemMetadataLight()).map(({ title }) => title).sort()).toEqual(["Changed here", "Edited"]);
+      await client.restore(edited, "1");
+
+      const item = path.join(context.pmPath, "tasks", `${edited}.toon`);
+      await writeFile(item, (await readFile(item, "utf8")).replace("Edited", "Edited by hand"));
+      await runWithoutCacheWrites(() => runReindex({ mode: "keyword" }, { path: context.pmPath }));
+      const index = JSON.parse(await readFile(path.join(runtimeOf(context), "metadata-cache.json"), "utf8")) as { entries: Record<string, { metadata: { title: string } }> };
+      expect(index.entries[path.join("tasks", `${edited}.toon`)]!.metadata.title).toBe("Edited by hand");
+      expect(await client.graph("index", {}, { rebuild: true })).toMatchObject({ action: "rebuilt", state: "fresh" });
+    });
+  }, 60_000);
 });

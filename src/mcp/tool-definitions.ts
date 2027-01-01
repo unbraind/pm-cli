@@ -71,8 +71,8 @@ const READ_OUTPUT_TOOL_PROPERTIES = {
 /** Discoverable workflow authoring options accepted at either MCP argument level. */
 const workflowPolicyOptionProperties = {
   definition: {
-    anyOf: [{ type: "object" }, { type: "string" }],
-    description: "Policy declaration for policy-put, or proposed metadata for policy-check; structured JSON or JSON text.",
+    anyOf: [{ type: "object" }, { type: "array", items: { type: "object" } }, { type: "string" }],
+    description: "Policy declaration for policy-put, proposed metadata for policy-check, value schema for add-field, or the list of fields for add-fields; structured JSON or JSON text.",
   },
   policy: { type: "string", description: "Approval policy id for policy-approve." },
   message: { type: "string", description: "History explanation for policy mutations and approvals." },

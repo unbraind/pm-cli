@@ -4,19 +4,25 @@
  * Answers for many items at once whether their histories are intact and match
  * the stored items, with the receipts a strict check of pm keeps (GH-1970).
  */
+import fs from "node:fs/promises";
 import path from "node:path";
+import { getActiveExtensionRegistrations } from "../../core/extensions/index.js";
+import { collectRegisteredItemFieldNames } from "../../core/extensions/item-fields.js";
+import { decodeUtf8File, isFileMissingError } from "../../core/fs/fs-utils.js";
 import { proveItemHistory } from "../../core/history/drift-scan.js";
 import { readBetweenWrites } from "../../core/history/read-between-writes.js";
 import { readHistoryEntries } from "../../core/history/read.js";
 import { HistoryVerificationReceipts } from "../../core/history/verification-receipts.js";
-import { normalizeItemId } from "../../core/item/id.js";
+import { normalizeItemId, normalizeRawItemId } from "../../core/item/id.js";
+import { parseItemDocument, withResolvedItemSchema, type ItemDocumentFormatOptions } from "../../core/item/item-format.js";
 import { toErrorMessage } from "../../core/shared/primitives.js";
 import { runWithoutCacheWrites } from "../../core/store/cache-write-scope.js";
-import { listSharedItemMetadata, locateExactItem, readLocatedItem } from "../../core/store/item-store.js";
+import { digestItemFile, listSharedDocumentCandidates, type CachedDocumentCandidate } from "../../core/store/item-metadata-cache.js";
+import { locateExactItem, readLocatedItem } from "../../core/store/item-store.js";
 import { isSingleFileItemId } from "../../core/store/paths.js";
 import { readSettings } from "../../core/store/settings.js";
 import { resolveTrackerReadScope, type TrackerReadScope } from "../../core/store/tracker-read-scope.js";
-import type { ItemDocument, ItemMetadata, RuntimeSchemaSettings } from "../../types/index.js";
+import type { ItemDocument, ItemFormat, RuntimeSchemaSettings } from "../../types/index.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { verifyHistoryEntries } from "../history-read.js";
 
@@ -94,64 +100,108 @@ function findLeftOut(warnings: readonly string[]): ItemHistoryFinding[] {
 async function examineItemHistory(historyPath: string, document: ItemDocument): Promise<ItemHistoryFinding | undefined> {
   const { id } = document.metadata;
   const finding = (code: ItemHistoryFindingCode, errors: string[]): ItemHistoryFinding => ({ id, path: `history/${id}.jsonl`, code, errors });
-  let entries;
   try {
-    entries = await readHistoryEntries(historyPath, id);
+    const entries = await readHistoryEntries(historyPath, id);
+    const { ok, errors, current_matches_latest: isNewestRecord } = verifyHistoryEntries(entries, document);
+    if (entries.length === 0) return finding("history_missing", errors);
+    if (ok) return undefined;
+    return finding(isNewestRecord === false && errors.length === 1 ? "history_item_mismatch" : "history_chain_invalid", errors);
   } catch (error: unknown) {
+    // A record can be an object and still hold something no replay takes.
     return finding("history_unreadable", [toErrorMessage(error)]);
   }
-  const { ok, errors, current_matches_latest: isNewestRecord } = verifyHistoryEntries(entries, document);
-  if (entries.length === 0) return finding("history_missing", errors);
-  if (ok) return undefined;
-  return finding(isNewestRecord === false && errors.length === 1 ? "history_item_mismatch" : "history_chain_invalid", errors);
 }
 
 /** What a check of many histories knows about the tracker. */
 type VerificationScope = Pick<TrackerReadScope, "idPrefix" | "preferredFormat" | "typeToFolder" | "schema">;
 
-/**
- * The stored item as it is now. An item that is stored under another name is the one the listing read; one whose
- * history ends with its deletion is gone, and has nothing left to compare.
- */
-async function readCurrentItem(pmRoot: string, listed: ItemDocument, historyPath: string, scope: VerificationScope): Promise<ItemDocument | undefined> {
-  const { id } = listed.metadata;
-  const located = await locateExactItem(pmRoot, id, scope.preferredFormat, scope.typeToFolder);
-  if (located !== null) return (await readLocatedItem(located, { schema: scope.schema })).document;
-  const entries = await readHistoryEntries(historyPath, id).catch(() => []);
-  return entries.at(-1)?.op === "delete" ? undefined : listed;
+/** One listed item: the document the index holds, the file it stands for, and the digest of the bytes it was read from. */
+type ListedItem = CachedDocumentCandidate & { body: string };
+
+/** Everything a check of one history needs beside the item. */
+interface VerificationRun {
+  pmRoot: string;
+  scope: VerificationScope;
+  itemSchema: ItemDocumentFormatOptions;
+  receipts: HistoryVerificationReceipts;
+  waitMs: number;
+}
+
+/** Decode the bytes of an item file as the read of one item does. */
+function decodeItem(bytes: Buffer, format: ItemFormat, run: VerificationRun): ItemDocument {
+  return parseItemDocument(decodeUtf8File(bytes), { ...run.itemSchema, format, requireSupportedFormat: true });
+}
+
+/** Read an item file as it is now. The index answers for the bytes it read before, and a file that was edited in place is decoded again. */
+async function readStoredItem({ item_path: file, item_format: format, content_hash: known, metadata, body }: ListedItem, run: VerificationRun): Promise<ItemDocument> {
+  const bytes = await fs.readFile(file);
+  return known !== undefined && known === digestItemFile(bytes) ? { metadata, body } : decodeItem(bytes, format, run);
 }
 
 /**
- * Settle one history the receipts do not prove. The items were read before their histories, so a writer can stand
- * between the two; the item is read again, next to its history and without a writer.
+ * The stored item at this moment, decoded from its file, also when a writer gave it another type and with it another
+ * folder. Undefined for one that is gone, which has nothing left to compare.
  */
-async function settleItemHistory(pmRoot: string, listed: ItemDocument, historyPath: string, scope: VerificationScope, waitMs: number): Promise<ItemHistoryFinding | undefined> {
+async function readCurrentItem(listed: ListedItem, run: VerificationRun): Promise<ItemDocument | undefined> {
+  try {
+    return decodeItem(await fs.readFile(listed.item_path), listed.item_format, run);
+  } catch (error: unknown) {
+    if (!isFileMissingError(error)) throw error;
+  }
+  const located = await locateExactItem(run.pmRoot, listed.metadata.id, run.scope.preferredFormat, run.scope.typeToFolder);
+  return located === null ? undefined : (await readLocatedItem(located, { schema: run.scope.schema })).document;
+}
+
+/**
+ * Settle one history the receipts do not prove. The item was read before its history, so a writer can stand between
+ * the two; both are read again, next to each other and without a writer.
+ */
+async function settleItemHistory(listed: ListedItem, historyPath: string, run: VerificationRun): Promise<ItemHistoryFinding | undefined> {
   const { id } = listed.metadata;
-  return readBetweenWrites(pmRoot, id, waitMs, async () => {
+  return readBetweenWrites({ pmRoot: run.pmRoot, lockId: id, file: historyPath, waitMs: run.waitMs }, async () => {
     let current: ItemDocument | undefined;
     try {
-      current = await readCurrentItem(pmRoot, listed, historyPath, scope);
+      current = await readCurrentItem(listed, run);
     } catch (error: unknown) {
-      return { id, path: `history/${id}.jsonl`, code: "item_unreadable", errors: [toErrorMessage(error)] };
+      return { id, path: path.relative(run.pmRoot, listed.item_path).split(path.sep).join("/"), code: "item_unreadable", errors: [toErrorMessage(error)] };
     }
     return current && examineItemHistory(historyPath, current);
   });
 }
 
-/** The requested items, and a finding for each id that names none. */
-function selectItems<Item extends ItemMetadata>(items: readonly Item[], ids: readonly string[], idPrefix: string, leftOut: readonly ItemHistoryFinding[]): { selected: Item[]; findings: ItemHistoryFinding[] } {
-  const byId = new Map(items.map((item) => [item.id, item]));
+/** Verify one item, and say whether any part of its history had to be replayed. */
+async function verifyListedItem(listed: ListedItem, run: VerificationRun): Promise<{ finding: ItemHistoryFinding | undefined; isReplayed: boolean }> {
+  const { id } = listed.metadata;
+  // An id that is no file name can lead anywhere.
+  if (!isSingleFileItemId(id)) return { finding: { id, path: "history", code: "history_unreadable", errors: [`The item id ${JSON.stringify(id)} names no history.`] }, isReplayed: false };
+  const historyPath = path.join(run.pmRoot, "history", `${id}.jsonl`);
+  const stored = await readStoredItem(listed, run).catch(() => undefined);
+  const proof = stored === undefined ? { isProven: false, isReplayed: false } : await proveItemHistory(historyPath, stored, run.receipts);
+  return { finding: proof.isProven ? undefined : await settleItemHistory(listed, historyPath, run), isReplayed: proof.isReplayed };
+}
+
+/** The ids an item can be asked for by, in the order every lookup of an item tries them. */
+function candidateIds(requested: string, idPrefix: string): string[] {
+  const given = requested.trim();
+  return [given.startsWith("#") ? given.slice(1) : given, normalizeItemId(requested, idPrefix), normalizeRawItemId(requested)].filter((id) => id !== "");
+}
+
+/** The requested items, and a finding for each id that names none or one that cannot be read. */
+function selectItems(items: readonly ListedItem[], ids: readonly string[], idPrefix: string, leftOut: readonly ItemHistoryFinding[]): { selected: ListedItem[]; findings: ItemHistoryFinding[] } {
+  const byId = new Map(items.map((item) => [item.metadata.id, item]));
+  const unreadable = new Map(leftOut.filter((entry) => entry.id !== null).map((entry) => [entry.id, entry]));
   // A folder nobody can list may hold the item.
   const unknownPlaces = leftOut.filter((entry) => entry.id === null).flatMap((entry) => entry.errors);
-  const requested = new Set(ids.map((id) => (byId.has(id) ? id : normalizeItemId(id, idPrefix))));
-  const selected: Item[] = [];
-  const findings: ItemHistoryFinding[] = [];
-  for (const id of requested) {
+  const selected = new Map<string, ListedItem>();
+  const findings = new Map<string, ItemHistoryFinding>();
+  for (const requested of ids) {
+    const candidates = candidateIds(requested, idPrefix);
+    const id = candidates.find((candidate) => byId.has(candidate) || unreadable.has(candidate)) ?? normalizeItemId(requested, idPrefix);
     const item = byId.get(id);
-    if (item !== undefined) selected.push(item);
-    else findings.push(leftOut.find((entry) => entry.id === id) ?? { id, path: `history/${id}.jsonl`, code: "item_missing", errors: [`No item has the id ${id}.`, ...unknownPlaces] });
+    if (item !== undefined) selected.set(id, item);
+    else findings.set(id, unreadable.get(id) ?? { id, path: `history/${id}.jsonl`, code: "item_missing", errors: [`No item has the id ${id}.`, ...unknownPlaces] });
   }
-  return { selected, findings };
+  return { selected: [...selected.values()], findings: [...findings.values()] };
 }
 
 async function verifySelectedHistories(pmRoot: string, options: VerifyItemHistoriesOptions): Promise<ItemHistoriesReport> {
@@ -159,26 +209,23 @@ async function verifySelectedHistories(pmRoot: string, options: VerifyItemHistor
   const warnings: string[] = [];
   const { locks } = await readSettings(pmRoot);
   const scope = await resolveTrackerReadScope(pmRoot, { idPrefix: undefined, preferredFormat: undefined, typeToFolder: options.typeToFolder, schema: options.schema }, warnings);
-  const items = (await listSharedItemMetadata(pmRoot, scope, warnings, { includeBody: true, includeCollections: true })) as Array<ItemMetadata & { body: string }>;
+  const items = (await listSharedDocumentCandidates(pmRoot, scope.preferredFormat, scope.typeToFolder, warnings, scope.schema, { includeBody: true, includeCollections: true })) as ListedItem[];
   const leftOut = findLeftOut(warnings);
   const { selected, findings } = options.ids === undefined ? { selected: items, findings: [...leftOut] } : selectItems(items, options.ids, scope.idPrefix, leftOut);
-  const receipts = new HistoryVerificationReceipts(pmRoot);
+  const run: VerificationRun = {
+    pmRoot,
+    scope,
+    itemSchema: withResolvedItemSchema({ schema: scope.schema, extensionFieldNames: collectRegisteredItemFieldNames(getActiveExtensionRegistrations()) }),
+    receipts: new HistoryVerificationReceipts(pmRoot),
+    waitMs: locks.wait_ms,
+  };
   let replayed = 0;
-  for (const { body, ...metadata } of selected) {
-    const { id } = metadata;
-    const historyPath = path.join(pmRoot, "history", `${id}.jsonl`);
-    // An id that is no file name can lead anywhere.
-    if (!isSingleFileItemId(id)) {
-      findings.push({ id, path: "history", code: "history_unreadable", errors: [`The item id ${JSON.stringify(id)} names no history.`] });
-      continue;
-    }
-    const listed = { metadata: metadata as ItemMetadata, body };
-    const proof = await proveItemHistory(historyPath, listed, receipts);
-    if (proof.isReplayed) replayed += 1;
-    const finding = proof.isProven ? undefined : await settleItemHistory(pmRoot, listed, historyPath, scope, locks.wait_ms);
+  for (const listed of selected) {
+    const { finding, isReplayed } = await verifyListedItem(listed, run);
+    if (isReplayed) replayed += 1;
     if (finding !== undefined) findings.push(finding);
   }
-  await receipts.store();
+  await run.receipts.store();
   return { ok: findings.length === 0, checked: selected.length, replayed, findings };
 }
 

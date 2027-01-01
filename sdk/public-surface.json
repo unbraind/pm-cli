@@ -4105,6 +4105,13 @@
       ],
       "package_version": "2027.1.1",
       "reason": "Additive only: PmClient gains schemaAddFields and verifyItemHistories, PmClientOptions the optional cacheWrites, and SchemaResult the result of the new add-fields subcommand. No member or behaviour is removed."
+    },
+    {
+      "changes": [
+        "signature ./sdk:CachedDocumentCandidate"
+      ],
+      "package_version": "2027.1.1",
+      "reason": "Additive only: PmClient gains schemaAddFields and verifyItemHistories, PmClientOptions the optional cacheWrites, and SchemaResult the result of the new add-fields subcommand. No member or behaviour is removed."
     }
   ],
   "entrypoints": {
@@ -6299,7 +6306,7 @@
           "classification": "advanced_export",
           "kind": "interface",
           "name": "CachedDocumentCandidate",
-          "signature": "export interface CachedDocumentCandidate { metadata: ItemMetadata; body?: string; item_format: ItemFormat; item_path: string; }"
+          "signature": "export interface CachedDocumentCandidate { metadata: ItemMetadata; body?: string; item_format: ItemFormat; item_path: string; content_hash?: string; }"
         },
         {
           "classification": "contract_data",
@@ -43273,6 +43280,7 @@
     "required_schema_field_missing",
     "reserved_item_field",
     "retry_failed",
+    "schema_field_definition_dropped",
     "schema_field_flag_invalid",
     "schema_field_metadata_key_pm_owned",
     "schema_field_metadata_key_type_mismatch",

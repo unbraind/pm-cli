@@ -106,22 +106,33 @@ export class HistoryStreamDigests {
     if (path.basename(streamId) !== streamId) return null;
     try {
       const historyPath = path.join(this.#pmRoot, "history", `${streamId}.jsonl`);
-      const observedAtNs = observationTimeNs();
-      const stats = await fs.stat(historyPath, { bigint: true });
-      const observed = signatureOf(stats, this.#reader);
+      const current = signatureOf(await fs.stat(historyPath, { bigint: true }), this.#reader);
       const known = this.#known.streams.get(streamId);
-      if (observed !== undefined && known?.signature === observed.signature) return known;
-      const raw = await fs.readFile(historyPath);
-      if (Number(stats.size) !== raw.length) return null;
+      if (current !== undefined && known?.signature === current.signature) return known;
+      return await this.#hash(streamId, historyPath);
+    } catch (error: unknown) {
+      if (isFileMissingError(error)) return { byte_size: 0, content_hash: digestOf(Buffer.alloc(0)) };
+      throw error;
+    }
+  }
+
+  /** Hash a stream through one open file, so that the signature belongs to the bytes whatever happens to the path meanwhile. */
+  async #hash(streamId: string, historyPath: string): Promise<HistoryStreamContentReceipt | null> {
+    const observedAtNs = observationTimeNs();
+    const handle = await fs.open(historyPath, "r");
+    try {
+      const source = await handle.stat({ bigint: true });
+      const raw = await handle.readFile();
+      if (Number(source.size) !== raw.length) return null;
       const receipt = { byte_size: raw.length, content_hash: digestOf(raw) };
+      const observed = signatureOf(source, this.#reader);
       if (observed !== undefined && isSettled(observed, observedAtNs)) {
         this.#known.streams.set(streamId, { ...receipt, signature: observed.signature });
         this.#known.unstoredBytes += raw.length;
       }
       return receipt;
-    } catch (error: unknown) {
-      if (isFileMissingError(error)) return { byte_size: 0, content_hash: digestOf(Buffer.alloc(0)) };
-      throw error;
+    } finally {
+      await handle.close();
     }
   }
 

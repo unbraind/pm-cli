@@ -13,6 +13,7 @@ import {
 } from "../../../../src/core/history/event-index.js";
 import { appendHistoryEntry } from "../../../../src/core/history/history.js";
 import { acquireLock } from "../../../../src/core/lock/lock.js";
+import { runWithoutCacheWrites } from "../../../../src/core/store/cache-write-scope.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 const first = {
@@ -585,6 +586,27 @@ describe("history index read snapshots", () => {
         else process.env.PM_LOCK_WAIT_MS = previous;
         await release();
       }
+    });
+  });
+
+  it("leaves a contended projection unprobed, and a missing one unbuilt, for a read that writes nothing", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      await appendHistoryEntry(path.join(pmPath, "history", "pm-snapshot.jsonl"), first);
+      const runtime = path.join(pmPath, "runtime");
+      const entriesOf = async (): Promise<string[]> => (await fs.readdir(runtime, { recursive: true })).sort();
+      await rebuildHistoryEventIndex(pmPath);
+      const marker = path.join(runtime, "history-event-index-invalidations", "other.contended.committed");
+      await fs.mkdir(path.dirname(marker), { recursive: true });
+      await fs.writeFile(marker, "committed\n");
+      const contended = await entriesOf();
+      expect(await runWithoutCacheWrites(() => queryHistoryEventIndex(pmPath, { limit: 10 }))).toBeNull();
+      const latest = () => runWithoutCacheWrites(() => readLatestSubstantiveHistoryEvents(pmPath, ["pm-snapshot"]));
+      expect(await latest()).toMatchObject({ "pm-snapshot": { entry: first } });
+      expect(await entriesOf()).toEqual(contended);
+      await fs.rm(runtime, { recursive: true });
+      await fs.mkdir(runtime);
+      expect(await latest()).toMatchObject({ "pm-snapshot": { entry: first } });
+      expect(await entriesOf()).toEqual([]);
     });
   });
 

@@ -44835,10 +44835,16 @@
                 "type": "object"
               },
               {
+                "items": {
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
                 "type": "string"
               }
             ],
-            "description": "Policy declaration for policy-put, or proposed metadata for policy-check; structured JSON or JSON text."
+            "description": "Policy declaration for policy-put, proposed metadata for policy-check, value schema for add-field, or the list of fields for add-fields; structured JSON or JSON text."
           },
           "description": {
             "description": "Custom item type, status, or field description for add-type/add-status/add-field.",
@@ -44933,10 +44939,16 @@
                     "type": "object"
                   },
                   {
+                    "items": {
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  {
                     "type": "string"
                   }
                 ],
-                "description": "Policy declaration for policy-put, or proposed metadata for policy-check; structured JSON or JSON text."
+                "description": "Policy declaration for policy-put, proposed metadata for policy-check, value schema for add-field, or the list of fields for add-fields; structured JSON or JSON text."
               },
               "dryRun": {
                 "description": "Preview registry changes without writing; policy-approve rejects previews.",
@@ -59783,6 +59795,7 @@
             "description": "Workflow policy declaration for policy-put, proposed item fields for policy-check, the value schema for add-field, or the list of fields for add-fields.",
             "type": [
               "object",
+              "array",
               "string"
             ]
           },

@@ -60,6 +60,7 @@ import {
 import {
   DEFAULT_RUNTIME_SCHEMA_FILE_PATHS,
   filePathForSchemaSection,
+  inspectRuntimeFieldDefinition,
   normalizeRuntimeSchemaSettings,
   parseRuntimeFieldValueSchema,
   resolveRuntimeFieldRegistry,
@@ -1911,6 +1912,18 @@ function asRegistrationRefusal<T>(step: () => T, exitCode: number = EXIT_CODE.US
   }
 }
 
+/** Refuse a definition the registry would drop, because an entry keeps members the caller did not name, such as a damaged value schema. */
+function assertFieldRegistrable(definition: RuntimeFieldDefinition): void {
+  const { dropped } = inspectRuntimeFieldDefinition(definition).loss;
+  if (dropped === undefined) return;
+  throw new PmCliError(`Field "${definition.key}" was not registered: its stored entry keeps a member that makes the registry drop the whole field (${dropped}).`, EXIT_CODE.USAGE, {
+    code: "schema_field_definition_dropped",
+    field: definition.key,
+    required: "An entry the registry reads. A registration keeps the members it does not take, such as metadata_key, and value_schema when no definition is given.",
+    nextSteps: [`Give a new value schema with --definition, or remove the entry with pm schema remove-field ${definition.key} and register the field again.`],
+  });
+}
+
 /** A list of field definitions with its entries merged into the registry document, before anything is written. */
 interface PreparedFieldUpserts {
   file: FieldsFile;
@@ -1935,6 +1948,7 @@ async function prepareFieldUpserts(
     const upsert = asRegistrationRefusal(() => upsertField(prepared.file, input));
     // An upsert keeps a stored metadata key; one pm owns would make the registered field drop on the next read.
     assertFieldMetadataKeyWritable(upsert.definition);
+    assertFieldRegistrable(upsert.definition);
     prepared.file = upsert.file;
     prepared.fields.push({ replaced: upsert.replaced, field: upsert.definition });
   }

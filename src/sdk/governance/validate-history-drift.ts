@@ -5,6 +5,7 @@
  * check contract without adding history-specific weight to the main validate
  * orchestration module.
  */
+import path from "node:path";
 import { scanHistoryDrift, scanItemHistoryDrift, type DriftScanResult } from "../../core/history/drift-scan.js";
 import { getActiveExtensionRegistrations } from "../../core/extensions/index.js";
 import { resolveItemTypeRegistry } from "../../core/item/type-registry.js";
@@ -27,7 +28,7 @@ const DEFAULT_DIAGNOSTIC_LIMIT = 5;
  * between two looks that see no writer.
  */
 async function checkUndisturbed<T>(pmRoot: string, id: string, locks: PmSettings["locks"], check: () => Promise<T>): Promise<T> {
-  if (!mayWriteCaches()) return readBetweenWrites(pmRoot, id, locks.wait_ms, check);
+  if (!mayWriteCaches()) return readBetweenWrites({ pmRoot, lockId: id, file: path.join(pmRoot, "history", `${id}.jsonl`), waitMs: locks.wait_ms }, check);
   const release = await acquireLock(pmRoot, id, locks.ttl_seconds, "history-drift-read", false, true, locks.wait_ms);
   try {
     return await check();

@@ -146,7 +146,14 @@ export interface ItemDocumentFormatOptions {
 /** Carries what a schema was resolved to through the options of a read, so that it is resolved once. */
 const RESOLVED_ITEM_SCHEMA = Symbol("pm.resolved-item-schema");
 
-type ResolvedItemSchemaOptions = ItemDocumentFormatOptions & { [RESOLVED_ITEM_SCHEMA]?: RuntimeSchemaValidationContext };
+/** What a schema was resolved to, with the options it came from: a spread that replaces one of them resolves again. */
+interface ResolvedItemSchema {
+  schema: RuntimeSchemaSettings;
+  extensionFieldNames: readonly string[] | undefined;
+  context: RuntimeSchemaValidationContext;
+}
+
+type ResolvedItemSchemaOptions = ItemDocumentFormatOptions & { [RESOLVED_ITEM_SCHEMA]?: ResolvedItemSchema };
 
 /**
  * Resolve the schema of the options once, for a scan that reads many item files under it. Pass the result, or a spread
@@ -154,8 +161,9 @@ type ResolvedItemSchemaOptions = ItemDocumentFormatOptions & { [RESOLVED_ITEM_SC
  * of one scan share it. The schema must not be edited while the scan runs (pm-gh1969).
  */
 export function withResolvedItemSchema(options: ItemDocumentFormatOptions): ItemDocumentFormatOptions {
-  const resolved = resolveRuntimeSchemaValidationContext(options);
-  return resolved === undefined ? options : ({ ...options, [RESOLVED_ITEM_SCHEMA]: resolved } as ResolvedItemSchemaOptions);
+  const { schema, extensionFieldNames } = options;
+  const context = resolveRuntimeSchemaValidationContext(options);
+  return schema === undefined || context === undefined ? options : ({ ...options, [RESOLVED_ITEM_SCHEMA]: { schema, extensionFieldNames, context } } as ResolvedItemSchemaOptions);
 }
 
 function resolveRuntimeSchemaValidationContext(
@@ -165,7 +173,7 @@ function resolveRuntimeSchemaValidationContext(
     return undefined;
   }
   const resolved = (options as ResolvedItemSchemaOptions)[RESOLVED_ITEM_SCHEMA];
-  if (resolved !== undefined) return { ...resolved, onWarning: options.onWarning };
+  if (resolved?.schema === options.schema && resolved.extensionFieldNames === options.extensionFieldNames) return { ...resolved.context, onWarning: options.onWarning };
   return {
     statusRegistry: resolveRuntimeStatusRegistry(options.schema),
     fieldRegistry: resolveRuntimeFieldRegistry(options.schema),
@@ -1277,8 +1285,7 @@ function isPlainObjectRecord(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-/** Whether a name reaches the prototype of an object instead of a value of its own. */
-export function isUnsafeObjectKey(key: string): boolean {
+function isUnsafeObjectKey(key: string): boolean {
   return key === "__proto__" || key === "constructor" || key === "prototype";
 }
 

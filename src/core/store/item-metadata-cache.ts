@@ -3,7 +3,6 @@
  *
  * Reads and writes tracker storage with format-aware helpers for the item metadata cache.
  */
-import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -13,7 +12,7 @@ import {
   runActiveOnReadHooks,
 } from "../extensions/index.js";
 import { collectRegisteredItemFieldNames } from "../extensions/item-fields.js";
-import { parseItemDocument, withResolvedItemSchema, type ItemDocumentFormatOptions } from "../item/item-format.js";
+import { isSupportedItemFormat, parseItemDocument, withResolvedItemSchema, type ItemDocumentFormatOptions } from "../item/item-format.js";
 import { ITEM_FILE_KEYS, isStoredUnderItemFileKey } from "../schema/runtime-schema.js";
 import { evictOldestMemoEntries } from "../shared/memo.js";
 import { ownCopy } from "../shared/own-copy.js";
@@ -71,6 +70,8 @@ interface StatSignature {
 interface CachedEntry extends StatSignature {
   metadata: ItemMetadata;
   body_length: number;
+  /** SHA-256 of the bytes the row was parsed from; absent after a write of pm, and for an item in a format only a newer pm supports. */
+  content_hash?: string;
 }
 
 interface CachedBody extends StatSignature {
@@ -177,6 +178,13 @@ export interface CachedDocumentCandidate {
   item_format: ItemFormat;
   /** Filesystem path used for item resolution. */
   item_path: string;
+  /** SHA-256 of the file bytes the document was parsed from, where the index knows it; see {@link digestItemFile}. */
+  content_hash?: string;
+}
+
+/** Digest of the bytes of an item file, as the index keeps it. */
+export function digestItemFile(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
 }
 
 function computeContextFingerprint(
@@ -188,6 +196,8 @@ function computeContextFingerprint(
   const hash = createHash("sha256");
   // A read without a format prefers toon, so it shares the index of one that names it.
   hash.update(`format:${preferredFormat ?? "toon"}`);
+  // Each row names the bytes it was read from. An index of an older pm stays beside this one under its own name.
+  hash.update("|rows:content_hash");
   const sortedTypes = Object.entries(typeToFolder)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([type, folder]) => `${type}=${folder}`)
@@ -752,6 +762,7 @@ interface CachedDocumentReadParts {
   heavyMetadata: Record<string, unknown> | undefined;
   bodyLength: number;
   body: string | undefined;
+  contentHash: string | undefined;
 }
 
 async function readItemDirectoryFiles(
@@ -869,18 +880,14 @@ async function dispatchCachedDocumentReadHooks(
   }
 }
 
-function selectHeavyMetadata(
-  includeCollections: boolean,
-  collectionsCached: boolean,
-  cachedCollections: CachedCollections | undefined,
-  parsedCollections: Record<string, unknown> | undefined,
-): Record<string, unknown> | undefined {
-  if (!includeCollections) {
-    return undefined;
-  }
-  return collectionsCached && cachedCollections
-    ? cachedCollections.collections
-    : parsedCollections;
+/** The rows of each cache tier that still describe this revision of a file. A tier a read does not ask for is empty. */
+function findCurrentRows(relativePath: string, { mtimeMs, ctimeMs, size }: { mtimeMs: number; ctimeMs: number; size: number }, context: DocumentCacheReadContext): { entry?: CachedEntry; body?: CachedBody; collections?: CachedCollections } {
+  const current = <Row extends StatSignature>(tier: Record<string, Row>): Row | undefined => {
+    const row = tier[relativePath];
+    return row !== undefined && statMatches(row, mtimeMs, ctimeMs, size) ? row : undefined;
+  };
+  if (context.forceSourceRead) return {};
+  return { entry: current(context.previousEntries), body: current(context.previousBodies), collections: current(context.previousCollections) };
 }
 
 async function readCachedDocumentParts(
@@ -888,11 +895,8 @@ async function readCachedDocumentParts(
   relativePath: string,
   context: DocumentCacheReadContext,
 ): Promise<CachedDocumentReadParts> {
-  const stat = await fs.stat(filePath);
-  const mtimeMs = stat.mtimeMs;
-  const ctimeMs = stat.ctimeMs;
-  const { size } = stat;
-  const itemFormat = getItemFormatFromPath(filePath) as ItemFormat;
+  const { mtimeMs, ctimeMs, size } = await fs.stat(filePath);
+  const revision = { mtimeMs, ctimeMs, size, itemFormat: getItemFormatFromPath(filePath) as ItemFormat };
 
   await dispatchCachedDocumentReadHooks(
     filePath,
@@ -900,73 +904,44 @@ async function readCachedDocumentParts(
     context.dispatchReadHooks,
   );
 
-  const cachedEntry = context.previousEntries[relativePath];
-  const metadataCached =
-    !context.forceSourceRead &&
-    cachedEntry !== undefined &&
-    statMatches(cachedEntry, mtimeMs, ctimeMs, size);
-  const cachedBody = context.previousBodies[relativePath];
-  const bodyCached =
-    !context.forceSourceRead &&
-    cachedBody !== undefined &&
-    statMatches(cachedBody, mtimeMs, ctimeMs, size);
-  const cachedCollections = context.previousCollections[relativePath];
-  const collectionsCached =
-    !context.forceSourceRead &&
-    cachedCollections !== undefined &&
-    statMatches(cachedCollections, mtimeMs, ctimeMs, size);
-  const needRead =
-    !metadataCached ||
-    (context.includeBody && !bodyCached) ||
-    (context.includeCollections && !collectionsCached);
-
-  if (!needRead) {
+  const { includeBody, includeCollections } = context;
+  const { entry, body, collections } = findCurrentRows(relativePath, revision, context);
+  if (entry !== undefined && (!includeBody || body !== undefined) && (!includeCollections || collections !== undefined)) {
     return {
-      mtimeMs,
-      ctimeMs,
-      size,
-      itemFormat,
-      lightMetadata: cachedEntry.metadata,
-      heavyMetadata: selectHeavyMetadata(
-        context.includeCollections,
-        collectionsCached,
-        cachedCollections,
-        undefined,
-      ),
-      bodyLength: cachedEntry.body_length,
-      body: context.includeBody ? cachedBody.body : undefined,
+      ...revision,
+      lightMetadata: entry.metadata,
+      heavyMetadata: collections?.collections,
+      bodyLength: entry.body_length,
+      body: body?.body,
+      contentHash: entry.content_hash,
     };
   }
 
   // The read of one item refuses a file that is not UTF-8, so a list must not show it either (pm-hz2o6h).
-  const parsed = parseItemDocument(decodeUtf8File(await fs.readFile(filePath)), {
+  const bytes = await fs.readFile(filePath);
+  const parsed = parseItemDocument(decodeUtf8File(bytes), {
     ...context.itemSchema(),
-    format: itemFormat,
+    format: revision.itemFormat,
     onWarning: (warning) => appendWarning(context.warnings, warning),
   });
+  // Every part comes from these bytes, also one a tier still had, so that the digest stands for all of them.
   const split = splitHeavyMetadata(parsed.metadata);
   markDocumentCacheMisses(
     context.state.misses,
-    context.includeBody,
-    context.includeCollections,
-    metadataCached,
-    bodyCached,
-    collectionsCached,
+    includeBody,
+    includeCollections,
+    entry !== undefined,
+    body !== undefined,
+    collections !== undefined,
   );
   return {
-    mtimeMs,
-    ctimeMs,
-    size,
-    itemFormat,
-    lightMetadata: metadataCached ? cachedEntry.metadata : split.light,
-    heavyMetadata: selectHeavyMetadata(
-      context.includeCollections,
-      collectionsCached,
-      cachedCollections,
-      split.heavy,
-    ),
-    bodyLength: metadataCached ? cachedEntry.body_length : parsed.body.length,
-    body: context.includeBody ? parsed.body : undefined,
+    ...revision,
+    lightMetadata: split.light,
+    heavyMetadata: includeCollections ? split.heavy : undefined,
+    bodyLength: parsed.body.length,
+    body: includeBody ? parsed.body : undefined,
+    // The read of one item refuses a newer format, so the row must not vouch for such a file.
+    contentHash: isSupportedItemFormat(parsed.metadata) ? digestItemFile(bytes) : undefined,
   };
 }
 
@@ -982,6 +957,7 @@ function recordCachedDocumentCandidate(
     size: parts.size,
     metadata: parts.lightMetadata,
     body_length: parts.bodyLength,
+    content_hash: parts.contentHash,
   };
   if (context.includeBody && parts.body !== undefined) {
     context.state.newBodies[relativePath] = {
@@ -1009,6 +985,7 @@ function recordCachedDocumentCandidate(
     body: parts.body,
     item_format: parts.itemFormat,
     item_path: filePath,
+    content_hash: parts.contentHash,
   };
   if (
     shouldRecordCachedDocumentCandidate(
@@ -1661,6 +1638,7 @@ function candidatesFromDerivedIndex(params: {
             : undefined,
           item_format: itemFormat,
           item_path: path.join(params.pmRoot, relativePath),
+          content_hash: entry.content_hash,
         },
       });
     }
@@ -1782,30 +1760,29 @@ async function loadCurrentCaches(
   return { existingCache, existingBodyCache, existingCollectionsCache };
 }
 
-/** What an index lookup answers for an item file: the metadata read from exactly these bytes, or undefined when the file has to be read. */
-export type IndexedItemFileLookup = (relativePath: string, stats: Pick<Stats, "mtimeMs" | "ctimeMs" | "size">) => Readonly<ItemMetadata> | undefined;
+/** Whether the index read exactly these bytes of an item file under its schema, so that nothing has to decode them again to know that they can be read. */
+export type ItemFileCoverage = (relativePath: string, bytes: Uint8Array) => boolean;
 
 /**
- * Open the index to ask which item files it covers. It covers a file that still has the size and the times it had when
- * a read parsed it under this schema, so nothing has to decode it again to know that it can be read (pm-gh1969). The
- * metadata comes without the long collections and belongs to the cache: callers edit none of it. Without a usable
- * index no file is covered.
+ * Open the index to ask which item files it covers (pm-gh1969). Only the digest of the bytes counts, which the caller
+ * reads from the file: no time of a file, and nothing else the index says about the item, which a schema can have
+ * changed or left out. Without a usable index no file is covered.
  */
-export async function openItemFileIndex(
+export async function openItemFileCoverage(
   pmRoot: string,
   context: { typeToFolder: Record<string, string>; schema: RuntimeSchemaSettings | undefined; extensionFieldNames: readonly string[] },
-): Promise<IndexedItemFileLookup> {
+): Promise<ItemFileCoverage> {
   // How a file is read does not depend on the format the tracker prefers, but its index is kept under it.
   for (const format of ["toon", "json_markdown"] as const) {
     const fingerprint = computeContextFingerprint(format, context.typeToFolder, context.schema, context.extensionFieldNames);
     const { existingCache } = await loadCurrentCaches(pmRoot, fingerprint, { includeBody: false, includeCollections: false, cacheDiagnostics: undefined });
     if (existingCache?.context_fingerprint !== fingerprint) continue;
-    return (relativePath, stats) => {
-      const entry = existingCache.entries[relativePath];
-      return entry !== undefined && statMatches(entry, stats.mtimeMs, stats.ctimeMs, stats.size) ? entry.metadata : undefined;
+    return (relativePath, bytes) => {
+      const known = existingCache.entries[relativePath]?.content_hash;
+      return known !== undefined && known === digestItemFile(bytes);
     };
   }
-  return () => undefined;
+  return () => false;
 }
 
 /** What one scan of the item files found, and the cache tiers it started from. */

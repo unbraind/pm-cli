@@ -190,7 +190,7 @@ export interface PmClientOptions {
   /**
    * `false` keeps every read of this client from writing below the tracker root: no cache, no log and no folder. A read
    * uses the caches that are there and takes as long as without the option; without a valid index it reads the item
-   * files each time. A mutation still stores what it changes, with the index it has to keep in step.
+   * files each time. Work that is asked to write, such as a mutation, its preview or a reindex, runs as it always does.
    */
   cacheWrites?: boolean;
   /**
