@@ -470,6 +470,14 @@ function collectCommandOptionScopes(command: Command): ArgvOptionScope[] {
   return scopes;
 }
 
+/** Refuse what a command above the one that runs took as a value although it is an option of that one (GH-1963). */
+function refuseOptionsTakenAbove(running: Command): void {
+  for (const command of commandLineage(running).slice(1)) {
+    const tokens = Reflect.get(command, COMMAND_OPTION_TOKENS) as string[] | undefined;
+    if (tokens !== undefined) refuseOptionWithoutValue(command, commandOptionScope(command, tokens, false), running);
+  }
+}
+
 /** Refuse two spellings of one declared extension flag with different values, across every scope on the dispatch path. */
 function refuseConflictingCommandOptionSpellings(
   command: Command,
@@ -577,4 +585,4 @@ function validateDynamicExtensionCommandInvocation(
   validateDynamicExtensionCommandOptions(descriptor, options, extensionFlagDefinitions);
 }
 
-export { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,declareCliHandlerOptionView,declareCliHandlerOptionViewTree,readCliHandlerOptions,recordCliDispatchedHandler,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,requireDeclaredOperands,validateDynamicExtensionCommandInvocation };
+export { captureCommandOptionTokens,refuseOptionsTakenAbove,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,declareCliHandlerOptionView,declareCliHandlerOptionViewTree,readCliHandlerOptions,recordCliDispatchedHandler,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,refuseUndeclaredRootOnlyOptions,requireDeclaredOperands,validateDynamicExtensionCommandInvocation };

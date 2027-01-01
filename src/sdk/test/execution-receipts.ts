@@ -70,8 +70,8 @@ const SCRIPT_PATH = /\.[cm]?[jt]sx?$/u;
 /** Node options that take the next word as their value, which is then no test file. */
 const NODE_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "--test-coverage-exclude", "--test-coverage-include", "--test-global-setup", "--test-reporter", "--test-reporter-destination", "--test-skip-pattern"]);
 
-/** The program in front of `--test` that runs tests with it, also one a variable names. */
-const TEST_RUNNER = /(?:^|[\\/])(?:bun|deno|node|nodejs|ts-node|tsx)(?:\.exe)?$|[$%]/iu;
+/** Programs that only print or read the word `--test`. Any other one may run tests with it. */
+const PLAIN_PROGRAMS: ReadonlySet<string | undefined> = new Set(["echo", "printf", "grep", "rg"]);
 
 /** How the files are named that Node's runner looks for itself. */
 const DISCOVERED_TEST_FILE = /(?:^|\/)(?:test\/(?:.*\/)?[^/]+|test|test-[^/]+|[^/]+[._-]test)\.[cm]?[jt]s$/u;
@@ -110,6 +110,8 @@ interface NameFilteredRun {
   patterns: RegExp[];
   /** Scripts it names, and words the shell or the runner expands to some. */
   files: string[];
+  /** Summaries it prints: one, or one for each reporter it names that gives one and writes to no file. */
+  summaries: number;
 }
 
 /** The runs of Node's runner in a command. */
@@ -126,11 +128,23 @@ const isExpanded = (word: string): boolean => /[*?{[$]/u.test(word);
 /** Whether a word can name test files. */
 const namesFile = (word: string): boolean => !word.startsWith("-") && (SCRIPT_PATH.test(word) || isExpanded(word));
 
+/** The values an option has in a command, in order. */
+const valuesOf = (words: readonly string[], option: string): string[] =>
+  words.flatMap((word, index) => (word === option ? words.slice(index + 1, index + 2) : word.startsWith(`${option}=`) ? [word.slice(option.length + 1)] : []));
+
+/** How many summaries a run of Node's runner prints. Of several reporters each has a destination, in the same order. */
+function countPrintedSummaries(words: readonly string[]): number {
+  const reporters = valuesOf(words, "--test-reporter");
+  const destinations = valuesOf(words, "--test-reporter-destination");
+  if (reporters.length === 0) return 1;
+  return reporters.filter((reporter, index) => ["spec", "tap"].includes(reporter) && ["stdout", "stderr", undefined].includes(destinations[index])).length;
+}
+
 /** Read the runs of a command, one a shell runs for it (`sh -c '…'`) included. */
 function readNodeTestRuns(command: string): NodeTestRuns {
   const runs: NodeTestRuns = { filtered: [], isMixed: false };
   for (const words of splitCommandWords(command)) {
-    const run: NameFilteredRun = { patterns: [], files: [] };
+    const run: NameFilteredRun = { patterns: [], files: [], summaries: countPrintedSummaries(words) };
     let previous = "";
     for (const word of words) {
       if (previous === NAME_PATTERN_OPTION) run.patterns.push(...readNamePattern(word));
@@ -143,7 +157,7 @@ function readNodeTestRuns(command: string): NodeTestRuns {
       previous = word;
     }
     if (run.patterns.length > 0) runs.filtered.push(run);
-    else runs.isMixed ||= words.slice(0, Math.max(0, words.indexOf("--test"))).some((word) => TEST_RUNNER.test(word));
+    else runs.isMixed ||= words.includes("--test") && !PLAIN_PROGRAMS.has(words[0]);
   }
   return runs;
 }
@@ -185,9 +199,6 @@ function sumSummary(output: string, mark: string, label: string): number | undef
 
 const comparablePath = (value: string): string => path.posix.normalize(value.replaceAll("\\", "/"));
 
-/** Whether a command names a path as one of its test files. */
-const isNamedFile = (name: string, files: readonly string[]): boolean => files.some((file) => comparablePath(file) === comparablePath(name));
-
 /**
  * Whether the runner ran a path as a test file: the command names it, or the command leaves the
  * search to the shell or the runner and the path is named like a test file. A command that names
@@ -195,7 +206,7 @@ const isNamedFile = (name: string, files: readonly string[]): boolean => files.s
  */
 function isRunnerFile(name: string, files: readonly string[]): boolean {
   const target = comparablePath(name);
-  if (isNamedFile(name, files)) return true;
+  if (files.some((file) => comparablePath(file) === target)) return true;
   if (files.length === 0) return DISCOVERED_TEST_FILE.test(target);
   return files.some(isExpanded) && (DISCOVERED_TEST_FILE.test(target) || SPEC_FILE.test(target));
 }
@@ -215,20 +226,17 @@ export interface NameFilteredTestCount {
  * filter does not match it, which a selected test always does.
  *
  * The report of several runs does not tell which entry came from which of them, and a test
- * can be named like a script (pm-gh1964). There an entry is such a file only when a filtered
- * run names it, or when each run has a filter and none fits it, and the report only tells
- * something when no test ran. Undefined otherwise, and without a name pattern or a summary
- * of Node.
+ * can be named like a script (pm-gh1964). When each of them has a filter, an entry is a file
+ * only if it fits none, and the report only tells something when no test ran. When one has
+ * none, or there are more summaries than the filtered runs print, it tells nothing. Undefined
+ * then, and without a name pattern or a summary of Node.
  */
 export function countNameFilteredNodeTests(command: string, output: string): NameFilteredTestCount | undefined {
-  const { filtered, isMixed: isMixedCommand } = readNodeTestRuns(command);
-  if (filtered.length === 0) return undefined;
-  // A script of the command can start the runner as well, which only its report shows.
-  const isMixed = isMixedCommand || NODE_REPORTS.some(({ mark }) => readSummary(output, mark, "tests").length > filtered.length);
-  const isSeveral = isMixed || filtered.length > 1;
-  const isOfRunner = isSeveral ? isNamedFile : isRunnerFile;
-  const fitsNoFilter = (name: string): boolean => !isMixed && !filtered.some(({ patterns }) => patterns.some((pattern) => pattern.test(name)));
-  const isUnmatchedFile = (name: string): boolean => SCRIPT_PATH.test(name) && (filtered.some(({ files }) => isOfRunner(name, files)) || fitsNoFilter(name));
+  const { filtered, isMixed } = readNodeTestRuns(command);
+  const expected = filtered.reduce((sum, { summaries }) => sum + summaries, 0);
+  if (isMixed || NODE_REPORTS.reduce((sum, { mark }) => sum + readSummary(output, mark, "tests").length, 0) > expected) return undefined;
+  const [only, isSeveral] = [filtered[0], filtered.length > 1];
+  const isUnmatchedFile = (name: string): boolean => SCRIPT_PATH.test(name) && ((!isSeveral && isRunnerFile(name, only!.files)) || !filtered.some(({ patterns }) => patterns.some((pattern) => pattern.test(name))));
   const counts = NODE_REPORTS.flatMap(({ mark, readLeafEntries }): NameFilteredTestCount[] => {
     const total = sumSummary(output, mark, "tests");
     if (total === undefined) return [];
@@ -238,7 +246,7 @@ export function countNameFilteredNodeTests(command: string, output: string): Nam
     const selected = Math.max(entries.length > unmatched.length ? 1 : 0, total - unmatched.length);
     return [{ selected, executed: Math.max(0, selected - (sumSummary(output, mark, "skipped") ?? 0)) }];
   });
-  // Two reporters give one run twice.
+  // Two reporters give a run twice.
   const count = counts.sort((left, right) => right.selected - left.selected)[0];
   return isSeveral && counts.some(({ executed }) => executed > 0) ? undefined : count;
 }

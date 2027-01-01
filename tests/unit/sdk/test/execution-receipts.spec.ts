@@ -149,8 +149,8 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     ["node --test --test-name-pattern=parse", ["test/parse.test.js", "src/parse-test.mjs", "test/deep/parse.cts", "test-parse.js"], 0],
     ["npm test -- --test-name-pattern=parse", ["parse_test.ts"], 0],
     ["node --import ./setup.mjs --test --test-name-pattern=parse", ["parse.test.js"], 0],
-    // Several runs: a file one of them names, and paths none of the filters fits.
-    ["node --test --test-name-pattern=never a.js && node --test --test-name-pattern=parse test/parse.js", ["a.js", "test/parse.js"], 0],
+    // Several runs: paths none of the filters fits.
+    ["node --test --test-name-pattern=never a.js && node --test --test-name-pattern=missing test/parse.js", ["a.js", "test/parse.js"], 0],
     ["node --test --test-name-pattern=never && node --test --test-name-pattern=missing", ["test/a.js", "test/parse.js"], 0],
     ["node --test --test-name-pattern=never run--test-name-pattern.test.js", ["run--test-name-pattern.test.js"], 0],
     ["sh -c 'node --test --test-name-pattern=missing test/a.test.js'", ["test/a.test.js"], 0],
@@ -192,7 +192,7 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
   });
 
   it("counts one run that two reporters write once", () => {
-    const command = "node --test --test-name-pattern=adds a.test.js b.test.js";
+    const command = "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter tap --test-reporter-destination stderr --test-name-pattern=adds a.test.js b.test.js";
     expect(selected(command, `${spec(["adds numbers", "b.test.js"])}${tap(["adds numbers", "b.test.js"])}`)).toBe(1);
   });
 
@@ -205,8 +205,8 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     expect(selected("node --test --test-name-pattern=adds a.test.js && node --test --test-reporter=tap --test-name-pattern=adds b.test.js", `${spec(["adds numbers"])}${tap(["adds lists"])}`)).toBeUndefined();
     expect(selected("node --test --test-name-pattern=adds a.test.js && node --test b.test.js", spec(["adds numbers", "other"]))).toBeUndefined();
     expect(selected("sh -c 'node --test --test-name-pattern=adds a.test.js; node --test b.test.js'", spec(["adds numbers", "other"]))).toBeUndefined();
-    // The second run never started.
-    expect(selected("node --test --test-name-pattern=missing test/a.test.mjs || node --test test/b.test.mjs", spec(["test/a.test.mjs"]))).toBe(0);
+    // The report does not tell which of the two started.
+    expect(selected("node --test --test-name-pattern=missing test/a.test.mjs || node --test test/b.test.mjs", spec(["test/a.test.mjs"]))).toBeUndefined();
   });
 
   it.each([
@@ -221,14 +221,30 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
   });
 
   it("counts a single run beside commands that run no tests, and none beside a script that reports a run of its own", () => {
-    for (const other of ["echo --test", "grep -- --test README.md", "node build.js"]) {
-      expect(countNameFilteredNodeTests(`${other} && node --test --test-name-pattern=never a.js`, spec(["a.js"]))).toEqual({ selected: 0, executed: 0 });
+    for (const other of ["echo --test", "echo node --test", "printf '%s\\n' --test", "grep -- --test README.md", "node build.js"]) {
+      expect(countNameFilteredNodeTests(`${other} && node --test --test-name-pattern=never a.js`, spec(["a.js"])), other).toEqual({ selected: 0, executed: 0 });
     }
     // `npm test` can start the runner too, and its report holds a test named like a script.
     expect(countNameFilteredNodeTests("npm test && node --test --test-name-pattern=never a.js", `${spec(["report.js"])}${spec(["a.js"])}`)).toBeUndefined();
-    for (const runner of ["/usr/bin/node", "node.exe --no-warnings", '"$NODE"', "npx tsx"]) {
-      expect(countNameFilteredNodeTests(`node --test --test-name-pattern=never a.js && ${runner} --test b.js`, spec(["a.js", "b.js"]))).toBeUndefined();
+    for (const runner of ["/usr/bin/node", "node.exe --no-warnings", '"$NODE"', "npx tsx", "(node"]) {
+      expect(countNameFilteredNodeTests(`node --test --test-name-pattern=never a.js && ${runner} --test b.js`, spec(["a.js", "b.js"])), runner).toBeUndefined();
     }
+    // A test of another run can have the name of the file as well.
+    expect(countNameFilteredNodeTests("node --test --test-name-pattern=never a.js && node --test b.js", spec(["a.js", "a.js"]))).toBeUndefined();
+  });
+
+  it("expects one summary of a run, or one for each reporter that prints one", () => {
+    const count = (flags: string, output: string) => countNameFilteredNodeTests(`node --test --test-name-pattern=never ${flags} a.js`, output);
+    const none = { selected: 0, executed: 0 };
+    const twice = "--test-reporter=spec --test-reporter-destination=stdout --test-reporter=spec --test-reporter-destination=stderr";
+    expect(count(twice, `${spec(["a.js"])}${spec(["a.js"])}`)).toEqual(none);
+    expect(count("--test-reporter spec", spec(["a.js"]))).toEqual(none);
+    // Only the first one prints, so the second summary is of another run.
+    const toFile = "--test-reporter=spec --test-reporter-destination=stdout --test-reporter=tap --test-reporter-destination=out.tap";
+    expect(count(toFile, spec(["a.js"]))).toEqual(none);
+    expect(count(toFile, `${spec(["a.js"])}${tap(["report.js"])}`)).toBeUndefined();
+    expect(count("--test-reporter=./own.mjs", spec(["a.js"]))).toBeUndefined();
+    expect(count("", `${spec(["a.js"])}${tap(["report.js"])}`)).toBeUndefined();
   });
 
   it("finds a file behind a line that another file left open", () => {

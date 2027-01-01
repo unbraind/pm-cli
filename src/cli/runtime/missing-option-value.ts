@@ -46,13 +46,13 @@ function isRegisteredWord(command: Command, word: string): boolean {
 
 /**
  * Whether the loose parser, which reads what Commander leaves over for the command of a package, reads a word as one of
- * the declared flags: it also takes `--Dry-Run`, `-dry-run`, `--no-dry-run` and `--dry-run=true`. Commander splits a
- * word such as `-ofile` first when it knows the letter, so that stays a value.
+ * the declared flags: it also takes `--Dry-Run`, `-dry-run`, `--no-dry-run`, `--dry-run=true` and `-d=true`. Commander
+ * splits a word such as `-ofile` first when it knows the letter, so that stays a value.
  */
 function isLooseWord(command: Command, word: string): boolean {
   const flags = PACKAGE_FLAGS.get(command);
   if (flags === undefined || Reflect.get(command, "_allowUnknownOption") !== true) return false;
-  if (!word.startsWith("--") && registeredOption(command, word.slice(0, 2)) !== undefined) return false;
+  if (!word.startsWith("--") && word[2] !== "=" && registeredOption(command, word.slice(0, 2)) !== undefined) return false;
   const declared = collectLooseCommandOptionKeysForDefinitions(flags);
   return Object.keys(parseLooseCommandOptions([word])).some((key) => declared.has(key));
 }
@@ -62,10 +62,14 @@ function attachedForm({ long, short }: Option): string {
   return long ? `${long}=<value>` : `${short}<value>`;
 }
 
-/** Refuse the first option of a command that would take another option as its value, as one at the end of the line is refused. */
-export function refuseOptionWithoutValue(command: Command, scope: ArgvOptionScope): void {
+/**
+ * Refuse the first option of a command that would take another option as its value, as one at the end of the line is
+ * refused. `running` is the command that runs: one above it reads its own options first, also among the words of the
+ * command below, so what it took is judged once more when that one is known.
+ */
+export function refuseOptionWithoutValue(command: Command, scope: ArgvOptionScope, running: Command = command): void {
   const own = OWN_REFUSALS.get(command);
-  const missing = findOptionWithoutValue(scope, (word, spelling) => own?.has(spelling) !== true && (isRegisteredWord(command, word) || isLooseWord(command, word)));
+  const missing = findOptionWithoutValue(scope, (word, spelling) => own?.has(spelling) !== true && (isRegisteredWord(running, word) || isLooseWord(running, word)));
   if (missing === undefined) return;
   const option = registeredOption(command, missing.spelling)!;
   command.error(`error: option '${option.flags}' argument missing: the next word is the option ${missing.word.split("=", 1)[0]!}. Write ${attachedForm(option)} for a value that is the name of an option.`, { code: "commander.optionMissingArgument" });

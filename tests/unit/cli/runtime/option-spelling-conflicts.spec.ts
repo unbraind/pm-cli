@@ -41,13 +41,15 @@ describe("pm-wlxf8f command option spelling conflicts", () => {
     await expect(parse(["demo", "--title", "--json"], true)).rejects.toMatchObject({ code: "commander.optionMissingArgument" });
     // The advice has to keep the value it names: `-t=-s` would be the value `=-s`.
     const program = new Command().exitOverride().configureOutput({ writeErr: () => undefined });
-    const short = program.command("short").option("-t <value>").option("-f, --force").option("-l, --list [value]").allowUnknownOption(true).action(() => {});
+    const short = program.command("short").option("-t <value>").option("-f, --force").option("-l, --list [value]").option("--threshold [n]").option("--5").allowUnknownOption(true).action(() => {});
     captureCommandOptionTokens(short);
     const read = async (...words: string[]) => (await program.parseAsync(["node", "pm", "short", ...words]), short.opts());
     await expect(read("-t", "--force")).rejects.toThrow("Write -t<value> for a value");
     await expect(read("-t", "--list=x")).rejects.toThrow("the next word is the option --list.");
     // A switch takes no value, so this word is none for Commander, and no package declares one here.
     expect(await read("-t", "--force=true")).toMatchObject({ t: "--force=true" });
+    // An option whose value may be left out takes a negative number, whatever its name is elsewhere.
+    expect(await read("--threshold", "-5")).toMatchObject({ threshold: "-5" });
     expect(await read("-t--force")).toMatchObject({ t: "--force" });
     for (const word of ["-", "-x", "--unknown", "-sclosed"]) expect((await parse(["demo", "--title", word], true)).opts()).toMatchObject({ title: word });
   });

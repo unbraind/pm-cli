@@ -1736,15 +1736,16 @@ export function refuseConflictingArgvOptionSpellings(
 /**
  * The first option of a command whose value is missing, so that Commander gives it the next word although that is
  * an option too (GH-1963): `--output --include-closed` would write a file of that name and drop the second option.
- * `isOption` tells whether the word after a spelling is an option. A value attached with `=` is never one.
+ * `isOption` tells whether the word after a spelling is an option. A value attached with `=` is never one, and an
+ * option whose value may be left out never takes one.
  */
 export function findOptionWithoutValue(scope: ArgvOptionScope, isOption: (word: string, spelling: string) => boolean): { spelling: string; word: string } | undefined {
   let found: { spelling: string; word: string } | undefined;
   scanArgvScope(
     scope,
     (spelling) => resolveArgvSpelling(scope, new Map(), spelling),
-    (spelling, _entry, value, _reader, tookNext) => {
-      if (found === undefined && tookNext === true && typeof value === "string" && isArgvOptionToken(value) && isOption(value, spelling)) found = { spelling, word: value };
+    (spelling, { arity }, value, _reader, tookNext) => {
+      if (found === undefined && arity === "required" && tookNext === true && typeof value === "string" && isArgvOptionToken(value) && isOption(value, spelling)) found = { spelling, word: value };
     },
   );
   return found;
