@@ -29,10 +29,10 @@ export function activate(api) {
   register("one", (context) => ({ args: context.args }), { arguments: [{ name: "first", required: true }], failure_hints: ["Separate patterns with a comma."] });
   register("rest", (context) => ({ args: context.args }), { arguments: [{ name: "first", required: true }, { name: "more", variadic: true }] });
   register("flagged", (context) => ({ args: context.args, depth: context.options.depth }), { arguments: [{ name: "first" }], flags: [{ long: "--depth", value_type: "number", value_name: "n", description: "Depth" }] });
-  const flags = [{ long: "--name", short: "-n", value_type: "string", value_name: "text", description: "Name" }, { long: "--dry-run", value_type: "boolean", description: "Writes nothing" }, { long: "--level", value_type: "number", value_name: "n", description: "Level" }];
+  const flags = [{ long: "--name", short: "-n", value_type: "string", value_name: "text", description: "Name" }, { long: "--dry-run", value_type: "boolean", description: "Writes nothing" }, { long: "--level", value_type: "number", value_name: "n", description: "Level" }, { long: "--quiet-run", short: "-q", value_type: "bool", visible: false, description: "Hidden" }, { short: "-S", value_type: "string", value_name: "order", description: "Order" }];
   const apply = (kind) => (context) => {
     if (context.options.dryRun !== true) appendFileSync(path.join(context.pm_root, "runs.log"), kind + "\\n");
-    return { dry: context.options.dryRun === true, name: context.options.name, level: context.options.level };
+    return { dry: context.options.dryRun === true, name: context.options.name, level: context.options.level, order: context.options.S };
   };
   api.registerCommand({ name: "probe apply", description: "Writes without a preview", flags, run: apply("apply") });
   api.registerImporter("probe", apply("import"), { flags });
@@ -109,6 +109,11 @@ describe("a package command on the command line", () => {
         [["-n", "--dry-run=true"], "--name <text>", "--dry-run"],
         [["--name", "--Dry-Run"], "--name <text>", "--Dry-Run"],
         [["--name", "--no-dry-run"], "--name <text>", "--no-dry-run"],
+        [["--name", "-dry-run"], "--name <text>", "-dry-run"],
+        // One that help leaves out is declared all the same, and its letter is read behind two hyphens as well.
+        [["--name", "--quiet-run"], "--name <text>", "--quiet-run"],
+        [["--name", "--q"], "--name <text>", "--q"],
+        [["--name", "--no-quiet-run"], "--name <text>", "--no-quiet-run"],
         [["--dry-run", "--level", "-n", "x"], "--level <n>", "-n"],
         [["--name", "--name", "x"], "--name <text>", "--name"],
         [["--dry-run", "--name"], "--name <text>", ""],
@@ -145,6 +150,11 @@ describe("a package command on the command line", () => {
         [["--name", "-5", "--dry-run", "--level", "-3"], { dry: true, name: "-5", level: -3 }, 0],
         [["--name", "--nobody declares this", "--dry-run"], { dry: true, name: "--nobody declares this" }, 0],
         [["--name", "--undeclared"], { dry: false, name: "--undeclared" }, 1],
+        // Words that look like an option of the command, which neither parser reads as one.
+        [["--name", "--no-dry-run=true"], { dry: false, name: "--no-dry-run=true" }, 1],
+        [["--name", "--help=topic"], { dry: false, name: "--help=topic" }, 1],
+        [["--name", "-none"], { dry: false, name: "-none" }, 1],
+        [["-S", "--"], { dry: false, order: "--" }, 1],
       ] as const) {
         const result = context.runCli(["probe", "apply", ...words, "--json"]);
         expect({ words, code: result.code, runs: runs() }).toEqual({ words, code: 0, runs: count });

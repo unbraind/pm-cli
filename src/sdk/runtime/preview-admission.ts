@@ -7,6 +7,7 @@ import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { readHandlerOptions } from "../cli-contracts/command-invocation.js";
 import { resolveCommandWriteTargets } from "../cli-contracts/command-write-contracts.js";
+import { isConfigPreviewPolicy } from "../config.js";
 import { optionsOverArguments, readRuntimeString } from "../runtime-input.js";
 import { describeActionCommand, readBesideFirst, type ActionCall } from "./action-command.js";
 
@@ -23,12 +24,8 @@ const CHANGES_BESIDE_A_PROJECT: Readonly<Record<string, (call: ActionCall, verb:
   telemetry: (_call, verb) => verb === "clear" || verb === "flush",
 };
 
-/** Whether a call of config is a preview by itself: the vocabulary of agent identities has policies for one, which its handler also takes as the value. */
-function previewsVocabulary(action: string, call: ActionCall): boolean {
-  if (action !== "config" || readBesideFirst(call, "key")?.trim().toLowerCase().replaceAll("-", "_") !== "agent_identity_vocabulary") return false;
-  const policy = readRuntimeString(call.options, "policy") ?? readBesideFirst(call, "value");
-  return policy?.trim().toLowerCase().replaceAll("_", "-").startsWith("preview-") === true;
-}
+/** Whether a call of config is a preview by itself. Its handler takes the policy as the value too. */
+const isConfigPreview = (call: ActionCall): boolean => isConfigPreviewPolicy(readBesideFirst(call, "key"), readRuntimeString(call.options, "policy") ?? readBesideFirst(call, "value"));
 
 /**
  * Refuse a preview of a command that changes something all the same, such as `assurance
@@ -38,7 +35,7 @@ function previewsVocabulary(action: string, call: ActionCall): boolean {
  * without a preview, and says which have one.
  */
 export function assertPreviewIsHonoured(action: string, call: ActionCall): void {
-  if (action === "schema" || previewsVocabulary(action, call)) return;
+  if (action === "schema" || (action === "config" && isConfigPreview(call))) return;
   const { command, name, operands, options, verb } = describeActionCommand(action, call);
   const writes = resolveCommandWriteTargets({ operation: command, operands, options: readHandlerOptions(command, { ...options, global: undefined }) });
   const changesMore = Object.hasOwn(CHANGES_BESIDE_A_PROJECT, action) && CHANGES_BESIDE_A_PROJECT[action]!(call, verb?.trim().toLowerCase());

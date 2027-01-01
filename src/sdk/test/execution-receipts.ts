@@ -70,6 +70,9 @@ const SCRIPT_PATH = /\.[cm]?[jt]sx?$/u;
 /** Node options that take the next word as their value, which is then no test file. */
 const NODE_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "--test-coverage-exclude", "--test-coverage-include", "--test-global-setup", "--test-reporter", "--test-reporter-destination", "--test-skip-pattern"]);
 
+/** The program in front of `--test` that runs tests with it, also one a variable names. */
+const TEST_RUNNER = /(?:^|[\\/])(?:bun|deno|node|nodejs|ts-node|tsx)(?:\.exe)?$|[$%]/iu;
+
 /** How the files are named that Node's runner looks for itself. */
 const DISCOVERED_TEST_FILE = /(?:^|\/)(?:test\/(?:.*\/)?[^/]+|test|test-[^/]+|[^/]+[._-]test)\.[cm]?[jt]s$/u;
 
@@ -140,7 +143,7 @@ function readNodeTestRuns(command: string): NodeTestRuns {
       previous = word;
     }
     if (run.patterns.length > 0) runs.filtered.push(run);
-    else runs.isMixed ||= words.includes("--test");
+    else runs.isMixed ||= words.slice(0, Math.max(0, words.indexOf("--test"))).some((word) => TEST_RUNNER.test(word));
   }
   return runs;
 }
@@ -169,9 +172,14 @@ const NODE_REPORTS: readonly NodeReport[] = [
   },
 ];
 
+/** A number of the summary of every run in the output. */
+function readSummary(output: string, mark: string, label: string): number[] {
+  return Array.from(output.matchAll(new RegExp(`^\\s*${mark}\\s*${label}\\s+(\\d+)\\s*$`, "gmu")), (match) => Number(match[1]));
+}
+
 /** Add up a number of the summary over every run in the output; undefined when no run states it. */
 function sumSummary(output: string, mark: string, label: string): number | undefined {
-  const counts = Array.from(output.matchAll(new RegExp(`^\\s*${mark}\\s*${label}\\s+(\\d+)\\s*$`, "gmu")), (match) => Number(match[1]));
+  const counts = readSummary(output, mark, label);
   return counts.length === 0 ? undefined : counts.reduce((sum, count) => sum + count, 0);
 }
 
@@ -213,8 +221,10 @@ export interface NameFilteredTestCount {
  * of Node.
  */
 export function countNameFilteredNodeTests(command: string, output: string): NameFilteredTestCount | undefined {
-  const { filtered, isMixed } = readNodeTestRuns(command);
+  const { filtered, isMixed: isMixedCommand } = readNodeTestRuns(command);
   if (filtered.length === 0) return undefined;
+  // A script of the command can start the runner as well, which only its report shows.
+  const isMixed = isMixedCommand || NODE_REPORTS.some(({ mark }) => readSummary(output, mark, "tests").length > filtered.length);
   const isSeveral = isMixed || filtered.length > 1;
   const isOfRunner = isSeveral ? isNamedFile : isRunnerFile;
   const fitsNoFilter = (name: string): boolean => !isMixed && !filtered.some(({ patterns }) => patterns.some((pattern) => pattern.test(name)));

@@ -57,8 +57,7 @@ interface LooseOptionsWithOccurrences extends Record<string, unknown> {
   [LOOSE_OPTION_OCCURRENCES]?: ParsedLooseOptionToken[];
 }
 
-/** The key the loose parser reads a flag name as: `dry-run` and `DRY-RUN` are `dryRun`. */
-export function toLooseOptionKey(rawKey: string): string {
+function toLooseOptionKey(rawKey: string): string {
   const key = rawKey.trim().toLowerCase();
   return key.replaceAll(/-([a-z0-9])/g, (_match, group: string) =>
     group.toUpperCase(),

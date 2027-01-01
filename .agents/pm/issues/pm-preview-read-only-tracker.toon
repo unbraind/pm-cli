@@ -6,7 +6,7 @@ status: in_progress
 priority: 3
 tags[4]: "area:sdk","area:storage",preview,transactions
 created_at: "2027-01-01T07:21:39.338Z"
-updated_at: "2027-01-01T13:31:59.434Z"
+updated_at: "2027-01-01T13:56:21.125Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#47cd79b910f1f8e516a4cccd"
 author: "harness:claude-code"
@@ -23,4 +23,11 @@ affected_version: 2026.12.31
 component: transactions
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-host-faults-at-the-boundary,discovered_from,"2027-01-01T07:21:39.338Z","harness:claude-code","cli:create:dep",detected
+files[2]{path,scope}:
+  src/sdk/item-transaction.ts,project
+  tests/integration/sdk/host-faults-at-the-boundary.integration.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/integration/sdk/host-faults-at-the-boundary.integration.spec.ts,project,240,"harness:claude-code","2027-01-01T13:56:21.069Z",local_mutation,fix/missing-option-values-safe-previews
+docs[1]{path,scope}:
+  docs/SDK.md,project
 body: ""

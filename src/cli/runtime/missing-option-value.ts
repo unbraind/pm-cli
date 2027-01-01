@@ -10,13 +10,19 @@
  * everything written as `--option=value`.
  */
 import type { Command, Option } from "commander";
-import { type ArgvOptionScope, findOptionWithoutValue, toLooseOptionKey } from "../../sdk/extension/command-options.js";
+import { type ArgvOptionScope, type LooseCommandFlagDefinition, collectLooseCommandOptionKeysForDefinitions, findOptionWithoutValue, parseLooseCommandOptions } from "../../sdk/extension/command-options.js";
 
 const OWN_REFUSALS = new WeakMap<Command, ReadonlySet<string>>();
+const PACKAGE_FLAGS = new WeakMap<Command, LooseCommandFlagDefinition[]>();
 
 /** Leave these options to the command, whose own refusal knows which call was meant. */
 export function declareOwnMissingValueRefusal(command: Command, spellings: readonly string[]): void {
   OWN_REFUSALS.set(command, new Set(spellings));
+}
+
+/** Record every flag a package declares for a command, also one Commander does not know, such as a hidden one. */
+export function recordPackageFlags(command: Command, definitions: readonly LooseCommandFlagDefinition[]): void {
+  PACKAGE_FLAGS.set(command, [...(PACKAGE_FLAGS.get(command) ?? []), ...definitions]);
 }
 
 /** The command and every command above it, which all read their options from its words. */
@@ -29,25 +35,38 @@ function registeredOption(command: Command, spelling: string): Option | undefine
   return command.options.find(({ long, short }) => long === spelling || short === spelling);
 }
 
+/** Whether Commander reads a word as an option of the command or of one above it, or pm as a request for help. */
+function isRegisteredWord(command: Command, word: string): boolean {
+  const [spelling, attached] = [word.split("=", 1)[0]!, word.startsWith("--") && word.includes("=")];
+  return word === "--help" || word === "-h" || commandLineage(command).some((entry) => {
+    const option = registeredOption(entry, attached ? spelling : word);
+    return option !== undefined && (!attached || option.required || option.optional);
+  });
+}
+
 /**
- * Whether a command reads a word as an option: one it or a command above it registered, or help. The loose parser,
- * which reads what Commander leaves over for the command of a package, also takes a flag in another case and
- * `--no-<flag>` for a switch.
+ * Whether the loose parser, which reads what Commander leaves over for the command of a package, reads a word as one of
+ * the declared flags: it also takes `--Dry-Run`, `-dry-run`, `--no-dry-run` and `--dry-run=true`. Commander splits a
+ * word such as `-ofile` first when it knows the letter, so that stays a value.
  */
-function readsAsOption(command: Command, word: string): boolean {
-  const spelling = word.split("=", 1)[0]!;
-  if (["--help", "-h"].includes(spelling) || commandLineage(command).some((entry) => registeredOption(entry, spelling) !== undefined)) return true;
-  if (Reflect.get(command, "_allowUnknownOption") !== true || !spelling.startsWith("--")) return false;
-  const isNegation = spelling.startsWith("--no-");
-  const key = toLooseOptionKey(spelling.slice(isNegation ? 5 : 2));
-  return command.options.some((option) => toLooseOptionKey((option.long ?? "").slice(2)) === key && (!isNegation || option.isBoolean()));
+function isLooseWord(command: Command, word: string): boolean {
+  const flags = PACKAGE_FLAGS.get(command);
+  if (flags === undefined || Reflect.get(command, "_allowUnknownOption") !== true) return false;
+  if (!word.startsWith("--") && registeredOption(command, word.slice(0, 2)) !== undefined) return false;
+  const declared = collectLooseCommandOptionKeysForDefinitions(flags);
+  return Object.keys(parseLooseCommandOptions([word])).some((key) => declared.has(key));
+}
+
+/** How a value that is the name of an option is written for an option. */
+function attachedForm({ long, short }: Option): string {
+  return long ? `${long}=<value>` : `${short}<value>`;
 }
 
 /** Refuse the first option of a command that would take another option as its value, as one at the end of the line is refused. */
 export function refuseOptionWithoutValue(command: Command, scope: ArgvOptionScope): void {
   const own = OWN_REFUSALS.get(command);
-  const missing = findOptionWithoutValue(scope, (word, spelling) => own?.has(spelling) !== true && readsAsOption(command, word));
+  const missing = findOptionWithoutValue(scope, (word, spelling) => own?.has(spelling) !== true && (isRegisteredWord(command, word) || isLooseWord(command, word)));
   if (missing === undefined) return;
-  const { flags } = registeredOption(command, missing.spelling)!;
-  command.error(`error: option '${flags}' argument missing: the next word is the option ${missing.word.split("=", 1)[0]!}. Write ${missing.spelling}=<value> for a value that is the name of an option.`, { code: "commander.optionMissingArgument" });
+  const option = registeredOption(command, missing.spelling)!;
+  command.error(`error: option '${option.flags}' argument missing: the next word is the option ${missing.word.split("=", 1)[0]!}. Write ${attachedForm(option)} for a value that is the name of an option.`, { code: "commander.optionMissingArgument" });
 }

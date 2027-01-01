@@ -2171,11 +2171,18 @@ async function setDefinitionOfDoneConfig(
   );
 }
 
+const normalizeVocabularyPolicy = (raw: string | undefined): string | undefined => raw?.trim().toLowerCase().replaceAll("_", "-");
+
+/** Whether a policy given for a config key only previews a change. The vocabulary of agent identities has policies that do. */
+export function isConfigPreviewPolicy(key: string | undefined, policy: string | undefined): boolean {
+  return key !== undefined && Object.hasOwn(CONFIG_KEY_BY_ALIAS, key) && CONFIG_KEY_BY_ALIAS[key] === "agent_identity_vocabulary" && normalizeVocabularyPolicy(policy)?.startsWith("preview-") === true;
+}
+
 function parseAgentIdentityVocabularyOperation(raw: string | undefined): {
   operation: "add" | "remove" | "clear";
   dryRun: boolean;
 } {
-  const policy = raw?.trim().toLowerCase().replaceAll("_", "-");
+  const policy = normalizeVocabularyPolicy(raw);
   const dryRun = policy?.startsWith("preview-") === true;
   const operation = dryRun ? policy!.slice("preview-".length) : policy;
   if (operation === "add" || operation === "remove" || operation === "clear") {

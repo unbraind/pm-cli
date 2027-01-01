@@ -220,6 +220,17 @@ describe("tests a name filter of Node selected (pm-gh1960)", () => {
     expect(countNameFilteredNodeTests(command, `${spec(names)}${tap(names)}`)).toBeUndefined();
   });
 
+  it("counts a single run beside commands that run no tests, and none beside a script that reports a run of its own", () => {
+    for (const other of ["echo --test", "grep -- --test README.md", "node build.js"]) {
+      expect(countNameFilteredNodeTests(`${other} && node --test --test-name-pattern=never a.js`, spec(["a.js"]))).toEqual({ selected: 0, executed: 0 });
+    }
+    // `npm test` can start the runner too, and its report holds a test named like a script.
+    expect(countNameFilteredNodeTests("npm test && node --test --test-name-pattern=never a.js", `${spec(["report.js"])}${spec(["a.js"])}`)).toBeUndefined();
+    for (const runner of ["/usr/bin/node", "node.exe --no-warnings", '"$NODE"', "npx tsx"]) {
+      expect(countNameFilteredNodeTests(`node --test --test-name-pattern=never a.js && ${runner} --test b.js`, spec(["a.js", "b.js"]))).toBeUndefined();
+    }
+  });
+
   it("finds a file behind a line that another file left open", () => {
     expect(selected("node --test --test-name-pattern=missing test/a.test.js", "loading fixtures...✔ test/a.test.js (25ms)\nℹ tests 1\n")).toBe(0);
   });

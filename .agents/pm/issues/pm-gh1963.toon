@@ -6,7 +6,7 @@ status: in_progress
 priority: 1
 tags[5]: agent-ux,data-integrity,extensions,"gh:1963",sdk
 created_at: "2027-01-01T13:31:53.510Z"
-updated_at: "2027-01-01T13:51:59.156Z"
+updated_at: "2027-01-01T13:56:22.493Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#47cd79b910f1f8e516a4cccd"
 author: "harness:claude-code"
@@ -22,4 +22,18 @@ affected_version: 2027.1.1
 component: cli-options
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1958,discovered_from,"2027-01-01T13:31:53.510Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2027-01-01T13:56:22.492Z","harness:claude-code","Wider than the report: commands of pm itself had the fault too, and it reached the tracker. With 2027.1.1 `pm update ID --title --priority=1` stored the title `--priority=1`, `pm close ID --reason --force` the reason `--force`, `pm test ID --add --list` a linked test named `--list`, and `pm update ID --title --help` the title `--help`. `pm list --type --all` was only refused because the root program takes `--all` out first.\n\nThe rule sits in front of the option parser of every command, so it runs before extensions, migrations and handlers. At most this is refused: an option that needs a value, followed by a separate word the same command reads as an option, which is a flag it or a command above it registered, help, and for a command of a package also another case of a flag and `--no-<flag>` of a switch. Undeclared words, negative numbers, short groups and everything written with `=` stay values. comments, notes and learnings keep their own refusal for their text options, because it offers the call that was meant.\n"
+files[6]{path,scope}:
+  src/cli/register-annotations.ts,project
+  src/cli/runtime/invocation-options.ts,project
+  src/cli/runtime/missing-option-value.ts,project
+  src/sdk/extension/command-options.ts,project
+  tests/integration/extensions/package-command-single-run.integration.spec.ts,project
+  tests/unit/cli/runtime/option-spelling-conflicts.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts tests/unit/cli/runtime/option-spelling-conflicts.spec.ts,project,240,"harness:claude-code","2027-01-01T13:56:15.388Z",local_mutation,fix/missing-option-values-safe-previews
+docs[2]{path,scope}:
+  docs/COMMANDS.md,project
+  docs/EXTENSION_AUTHOR_CONTRACTS.md,project
 body: ""
