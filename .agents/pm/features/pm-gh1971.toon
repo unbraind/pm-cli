@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[4]: "area:storage","gh:1971",performance,sdk
 created_at: "2027-01-01T20:55:18.811Z"
-updated_at: "2027-01-01T20:55:22.530Z"
+updated_at: "2027-01-01T22:14:05.541Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#eced0538c3c1d1f6c26d9906"
 author: "harness:claude-code"
@@ -18,4 +18,16 @@ confidence: high
 expected_result: "A client option keeps every read of that client from writing below the tracker root, at the cost of an ordinary read"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1970,related,"2027-01-01T20:55:18.811Z","harness:claude-code","cli:create:dep",detected
+files[7]{path,scope}:
+  src/core/store/cache-write-scope.ts,project
+  src/core/test/background-runs.ts,project
+  src/sdk/governance/validate-history-drift.ts,project
+  src/sdk/relationship-history.ts,project
+  src/sdk/runtime-public-contracts.ts,project
+  src/sdk/runtime.ts,project
+  tests/unit/sdk/storage/reads-without-cache-writes.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/storage/reads-without-cache-writes.spec.ts,project,240,"harness:claude-code","2027-01-01T22:14:05.512Z",local_mutation,perf/sdk-read-costs
+docs[1]{path,scope}:
+  docs/SDK.md,project
 body: ""

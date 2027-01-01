@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[4]: "gh:1969",performance,schema,sdk
 created_at: "2027-01-01T19:46:03.040Z"
-updated_at: "2027-01-01T20:55:20.908Z"
+updated_at: "2027-01-01T22:14:04.125Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#eced0538c3c1d1f6c26d9906"
 author: "harness:claude-code"
@@ -22,4 +22,16 @@ affected_version: 2027.1.1
 component: schema
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1966,related,"2027-01-01T19:46:03.040Z","harness:claude-code","cli:create:dep",detected
+files[6]{path,scope}:
+  src/core/item/item-format.ts,project
+  src/core/store/item-metadata-cache.ts,project
+  src/core/store/item-source-scan.ts,project
+  src/sdk/governance/storage-integrity.ts,project
+  src/sdk/schema.ts,project
+  tests/unit/sdk/schema/add-fields.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/schema/add-fields.spec.ts tests/unit/core/store/item-source-scan.spec.ts tests/unit/sdk/storage-integrity.spec.ts,project,240,"harness:claude-code","2027-01-01T22:14:04.093Z",local_mutation,perf/sdk-read-costs
+docs[2]{path,scope}:
+  docs/COMMANDS.md,project
+  docs/PERFORMANCE.md,project
 body: ""

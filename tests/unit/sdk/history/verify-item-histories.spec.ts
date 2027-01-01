@@ -1,5 +1,5 @@
 /** GH-1970: many histories are verified with the receipts of the strict check, and the verdict stays that of verifyHistoryEntries. */
-import fs, { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import fs, { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { HISTORY_VERIFICATION_RECEIPTS_PATH } from "../../../../src/core/history/verification-receipts.js";
@@ -102,9 +102,11 @@ describe("verification of many item histories", () => {
       expect(report.findings.find(({ id }) => id === broken)).toMatchObject({ path: `tasks/${broken}.toon` });
       // The item in the file of another name is the listed one, so its history is compared all the same.
       await writeFile(itemOf(context, "pm-elsewhere"), (await readFile(itemOf(context, "pm-elsewhere"), "utf8")).replace("a comment", "another comment"));
-      const requested = await verifyItemHistories(context.pmPath, { ids: [broken, "absent", moved] });
-      expect(codesOf(requested).sort()).toEqual([`${broken}:item_unreadable`, "pm-absent:item_missing", `${moved}:history_item_mismatch`].sort());
-      expect(requested).toMatchObject({ ok: false, checked: 1 });
+      expect(codesOf(await verifyItemHistories(context.pmPath))).toContain(`${moved}:history_item_mismatch`);
+      // Asked for by id, an item is the one every lookup finds.
+      const requested = await verifyItemHistories(context.pmPath, { ids: [broken, "absent", moved, "elsewhere"] });
+      expect(codesOf(requested).sort()).toEqual([`${broken}:item_unreadable`, "pm-absent:item_missing", `${moved}:item_missing`, "pm-elsewhere:history_missing"].sort());
+      expect(requested).toMatchObject({ ok: false, checked: 2 });
       // Nobody can say whether a folder that cannot be listed holds a damaged item.
       await rename(path.join(context.pmPath, "issues"), path.join(context.pmPath, "issues-away")).catch(() => undefined);
       await writeFile(path.join(context.pmPath, "issues"), "no folder");
@@ -154,13 +156,39 @@ describe("verification of many item histories", () => {
     });
   }, 120_000);
 
+  it("takes no document whose parts an index read at different times, and no item nobody can hash for the end of all", async () => {
+    await withTempPmPath(async (context) => {
+      const [aged, deep] = [createTestItemId(context, { title: "Aged", body: "text A" }), await seed(context, "Deep")];
+      expect(await verifyItemHistories(context.pmPath)).toMatchObject({ ok: true });
+      await writeFile(itemOf(context, aged), (await readFile(itemOf(context, aged), "utf8")).replace("text A", "text B"));
+      // A file system whose clock had not moved on: the tier of the texts still takes its old row for this file.
+      const { mtimeMs, ctimeMs } = await stat(itemOf(context, aged));
+      const runtime = path.join(context.pmPath, "runtime");
+      for (const name of (await readdir(runtime)).filter((file) => file.startsWith("metadata-cache-bodies"))) {
+        const tier = JSON.parse(await readFile(path.join(runtime, name), "utf8")) as { bodies: Record<string, object> };
+        Object.assign(tier.bodies[path.join("tasks", `${aged}.toon`)]!, { mtime_ms: mtimeMs, ctime_ms: ctimeMs });
+        await writeFile(path.join(runtime, name), JSON.stringify(tier));
+      }
+      await new PmClient({ pmRoot: context.pmPath, noExtensions: true }).listAllItemMetadataLight();
+      expect(codesOf(await verifyItemHistories(context.pmPath))).toEqual([`${aged}:history_item_mismatch`]);
+
+      const fields = (await listAllItemMetadataWithBody(context.pmPath)).map(({ body: _, ...metadata }) => metadata).find(({ id }) => id === deep)!;
+      await rm(itemOf(context, deep));
+      await writeFile(path.join(context.pmPath, "tasks", `${deep}.md`), JSON.stringify({ ...fields, nested: "DEEP" }).replace('"DEEP"', "[".repeat(8_000) + "]".repeat(8_000)));
+      const report = await verifyItemHistories(context.pmPath);
+      expect(report.checked).toBe(2);
+      expect(codesOf(report)).toContain(`${aged}:history_item_mismatch`);
+      expect(report.findings.some(({ id, code }) => id === deep && ["history_unreadable", "item_unreadable"].includes(code))).toBe(true);
+    });
+  }, 60_000);
+
   it("looks again at an item that was moved, removed or damaged after the listing", async () => {
     await withTempPmPath(async (context) => {
       const id = await seed(context, "Listed");
       const text = await readFile(itemOf(context, id), "utf8");
       const original = fs.readFile.bind(fs) as (...args: unknown[]) => Promise<never>;
       /** Verify while something happens to the item file right before it is read for the first time. */
-      const verifyAfter = async (change: () => Promise<unknown>): Promise<ItemHistoriesReport> => {
+      const verifyAfter = async (change: () => Promise<unknown>, ids?: string[]): Promise<ItemHistoriesReport> => {
         // With an index of the file as it is, the first read is the one of the check.
         await verifyItemHistories(context.pmPath);
         let isChanged = false;
@@ -172,7 +200,7 @@ describe("verification of many item histories", () => {
           return original(...args);
         }) as typeof fs.readFile);
         try {
-          return await verifyItemHistories(context.pmPath);
+          return await verifyItemHistories(context.pmPath, { ids });
         } finally {
           reading.mockRestore();
           expect(isChanged).toBe(true);
@@ -182,6 +210,8 @@ describe("verification of many item histories", () => {
       expect(await verifyAfter(() => rename(itemOf(context, id), moved))).toMatchObject({ ok: true, checked: 1 });
       await rename(moved, itemOf(context, id));
       expect(await verifyAfter(() => rm(itemOf(context, id)))).toMatchObject({ ok: true, checked: 1 });
+      await writeFile(itemOf(context, id), text);
+      expect(codesOf(await verifyAfter(() => rm(itemOf(context, id)), [id]))).toEqual([`${id}:item_missing`]);
       await writeFile(itemOf(context, id), text);
       const damaged = await verifyAfter(() => writeFile(itemOf(context, id), "title: [unterminated\n"));
       expect(damaged.findings).toMatchObject([{ id, path: `tasks/${id}.toon`, code: "item_unreadable" }]);
@@ -223,7 +253,31 @@ describe("verification of many item histories", () => {
       const state = { pmRoot: context.pmPath, lockId: id, file: streamOf(context, id), waitMs: 5_000 };
       const held = await acquireLock(context.pmPath, id, 60, "writer", false, false, 0);
       await expect(readBetweenWrites({ ...state, waitMs: 30 }, async () => "read")).rejects.toMatchObject({ code: "lock_conflict" });
+      // An item that stays busy is a finding, and the others keep their verdict.
+      const other = await seed(context, "Idle");
+      await writeFile(itemOf(context, id), item.replace("a comment", "another comment"));
+      const settingsFile = path.join(context.pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(settingsFile, "utf8")) as { locks?: object };
+      await writeFile(settingsFile, JSON.stringify({ ...settings, locks: { ...settings.locks, wait_ms: 50 } }));
+      expect(await verifyItemHistories(context.pmPath)).toMatchObject({ ok: false, checked: 2, findings: [{ id, code: "item_busy" }] });
+      await writeFile(itemOf(context, id), item);
+      expect(await verifyItemHistories(context.pmPath, { ids: [other] })).toMatchObject({ ok: true });
       await held();
+      // A lock nobody can read, or one that is being written, may belong to a writer as well.
+      const lock = path.join(context.pmPath, "locks", `${id}.lock`);
+      await writeFile(lock, "{");
+      await expect(readBetweenWrites({ ...state, waitMs: 30 }, async () => "read")).rejects.toMatchObject({ code: "lock_conflict" });
+      await rm(lock);
+      // What fails only because a writer stood in between is tried again, and what fails for good is thrown.
+      let attempts = 0;
+      const recovered = readBetweenWrites(state, async () => {
+        attempts += 1;
+        if (attempts > 1) return "whole";
+        await appendFile(streamOf(context, id), "\n");
+        throw new Error("half of a record");
+      });
+      await expect(recovered).resolves.toBe("whole");
+      await expect(readBetweenWrites(state, () => Promise.reject(new Error("for good")))).rejects.toThrow("for good");
       // A history that changes while it is read is read again.
       let reads = 0;
       const settled = await readBetweenWrites(state, async () => {

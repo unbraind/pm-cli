@@ -3447,8 +3447,10 @@ reads every byte too, but replays only what no earlier check verified: with
 3,700 items a repeated call takes 1.5 CPU seconds, where
 `readHistorySnapshot` and `verifyHistoryEntries` in a loop take 50. `code` is
 `item_missing`, `item_unreadable`, `item_folder_unreadable`, `history_missing`,
-`history_unreadable`, `history_chain_invalid` or `history_item_mismatch`. An item
-that is being written is waited for, not reported. `cacheWrites: false` keeps the
+`history_unreadable`, `history_chain_invalid`, `history_item_mismatch` or
+`item_busy`. An item that is being written is waited for as long as
+`locks.wait_ms` says, and only then reported as busy. The items come from the
+files: what an index holds counts only for the bytes it was read from. `cacheWrites: false` keeps the
 call from storing what it verified.
 
 A program that parses many item files itself resolves the schema once with

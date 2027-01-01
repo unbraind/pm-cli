@@ -25827,6 +25827,23 @@
     },
     {
       "aliases": [],
+      "canonical_code": "item_busy",
+      "class": "generic_failure",
+      "code": "item_busy",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "Item busy condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/history/verify-items.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "item_deleted",
       "class": "not_found",
       "code": "item_deleted",
@@ -28379,6 +28396,23 @@
       "sources": [
         "sdk/agent/refusal-closure.ts",
         "sdk/agent/tracker-preflight-contracts.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
+      "canonical_code": "schema_field_definition_dropped",
+      "class": "usage",
+      "code": "schema_field_definition_dropped",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 2,
+      "meaning": "Schema field definition dropped condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/schema.ts"
       ],
       "stability": "provisional"
     },

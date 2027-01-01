@@ -2,11 +2,12 @@
  * pm-gh1971: a client with `cacheWrites: false` leaves the tracker exactly as it is, whatever state its caches are in,
  * and returns what every other client returns.
  */
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import fs, { lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
-import { getBackgroundTestRunStatus, listBackgroundTestRuns } from "../../../../src/core/test/background-runs.js";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { getBackgroundTestRunStatus, listBackgroundTestRuns, stopBackgroundTestRun } from "../../../../src/core/test/background-runs.js";
 import { normalizeRuntimeSchemaSettings, resolveRuntimeStatusRegistry } from "../../../../src/core/schema/runtime-schema.js";
 import { _testOnly as summarySeams } from "../../../../src/core/history/stream-summary.js";
 import { getTestRunRecordPath } from "../../../../src/core/store/paths.js";
@@ -119,6 +120,7 @@ describe("reads that write no cache", () => {
         boundedActivity: () => client.run("activity", { options: { limit: "1", from: "2000-01-01T00:00:00.000Z" } }),
         workspaceMemory: () => readWorkspaceMemory(items, { pmRoot: context.pmPath, minimumItems: 1, now: "2027-01-01T00:00:00.000Z", statusRegistry: resolveRuntimeStatusRegistry(normalizeRuntimeSchemaSettings(undefined)) }),
         relationshipVersion: () => store.currentVersion(),
+        missingTracker: async () => (await RelationshipEventStore.open({ pmRoot: path.join(context.pmPath, "absent"), nodes: [] })).currentVersion(),
         relationshipStore: () => RelationshipEventStore.open({ pmRoot: context.pmPath, nodes: [first, second] }),
         testRuns: () => listBackgroundTestRuns(context.pmPath, {}),
         testRun: () => getBackgroundTestRunStatus(context.pmPath, run.id),
@@ -140,6 +142,44 @@ describe("reads that write no cache", () => {
     });
   }, 60_000);
 
+  it("rank by the items as they are, not by what an index still says, and read many histories without opening all at once", async () => {
+    await withTempPmPath(async (context) => {
+      const ids = Array.from({ length: 40 }, (_, index) => createTestItemId(context, { title: `Ranked ${index}`, priority: "2" }));
+      const ordinary = new PmClient({ pmRoot: context.pmPath });
+      const ranking = async (client: PmClient) => {
+        const { recommended } = (await client.next({ explainRanking: true })) as unknown as { recommended: { id: string } };
+        return recommended;
+      };
+      await ranking(ordinary);
+      const item = path.join(context.pmPath, "tasks", `${ids[7]}.toon`);
+      await writeFile(item, (await readFile(item, "utf8")).replace("priority: 2", "priority: 0"));
+      await rm(path.join(runtimeOf(context), "history-event-index.sqlite"), { force: true });
+      let [open, most] = [0, 0];
+      const original = fs.readFile.bind(fs) as (...args: unknown[]) => Promise<never>;
+      const reading = vi.spyOn(fs, "readFile").mockImplementation((async (...args: unknown[]) => {
+        most = Math.max(most, (open += 1));
+        return original(...args).finally(() => { open -= 1; });
+      }) as typeof fs.readFile);
+      const quiet = await ranking(new PmClient({ pmRoot: context.pmPath, cacheWrites: false })).finally(() => reading.mockRestore());
+      expect(most).toBeLessThanOrEqual(33);
+      expect(quiet).toEqual(await ranking(ordinary));
+      expect(quiet.id).toBe(ids[7]);
+    });
+  }, 120_000);
+
+  it("take an index with a damaged list of changes for none", async () => {
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "Changed later" });
+      const client = new PmClient({ pmRoot: context.pmPath, noExtensions: true });
+      await client.listAllComplete();
+      const { context_fingerprint: fingerprint, source_cursor: cursor, directory_signatures: folders, version } = JSON.parse(await readFile(path.join(runtimeOf(context), "metadata-cache.json"), "utf8")) as Record<string, unknown>;
+      await writeFile(path.join(runtimeOf(context), "metadata-cache-delta.json"), JSON.stringify({ version, context_fingerprint: fingerprint, base_source_cursor: cursor, source_cursor: "later", directory_signatures: folders, changes: { [path.join("tasks", `${id}.toon`)]: null } }));
+      clearItemMetadataEnvelopeMemo();
+      await expect(client.schemaAddField("after_damage")).resolves.toMatchObject({ registered: true });
+      expect((await client.listAllItemMetadataLight()).map((item) => item.id)).toEqual([id]);
+    });
+  }, 60_000);
+
   it("leave work that is asked to write as it is for any other client", async () => {
     await withTempPmPath(async (context) => {
       const [changed, removed, edited] = [createTestItemId(context, { title: "Changed" }), createTestItemId(context, { title: "Removed" }), createTestItemId(context, { title: "Edited" })];
@@ -152,6 +192,19 @@ describe("reads that write no cache", () => {
       await client.delete(removed);
       expect((await other.listAllItemMetadataLight()).map(({ title }) => title).sort()).toEqual(["Changed here", "Edited"]);
       await client.restore(edited, "1");
+
+      const run = { id: "run-stopped", kind: "single", status: "running", worker_pid: 2 ** 22 + 1, created_at: "2027-01-01T00:00:00.000Z", updated_at: "2027-01-01T00:00:00.000Z" };
+      await mkdir(path.dirname(getTestRunRecordPath(context.pmPath, run.id)), { recursive: true });
+      await writeFile(getTestRunRecordPath(context.pmPath, run.id), JSON.stringify(run));
+      await runWithoutCacheWrites(() => stopBackgroundTestRun(context.pmPath, run.id));
+      expect(JSON.parse(await readFile(getTestRunRecordPath(context.pmPath, run.id), "utf8"))).toMatchObject({ status: "failed" });
+      // The wish to end it at once arrives as well.
+      const worker = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+      const ended = new Promise((resolve) => { worker.once("exit", (_code, signal) => resolve(signal)); });
+      await writeFile(getTestRunRecordPath(context.pmPath, run.id), JSON.stringify({ ...run, worker_pid: worker.pid }));
+      await expect(runWithoutCacheWrites(() => stopBackgroundTestRun(context.pmPath, run.id, true))).resolves.toMatchObject({ signal_sent: "SIGKILL" });
+      const signal = await ended;
+      if (process.platform !== "win32") expect(signal).toBe("SIGKILL");
 
       const item = path.join(context.pmPath, "tasks", `${edited}.toon`);
       await writeFile(item, (await readFile(item, "utf8")).replace("Edited", "Edited by hand"));

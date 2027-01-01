@@ -67,18 +67,22 @@ interface StatSignature {
   size: number;
 }
 
-interface CachedEntry extends StatSignature {
-  metadata: ItemMetadata;
-  body_length: number;
+/** One file in one tier of the cache. */
+interface CachedRow extends StatSignature {
   /** SHA-256 of the bytes the row was parsed from; absent after a write of pm, and for an item in a format only a newer pm supports. */
   content_hash?: string;
 }
 
-interface CachedBody extends StatSignature {
+interface CachedEntry extends CachedRow {
+  metadata: ItemMetadata;
+  body_length: number;
+}
+
+interface CachedBody extends CachedRow {
   body: string;
 }
 
-interface CachedCollections extends StatSignature {
+interface CachedCollections extends CachedRow {
   collections: Record<string, unknown>;
 }
 
@@ -178,13 +182,19 @@ export interface CachedDocumentCandidate {
   item_format: ItemFormat;
   /** Filesystem path used for item resolution. */
   item_path: string;
-  /** SHA-256 of the file bytes the document was parsed from, where the index knows it; see {@link digestItemFile}. */
+  /** SHA-256 of the file bytes every part of the document was parsed from, where the index knows that; see {@link digestItemFile}. */
   content_hash?: string;
 }
 
 /** Digest of the bytes of an item file, as the index keeps it. */
 export function digestItemFile(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** The bytes all these rows were parsed from, or undefined when one does not say or names others. The tiers are kept apart, so one can be older. */
+function commonContentHash(...rows: Array<CachedRow | undefined>): string | undefined {
+  const known = new Set(rows.filter((row) => row !== undefined).map((row) => row.content_hash));
+  return known.size === 1 ? [...known][0] : undefined;
 }
 
 function computeContextFingerprint(
@@ -522,7 +532,8 @@ async function loadDerivedIndexDelta(pmRoot: string): Promise<{
       typeof parsed.directory_signatures !== "object" ||
       parsed.directory_signatures === null ||
       typeof parsed.changes !== "object" ||
-      parsed.changes === null
+      parsed.changes === null ||
+      Object.values(parsed.changes as Record<string, unknown>).some((change) => typeof change !== "object" || change === null)
     ) {
       return null;
     }
@@ -762,7 +773,10 @@ interface CachedDocumentReadParts {
   heavyMetadata: Record<string, unknown> | undefined;
   bodyLength: number;
   body: string | undefined;
+  /** The bytes the metadata was parsed from. */
   contentHash: string | undefined;
+  /** The bytes every part of the document was parsed from. */
+  documentHash: string | undefined;
 }
 
 async function readItemDirectoryFiles(
@@ -914,6 +928,7 @@ async function readCachedDocumentParts(
       bodyLength: entry.body_length,
       body: body?.body,
       contentHash: entry.content_hash,
+      documentHash: commonContentHash(entry, body, collections),
     };
   }
 
@@ -926,6 +941,8 @@ async function readCachedDocumentParts(
   });
   // Every part comes from these bytes, also one a tier still had, so that the digest stands for all of them.
   const split = splitHeavyMetadata(parsed.metadata);
+  // The read of one item refuses a newer format, so the rows must not vouch for such a file.
+  const contentHash = isSupportedItemFormat(parsed.metadata) ? digestItemFile(bytes) : undefined;
   markDocumentCacheMisses(
     context.state.misses,
     includeBody,
@@ -940,8 +957,8 @@ async function readCachedDocumentParts(
     heavyMetadata: includeCollections ? split.heavy : undefined,
     bodyLength: parsed.body.length,
     body: includeBody ? parsed.body : undefined,
-    // The read of one item refuses a newer format, so the row must not vouch for such a file.
-    contentHash: isSupportedItemFormat(parsed.metadata) ? digestItemFile(bytes) : undefined,
+    contentHash,
+    documentHash: contentHash,
   };
 }
 
@@ -961,6 +978,7 @@ function recordCachedDocumentCandidate(
   };
   if (context.includeBody && parts.body !== undefined) {
     context.state.newBodies[relativePath] = {
+      content_hash: parts.documentHash,
       mtime_ms: parts.mtimeMs,
       ctime_ms: parts.ctimeMs,
       size: parts.size,
@@ -969,6 +987,7 @@ function recordCachedDocumentCandidate(
   }
   if (context.includeCollections && parts.heavyMetadata !== undefined) {
     context.state.newCollections[relativePath] = {
+      content_hash: parts.documentHash,
       mtime_ms: parts.mtimeMs,
       ctime_ms: parts.ctimeMs,
       size: parts.size,
@@ -985,7 +1004,7 @@ function recordCachedDocumentCandidate(
     body: parts.body,
     item_format: parts.itemFormat,
     item_path: filePath,
-    content_hash: parts.contentHash,
+    content_hash: parts.documentHash,
   };
   if (
     shouldRecordCachedDocumentCandidate(
@@ -1638,7 +1657,11 @@ function candidatesFromDerivedIndex(params: {
             : undefined,
           item_format: itemFormat,
           item_path: path.join(params.pmRoot, relativePath),
-          content_hash: entry.content_hash,
+          content_hash: commonContentHash(
+            entry,
+            ...(params.includeBody ? [params.previousBodies[relativePath]] : []),
+            ...(params.includeCollections ? [params.previousCollections[relativePath]] : []),
+          ),
         },
       });
     }

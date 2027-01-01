@@ -542,10 +542,17 @@ export interface ItemHistoryProof {
 
 /** Prove the history of one item with the receipts of earlier checks: each byte is read, and only what no receipt covers is replayed. */
 export async function proveItemHistory(historyPath: string, document: ItemDocument, receipts: HistoryVerificationReceipts): Promise<ItemHistoryProof> {
-  const verification = await verifyHistoryStream(historyPath, document.metadata.id, receipts).catch(() => null);
-  if (verification === null) return { isProven: false, isReplayed: false };
-  const isClean = verification.chainOk && !verification.versionSkew && verification.latestHashComparable;
-  return { isProven: isClean && isNewestRecordOf(verification, document), isReplayed: verification.isReplayed === true };
+  let isReplayed = false;
+  try {
+    const verification = await verifyHistoryStream(historyPath, path.basename(historyPath, ".jsonl"), receipts);
+    if (verification === null) return { isProven: false, isReplayed };
+    isReplayed = verification.isReplayed === true;
+    const isClean = verification.chainOk && !verification.versionSkew && verification.latestHashComparable;
+    return { isProven: isClean && isNewestRecordOf(verification, document), isReplayed };
+  } catch {
+    // A history nobody can read, or an item nobody can hash, such as one nested too deeply.
+    return { isProven: false, isReplayed };
+  }
 }
 
 /** Compare the verified workspace stream with every governed singleton file. */

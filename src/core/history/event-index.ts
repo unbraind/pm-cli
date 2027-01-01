@@ -1507,8 +1507,8 @@ export async function readLatestSubstantiveHistoryEvents(
     }
   }
   const authoritative: IndexedHistoryEvent[] = [];
-  await Promise.all(
-    uniqueIds.map(async (streamId) => {
+  for (let start = 0; start < uniqueIds.length; start += HISTORY_STREAM_CONTENT_READ_CONCURRENCY) await Promise.all(
+    uniqueIds.slice(start, start + HISTORY_STREAM_CONTENT_READ_CONCURRENCY).map(async (streamId) => {
       const historyPath = path.join(pmRoot, "history", `${streamId}.jsonl`);
       const entries = await readIndexableHistoryEntries(
         historyPath,

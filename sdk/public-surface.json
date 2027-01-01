@@ -4094,6 +4094,7 @@
     },
     {
       "changes": [
+        "signature ./sdk:CachedDocumentCandidate",
         "signature ./sdk:PmClient",
         "signature ./sdk:PmClientOptions",
         "signature ./sdk:SchemaResult",
@@ -4102,13 +4103,6 @@
         "signature ./sdk/runtime:PmClient",
         "signature ./sdk/runtime:PmClientOptions",
         "signature ./sdk/runtime:SchemaResult"
-      ],
-      "package_version": "2027.1.1",
-      "reason": "Additive only: PmClient gains schemaAddFields and verifyItemHistories, PmClientOptions the optional cacheWrites, and SchemaResult the result of the new add-fields subcommand. No member or behaviour is removed."
-    },
-    {
-      "changes": [
-        "signature ./sdk:CachedDocumentCandidate"
       ],
       "package_version": "2027.1.1",
       "reason": "Additive only: PmClient gains schemaAddFields and verifyItemHistories, PmClientOptions the optional cacheWrites, and SchemaResult the result of the new add-fields subcommand. No member or behaviour is removed."
@@ -12900,7 +12894,7 @@
           "classification": "advanced_export",
           "kind": "type",
           "name": "ItemHistoryFindingCode",
-          "signature": "export type ItemHistoryFindingCode = \"item_missing\" | \"item_unreadable\" | \"item_folder_unreadable\" | \"history_missing\" | \"history_unreadable\" | \"history_chain_invalid\" | \"history_item_mismatch\";"
+          "signature": "export type ItemHistoryFindingCode = \"item_missing\" | \"item_unreadable\" | \"item_folder_unreadable\" | \"history_missing\" | \"history_unreadable\" | \"history_chain_invalid\" | \"history_item_mismatch\" | \"item_busy\";"
         },
         {
           "classification": "supported",
@@ -43133,6 +43127,7 @@
     "invalid_workspace_snapshot_target",
     "item_already_active",
     "item_already_exists",
+    "item_busy",
     "item_deleted",
     "item_document_encoding_invalid",
     "item_document_invalid",

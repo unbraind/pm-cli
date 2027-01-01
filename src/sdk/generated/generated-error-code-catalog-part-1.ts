@@ -1219,6 +1219,11 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     emitting_commands: ["create"],
   },
   {
+    code: "item_busy",
+    exit_code: 1,
+    sources: ["sdk/history/verify-items.ts"],
+  },
+  {
     code: "item_deleted",
     exit_code: 3,
     sources: ["core/history/tombstone.ts"],
@@ -1545,10 +1550,5 @@ export const PM_ERROR_CODE_CATALOG_PART_1: PmErrorCodeCatalogRow[] = [
     code: "merge_receipt_not_portable",
     exit_code: 4,
     sources: ["sdk/merge/receipts.ts"],
-  },
-  {
-    code: "merge_receipts_pending",
-    exit_code: 1,
-    sources: ["core/diagnostics/remediation.ts"],
   },
 ];

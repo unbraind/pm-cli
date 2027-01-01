@@ -387,7 +387,9 @@ export async function readWorkspaceMemory(
   const persisted = await readPersistedWorkspaceMemory(filePath);
   const parsed = persisted.snapshot;
   if (persisted.invalid) warnings.push("workspace_memory_invalid");
+  // A read that writes no cache may have read items the index, and so the cursor, does not know yet.
   if (
+    mayWriteCaches() &&
     parsed?.source_cursor === sourceCursor &&
     parsed.source_item_count === items.length
   ) {

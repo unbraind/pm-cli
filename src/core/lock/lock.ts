@@ -578,6 +578,17 @@ export async function hasUnexpiredLockOwner(
   );
 }
 
+/**
+ * Whether a writer can be at work under a lock, seen without acquiring it or changing storage. A lock nobody can read,
+ * or whose owner has not finished writing it, counts as held, as it does for who wants to take it.
+ */
+export async function isLockHeld(pmRoot: string, id: string): Promise<boolean> {
+  const entryPath = getLockPath(pmRoot, id);
+  const read = await readLockInfo(entryPath, false);
+  if (read.info === null) return isOwnerlessLockHeld(read, entryPath, { ttlSeconds: 0, force: false });
+  return !(await isReclaimableLock(read.info, { ttlSeconds: read.info.ttl_seconds }));
+}
+
 function lockOwnerSuffix(info: LockInfo | null): string {
   return info?.owner ? ` (owner ${info.owner})` : "";
 }

@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[5]: "area:history",events,"gh:1967",performance,sdk
 created_at: "2027-01-01T19:46:02.175Z"
-updated_at: "2027-01-01T20:55:20.062Z"
+updated_at: "2027-01-01T22:14:03.325Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#eced0538c3c1d1f6c26d9906"
 author: "harness:claude-code"
@@ -23,4 +23,16 @@ component: history
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-strict-history-receipts,related,"2027-01-01T19:46:02.175Z","harness:claude-code","cli:create:dep",detected
   pm-gh1894,related,"2027-01-01T19:46:16.920Z","harness:claude-code","cli:update:dep",detected
+files[6]{path,scope}:
+  src/core/history/event-index.ts,project
+  src/core/history/stream-digests.ts,project
+  src/core/history/stream-observation.ts,project
+  src/core/history/stream-summary.ts,project
+  tests/unit/core/history/event-index-snapshots.spec.ts,project
+  tests/unit/core/history/stream-digests.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/core/history/stream-digests.spec.ts tests/unit/core/history/event-index-snapshots.spec.ts,project,240,"harness:claude-code","2027-01-01T22:14:03.298Z",local_mutation,perf/sdk-read-costs
+docs[2]{path,scope}:
+  docs/COMMANDS.md,project
+  docs/SDK_CONTEXT_COORDINATION.md,project
 body: ""

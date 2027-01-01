@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[5]: "area:history",extensions,"gh:1970",performance,sdk
 created_at: "2027-01-01T19:46:04.168Z"
-updated_at: "2027-01-01T20:55:21.752Z"
+updated_at: "2027-01-01T22:14:04.833Z"
 assignee: "harness:claude-code"
 claim_principal: "harness:claude-code#eced0538c3c1d1f6c26d9906"
 author: "harness:claude-code"
@@ -18,4 +18,15 @@ confidence: high
 expected_result: "A package asks once whether the histories of its items are intact, at the cost of a repeated validate"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-strict-history-receipts,discovered_from,"2027-01-01T19:46:04.168Z","harness:claude-code","cli:create:dep",detected
+files[5]{path,scope}:
+  src/core/history/drift-scan.ts,project
+  src/core/history/read-between-writes.ts,project
+  src/core/history/verification-receipts.ts,project
+  src/sdk/history/verify-items.ts,project
+  tests/unit/sdk/history/verify-item-histories.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/history/verify-item-histories.spec.ts,project,240,"harness:claude-code","2027-01-01T22:14:04.801Z",local_mutation,perf/sdk-read-costs
+docs[2]{path,scope}:
+  docs/CONTEXT_RECOVERY_PRIMITIVES.md,project
+  docs/SDK.md,project
 body: ""

@@ -593,7 +593,12 @@ async function resolveRelationshipEventStorePath(
       "Relationship event path must stay within the tracker root",
     );
   if (mayWriteCaches()) await mkdir(root, { recursive: true });
-  const rootStats = await lstat(root);
+  const rootStats = await lstat(root).catch((error: unknown) => {
+    if (isFileMissingError(error)) return undefined;
+    throw error;
+  });
+  // Without a tracker there is no store yet, and a read that writes nothing does not create one.
+  if (rootStats === undefined) return target;
   if (rootStats.isSymbolicLink())
     throw new TypeError(
       "Relationship event tracker root must not be a symbolic link",

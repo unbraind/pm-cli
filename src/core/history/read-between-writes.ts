@@ -6,7 +6,7 @@
  */
 import fs from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { hasUnexpiredLockOwner } from "../lock/lock.js";
+import { isLockHeld } from "../lock/lock.js";
 import { EXIT_CODE } from "../shared/constants.js";
 import { PmCliError } from "../shared/errors.js";
 
@@ -26,7 +26,7 @@ export interface ProtectedState {
 
 /** The revision of the protected file, or the reason there is none, or undefined while a writer holds the lock. */
 async function observeUnlocked({ pmRoot, lockId, file }: ProtectedState): Promise<string | undefined> {
-  if (await hasUnexpiredLockOwner(pmRoot, lockId, "")) return undefined;
+  if (await isLockHeld(pmRoot, lockId)) return undefined;
   return fs.stat(file, { bigint: true }).then(
     ({ dev, ino, size, mtimeNs, ctimeNs }) => [dev, ino, size, mtimeNs, ctimeNs].join(":"),
     (error: unknown) => String((error as { code?: unknown }).code),
@@ -36,7 +36,7 @@ async function observeUnlocked({ pmRoot, lockId, file }: ProtectedState): Promis
 /**
  * Run a read that no writer interleaves. A writer holds the lock from its first byte to its last and always changes
  * the protected file, so a read between two looks that see no lock and the same file saw one state. It is repeated
- * until it did. After `waitMs` of other writers it refuses with `lock_conflict`, as waiting for the lock does, because
+ * until it did, also when it failed, because a half-written state can fail as well. After `waitMs` of other writers it refuses with `lock_conflict`, as waiting for the lock does, because
  * neither state could be told from damage.
  */
 export async function readBetweenWrites<T>(state: ProtectedState, read: () => Promise<T>): Promise<T> {
@@ -44,8 +44,11 @@ export async function readBetweenWrites<T>(state: ProtectedState, read: () => Pr
   for (;;) {
     const before = await observeUnlocked(state);
     if (before !== undefined) {
-      const result = await read();
-      if ((await observeUnlocked(state)) === before) return result;
+      const [outcome] = await Promise.allSettled([read()]);
+      if ((await observeUnlocked(state)) === before) {
+        if (outcome.status === "rejected") throw outcome.reason;
+        return outcome.value;
+      }
     }
     if (Date.now() >= deadline) {
       throw new PmCliError(`${state.lockId} was being written for ${state.waitMs} ms, so no undisturbed state of it could be read.`, EXIT_CODE.CONFLICT, {
