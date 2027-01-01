@@ -4075,7 +4075,7 @@
         "signature ./sdk:RegisteredExtensionCommandDefinition",
         "signature ./sdk:TestRunResult"
       ],
-      "package_version": "2026.12.31",
+      "package_version": "2027.1.1",
       "reason": "Optional additions only. pm-gh1958: RegisteredExtensionCommandDefinition gains arguments_declared, which tells a stated empty list from none. pm-gh1960: TestRunResult.execution_receipt gains executed_tests. pm-host-faults-at-the-boundary: HostEnvironmentBoundaryOptions gains location. Existing callers and readers keep their types."
     }
   ],
@@ -19339,7 +19339,7 @@
           "classification": "advanced_export",
           "kind": "function",
           "name": "refuseExtraOperands",
-          "signature": "(declaration: OperandDeclaration | undefined, args: readonly string[], flags: readonly LooseCommandFlagDefinition[]) => void | calls: (declaration: OperandDeclaration | undefined, args: readonly string[], flags: readonly LooseCommandFlagDefinition[]) => void"
+          "signature": "(declaration: OperandDeclaration | undefined, args: readonly string[]) => void | calls: (declaration: OperandDeclaration | undefined, args: readonly string[]) => void"
         },
         {
           "classification": "supported",
