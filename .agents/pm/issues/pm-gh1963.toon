@@ -2,13 +2,13 @@ id: pm-gh1963
 title: "GH-1963: an option without its value takes the next option as the value, so a package export loses --include-closed and a preview flag is never read"
 description: "Reported in GH-1963 and reproduced with the published 2027.1.1: an option that needs a value takes the next word whatever it is. `pm todos export --output --include-closed --json` ends with exit code 0, writes a file named --include-closed and leaves the closed items out. With a declared boolean --dry-run after the option, the safety flag itself is taken and the handler writes. Commands of pm itself have the same fault, although the issue expects them to refuse: `pm update ID --title --priority=1` stores the title --priority=1, `pm close ID --reason --force` stores the reason --force, `pm test ID --add --list` links a test named --list. Only `pm list --type --all` is refused, because the root program takes --all out first. The cause is the option parser of Commander, which gives a required value the next word."
 type: Issue
-status: in_progress
+status: closed
 priority: 1
 tags[5]: agent-ux,data-integrity,extensions,"gh:1963",sdk
 created_at: "2027-01-01T13:31:53.510Z"
-updated_at: "2027-01-01T15:00:36.459Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#47cd79b910f1f8e516a4cccd"
+updated_at: "2027-01-01T15:04:11.250Z"
+closed_at: "2027-01-01T15:04:02.088Z"
+completed_at: "2027-01-01T15:04:02.088Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "A package command, importer or exporter with a value option followed by a declared option ends with exit code 2 and names the option without a value, its handler does not run and no file is written; the same for an option at the end of the command, for a declared option written with = and its value, and for --help; commands of pm itself follow the same rule, and the annotation commands keep their own refusal with the retry; --option=--text, negative numbers and words that are no option of the command stay values"
@@ -17,7 +17,9 @@ risk: medium
 confidence: high
 severity: high
 repro_steps: pm todos export --output --include-closed --json with the published pm-todos; pm update ID --title --priority=1
-expected_result: "Exit code 2 that names the option without a value, no run of the handler and no write, for commands of packages and of pm itself"
+resolution: "The typed line is judged once by the command that runs: an option with a required value followed by an option of the line, help, or a declared flag of the package is refused with exit code 2 before extensions, migrations and handlers"
+expected_result: "A package command, importer or exporter and a command of pm refuse the call, name both options and write nothing; attached values, negative numbers and undeclared words stay values"
+actual_result: "Specs cover package commands, importers, exporters, shared options of nested commands, native commands and the annotation commands, each with a log that shows that no handler ran; four reviews, two rare cases left with the reason"
 affected_version: 2027.1.1
 component: cli-options
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
@@ -40,9 +42,23 @@ files[10]{path,scope}:
   tests/unit/cli/runtime/option-spelling-conflicts.spec.ts,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts tests/unit/cli/runtime/option-spelling-conflicts.spec.ts,project,240,"harness:claude-code","2027-01-01T13:56:15.388Z",local_mutation,fix/missing-option-values-safe-previews
+test_runs[1]:
+  - run_id: test-local-myd4fsiy-ah92u0
+    kind: test
+    status: passed
+    started_at: "2027-01-01T15:01:31.456Z"
+    finished_at: "2027-01-01T15:02:05.098Z"
+    recorded_at: "2027-01-01T15:02:05.098Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts tests/unit/cli/runtime/option-spelling-conflicts.spec.ts,schema,schema,source,local_source_ref
 docs[2]{path,scope}:
   docs/COMMANDS.md,project
   docs/EXTENSION_AUTHOR_CONTRACTS.md,project
+close_reason: An option without its value is refused instead of taking the next option as the value
 escape_class: production_defect
 gate_evidence:
   disposition: gate_added
