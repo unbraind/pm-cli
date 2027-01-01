@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- GH-1966: an output budget renders a large result again and again, so a read that takes 1.7 s takes 6.7 s ([pm-gh1966](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1966.toon))
 - A preview of a batch needs write permission in the tracker it only reads, and leaves its copy in the temp folder ([pm-preview-read-only-tracker](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-preview-read-only-tracker.toon))
 - A preview of config, of telemetry and of the graph index beside the options is dropped, and the command changes what it was asked to preview ([pm-preview-outside-tracker](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-preview-outside-tracker.toon))
 - GH-1964: a linked command with several runs of Node's test runner fails as an empty run when the title of a test looks like a script path ([pm-gh1964](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1964.toon))
