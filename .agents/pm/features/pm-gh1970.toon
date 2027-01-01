@@ -2,22 +2,26 @@ id: pm-gh1970
 title: "GH-1970: let packages verify the histories of many items with the receipts of the strict check"
 description: "Reported in GH-1970: a package that verifies the histories of many items has only readHistorySnapshot and verifyHistoryEntries, which replay every stream in full, and cannot use the receipts a strict check of pm keeps since pm-strict-history-receipts. 17 published packages call verifyHistoryEntries. 600 items take 13 CPU seconds and pm standup --dry-run over all items 50, against about 2 seconds for a repeated scan of validate."
 type: Feature
-status: in_progress
+status: closed
 priority: 2
 tags[5]: "area:history",extensions,"gh:1970",performance,sdk
 created_at: "2027-01-01T19:46:04.168Z"
-updated_at: "2027-01-01T22:14:04.833Z"
-assignee: "harness:claude-code"
-claim_principal: "harness:claude-code#eced0538c3c1d1f6c26d9906"
+updated_at: "2027-01-01T22:59:01.734Z"
+closed_at: "2027-01-01T22:59:00.947Z"
+completed_at: "2027-01-01T22:59:00.947Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "A second call for an unchanged tracker with 3,700 items takes about as long as the repeated scan of validate; the verdict for each stream is the one of verifyHistoryEntries with the current document, for intact, damaged, missing, compacted and restored streams; a missing stream is a finding and the call never creates it; an option keeps the call from writing receipts; the documentation of verifyHistoryEntries names the call for checks of many items"
 parent: pm-9rxu
 risk: medium
 confidence: high
+resolution: verifyItemHistories and PmClient.verifyItemHistories give for each item the verdict of verifyHistoryEntries and replay only what no earlier check verified
 expected_result: "A package asks once whether the histories of its items are intact, at the cost of a repeated validate"
+actual_result: "1.7 CPU seconds for 3,695 items instead of 50; equal verdicts for whole, compacted, restored, damaged, empty and missing histories; no missing history is created; cacheWrites: false stores nothing"
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-strict-history-receipts,discovered_from,"2027-01-01T19:46:04.168Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2027-01-01T22:58:29.014Z","harness:claude-code","verifyItemHistories(pmRoot, { ids }) and the method of PmClient. A repeated call for all 3,695 items takes 1.7 CPU seconds; readHistorySnapshot with verifyHistoryEntries in a loop takes 50. A spec compares the verdict with verifyHistoryEntries for whole, compacted, restored, damaged, shortened, empty and missing histories and for an edited item, with and without receipts. What the receipts do not prove is decided by verifyHistoryEntries itself, so the two cannot differ. A missing history is a finding and is never created. An item that is being written is waited for and then reported as item_busy, without losing the verdict about the others.\n"
 files[5]{path,scope}:
   src/core/history/drift-scan.ts,project
   src/core/history/read-between-writes.ts,project
@@ -26,7 +30,21 @@ files[5]{path,scope}:
   tests/unit/sdk/history/verify-item-histories.spec.ts,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/sdk/history/verify-item-histories.spec.ts,project,240,"harness:claude-code","2027-01-01T22:14:04.801Z",local_mutation,perf/sdk-read-costs
+test_runs[1]:
+  - run_id: test-local-mydlfnxh-xfkmru
+    kind: test
+    status: passed
+    started_at: "2027-01-01T22:57:34.060Z"
+    finished_at: "2027-01-01T22:57:52.613Z"
+    recorded_at: "2027-01-01T22:57:52.613Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/sdk/history/verify-item-histories.spec.ts,schema,schema,source,local_source_ref
 docs[2]{path,scope}:
   docs/CONTEXT_RECOVERY_PRIMITIVES.md,project
   docs/SDK.md,project
+close_reason: Many histories are verified with the receipts of the strict check
 body: ""
