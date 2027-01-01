@@ -82,7 +82,8 @@ import {
   normalizeDirectExtensionCommandOptions,
 } from "./extension/command-options.js";
 import { resolveDirectExtensionOptionPolicy } from "./extension/native-command-options.js";
-import { readPackageActionInput } from "./extension/action-operands.js";
+import { findOperandDeclaration, readPackageActionInput, refuseExtraOperands } from "./extension/action-operands.js";
+import { translateUnhandledHostFault } from "./environment/host-environment-errors.js";
 import {
   type ExtensionCommandOptions,
   type ExtensionCommandResult
@@ -950,7 +951,7 @@ export class PmClient {
 
   /** Run a call so that its warnings about the running pm reach the listener of this client. */
   private warned<Result>(call: () => Promise<Result>): Promise<Result> {
-    return this.onRuntimeWarning === undefined ? call() : runWithRuntimeWarnings(this.onRuntimeWarning, call);
+    return refusingHostFaults(this.onRuntimeWarning === undefined ? call() : runWithRuntimeWarnings(this.onRuntimeWarning, call));
   }
 
   private runTyped<Result>(
@@ -3295,10 +3296,13 @@ async function dispatchActiveExtensionAction(
   const policy = resolveDirectExtensionOptionPolicy(commandPath);
   // The last registration of a command is the one that runs and is published.
   const registration = active.registrations.commands.filter((entry) => normalizeCommandPath(entry.command) === commandPath).at(-1);
+  const operands = findOperandDeclaration(commandPath, active.commands.handlers, active.registrations.commands);
+  // A call names its operands as the action publishes them; how many it may give is stated as on the command line.
   const input = readPackageActionInput({
     action,
     command: commandPath,
     declared: registration?.arguments ?? [],
+    admitOperands: (given) => refuseExtraOperands(operands, given),
     isOption: (name) => isDirectOptionName(name, flags, policy),
     takesAnyOption: flags.length === 0,
     args,
@@ -3424,7 +3428,14 @@ function carryClientContext(args: PmActionInput, global: GlobalOptions): void {
 /** Execute one native or extension-contributed pm action in-process. */
 export async function runAction(args: PmActionInput): Promise<unknown> {
   // A host serves many calls, so each one remembers for itself which tracker it must leave unchanged.
-  return runWithTrackerProtection(() => runProtectedAction(args));
+  return refusingHostFaults(runWithTrackerProtection(() => runProtectedAction(args)));
+}
+
+/** Where a call leaves the SDK, a filesystem fault of the host becomes a refusal (pm-host-faults-at-the-boundary). */
+function refusingHostFaults<T>(call: Promise<T>): Promise<T> {
+  return call.catch((error: unknown) => {
+    throw translateUnhandledHostFault(error);
+  });
 }
 
 /** Resolve the tracker and the extensions of one action, and dispatch it. */

@@ -3005,6 +3005,7 @@ describe("extension loader", () => {
           "Ensure --source points to a readable file path.",
           "Use --dry-run before writing output.",
         ],
+        arguments_declared: true,
         arguments: [
           {
             name: "assetId",
@@ -3497,6 +3498,7 @@ describe("extension loader", () => {
         examples: ["pm jsonl import --file source.jsonl"],
         failure_hints: ["Verify the JSONL source path exists."],
         arguments: [{ name: "source", required: true, description: "Source file path." }],
+        arguments_declared: true,
         description: "Import JSONL records into pm items.",
         intent: "ingest external task records",
       },
@@ -3514,6 +3516,7 @@ describe("extension loader", () => {
             description: "Optional input or output file path.",
           },
         ],
+        arguments_declared: true,
         description: "Export items with the registered extension adapter.",
       },
     ]);

@@ -892,26 +892,6 @@ export function parseLooseCommandOptions(
   return options;
 }
 
-/** Returns the positional operands in `args`, skipping option tokens and the values they consume (`--flag value`, `--flag=value`, `-f value`, and boolean flags). Tokens after a bare `--` separator are all positional. Used to count genuinely unexpected positionals for extension commands that declare no arguments without miscounting leaked/undeclared option tokens as operands. */
-export function collectLoosePositionalArgs(args: string[]): string[] {
-  const positionals: string[] = [];
-  let index = 0;
-  while (index < args.length) {
-    if (args[index] === "--") {
-      positionals.push(...args.slice(index + 1));
-      break;
-    }
-    const parsed = parseLooseOptionToken(args, index);
-    if (parsed) {
-      index += Math.max(1, parsed.consumed);
-      continue;
-    }
-    positionals.push(args[index]);
-    index += 1;
-  }
-  return positionals;
-}
-
 /** Remove the tokens of declared flags (and the values they consume) from argv, leaving positional operands and undeclared tokens. */
 export function stripLooseCommandOptionTokens(
   args: string[],

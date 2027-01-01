@@ -207,9 +207,11 @@ describe("calendar command module", () => {
 
       const repeatedViews = context.runCli(["calendar", "agenda", "day", "--json"]);
       expect(repeatedViews.code).toBe(2);
-      expect(repeatedViews.stderr).toContain("Calendar accepts at most one positional view");
-      expect(repeatedViews.stderr).toContain("received: agenda, day");
-      expect(repeatedViews.stderr).toContain("pm calendar agenda");
+      // pm refuses what the command does not declare before its handler runs, with the hint of the package (pm-gh1958).
+      expect(JSON.parse(repeatedViews.stderr)).toMatchObject({
+        code: "too_many_arguments",
+        detail: "Too many arguments for extension command 'calendar': day. Usage: pm calendar [view] Use one view: agenda, day, week or month. A day other than today goes into --date.",
+      });
 
       const help = context.runCli(["calendar", "--help"]);
       expect(help.code).toBe(0);

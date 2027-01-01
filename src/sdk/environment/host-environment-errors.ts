@@ -5,6 +5,7 @@
 export {
   classifyHostEnvironmentFault,
   translateHostEnvironmentFault,
+  translateUnhandledHostFault,
   withHostEnvironmentBoundary,
   type HostEnvironmentBoundaryOptions,
   type HostEnvironmentFaultCodeOverrides,

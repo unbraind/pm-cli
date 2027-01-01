@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- An unwritable tracker folder ends in an unknown error that shows the local path and blocks the release ([pm-host-faults-at-the-boundary](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-host-faults-at-the-boundary.toon))
+- GH-1960: a linked test whose name filter matches no test passes, because Node reports the file as one passed test ([pm-gh1960](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1960.toon))
+- A package command that returns an exit_code above 7 ends with exit 0 ([pm-declared-exit-codes](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-declared-exit-codes.toon))
+- GH-1958: extra positional arguments of an extension command reach its handler, and are refused only after it ran and failed ([pm-gh1958](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1958.toon))
+- GH-1957: an extension command handler that throws a plain Error runs twice on the command line ([pm-gh1957](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1957.toon))
+
 ## 2027.1.1 - 2027-01-01
 
 ### Fixed

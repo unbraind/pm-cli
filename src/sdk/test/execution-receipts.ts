@@ -5,6 +5,7 @@
  * Explicit empty summaries remain authoritative; positive receipts retain the
  * output stream that supplied evidence for a filtered linked-test selection.
  */
+import path from "node:path";
 import { renderPmCommand } from "../command-line.js";
 
 const EMPTY_LINKED_TEST_RUN_PATTERNS: Array<{ code: string; regex: RegExp }> = [
@@ -53,6 +54,183 @@ const POSITIVE_LINKED_TEST_RUN_PATTERNS = [
   },
 ];
 
+/** Runner summary that proves an execution, and how many tests a name filter of Node's runner selected. */
+export interface LinkedTestExecutionReceipt {
+  /** Summary that was recognized. */
+  code: string;
+  /** Stream that held it. */
+  stream: "stdout" | "stderr";
+  /** Tests that ran under `--test-name-pattern`: neither the files the runner lists because nothing in them matched, nor skipped tests. */
+  executed_tests?: number;
+}
+
+const NAME_PATTERN_OPTION = "--test-name-pattern";
+const SCRIPT_PATH = /\.[cm]?[jt]sx?$/u;
+
+/** Node options that take the next word as their value, which is then no test file. */
+const NODE_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "--test-coverage-exclude", "--test-coverage-include", "--test-global-setup", "--test-reporter", "--test-reporter-destination", "--test-skip-pattern"]);
+
+/** How the files are named that Node's runner looks for itself. */
+const DISCOVERED_TEST_FILE = /(?:^|\/)(?:test\/(?:.*\/)?[^/]+|test|test-[^/]+|[^/]+[._-]test)\.[cm]?[jt]s$/u;
+
+/** How the files of a glob are named beyond that. */
+const SPEC_FILE = /[._-](?:test|spec)\.[cm]?[jt]sx?$/u;
+
+/** The commands of a command line, each as its words without quotes: enough to read the arguments of a runner, never to run anything. */
+function splitCommandWords(command: string): string[][] {
+  const commands: string[][] = [[]];
+  for (const [token] of command.matchAll(/(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\;&|])+|[;&|\n]+/gsu)) {
+    if (/^[;&|\n]/u.test(token)) commands.push([]);
+    else commands.at(-1)!.push(token.replace(/"((?:\\.|[^"\\])*)"|'([^']*)'|\\(.)/gsu, (_match, double?: string, single?: string, escaped?: string) => double?.replace(/\\(["\\$`])/gu, "$1") ?? single ?? String(escaped)));
+  }
+  return commands;
+}
+
+/**
+ * A name pattern as Node reads it: `/source/flags`, or the source alone. None for one Node refuses. A word the
+ * shell fills in first says nothing about a name, so it is taken to match each.
+ */
+function readNamePattern(source: string): RegExp[] {
+  if (/`|\$[\w{(]|%\w+%/u.test(source)) return [/(?:)/u];
+  const literal = /^\/(.*)\/([a-z]*)$/su.exec(source);
+  try {
+    // A global or sticky pattern remembers where it matched last, which would skip every second name.
+    return [literal ? new RegExp(literal[1]!, literal[2]!.replace(/[gy]/gu, "")) : new RegExp(source)];
+  } catch {
+    return [];
+  }
+}
+
+/** One run of Node's runner with a name filter. */
+interface NameFilteredRun {
+  /** Name patterns. */
+  patterns: RegExp[];
+  /** Scripts it names, and words the shell or the runner expands to some. */
+  files: string[];
+}
+
+/** The runs of Node's runner in a command. */
+interface NodeTestRuns {
+  /** Those with a name filter. */
+  filtered: NameFilteredRun[];
+  /** Whether another one has none, whose tests the report does not tell apart. */
+  isMixed: boolean;
+}
+
+/** Whether the shell or the runner replaces a word by the files that fit it. */
+const isExpanded = (word: string): boolean => /[*?{[$]/u.test(word);
+
+/** Whether a word can name test files. */
+const namesFile = (word: string): boolean => !word.startsWith("-") && (SCRIPT_PATH.test(word) || isExpanded(word));
+
+/** Read the runs of a command, one a shell runs for it (`sh -c '…'`) included. */
+function readNodeTestRuns(command: string): NodeTestRuns {
+  const runs: NodeTestRuns = { filtered: [], isMixed: false };
+  for (const words of splitCommandWords(command)) {
+    const run: NameFilteredRun = { patterns: [], files: [] };
+    let previous = "";
+    for (const word of words) {
+      if (previous === NAME_PATTERN_OPTION) run.patterns.push(...readNamePattern(word));
+      else if (word.startsWith(`${NAME_PATTERN_OPTION}=`)) run.patterns.push(...readNamePattern(word.slice(NAME_PATTERN_OPTION.length + 1)));
+      else if (/\s/u.test(word) && word.includes(NAME_PATTERN_OPTION)) {
+        const nested = readNodeTestRuns(word);
+        runs.filtered.push(...nested.filtered);
+        runs.isMixed ||= nested.isMixed;
+      } else if (!NODE_VALUE_OPTIONS.has(previous) && namesFile(word)) run.files.push(word);
+      previous = word;
+    }
+    if (run.patterns.length > 0) runs.filtered.push(run);
+    else runs.isMixed ||= words.includes("--test");
+  }
+  return runs;
+}
+
+/** One of the two reports of Node's runner that give a summary. */
+interface NodeReport {
+  /** Mark in front of each line of the summary. */
+  mark: string;
+  /** Names of the passed entries without children on the top level. */
+  readLeafEntries: (output: string) => string[];
+}
+
+const NODE_REPORTS: readonly NodeReport[] = [
+  {
+    mark: "ℹ",
+    readLeafEntries: (output) => {
+      const parents = new Set(Array.from(output.matchAll(/^▶ (.+?)(?: \(\d[\d.]*ms\))?\r?$/gmu), (match) => match[1]!));
+      // A file can leave its last line open, and the runner goes on behind it. Entries below a parent are indented.
+      return Array.from(output.matchAll(/^(?:(?!✔)\S.*?)?✔ (.+) \(\d[\d.]*ms\)\r?$/gmu), (match) => match[1]!).filter((name) => !parents.has(name));
+    },
+  },
+  {
+    mark: "#",
+    // A child stands between the two lines of its parent, so that they follow each other only for a leaf.
+    readLeafEntries: (output) => Array.from(output.matchAll(/^# Subtest: (.+)\r?\nok \d+ - (.+)\r?$/gmu)).filter((match) => match[1] === match[2]).map((match) => match[1]!.replace(/\\([#\\])/gu, "$1")),
+  },
+];
+
+/** Add up a number of the summary over every run in the output; undefined when no run states it. */
+function sumSummary(output: string, mark: string, label: string): number | undefined {
+  const counts = Array.from(output.matchAll(new RegExp(`^\\s*${mark}\\s*${label}\\s+(\\d+)\\s*$`, "gmu")), (match) => Number(match[1]));
+  return counts.length === 0 ? undefined : counts.reduce((sum, count) => sum + count, 0);
+}
+
+const comparablePath = (value: string): string => path.posix.normalize(value.replaceAll("\\", "/"));
+
+/**
+ * Whether the runner ran a path as a test file: the command names it, or the command leaves the
+ * search to the shell or the runner and the path is named like a test file. A command that names
+ * each of its files ran no other, so any other script path is the name of a test.
+ */
+function isRunnerFile(name: string, files: readonly string[]): boolean {
+  const target = comparablePath(name);
+  if (files.some((file) => comparablePath(file) === target)) return true;
+  if (files.length === 0) return DISCOVERED_TEST_FILE.test(target);
+  return files.some(isExpanded) && (DISCOVERED_TEST_FILE.test(target) || SPEC_FILE.test(target));
+}
+
+/** Tests a name filter selected, and those of them that ran. */
+export interface NameFilteredTestCount {
+  /** Tests the filter matched. */
+  selected: number;
+  /** Selected tests that were not skipped. */
+  executed: number;
+}
+
+/**
+ * Count the tests Node's runner selected under a name filter (pm-gh1960). For a file in
+ * which nothing matched it reports the file itself as one passed test. An entry is such a
+ * file when it is a script path and either the runner ran that path, or the filter does
+ * not match it, which a selected test always does. Undefined without a name pattern or a
+ * summary of Node. Where the command also runs tests without a filter, only a report
+ * without any test tells something, since its runs are not told apart.
+ */
+export function countNameFilteredNodeTests(command: string, output: string): NameFilteredTestCount | undefined {
+  const { filtered, isMixed } = readNodeTestRuns(command);
+  if (filtered.length === 0) return undefined;
+  const isUnmatchedFile = (name: string): boolean => SCRIPT_PATH.test(name) && (filtered.some(({ files }) => isRunnerFile(name, files)) || !filtered.some(({ patterns }) => patterns.some((pattern) => pattern.test(name))));
+  const counts = NODE_REPORTS.flatMap(({ mark, readLeafEntries }): NameFilteredTestCount[] => {
+    const total = sumSummary(output, mark, "tests");
+    if (total === undefined) return [];
+    const entries = readLeafEntries(output);
+    const unmatched = entries.filter(isUnmatchedFile);
+    // A test can print lines of a runner it started itself. One that ran is never taken for none.
+    const selected = Math.max(entries.length > unmatched.length ? 1 : 0, total - unmatched.length);
+    return [{ selected, executed: Math.max(0, selected - (sumSummary(output, mark, "skipped") ?? 0)) }];
+  });
+  // Two reporters give one run twice, while several runs can each have a report of their own.
+  const count = filtered.length > 1
+    ? counts.reduce<NameFilteredTestCount | undefined>((sum, { selected, executed }) => ({ selected: selected + (sum?.selected ?? 0), executed: executed + (sum?.executed ?? 0) }), undefined)
+    : counts.sort((left, right) => right.selected - left.selected)[0];
+  return isMixed && count?.selected !== 0 ? undefined : count;
+}
+
+/** The receipt of a name-filtered run with the number of tests that ran, and whether the filter selected none. */
+export function countNameFilteredReceipt(receipt: LinkedTestExecutionReceipt | undefined, command: string, output: string): { receipt: LinkedTestExecutionReceipt | undefined; isEmpty: boolean } {
+  const count = receipt && countNameFilteredNodeTests(command, output);
+  return receipt && count ? { receipt: { ...receipt, executed_tests: count.executed }, isEmpty: count.selected === 0 } : { receipt, isEmpty: false };
+}
+
 /** Detect explicit empty-run summaries even when another output line reports a positive count. */
 export function detectEmptyLinkedTestRun(
   stdout: string,
@@ -71,7 +249,7 @@ export function detectEmptyLinkedTestRun(
 export function findLinkedTestExecutionReceipt(
   stdout: string,
   stderr: string,
-): { code: string; stream: "stdout" | "stderr" } | undefined {
+): LinkedTestExecutionReceipt | undefined {
   for (const [stream, output] of [
     ["stdout", stdout],
     ["stderr", stderr],

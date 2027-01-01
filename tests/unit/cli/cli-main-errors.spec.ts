@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { buildCanonicalExtensionAliases } from "../../../src/sdk/extension/action-operands.js";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -64,7 +65,6 @@ import {
   applyDynamicExtensionArguments,
   applyDynamicExtensionFlagOptions,
   buildResidualDynamicExtensionFlagHelp,
-  buildCanonicalExtensionAliases,
   extensionFlagTakesValueForInvocation,
   findDeclaredExtensionFlag,
   findInvokedExtensionCommand,
@@ -1905,6 +1905,7 @@ describe("CLI main bootstrap helper coverage", () => {
     const descriptor = {
       command: "tools export",
       action: "tools-export",
+      arguments_declared: true as const,
       arguments: [{ name: "target", required: true, variadic: false }],
       flags: [{ long: "--format", value_type: "string" }],
       examples: [],
@@ -3341,6 +3342,7 @@ export default {
         command: "demo import",
         action: "demo-import",
         arguments: args,
+        arguments_declared: true,
         flags: [],
         examples: [],
         failure_hints: ["Use --folder <path>."],
@@ -3368,6 +3370,7 @@ export default {
               {
                 ...importerDescriptor([]),
                 arguments: undefined as unknown as ExtensionCommandHelpDescriptor["arguments"],
+                arguments_declared: undefined,
                 failure_hints: undefined as unknown as string[],
               },
             ],
@@ -3402,6 +3405,8 @@ export default {
                 ...importerDescriptor([]),
                 command: "demo run",
                 action: "demo-run",
+                // Nothing states its arguments, as an importer always does, so its handler gets what is typed.
+                arguments_declared: undefined,
               },
             ],
           ]),

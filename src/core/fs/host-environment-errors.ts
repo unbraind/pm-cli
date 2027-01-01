@@ -126,6 +126,8 @@ export interface HostEnvironmentBoundaryOptions {
   nextSteps?: readonly string[];
   /** Copyable retry command when one is safe. */
   suggestedRetry?: string;
+  /** Where it happened, as a phrase without a path, such as "in the history folder of the tracker". */
+  location?: string;
 }
 
 /** Return a declared host errno only when it represents recoverable environment state. */
@@ -166,7 +168,7 @@ export function translateHostEnvironmentFault(
   }
   const fault = HOST_ENVIRONMENT_FAULTS.get(errno)!;
   return new PmCliError(
-    `Host filesystem operation ${operation} ${fault.summary}.`,
+    `Host filesystem operation ${operation} ${options.location === undefined ? "" : `${options.location} `}${fault.summary}.`,
     EXIT_CODE.GENERIC_FAILURE,
     {
       code:
@@ -183,6 +185,48 @@ export function translateHostEnvironmentFault(
         : {}),
     },
   );
+}
+
+/** System calls behind Node's filesystem functions. A process or a socket that was refused is no fault of a file. */
+const FILESYSTEM_CALLS: ReadonlySet<string> = new Set([
+  "access", "chdir", "chmod", "chown", "close", "copyfile", "cp", "fchmod", "fdatasync", "fstat", "fsync", "ftruncate", "futime", "lchown", "link", "lstat", "lutime", "mkdir", "mkdtemp", "open",
+  "opendir", "read", "readlink", "realpath", "rename", "rm", "rmdir", "scandir", "stat", "statfs", "symlink", "truncate", "unlink", "utime", "write",
+]);
+
+/** Parts of a tracker a refusal names. Any other folder holds items, and its name can be a word of the project. */
+const TRACKER_PARTS: ReadonlyMap<string, string> = new Map([
+  ["settings.json", "in the settings file"],
+  ...["extensions", "history", "locks", "runtime", "schema", "search", "transactions"].map((folder) => [folder, `in the ${folder} folder`] as const),
+]);
+
+/** Name the part of a tracker a path lies in, without the path itself; undefined outside of a tracker. */
+function describeTrackerPart(target: unknown): string | undefined {
+  const inside = typeof target === "string" ? /^(?:.*[\\/])?\.agents[\\/]pm(?:$|[\\/]([^\\/]*))/su.exec(target) : null;
+  return inside === null ? undefined : `${TRACKER_PARTS.get(inside[1] ?? "") ?? "in a folder"} of the tracker`;
+}
+
+/**
+ * Whether a thrown value is a filesystem fault of the host as Node raised it, such as a full disk or a folder of
+ * another user. One with an exit code was judged by who threw it: a refusal of pm, or a package that chose the code.
+ */
+export function isRawHostFilesystemFault(error: unknown): error is NodeJS.ErrnoException {
+  return classifyHostEnvironmentFault(error) !== null && !Number.isFinite((error as { exitCode?: unknown }).exitCode) && FILESYSTEM_CALLS.has(String((error as NodeJS.ErrnoException).syscall));
+}
+
+/**
+ * The declared refusal for a filesystem fault that nothing on its way has judged
+ * (pm-host-faults-at-the-boundary). It belongs where a call leaves pm: the code inside
+ * tells a failed read from an answer by the raw error, which stays the `cause`. Any other
+ * value comes back as it is, because it is a defect or already a refusal.
+ */
+export function translateUnhandledHostFault(error: unknown): unknown {
+  if (!isRawHostFilesystemFault(error)) return error;
+  const permission = HOST_ENVIRONMENT_FAULTS.get(classifyHostEnvironmentFault(error)!)!.category === "permission";
+  const refusal = translateHostEnvironmentFault(error, String(error.syscall), {
+    location: describeTrackerPart(error.path),
+    nextSteps: permission ? ["Look for files of another user there: a command that ran as root or in a container leaves files this user cannot change."] : [],
+  })!;
+  return Object.defineProperty(refusal, "cause", { value: error, configurable: true, writable: true });
 }
 
 /** Run one SDK filesystem stage and translate only declared host faults. */

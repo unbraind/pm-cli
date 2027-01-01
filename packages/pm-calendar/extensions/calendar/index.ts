@@ -233,6 +233,7 @@ function calendarCommand(name: "calendar" | "cal"): CommandDefinition {
         description: "Calendar view: agenda|day|week|month.",
       },
     ],
+    failure_hints: ["Use one view: agenda, day, week or month. A day other than today goes into --date."],
     flags: [...calendarFlags],
     run: async (context) => {
       // Extension flags are parsed loosely, so context.args still contains flag

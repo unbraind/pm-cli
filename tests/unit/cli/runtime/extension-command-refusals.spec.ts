@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { resolveExtensionCommandRefusalListing } from "../../../../src/cli/runtime/invocation-options.js";
+import { findOperandDeclaration, readPackageActionInput, refuseExtraOperands, type OperandDeclaration } from "../../../../src/sdk/extension/action-operands.js";
 import { _testOnly } from "../../../../src/cli/main.js";
 import { validateLooseCommandOptionsWithFlagDefinitions } from "../../../../src/sdk/extension/command-options.js";
 import { PmCliError } from "../../../../src/sdk/runtime-primitives.js";
@@ -62,5 +63,65 @@ describe("pm-4of199 extension command option refusals", () => {
     const error = caught(() => _testOnly.validateDynamicExtensionCommandInvocation(descriptor, [], { bogus: true }, DECLARED));
     expect(error.message).toContain("--output-limit");
     expect(error.message).not.toContain("--no-extensions");
+  });
+});
+
+describe("pm-gh1958 operands of a package command", () => {
+  const declaration = (names: string[], extra: Partial<OperandDeclaration> = {}): OperandDeclaration => ({ command: "demo run", arguments: names.map((name) => ({ name })), arguments_declared: true, ...extra });
+
+  it("names the extra operands, the limit and the usage", () => {
+    expect(caught(() => refuseExtraOperands(declaration([]), ["a b"]))).toMatchObject({
+      message: "Too many arguments for extension command 'demo run': a b. Usage: pm demo run",
+      exitCode: 2,
+      context: { code: "too_many_arguments", required: "Leave the arguments out; this command takes none.", nextSteps: ["Run pm demo run --help for its arguments and options."] },
+    });
+    expect(caught(() => refuseExtraOperands(declaration(["from"]), ["a", "b"])).context?.required).toBe("Give at most 1 argument, and quote a value that holds spaces.");
+    expect(caught(() => refuseExtraOperands(declaration(["from", "to"], { failure_hints: ["Name two items."] }), ["a", "b", "c", "d"]))).toMatchObject({
+      message: "Too many arguments for extension command 'demo run': c d. Usage: pm demo run [from] [to] Name two items.",
+      context: { required: "Give at most 2 arguments, and quote a value that holds spaces." },
+    });
+  });
+
+  it.each([
+    ["a number below zero", ["a", "-30"], "-30"],
+    ["a fraction below zero", ["a", "-.5"], "-.5"],
+    ["a lone dash", ["a", "-"], "-"],
+    ["what stands behind a terminator", ["a", "--", "--depth"], "--depth"],
+    ["what stands behind a terminator after an option", ["--color", "blue", "--", "a", "-b"], "-b"],
+    ["what stands in front of an option", ["a", "b", "--depth", "2"], "b"],
+  ])("counts %s", (_kind, args, extra) => {
+    expect(caught(() => refuseExtraOperands(declaration(["from"]), args)).message).toContain(`'demo run': ${extra}. Usage`);
+  });
+
+  it("admits what fits, what an unknown option can own, and everything without a declaration", () => {
+    for (const [stated, args] of [
+      [undefined, ["a", "b"]],
+      [declaration([], { arguments_declared: undefined }), ["a"]],
+      [declaration(["from"]), ["a", " ", ""]],
+      [declaration(["from"]), [" ", "a"]],
+      [declaration([]), ["--input", "-"]],
+      [declaration([]), ["--names", "Ada", "Bill"]],
+      [declaration(["from"]), ["--color", "blue", "--", "-draft"]],
+      [{ ...declaration([]), arguments: [{ name: "ids", variadic: true }] }, ["a", "b"]],
+    ] as const) expect(() => refuseExtraOperands(stated, args)).not.toThrow();
+  });
+
+  it("finds the declaration of the handler that runs", () => {
+    const stated = (command: string, name: string, operands: string[]) => ({ command, name, layer: "project", action: command, examples: [], failure_hints: [], arguments: operands.map((operand) => ({ name: operand })) }) as Parameters<typeof findOperandDeclaration>[2][number];
+    const definitions = [stated("table export", "a", ["ids"]), stated("table-export export", "a", ["file"]), stated("table-export export", "b", ["report"])];
+    const names = (handlers: typeof definitions, command = "table-export export") => findOperandDeclaration(command, handlers, definitions)?.arguments.map(({ name }) => name);
+    // The flattened name of package a stands for its `table export`, but package b replaced that handler.
+    expect(names(definitions.slice(0, 2))).toEqual(["ids"]);
+    expect(names(definitions)).toEqual(["report"]);
+    expect(names([], "table export")).toEqual(["ids"]);
+    expect(names(definitions, "other")).toBeUndefined();
+  });
+
+  it("drops the holes of a sparse list before it is judged", () => {
+    const given: string[][] = [];
+    const args = new Array<string>(2);
+    args[1] = "week";
+    const input = readPackageActionInput({ action: "calendar", command: "calendar", declared: [], admitOperands: (list) => given.push([...list]), isOption: () => false, takesAnyOption: false, args: { args }, options: {} });
+    expect([given, input.operands]).toEqual([[["week"]], ["week"]]);
   });
 });

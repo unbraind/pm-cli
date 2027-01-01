@@ -1359,6 +1359,7 @@ export {
   runLinkedTests,
   runTest,
   summarizeContextPreflight,
+  type LinkedTestExecutionReceipt,
   type LinkedTestFailureCategory,
   type LinkedTestCommandSafetyClassification,
   type TestCommandOptions,
@@ -1492,6 +1493,8 @@ export {
   type DirectExtensionOptionPolicy,
   type LooseCommandFlagDefinition,
 } from "./extension/command-options.js";
+// pm-gh1958: the operand check the same dispatchers share.
+export { refuseExtraOperands, type OperandDeclaration } from "./extension/action-operands.js";
 
 // Types named by this entrypoint's exported function signatures, so consumers can import them (pm-gh1667).
 export type { CheckpointRestoreFn, CheckpointRollbackResult, LoadedMutationCheckpoint } from "../core/checkpoint/mutation-checkpoint.js";

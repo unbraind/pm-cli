@@ -1049,6 +1049,25 @@
         "max_escape_rate": 0,
         "max_false_positive_rate": 0.05
       }
+    },
+    {
+      "id": "package-command-dispatch",
+      "version": 1,
+      "title": "A rule for package commands holds in one of two dispatch paths only, so a handler runs twice, gets arguments it did not declare, or its exit code is lost",
+      "owner_item_id": "pm-gh1957",
+      "escape_class": "production_defect",
+      "triggers": {
+        "file_patterns": ["src/cli/main.ts", "src/cli/runtime/invocation-options.ts", "src/core/extensions/extension-hook-runtime.ts", "src/sdk/extension/action-operands.ts"],
+        "item_ids": ["pm-declared-exit-codes", "pm-gh1957", "pm-gh1958", "pm-nt1y", "pm-ye9v2t"],
+        "tags": ["extensions"]
+      },
+      "checks": {
+        "local": ["node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts"],
+        "hosted": ["CI / Gates (coverage)"]
+      },
+      "negative_control": {"item_ids": ["pm-gh1957"]},
+      "historical_item_ids": ["pm-declared-exit-codes", "pm-gh1957", "pm-gh1958", "pm-nt1y", "pm-ye9v2t"],
+      "budget": {"max_escape_rate": 0, "max_false_positive_rate": 0.05}
     }
   ]
 }

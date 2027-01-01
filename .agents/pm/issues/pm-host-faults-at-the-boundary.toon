@@ -1,0 +1,78 @@
+id: pm-host-faults-at-the-boundary
+title: An unwritable tracker folder ends in an unknown error that shows the local path and blocks the release
+description: "The release of 2027-01-01 was blocked by one Sentry event, PM-CLI-4H: pm create of 2026.12.30 could not open a new history stream in a folder its process may not write to. Reproduced on the build of main with the history folder and with an item folder that are read-only: the command ends with unknown_error, prints the raw Node message with the local path, tells nothing about the cause, and is captured as a defect. A call through PmClient or MCP throws the raw error. No half-written item is left. Every other filesystem call that is not wrapped by hand behaves the same, which is what the parent describes."
+type: Issue
+status: closed
+priority: 1
+tags[5]: "area:cli","area:observability","area:sdk","area:storage",error-taxonomy
+created_at: "2027-01-01T06:39:32.869Z"
+updated_at: "2027-01-01T08:00:38.080Z"
+closed_at: "2027-01-01T07:41:14.733Z"
+completed_at: "2027-01-01T07:41:14.733Z"
+author: "harness:claude-code"
+estimated_minutes: 120
+acceptance_criteria: "A filesystem fault of the host that nothing inside pm has judged becomes host_environment_permission_fault, host_environment_capacity_fault or host_environment_resource_fault where the call leaves pm: on the command line, in PmClient and runAction, and over MCP; The refusal names the part of the tracker and the likely cause and holds no local path; the raw error stays available as its cause; Code inside pm still sees the raw error, and an error that is no filesystem fault of the host stays a defect that Sentry captures; Such a fault inside the handler of a package is not captured as a defect of pm either"
+parent: pm-3lhth4
+risk: low
+confidence: high
+severity: high
+repro_steps: Remove the write permission of .agents/pm/history and run pm create Task Title --json
+resolution: "The command line, PmClient, runAction and the MCP answers translate a raw filesystem fault that nothing inside pm has judged. The refusal names the part of the tracker and the likely cause, the raw error stays its cause, and Sentry captures none"
+expected_result: host_environment_permission_fault without a path
+actual_result: "The spec drives each transport against folders and files without permission, and no half-written item is left"
+affected_version: 2026.12.31
+component: storage
+comments[1]{created_at,author,text}:
+  "2027-01-01T07:23:41.336Z","harness:claude-code","Scope of the boundary after the review: an error with an exit code was judged by who threw it and stays as it is. A fault inside the handler of a package stays the failure of that command, with the name of the package and its own message, because that tells more; it is not captured as a defect. The `recovery` of a refusal repeats what the caller typed, a tracker path included, as every refusal does. Calls of PmClient that run no action pass the same boundary.\n"
+files[10]{path,scope}:
+  src/cli/main.ts,project
+  src/core/fs/host-environment-errors.ts,project
+  src/core/sentry/helpers.ts,project
+  src/core/shared/constants.ts,project
+  src/sdk/environment/host-environment-errors.ts,project
+  src/sdk/item-transaction.ts,project
+  src/sdk/runtime.ts,project
+  tests/integration/sdk/host-faults-at-the-boundary.integration.spec.ts,project
+  tests/unit/core/sentry/sentry-control-flow.spec.ts,project
+  tests/unit/sdk/host-environment-errors.spec.ts,project
+tests[2]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/integration/sdk/host-faults-at-the-boundary.integration.spec.ts tests/unit/sdk/host-environment-errors.spec.ts,project,240,"harness:claude-code","2027-01-01T07:00:54.849Z",local_mutation,fix/one-run-handlers-executed-tests-host-faults
+  node scripts/run-tests.mjs test -- tests/unit/core/sentry/sentry-control-flow.spec.ts,project,240,"harness:claude-code","2027-01-01T07:59:59.479Z",local_mutation,fix/one-run-handlers-executed-tests-host-faults
+test_runs[2]:
+  - run_id: test-local-myconi6l-lth0va
+    kind: test
+    status: passed
+    started_at: "2027-01-01T07:39:40.886Z"
+    finished_at: "2027-01-01T07:40:11.085Z"
+    recorded_at: "2027-01-01T07:40:11.085Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/integration/sdk/host-faults-at-the-boundary.integration.spec.ts tests/unit/sdk/host-environment-errors.spec.ts,schema,schema,source,local_source_ref
+  - run_id: test-local-mycpdsxi-7vso3a
+    kind: test
+    status: passed
+    started_at: "2027-01-01T08:00:02.752Z"
+    finished_at: "2027-01-01T08:00:38.070Z"
+    recorded_at: "2027-01-01T08:00:38.070Z"
+    passed: 2
+    failed: 0
+    skipped: 0
+    linked_tests: 2
+    executions[2]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/integration/sdk/host-faults-at-the-boundary.integration.spec.ts tests/unit/sdk/host-environment-errors.spec.ts,schema,schema,source,local_source_ref
+      node scripts/run-tests.mjs test -- tests/unit/core/sentry/sentry-control-flow.spec.ts,schema,schema,source,local_source_ref
+docs[1]{path,scope}:
+  docs/SDK_RUNTIME_BOUNDARIES.md,project
+close_reason: A filesystem fault of the host leaves pm as a declared refusal on every transport
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-host-faults-at-the-boundary
+  gate_id: host-fault-boundary
+  negative_control: With 2026.12.31 a read-only history folder ends in unknown_error with the local path
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/integration/sdk/host-faults-at-the-boundary.integration.spec.ts
+  hosted_checks[1]: Gates (coverage)
+body: ""

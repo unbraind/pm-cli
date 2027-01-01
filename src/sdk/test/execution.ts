@@ -6,10 +6,12 @@
 import { readJsonPathValue, splitJsonPathSegments } from "./json-path.js";
 import { isItemRevisionConflict } from "../lifecycle/item-revision.js";
 import {
+  countNameFilteredReceipt,
   detectEmptyLinkedTestRun,
   findLinkedTestExecutionReceipt,
   renderLinkedTestRestoreCommand,
   resolveLinkedTestRestoreScope,
+  type LinkedTestExecutionReceipt,
   type LinkedTestRestoreScope,
 } from "./execution-receipts.js";
 import { seedLinkedTestWorkspaceSnapshot } from "./workspace-snapshot.js";
@@ -341,6 +343,7 @@ export interface TestCommandOptions {
   metricDiff?: string;
 }
 
+export type { LinkedTestExecutionReceipt } from "./execution-receipts.js";
 export type { LinkedTestFailureCategory } from "./run-phases.js";
 export { countFailureCategories } from "./run-phases.js";
 
@@ -361,7 +364,7 @@ export interface TestRunResult {
   /** The category a failed setup entry's execution was classified as before it became `setup_failed`. */
   setup_failure_cause?: LinkedTestFailureCategory;
   /** Recognized runner summary proving execution, including the stream that supplied it. */
-  execution_receipt?: { code: string; stream: "stdout" | "stderr" };
+  execution_receipt?: LinkedTestExecutionReceipt;
   /** Value that configures or reports execution context for this contract. */
   execution_context?: {
     requested_pm_context_mode: LinkedTestPmContextMode;
@@ -2821,6 +2824,10 @@ function buildLinkedTestPassedExecutionResult(params: {
       });
     }
   }
+  const counted = nameFiltered ? countNameFilteredReceipt(receipt, String(params.linkedTest.command), `${params.execution.stdout}\n${params.execution.stderr}`) : { receipt, isEmpty: false };
+  if (counted.isEmpty) {
+    return { ...buildLinkedTestEmptyRunResult({ ...params, emptyRunSignal: { code: "name_filter_matched_no_test" } }), execution_receipt: counted.receipt };
+  }
   const assertionFailures = evaluateLinkedTestAssertions(
     params.linkedTest,
     params.execution.stdout,
@@ -2838,7 +2845,7 @@ function buildLinkedTestPassedExecutionResult(params: {
     params.linkedTest,
     params.executionContext,
     params.execution,
-    receipt,
+    counted.receipt,
   );
 }
 

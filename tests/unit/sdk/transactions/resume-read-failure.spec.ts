@@ -165,10 +165,24 @@ describe("a batch that resumes while the history of an item cannot be read (pm-6
     });
   });
 
+  it("names the row of a preview that met a host fault, and keeps the raw error as the cause", async () => {
+    await withTempPmPath(async (context) => {
+      const client = new PmClient({ pmRoot: context.pmPath });
+      await client.create({ id: "alpha", title: "Alpha", type: "Task" });
+      const fault = Object.assign(new Error("EACCES"), { code: "EACCES", syscall: "unlink" });
+      disk.reading = (read) => { if (read === "pm-alpha") throw fault; };
+      await expect(client.previewItemMutations({ transactionId: "denied-preview", mutations: [rows[1]![2]] })).rejects.toMatchObject({
+        code: "host_environment_permission_fault", cause: fault, context: { transaction_operation: { index: 0, op: "update" } },
+      });
+    });
+  });
+
   it.each([["ENAMETOOLONG", "open"], ["EINVAL", "read"], ["ENOTDIR", "open"], ["EISDIR", "read"], ["ELOOP", "open"], ["EACCES", "unlink"]])("still fails with %s of %s, which is no read that can succeed later", async (code, syscall) => {
     await withStopped(rows[1]![2], "step_recorded", async ({ commit, journal }) => {
       disk.reading = (read) => { if (read === "pm-alpha") throw Object.assign(new Error(code), { code, syscall }); };
-      await expect(commit()).rejects.toMatchObject({ errors: [{ code }, expect.anything()] });
+      // A missing permission leaves the SDK as a refusal, which names the raw error as its cause (pm-host-faults-at-the-boundary).
+      const reported = code === "EACCES" ? { code: "host_environment_permission_fault", cause: { code, syscall } } : { code };
+      await expect(commit()).rejects.toMatchObject({ errors: [reported, expect.anything()] });
       expect(await journal()).toMatchObject({ status: "compensating" });
     });
   });

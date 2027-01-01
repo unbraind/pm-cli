@@ -37,6 +37,41 @@ semantically; `encodeToon` and the native codec option types are available from
 that subpath and `/sdk`. They use the host's pinned implementation, so a package
 does not need a separate TOON dependency or a private `dist/` import.
 
+## Operands, Runs and Exit Codes
+
+Tracked by [pm-gh1957](../.agents/pm/issues/pm-gh1957.toon),
+[pm-gh1958](../.agents/pm/issues/pm-gh1958.toon) and
+[pm-declared-exit-codes](../.agents/pm/issues/pm-declared-exit-codes.toon).
+
+A handler runs at most once per call, whatever it throws. An error with a numeric
+`exitCode` ends the process with that code, any other one with `1`, and the caller
+reads the message of that one run. Only a handler that overrides a core command
+differs: after an ordinary error the native command runs in its place.
+
+State the positional `arguments` of a command, and pm checks them before the handler
+runs, on the command line, in `PmClient.run`, over MCP and in the SDK test harness:
+
+| Declaration | `pm demo` | `pm demo a` | `pm demo a b` |
+| --- | --- | --- | --- |
+| `arguments: [{ name: "first", required: true }]` | refused | runs | refused |
+| `arguments: [{ name: "first" }, { name: "more", variadic: true }]` | runs | runs | runs |
+| `arguments: []` | runs | refused | refused |
+| no `arguments` | runs | runs | runs |
+
+An extra value is refused with `too_many_arguments` and exit code `2`; the message
+names it, the usage and your `failure_hints`. Without a declaration the handler gets
+everything in `context.args` and has to refuse what it does not expect, so declare
+`arguments: []` for a command that takes none. The check counts only what can be
+nothing but an operand: the values in front of the first option it does not know and
+those behind `--`, blank ones left out. What else stands behind such an option may belong
+to it, so it is handed over unjudged; a program puts options into `options`, not into `args`. The check applies to a
+handler that overrides a core command as well. Importers and exporters take one
+optional `file` unless they declare something else. A host that dispatches package
+commands itself applies the same rule with `refuseExtraOperands` of the SDK.
+
+A handler can also report a failure as its result. A returned `exit_code` from `1`
+through `255` becomes the exit code of the process, in text, JSON and quiet output.
+
 ## Telemetry Capture Level
 
 Every `pm` command records a telemetry event. Extension commands use the same telemetry pipeline as core commands and inherit `telemetry.capture_level` from the active settings.

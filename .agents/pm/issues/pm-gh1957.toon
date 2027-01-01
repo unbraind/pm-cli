@@ -1,0 +1,58 @@
+id: pm-gh1957
+title: "GH-1957: an extension command handler that throws a plain Error runs twice on the command line"
+description: "Reported in GH-1957 and reproduced on the build of main (2026.12.31): when the handler of an extension command, an importer or an exporter throws an error without a numeric exitCode, the command line runs it a second time and reports the second error. The wrapper around every command reads an ordinary error as a handler that declined the call and goes on to the native action, and for a command that only the extension provides that action dispatches the same handler again. Each effect before the error happens twice: a request, an appended file, a created item. The SDK and MCP run it once."
+type: Issue
+status: closed
+priority: 1
+tags[5]: "area:cli","area:sdk",data-loss,extensions,"gh:1957"
+created_at: "2027-01-01T06:32:52.507Z"
+updated_at: "2027-01-01T07:41:08.882Z"
+closed_at: "2027-01-01T07:41:08.834Z"
+completed_at: "2027-01-01T07:41:08.834Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "A handler that throws a plain Error, throws a value that is no error or rejects runs exactly once in text and JSON output, for commands, importers and exporters; The reported detail, code and exit code are those of that one run; A core command that an extension only overrides still falls back to its native action when the override fails; A spec counts the runs through the built command line"
+parent: pm-ugqx
+risk: medium
+confidence: high
+severity: high
+repro_steps: "Install an extension whose command appends a line to a file and throws new Error, run the command once and count the lines"
+resolution: "The wrapper throws the error of a failed handler of a package command at once. Only an override of a core command falls back to the native action, so no second dispatch is left that runs the same handler"
+expected_result: "One run, and the error of that run with its code and exit code"
+actual_result: "The spec counts one run for errors, rejections, thrown text, coded errors, imports and exports in text and JSON output"
+affected_version: 2026.12.31
+component: extensions
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-zwl7,related,"2027-01-01T06:32:52.507Z","harness:claude-code","cli:create:dep",detected
+files[3]{path,scope}:
+  config/defect-recurrence-policy.json,project
+  src/cli/main.ts,project
+  tests/integration/extensions/package-command-single-run.integration.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts,project,240,"harness:claude-code","2027-01-01T06:46:03.450Z",local_mutation,fix/one-run-handlers-executed-tests-host-faults
+test_runs[1]:
+  - run_id: test-local-mycon294-ksttmo
+    kind: test
+    status: passed
+    started_at: "2027-01-01T07:39:40.935Z"
+    finished_at: "2027-01-01T07:39:50.440Z"
+    recorded_at: "2027-01-01T07:39:50.440Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts,schema,schema,source,local_source_ref
+docs[2]{path,scope}:
+  docs/EXTENSION_AUTHOR_CONTRACTS.md,project
+  docs/SDK.md,project
+close_reason: "A package command, importer or exporter runs its handler once per call, whatever it throws"
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1957
+  gate_id: package-command-runs-once
+  negative_control: With 2026.12.31 a handler that throws new Error writes two lines for one call
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/integration/extensions/package-command-single-run.integration.spec.ts
+  hosted_checks[1]: Gates (coverage)
+body: ""

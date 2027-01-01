@@ -149,7 +149,6 @@ import {
   type ExtensionCommandHelpDescriptor,
   applyDynamicExtensionArguments,
   applyDynamicExtensionFlagOptions,
-  buildCanonicalExtensionAliases,
   buildDynamicExtensionCommandMetadataHelp,
   buildExtensionInheritedFlagHelp,
   isExtensionCreatedCommand,
@@ -168,9 +167,10 @@ import {
 import {
   type LooseCommandFlagDefinition,
   type LooseOptionRefusalListing,
-  collectLoosePositionalArgs,
   stripLooseCommandOptionTokens
 } from "../sdk/extension/command-options.js";
+import { buildCanonicalExtensionAliases, refuseExtraOperands } from "../sdk/extension/action-operands.js";
+import { translateUnhandledHostFault } from "../sdk/environment/host-environment-errors.js";
 import { loadExtensionRecoveryFailures,loadUnknownCommandRecoveryFailures } from "./extension-recovery.js";
 import {
   attachRichHelpText,
@@ -202,7 +202,7 @@ import {
 } from "./registration-helpers.js";
 import type { RuntimeExtensionActivationProbe } from "./runtime/activation.js";
 import { activationCommandMatchesProbe,buildBootstrapActivationProbe,buildRuntimeExtensionActivationScope,buildRuntimeExtensionFilterForProbe,collectActivationCommandCandidates,collectLeadingCommandArgs,collectParsedActivationCommandArgs,commandPathNeedsSearchExtensions,commandPathNeedsTemplateExtensions,discoveryNeedsActivationForProbe,extensionActivationCommands,extensionCapabilities,extensionNeedsActivationForProbe,extensionProvidesTemplatesRuntime,hasAnyCapability,hasGlobalExtensionContributions,matchesStaticExtensionCommand,probeUsesAnyFlag,resolveStaticExtensionActivationDecision } from "./runtime/activation.js";
-import { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,dynamicCommandArguments,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,readCliHandlerOptions,recordCliDispatchedHandler,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,validateDynamicExtensionCommandArgs,validateDynamicExtensionCommandInvocation } from "./runtime/invocation-options.js";
+import { captureCommandOptionTokens,refuseConflictingCommandOptionSpellings,resolveExtensionCommandRefusalListing,collectExtensionFlagDefinitionsForCommand,collectExtensionFlagDefinitionsForInvocation,copyReadOutputInvocationProvenance,extractCommandScopedOptions,forwardReadOutputIncludeModes,isImporterOrExporterCommandPath,cliDispatchHandlerOptions,readCliHandlerOptions,recordCliDispatchedHandler,recordCliHandlerReadOptions,recordCliReadOutputInvocationProvenance,requireDeclaredOperands,validateDynamicExtensionCommandInvocation } from "./runtime/invocation-options.js";
 import type { CoreCommandRegistrationSelection } from "./runtime/selection.js";
 import { LIST_QUERY_COMMAND_NAMES,enforceExplicitRetryForFlagTypos,invocationRequestsVersion,isStaticExtensionInventoryInvocation,resolveStructuredMutationPreviewInvocation,resolveCoreCommandRegistrationSelection,shouldAttachRichHelpTextForInvocation,shouldRegisterDynamicExtensionPaths,shouldRegisterRuntimeSchemaFlags } from "./runtime/selection.js";
 import { currentInvocationLegacyActionPath, recordInvocationLegacyAction, recordInvocationPromotions } from "./runtime/invocation-rewrites.js";
@@ -1194,6 +1194,7 @@ function maybePrintExtensionProfileWarnings(enabled: boolean | undefined, label:
   }
 }
 
+/** Refuse operands the handler of a package has no place for before it runs, also where it overrides a core command. */
 function validateDynamicInvocationArgs(params: {
   activeRegistrations: ReturnType<typeof getActiveExtensionRegistrations>;
   commandPath: string;
@@ -1201,14 +1202,11 @@ function validateDynamicInvocationArgs(params: {
   extensionFlagDefinitions: LooseCommandFlagDefinition[];
 }): void {
   const dynamicDescriptor = activeRuntimeExtensionCommandDescriptors.get(normalizeExtensionCommandPath(params.commandPath));
-  if (!dynamicDescriptor || !isImporterOrExporterCommandPath(params.activeRegistrations, params.commandPath)) {
-    return;
+  if (!dynamicDescriptor || !hasActiveCommandHandler(params.commandPath)) return;
+  refuseExtraOperands(dynamicDescriptor, params.commandArgs);
+  if (isImporterOrExporterCommandPath(params.activeRegistrations, params.commandPath)) {
+    requireDeclaredOperands(dynamicDescriptor, stripLooseCommandOptionTokens(params.commandArgs, params.extensionFlagDefinitions));
   }
-  const positionalArgs =
-    dynamicCommandArguments(dynamicDescriptor).length === 0
-      ? collectLoosePositionalArgs(params.commandArgs)
-      : stripLooseCommandOptionTokens(params.commandArgs, params.extensionFlagDefinitions);
-  validateDynamicExtensionCommandArgs(dynamicDescriptor, positionalArgs);
 }
 
 function syncCommanderActionArgs(actionCommand: Command, actionArgs: unknown[], commandArgs: string[]): void {
@@ -1311,11 +1309,7 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
         copyReadOutputInvocationProvenance(actionCommand, commandOptions);
         globalOptions = parserOverride.context.global;
         assertGuardedDispatchUnchanged(dispatchInput, { args: commandArgs, path: globalOptions.path }, commandOptions);
-        // Validate importer/exporter positionals on the real dispatch path:
-        // these short-circuit before the dynamic action that previously held the
-        // only arity validation, so excess positionals could reach handlers.
-        // Free-form `registerCommand` commands intentionally accept positionals
-        // via context.args, and core commands have no descriptor.
+        // Judged before the handler runs, so that a typing mistake changes nothing (pm-gh1958).
         validateDynamicInvocationArgs({
           activeRegistrations,
           commandPath,
@@ -1352,7 +1346,12 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
           sdk: buildExtensionCommandSdk(pmRoot, globalOptions, commandPath),
         });
         maybePrintExtensionProfileWarnings(globalOptions.profile, "command_handler_warnings", extensionCommandResult.warnings);
+        // A handler that failed has had its effects. Only a core command has a native action to fall back to: the
+        // action of a package command would run the same handler again (pm-gh1957).
+        if (Object.hasOwn(extensionCommandResult, "cause") && isExtensionCreatedCommand(actionCommand)) throw createExtensionCommandError(commandPath, extensionCommandResult);
         if (extensionCommandResult.handled) {
+          // Set here, because printing a result knows only the exit codes of pm itself (pm-declared-exit-codes).
+          if (extensionCommandResult.exitCode !== undefined) process.exitCode = extensionCommandResult.exitCode;
           setActiveCommandResult(extensionCommandResult.result);
           // The extension's handler produced this page: finalization reads that record rather than a registry
           // lookup by the read surface's normalized name, which misses a handler for list-open.
@@ -1370,8 +1369,8 @@ function wrapProgramActionsForExtensionHandlers(rootProgram: Command): void {
           return;
         }
 
-        // No extension handler took the call, or one failed with an ordinary error and declined it: the native
-        // action runs and reads its own declared view (CodeRabbit review of PR #1815). The invocation records that
+        // No extension handler took the call, or one over a core command failed with an ordinary error and declined
+        // it: the native action runs and reads its own declared view (CodeRabbit review of PR #1815). The invocation records that
         // the native handler runs, so its branch rules apply (a files discover override's apply becomes a
         // discovery write), and admission judges it again before the native action writes; finalization reads the
         // same identity (Codex review round 23).
@@ -1569,8 +1568,7 @@ async function registerDynamicExtensionCommandPaths(rootProgram: Command, invoca
         const scopedOptions = extractCommandScopedOptions(command, command.args.map(String), extensionFlagDefinitions, resolveCommandRefusalListing(command, commandPath, extensionFlagDefinitions));
         const result = await runRequiredExtensionCommand(command, scopedOptions, globalOptions, extensionFlagDefinitions);
         await invalidateSearchCachesForMutation(globalOptions, result);
-        // An extension-only command's page always comes from its extension handler, including where a first
-        // handler call declined and the wrapper fell back to this action (CodeRabbit review of PR #1869).
+        // An extension-only command's page always comes from its extension handler (CodeRabbit review of PR #1869).
         recordCliDispatchedHandler(scopedOptions, false);
         printResult(result, {
           ...globalOptions,
@@ -2261,7 +2259,8 @@ async function handleRunPmCliCommanderError(context: RunPmCliErrorContext): Prom
   await handleRunPmCliCommanderUsageError(context, code as string);
 }
 
-async function handleRunPmCliError(params: { error: unknown; invocationArgv: string[] }): Promise<void> {
+async function handleRunPmCliError(failure: { error: unknown; invocationArgv: string[] }): Promise<void> {
+  const params = { ...failure, error: translateUnhandledHostFault(failure.error) };
   const bootstrapGlobal = parseBootstrapGlobalOptions(params.invocationArgv);
   const bootstrapPmRoot = resolvePmRoot(process.cwd(), bootstrapGlobal.path);
   // Every refusal builder, and the telemetry taxonomy of an unknown command, derive from credential-free tokens (pm-nhauur).

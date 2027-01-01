@@ -54,6 +54,8 @@ export interface ExtensionCommandHelpDescriptor {
   failure_hints: string[];
   /** Value that configures or reports arguments for this contract. */
   arguments: ExtensionCommandArgumentHelpDescriptor[];
+  /** Whether the package states the arguments of the command, an empty list included. */
+  arguments_declared?: true;
   /** Value that configures or reports flags for this contract. */
   flags: FlagDefinition[];
   /** Minimum agent surface tier declared by the package. */
@@ -113,48 +115,6 @@ export function normalizeExtensionCommandPath(commandPath: string): string {
     .split(/\s+/)
     .filter((part) => part.length > 0)
     .join(" ");
-}
-
-/** Build verified flattened-alias mappings within one extension and layer. */
-export function buildCanonicalExtensionAliases(
-  handlers: ReadonlyArray<{
-    command: string;
-    layer: "project" | "global";
-    name: string;
-  }>,
-  definitions: ReadonlyArray<{
-    command: string;
-    layer: "project" | "global";
-    name: string;
-  }>,
-): Map<string, string> {
-  const aliases = new Map<string, string>();
-  for (const handler of handlers) {
-    const alias = normalizeExtensionCommandPath(handler.command);
-    for (const definition of definitions) {
-      if (
-        definition.layer !== handler.layer ||
-        definition.name !== handler.name
-      ) {
-        continue;
-      }
-      const canonical = normalizeExtensionCommandPath(definition.command);
-      const parts = canonical.split(" ");
-      const action = parts.at(-1);
-      const suffix = parts.slice(1).join(" ");
-      const expectedAlias = suffix
-        ? `${parts[0]}-${action} ${suffix}`
-        : `${parts[0]}-${action}`;
-      if (
-        action &&
-        alias === expectedAlias
-      ) {
-        aliases.set(alias, canonical);
-        break;
-      }
-    }
-  }
-  return aliases;
 }
 
 /** The extension command an invocation runs. */
@@ -414,6 +374,7 @@ function collectExtensionDefinitionsByCommand(
         definition.failure_hints,
       ),
       arguments: normalizeExtensionCommandArguments(definition.arguments),
+      ...(definition.arguments_declared === true ? { arguments_declared: true as const } : {}),
       flags: [],
       tier: definition.tier ?? "standard",
       family: definition.family ?? "extensions",

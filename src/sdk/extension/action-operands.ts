@@ -8,7 +8,7 @@
 import { renderPmCommand } from "../../core/shared/command-line.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
-import type { ExtensionCommandArgumentDefinition } from "../../core/extensions/extension-types.js";
+import type { ExtensionCommandArgumentDefinition, RegisteredExtensionCommandDefinition } from "../../core/extensions/extension-types.js";
 
 /** Names of an action call that pm takes out of it before a command gets its options, without case and separators. */
 const HOST_PARAMETERS: ReadonlySet<string> = new Set(["action", "args", "author", "cwd", "expecthash", "force", "fullchangedfields", "idonly", "inputresponses", "noextensions", "options", "path", "requeststate", "tokenaccounting"]);
@@ -33,6 +33,92 @@ export function neededOperandCount(declared: ReadonlyArray<Pick<ExtensionCommand
   return declared.reduce((count, { required }, index) => (required === true ? index + 1 : count), 0);
 }
 
+/** What a package command states about its operands. */
+export interface OperandDeclaration {
+  /** Command path. */
+  command: string;
+  /** Operands in the order the command takes them. */
+  arguments: ReadonlyArray<Pick<ExtensionCommandArgumentDefinition, "name" | "required" | "variadic">>;
+  /** Whether the package states them at all. A command that does not reads whatever it gets. */
+  arguments_declared?: true;
+  /** What the package tells a caller after a mistake. */
+  failure_hints?: readonly string[];
+}
+
+/** The command line of a package command with its operands: needed ones in angle brackets, others in square ones. */
+export function renderOperandUsage(declaration: OperandDeclaration): string {
+  const operands = declaration.arguments.map(({ name, required, variadic }) => {
+    const label = variadic === true ? `${name}...` : name;
+    return required === true ? `<${label}>` : `[${label}]`;
+  });
+  return ["pm", declaration.command, ...operands].join(" ");
+}
+
+/** Refuse operands a package command has no place for, naming them and the usage. A blank one, as an unset shell variable leaves it, says nothing. */
+function refuseOperandsBeyondDeclaration(declaration: OperandDeclaration, operands: readonly string[]): void {
+  if (declaration.arguments.some(({ variadic }) => variadic === true)) return;
+  const extra = operands.filter((value) => value.trim().length > 0).slice(declaration.arguments.length);
+  if (extra.length === 0) return;
+  const count = declaration.arguments.length;
+  const hints = (declaration.failure_hints ?? []).map((hint) => ` ${hint}`).join("");
+  throw new PmCliError(`Too many arguments for extension command '${declaration.command}': ${extra.join(" ")}. Usage: ${renderOperandUsage(declaration)}${hints}`, EXIT_CODE.USAGE, {
+    code: "too_many_arguments",
+    required: count === 0 ? "Leave the arguments out; this command takes none." : `Give at most ${count} ${count === 1 ? "argument" : "arguments"}, and quote a value that holds spaces.`,
+    nextSteps: [`Run ${renderPmCommand([...declaration.command.split(" "), "--help"])} for its arguments and options.`],
+  });
+}
+
+/**
+ * The arguments that can be nothing but operands: those in front of the first option, and
+ * everything behind `--`. An option left in the arguments is one pm does not know, so each
+ * word behind it may belong to it. A number below zero is no option.
+ */
+function certainOperands(args: readonly string[]): readonly string[] {
+  const terminator = args.indexOf("--");
+  const typed = terminator < 0 ? args : args.slice(0, terminator);
+  const option = typed.findIndex((value) => /^-(?!$|\.?\d)/u.test(value));
+  return [...(option < 0 ? typed : typed.slice(0, option)), ...(terminator < 0 ? [] : args.slice(terminator + 1))];
+}
+
+type OwnedCommand = Pick<RegisteredExtensionCommandDefinition, "command" | "layer" | "name">;
+
+const commandPathOf = (command: string): string => command.trim().toLowerCase().split(/\s+/u).join(" ");
+
+/**
+ * The flattened names of package commands, each with the command it stands for: `csv-export export`
+ * is `csv export` where one package registers both.
+ */
+export function buildCanonicalExtensionAliases(handlers: readonly OwnedCommand[], definitions: readonly OwnedCommand[]): Map<string, string> {
+  const aliases = new Map<string, string>();
+  for (const handler of handlers) {
+    const alias = commandPathOf(handler.command);
+    const canonical = definitions.find((definition) => {
+      const [root, ...rest] = commandPathOf(definition.command).split(" ");
+      return definition.layer === handler.layer && definition.name === handler.name && [`${root}-${rest.at(-1) ?? root}`, ...rest].join(" ") === alias;
+    });
+    if (canonical) aliases.set(alias, commandPathOf(canonical.command));
+  }
+  return aliases;
+}
+
+/** The registration that states the operands of the handler a command runs, for a flattened name that of the command it stands for. */
+export function findOperandDeclaration(command: string, handlers: readonly OwnedCommand[], definitions: readonly RegisteredExtensionCommandDefinition[]): RegisteredExtensionCommandDefinition | undefined {
+  const path = commandPathOf(command);
+  // The last handler of a path is the one that runs, and only its own package can have named it otherwise.
+  const winner = handlers.filter((handler) => commandPathOf(handler.command) === path).at(-1);
+  const stated = winner && buildCanonicalExtensionAliases([winner], definitions).get(path);
+  return definitions.filter((definition) => (stated === undefined ? commandPathOf(definition.command) === path : commandPathOf(definition.command) === stated && definition.layer === winner?.layer && definition.name === winner.name)).at(-1);
+}
+
+/**
+ * Refuse extra operands before the handler of a package command runs, whoever calls it
+ * (pm-gh1958). Only what can be nothing else counts, so a valid call is never refused; a
+ * handler without a declaration gets what was typed, as it always did.
+ */
+export function refuseExtraOperands(declaration: OperandDeclaration | undefined, args: readonly string[]): void {
+  if (declaration?.arguments_declared === true) refuseOperandsBeyondDeclaration(declaration, certainOperands(args));
+}
+
 /** One action call of a package command. */
 export interface PackageActionCall {
   /** Action name of the call. */
@@ -41,6 +127,8 @@ export interface PackageActionCall {
   command: string;
   /** Operands the command declares. */
   declared: readonly ExtensionCommandArgumentDefinition[];
+  /** Refuse a list of operands the command has no place for. */
+  admitOperands: (args: readonly string[]) => void;
   /** Whether a call can mean an option of the command by a name. */
   isOption: (name: string) => boolean;
   /** Whether the command gets names it does not declare as options, because it declares no option at all. */
@@ -101,7 +189,10 @@ export function readPackageActionInput(call: PackageActionCall): PackageActionIn
   const inOrder = input.options.args ?? input.args.args;
   const holdsOptionValue = call.takesAnyOption && declared.some(({ name, variadic }) => [input.args, input.options].some((source) => Object.hasOwn(source, name) && operandTexts(source[name], variadic) === undefined));
   if (inOrder !== undefined || holdsOptionValue || !hasNamedOperands(declared, call.isOption)) {
-    return { ...input, operands: Array.isArray(inOrder) ? inOrder.map(String).filter((entry) => entry.length > 0) : [] };
+    const given = Array.isArray(inOrder) ? inOrder.flatMap((entry) => [String(entry)]) : [];
+    // Judged with its empty values, since one can be the value of the option in front of it.
+    call.admitOperands(given);
+    return { ...input, operands: given.filter((entry) => entry.length > 0) };
   }
   const values = declared.map((argument) => {
     let value: string[] | undefined;

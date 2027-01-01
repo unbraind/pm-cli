@@ -55,6 +55,7 @@ import {
   parsePmToolDiscoveryOptions,
 } from "../sdk/mcp/discovery.js";
 import { commitItemMutations } from "../sdk/item-transaction.js";
+import { translateUnhandledHostFault } from "../sdk/environment/host-environment-errors.js";
 import { describeRuntimeWarning } from "../sdk/environment/project-runtime-judgement.js";
 import { admitTracker, runWithRuntimeWarnings, runWithTrackerProtection } from "../sdk/runtime-primitives.js";
 import {
@@ -613,10 +614,12 @@ function expectedErrorTransportContext(error: unknown): { exitCode: number; cont
   return { exitCode: error.exitCode, context: { ...(normalized as Record<string, unknown>), ...diagnostics } };
 }
 
+/** The answer to a tool call that failed, where a raw filesystem fault of the host leaves pm as a refusal. */
 function errorContent(
-  error: unknown,
+  thrown: unknown,
   canonicalStructuredResult = false,
 ): Record<string, unknown> {
+  const error = translateUnhandledHostFault(thrown);
   const expected = expectedErrorTransportContext(error);
   const code = expected?.exitCode ?? 1;
   const message = error instanceof Error ? error.message : String(error);

@@ -27259,6 +27259,23 @@
     },
     {
       "aliases": [],
+      "canonical_code": "name_filter_matched_no_test",
+      "class": "generic_failure",
+      "code": "name_filter_matched_no_test",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "Name filter matched no test condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/test/execution.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "no_matching_tests",
       "class": "generic_failure",
       "code": "no_matching_tests",
@@ -29255,6 +29272,23 @@
       "sources": [
         "core/item/item-format.ts",
         "core/shared/output-unicode.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
+      "canonical_code": "too_many_arguments",
+      "class": "usage",
+      "code": "too_many_arguments",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 2,
+      "meaning": "Too many arguments condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/extension/action-operands.ts"
       ],
       "stability": "provisional"
     },
