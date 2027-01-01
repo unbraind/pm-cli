@@ -1661,6 +1661,11 @@ async function loadRuntimeReadDeclarations(actionCommand: Command): Promise<Awai
   return snapshot;
 }
 
+/** Judge `--output-format plain` before any step reads the options. Loaded only for it, so that other commands start as fast as before. */
+async function admitPlainOutput(rootProgram: Command, actionCommand: Command, commandPath: string): Promise<void> {
+  if (rootProgram.opts().outputFormat === "plain") (await import("./runtime/plain-values.js")).admitPlainValues(actionCommand, commandPath);
+}
+
 /** Bind command policy and observability while keeping structured previews free of host-owned migration and consent writes. */
 function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: string[]): void {
   if (invocationArgv && isStaticExtensionInventoryInvocation(invocationArgv)) return;
@@ -1671,8 +1676,7 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     clearActiveExtensionHooks();
     clearResolvedGlobalOptions(actionCommand);
     const commandPath = resolvePmCommandOperation(getCommandPath(actionCommand));
-    // Loaded only for a call that asks for plain values, so that other commands start as fast as before.
-    if (rootProgram.opts().outputFormat === "plain") (await import("./runtime/plain-values.js")).admitPlainValues(actionCommand, commandPath);
+    await admitPlainOutput(rootProgram, actionCommand, commandPath);
     const rawGlobalOptions = actionCommand.optsWithGlobals() as Record<string, unknown>;
     const bootstrapGlobalOptions = getGlobalOptions(actionCommand);
     let commandArgs = actionCommand.args.map(String);

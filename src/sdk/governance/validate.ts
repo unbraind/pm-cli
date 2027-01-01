@@ -128,7 +128,7 @@ import { findLifecycleDependencyCycleComponents } from "./lifecycle-dependency-c
 import { resolveFindingCommandScopeArgs, scopeFindingCommand } from "./finding-command-scope.js";
 import { summarizeCombinedTags } from "./validate-combined-tags.js";
 import { summarizeDeferredFieldCuration } from "./validate-deferred-fields.js";
-import { asksForValidateRows } from "./validate-verdict.js";
+import { resolveValidateRowMode } from "./validate-verdict.js";
 import {
   buildLifecycleParentGraph,
   detectLifecycleParentCycles,
@@ -3712,7 +3712,7 @@ export async function runValidate(
     ...(fixes !== undefined ? { fixes } : {}),
     generated_at: nowIso(),
     projection: {
-      mode: asksForValidateRows(options) ? "full" : "default",
+      mode: resolveValidateRowMode(options),
       declared_field_groups: [
         { name: "diagnostic_rows", restore_with: "--full" },
       ],

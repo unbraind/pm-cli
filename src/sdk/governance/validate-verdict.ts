@@ -32,6 +32,11 @@ export function asksForValidateRows(options: ValidateCommandOptions): boolean {
   return ROW_OPTIONS.some((key) => options[key] === true);
 }
 
+/** How a result with rows names its projection: `default` where nobody asked for them. */
+export function resolveValidateRowMode(options: ValidateCommandOptions): "default" | "full" {
+  return asksForValidateRows(options) ? "full" : "default";
+}
+
 /** Leave the rows out of a result nobody asked them for; any other result comes back as it is. */
 export function projectValidateVerdict(result: ValidateResult | ValidateCountsResult): ValidateResult | ValidateCountsResult | ValidateVerdictResult {
   if (result.projection.mode !== "default") return result;

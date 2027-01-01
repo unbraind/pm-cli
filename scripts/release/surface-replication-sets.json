@@ -886,6 +886,14 @@
       "reason": "Process-level migration confirmation and environment fences are CLI host safety checks."
     },
     {
+      "path": "src/cli/runtime/plain-values.ts",
+      "expected_count": 2,
+      "rule_ownership": "all_occurrences",
+      "owner": "pm-gh1956",
+      "disposition": "transport_validation",
+      "reason": "Plain output is an encoding of the command line only. Both refusals judge its options there: one that shapes the output in another way, and a command without rows or an item to print. The fields themselves are judged by the SDK."
+    },
+    {
       "path": "src/cli/runtime/invocation-options.ts",
       "expected_count": 4,
       "rule_ownership": "all_occurrences",
