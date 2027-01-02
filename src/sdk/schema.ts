@@ -2006,8 +2006,7 @@ async function registerFields(
   options: SchemaAddFieldsCommandOptions,
 ): Promise<PreparedFieldUpserts & { path: string; warnings: string[] }> {
   const settings = await readSettings(pmRoot);
-  const schema = normalizeRuntimeSchemaSettings(settings.schema);
-  const fieldsPath = fieldsPathFor(pmRoot, schema);
+  const fieldsPath = fieldsPathFor(pmRoot, normalizeRuntimeSchemaSettings(settings.schema));
   const warnings = normalized.flatMap(fieldCollisionWarnings);
   const author = resolveAuthor(options.author, settings.author_default);
   const governance = resolveGovernanceKnobs(settings);
@@ -2022,9 +2021,12 @@ async function registerFields(
     settings.locks.wait_ms,
   );
   try {
+    // Another registration may have finished while this one waited, and both are judged by what is registered now.
+    const current = await readSettings(pmRoot);
+    const schema = normalizeRuntimeSchemaSettings(current.schema);
     const previousRaw = await readFileIfExists(fieldsPath);
     const parsed = asRegistrationRefusal(() => parseFieldsFile(previousRaw), EXIT_CODE.GENERIC_FAILURE);
-    const prepared = await prepareFieldUpserts(pmRoot, settings, schema, parsed, normalized);
+    const prepared = await prepareFieldUpserts(pmRoot, current, schema, parsed, normalized);
     await writeAuditedSchemaFile({
       pmRoot,
       filePath: fieldsPath,

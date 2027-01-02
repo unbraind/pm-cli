@@ -19,19 +19,19 @@ export interface SharedFieldOption {
   option: string;
 }
 
-/** Name every pair of fields that shares an option, once. */
+/** Name every option two fields share, on every command. */
 function findSharedFieldOptions(fields: readonly FieldOptionSource[]): SharedFieldOption[] {
   const keysOf = new Map(fields.map((field) => [field, new Set(fieldOptionKeys(field))]));
   return fields.flatMap((left, index) => fields.slice(index + 1).flatMap((right) => {
-    const command = left.commands.find((candidate) => right.commands.includes(candidate));
-    const option = [...keysOf.get(left)!].find((key) => keysOf.get(right)!.has(key));
-    return command === undefined || option === undefined ? [] : [{ fields: [left.key, right.key] as const, command: command.replaceAll("_", "-"), option }];
+    const commands = left.commands.filter((candidate) => right.commands.includes(candidate));
+    const options = [...keysOf.get(left)!].filter((key) => keysOf.get(right)!.has(key));
+    return commands.flatMap((command) => options.map((option) => ({ fields: [left.key, right.key] as const, command: command.replaceAll("_", "-"), option })));
   }));
 }
 
-/** Refuse a registry in which two fields share an option that did not share one before; a stored pair stays as it is. */
+/** Refuse a registry in which two fields share an option on a command where they did not before; a stored pair stays as it is. */
 export function assertNoNewlySharedOptions(before: readonly FieldOptionSource[], after: readonly FieldOptionSource[]): void {
-  const nameOf = ({ fields }: SharedFieldOption): string => fields.join("\n");
+  const nameOf = ({ command, fields, option }: SharedFieldOption): string => [...fields, command, option].join("\n");
   const known = new Set(findSharedFieldOptions(before).map(nameOf));
   const shared = findSharedFieldOptions(after).find((pair) => !known.has(nameOf(pair)));
   if (shared === undefined) return;
