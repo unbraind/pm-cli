@@ -1330,12 +1330,11 @@ function collectLatestSubstantiveEvents(
   return latest;
 }
 
-/** Treat absent streams as empty while preserving unsafe paths and storage errors. */
+/** Hash the one stream an append writes, whose file name gives its id. An absent one counts as empty, and storage errors stay errors. */
 async function readHistoryStreamContentReceipt(
   pmRoot: string,
   streamId: string,
 ): Promise<HistoryStreamContentReceipt | null> {
-  if (path.basename(streamId) !== streamId) return null;
   try {
     const historyPath = path.join(pmRoot, "history", `${streamId}.jsonl`);
     const stats = await fs.stat(historyPath);

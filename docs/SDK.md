@@ -3413,7 +3413,8 @@ command that hands rows on, because without it the answer is not cut.
 
 A read keeps caches below the tracker root for the next one. A preview, a
 diagnosis, or a tracker on a read-only file system needs a read that leaves
-every byte as it is ([pm-gh1971](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/features/pm-gh1971.toon)):
+every byte as it is ([pm-gh1971](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/features/pm-gh1971.toon),
+repository tracker record, excluded from npm):
 
 ```ts
 const pm = new PmClient({ pmRoot, cacheWrites: false });
@@ -3424,7 +3425,7 @@ No read of this client writes, repairs or removes a file, or creates a folder.
 The rows, the completeness receipt and the cost are those of any other client
 while the index is valid; what the index does not cover is read from the item
 files, each time. A missing history reads as an empty one, as it does for any
-other client, and is not created. Work that is asked to write, such as a mutation, its preview, a reindex
+other client, and is not created; only the checks of histories report it. Work that is asked to write, such as a mutation, its preview, a reindex
 or `graph index` with `rebuild`, runs as it does for any other client: a preview
 changes no item, but it takes and releases the lock of the item.
 `runWithoutCacheWrites(() => ...)` gives the same to functions without a client,
@@ -3434,7 +3435,8 @@ such as `listMutationEvents`.
 
 `verifyItemHistories` answers whether the histories of these items, or of all,
 are intact and match the stored items
-([pm-gh1970](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/features/pm-gh1970.toon)):
+([pm-gh1970](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/features/pm-gh1970.toon),
+repository tracker record, excluded from npm):
 
 ```ts
 const report = await pm.verifyItemHistories(); // or verifyItemHistories(pmRoot, { ids })

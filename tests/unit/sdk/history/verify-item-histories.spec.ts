@@ -210,7 +210,8 @@ describe("verification of many item histories", () => {
       const moved = path.join(context.pmPath, "issues", `${id}.toon`);
       expect(await verifyAfter(() => rename(itemOf(context, id), moved))).toMatchObject({ ok: true, checked: 1 });
       await rename(moved, itemOf(context, id));
-      expect(await verifyAfter(() => rm(itemOf(context, id)))).toMatchObject({ ok: true, checked: 1 });
+      // One that is gone was not compared with anything.
+      expect(await verifyAfter(() => rm(itemOf(context, id)))).toEqual({ ok: true, checked: 0, replayed: 0, findings: [] });
       await writeFile(itemOf(context, id), text);
       expect(codesOf(await verifyAfter(() => rm(itemOf(context, id)), [id]))).toEqual([`${id}:item_missing`]);
       await writeFile(itemOf(context, id), text);
@@ -288,6 +289,23 @@ describe("verification of many item histories", () => {
       } finally {
         looking.mockRestore();
       }
+      // The listing has the item from its new place already when the old file goes.
+      await writeFile(itemOf(context, id), await readFile(moved, "utf8"));
+      const leaving = vi.spyOn(fs, "stat").mockImplementation((async (...args: unknown[]) => {
+        if (args[0] === itemOf(context, id)) await rm(itemOf(context, id), { force: true });
+        return original(...args);
+      }) as typeof fs.stat);
+      try {
+        expect(await verifyItemHistories(context.pmPath)).toMatchObject({ ok: true, checked: 2, findings: [] });
+      } finally {
+        leaving.mockRestore();
+      }
+      // A copy a merge left behind, which nobody can read, is no moved item.
+      await writeFile(itemOf(context, id), "title: [unterminated\n");
+      const copied = await verifyItemHistories(context.pmPath);
+      expect(copied).toMatchObject({ ok: false, checked: 2 });
+      expect(copied.findings).toMatchObject([{ id, path: `tasks/${id}.toon`, code: "item_unreadable" }]);
+      await rm(itemOf(context, id));
       if (process.platform === "win32" || process.getuid?.() === 0) return;
       await chmod(path.join(context.pmPath, "tasks"), 0o000);
       try {
@@ -352,10 +370,22 @@ describe("verification of many item histories", () => {
       await gateOwner(process.pid);
       await expect(readBetweenWrites({ ...state, waitMs: 30 }, async () => "read")).rejects.toMatchObject({ code: "lock_conflict" });
       await gateOwner(2 ** 22 + 3);
-      // Only a platform that names its host and the start of a process can prove that the owner is gone.
-      const abandoned = readBetweenWrites({ ...state, waitMs: 30 }, async () => "read");
-      if (host !== undefined && start !== undefined) await expect(abandoned).resolves.toBe("read");
-      else await expect(abandoned).rejects.toMatchObject({ code: "lock_conflict" });
+      // Where nothing names the host and the start of a process, its age and its number decide, as for who takes the lock.
+      const old = (): Promise<void> => utimes(`${lock}.stale-cleanup`, 0, 0);
+      await old();
+      await expect(readBetweenWrites({ ...state, waitMs: 30 }, async () => "read")).resolves.toBe("read");
+      const plainOwner = (pid: number, extra: object = {}): Promise<void> => writeFile(path.join(`${lock}.stale-cleanup`, "owner.json"), JSON.stringify({ pid, token: "gate", ...extra }));
+      for (const [pid, extra, isOver] of [[2 ** 22 + 3, {}, true], [process.pid, {}, false], [2 ** 22 + 3, { host_identity: "another" }, false]] as const) {
+        await plainOwner(pid, extra);
+        await old();
+        const look = readBetweenWrites({ ...state, waitMs: 30 }, async () => "read");
+        if (isOver) await expect(look).resolves.toBe("read");
+        else await expect(look).rejects.toMatchObject({ code: "lock_conflict" });
+      }
+      const lstat = fs.lstat.bind(fs) as (...args: unknown[]) => Promise<never>;
+      const hiding = vi.spyOn(fs, "lstat").mockImplementation(((...args: unknown[]) => (args[0] === `${lock}.stale-cleanup` ? Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" })) : lstat(...args))) as typeof fs.lstat);
+      await expect(readBetweenWrites({ ...state, waitMs: 30 }, async () => "read")).rejects.toMatchObject({ code: "lock_conflict" });
+      hiding.mockRestore();
       await rm(`${lock}.stale-cleanup`, { recursive: true });
       await writeFile(`${lock}.stale-cleanup`, "no gate");
       await expect(readBetweenWrites({ ...state, waitMs: 30 }, async () => "read")).rejects.toMatchObject({ code: "lock_conflict" });

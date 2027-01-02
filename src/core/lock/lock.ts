@@ -591,12 +591,15 @@ export async function isLockHeld(pmRoot: string, id: string): Promise<boolean> {
 
 /** Whether a commit can still be running under a lock whose lease is over. It holds the cleanup gate until it has ended. */
 async function isCommitRunning(gatePath: string): Promise<boolean> {
+  const ageMs = await fs.lstat(gatePath).then(({ mtimeMs }) => Date.now() - mtimeMs, (error: unknown) => (isFileMissingError(error) ? undefined : 0));
+  // A commit that has just ended took its gate along.
+  if (ageMs === undefined) return false;
   const owner = await readStaleCleanupGateOwner(gatePath);
   if (owner === undefined) return true;
-  if (owner !== null) return (await inspectProcessOwner(owner)) !== "dead";
-  // There is no gate, or one without an owner, which is being made or was left behind.
-  const madeAt = await fs.lstat(gatePath).then(({ mtimeMs }) => mtimeMs, () => Number.NEGATIVE_INFINITY);
-  return Date.now() - madeAt <= STALE_CLEANUP_GATE_STALE_MS;
+  // The rules by which a contender retires a gate that was left behind.
+  if (owner !== null && (await inspectProcessOwner(owner)) === "dead") return false;
+  if (owner !== null && !(await canProbeGateOwner(owner))) return true;
+  return ageMs <= STALE_CLEANUP_GATE_STALE_MS || (owner !== null && (await isProcessIdentityAlive(owner, ageMs, Number.POSITIVE_INFINITY)));
 }
 
 function lockOwnerSuffix(info: LockInfo | null): string {

@@ -224,8 +224,9 @@ describe("reads that write no cache", () => {
       clearItemMetadataEnvelopeMemo();
       // A scan that only asks the index leaves it as it is, and a listing replaces it.
       const { schema } = await readSettings(context.pmPath);
+      const damaged = await snapshot(context.pmPath);
       expect((await scanStorageIntegrity(context.pmPath, new Set([id]), { Task: "tasks" }, { schema })).unreadable_item_files).toEqual([]);
-      await expect(lstat(path.join(runtimeOf(context), "metadata-cache-delta.json"))).resolves.toBeTruthy();
+      expect(await snapshot(context.pmPath)).toEqual(damaged);
       await expect(client.schemaAddField("after_damage")).resolves.toMatchObject({ registered: true });
       expect((await client.listAllItemMetadataLight()).map((item) => item.id)).toEqual([id]);
     });

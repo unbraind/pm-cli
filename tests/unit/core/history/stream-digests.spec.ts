@@ -3,7 +3,7 @@ import fs, { appendFile, chmod, mkdir, readFile, rm, stat, utimes, writeFile } f
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appendHistoryEntry } from "../../../../src/core/history/history.js";
-import { rebuildHistoryEventIndex } from "../../../../src/core/history/event-index.js";
+import { readHistoryEventIndexPage, rebuildHistoryEventIndex } from "../../../../src/core/history/event-index.js";
 import { HISTORY_STREAM_DIGESTS_RELATIVE_PATH, HistoryStreamDigests, _testOnly } from "../../../../src/core/history/stream-digests.js";
 import { _testOnly as observation, serializeStreamRecords } from "../../../../src/core/history/stream-observation.js";
 import { runWithoutCacheWrites } from "../../../../src/core/store/cache-write-scope.js";
@@ -163,6 +163,8 @@ describe("digests of unchanged history streams", () => {
       await seed(context);
       const digests = await HistoryStreamDigests.open(context.pmPath, 1);
       expect(await digests.read("../settings")).toBeNull();
+      // Such a name makes the whole projection doubtful, so the histories answer.
+      expect(await readHistoryEventIndexPage(context.pmPath, { stream_ids: ["../settings"], limit: 1 })).toMatchObject({ result: null });
       expect(await digests.read("pm-absent")).toMatchObject({ byte_size: 0 });
       const known = await digests.read(nameOf(0));
       await appendFile(streamOf(context, 0), "\n");
