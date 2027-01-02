@@ -220,15 +220,15 @@ function writesByContract(operation: string, operands: string[], options: Record
   return resolveCommandWriteTargets({ operation, operands, options: readHandlerOptions(operation, options) })!.length > 0;
 }
 
-/** Commands that add a text or a link, where the decision above looks for `--add` only. */
+/** Commands that add a text or a link, where the decision above looks for `--add` only. Each of them takes `--force`. */
 const ARTIFACT_COMMANDS = new Set(["comments", "notes", "learnings", "files", "files discover", "docs"]);
 
 /** The decision for the gates that refuse a write: these commands also write a text given as an operand, and by other options. */
 function decideRefusableWrite(commandPath: string, operands: string[], options: Record<string, unknown>): WriteGateDecision {
-  const decision = decideWriteGate(commandPath, options);
-  if (!ARTIFACT_COMMANDS.has(commandPath)) return decision;
+  if (!ARTIFACT_COMMANDS.has(commandPath)) return decideWriteGate(commandPath, options);
   // The parser has chosen the action of files and docs, so an id that is called like one of their subcommands is an id.
-  return { ...decision, isMutation: writesByContract(commandPath, TEXT_APPEND_COMMANDS.has(commandPath) ? operands : [], options) };
+  const isMutation = writesByContract(commandPath, TEXT_APPEND_COMMANDS.has(commandPath) ? operands : [], options);
+  return { isMutation, forceCapable: true, forceRequested: options.force === true };
 }
 
 function isMutationInvocation(

@@ -148,6 +148,11 @@ describe("reads that name only the tracker", () => {
         expect(await readdir(context.tempRoot, { recursive: true })).toEqual(before);
         expect(await readFile(path.join(place, "pm-outside.toon"), "utf8")).not.toContain("Taken over");
       }
+      // On POSIX a backslash can be part of a file name, and such a file would be another one on Windows.
+      if (process.platform !== "win32") {
+        await writeFile(path.join(pmPath, "tasks", "a\\b.toon"), text);
+        expect(await locateItem(pmPath, "a\\b")).toBeNull();
+      }
       expect(await locateItem(pmPath, taskId)).toMatchObject({ id: taskId });
     });
   });

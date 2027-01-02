@@ -227,6 +227,7 @@ describe("mutations that need an author", () => {
         // Both gates ask the same question.
         if (isRefused) expect(() => enforceMandatoryMigrationWriteGate(command, options, blocker, args)).toThrow("extension_migration_blocking");
         else expect(() => enforceMandatoryMigrationWriteGate(command, options, blocker, args)).not.toThrow();
+        expect(() => enforceMandatoryMigrationWriteGate(command, { ...options, force: true }, blocker, args)).not.toThrow();
         return isRefused;
       };
       for (const command of ["comments", "notes", "learnings"]) {
