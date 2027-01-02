@@ -203,6 +203,8 @@ async function locateStorageId(
   typeToFolder: Record<string, string>,
 ): Promise<LocatedItem | null> {
   const matches = new Map<string, LocatedItem>();
+  // An item is one file of its type folder, so an id with a separator names none, and would lead out of the tracker.
+  if (/[\\/]/u.test(candidateId)) return null;
   for (const [type] of entries) {
     for (const itemFormat of searchOrder) {
       const itemPath = getItemPath(

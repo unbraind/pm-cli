@@ -2,24 +2,56 @@ id: pm-author-gate-positional-text
 title: A comment given as plain text is stored without the attributed author the tracker asks for
 description: "With mutation_guard.require_attributed_author the CLI refuses a write whose author is unknown. The gate recognizes a comment, a note or a learning only by --add, so pm comments <id> \"text\" passes it and is stored with the author unknown. The write contract of each command already knows such a write, and pm schema asks it since the batch registration of fields. Found by the review of that change."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[3]: "area:cli",attribution,mutation-guard
 created_at: "2027-01-02T02:24:16.380Z"
-updated_at: "2027-01-02T02:47:52.648Z"
+updated_at: "2027-01-02T04:02:52.923Z"
+closed_at: "2027-01-02T03:32:18.561Z"
+completed_at: "2027-01-02T03:32:18.561Z"
 author: "harness:claude-code"
 estimated_minutes: 90
-acceptance_criteria: "With the setting on and no known author, comments, notes and learnings refuse a text given as an operand as they refuse --add, and reading them by the bare id stays possible; the gate takes its decision from the write contract of the command for every native command; an unknown subcommand keeps its own refusal"
+acceptance_criteria: "With the setting on and no known author, comments, notes and learnings refuse a text given as an operand, by an alias, from a file or from standard input as they refuse --add, and files and docs refuse --add-glob and --migrate; reading them by the bare id stays possible, also when the id or a text reads like a verb; the gate takes the decision from the write contract of these commands, and the gate for unresolved extension migrations takes the same one"
 parent: pm-9rxu
 risk: low
 confidence: high
 severity: medium
 repro_steps: "Set mutation_guard.require_attributed_author to true, run pm comments <id> \"text\" --author unknown, then the same with --add"
+resolution: "For comments, notes, learnings, files and docs the gate takes its decision from the write contract, so every way to give a text or a link counts and no id or text is taken for a verb. The gate for unresolved extension migrations takes the same decision"
 expected_result: Both calls are refused with mutation_author_required
-actual_result: Only the call with --add is refused
+actual_result: "Text as an operand, by an alias, from a file or standard input, an edit and a deletion are refused without an author, and so are --add-glob and --migrate; reading by the bare id needs none"
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1969,discovered_from,"2027-01-02T02:24:16.380Z","harness:claude-code","cli:create:dep",detected
   pm-h90s,related,"2027-01-02T02:24:16.380Z","harness:claude-code","cli:create:dep",detected
-files[1]{path,scope}:
+comments[1]{created_at,author,text}:
+  "2027-01-02T04:02:52.923Z","harness:claude-code","The first version of this item asked for every native command. This change covers the commands that add a text or a link; the others, and the census of all write contracts, are pm-author-gate-other-commands. The refusal of an unknown schema subcommand is kept and has a spec."
+files[2]{path,scope}:
+  src/cli/main.ts,project
   src/cli/migration-gates.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/cli/migration-gates.spec.ts,project,300,"harness:claude-code","2027-01-02T03:19:31.390Z",local_mutation,fix/ids-stay-in-tracker-author-gate
+test_runs[1]:
+  - run_id: test-local-myduspcq-7k90k9
+    kind: test
+    status: passed
+    started_at: "2027-01-02T03:19:42.794Z"
+    finished_at: "2027-01-02T03:19:57.530Z"
+    recorded_at: "2027-01-02T03:19:57.530Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/cli/migration-gates.spec.ts,schema,schema,source,local_source_ref
+docs[1]{path,scope}:
+  docs/MUTATION_INTEGRITY.md,project
+close_reason: A comment given as plain text needs the author the tracker asks for
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-author-gate-positional-text
+  gate_id: author-gate-write-contract
+  negative_control: "With the decision of 2027.1.1, which looks for --add, a comment given as an operand passes the gate"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/cli/migration-gates.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: ""

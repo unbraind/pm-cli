@@ -213,6 +213,38 @@ describe("enforceMandatoryMigrationWriteGate", () => {
 });
 
 describe("mutations that need an author", () => {
+  it("are told by every way to give a text or a link, and never by an id or a text that reads like a verb", async () => {
+    await withTempPmPath(async (context) => {
+      const settingsFile = path.join(context.pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(settingsFile, "utf8")) as { mutation_guard?: object };
+      await writeFile(settingsFile, JSON.stringify({ ...settings, mutation_guard: { ...settings.mutation_guard, require_attributed_author: true } }));
+      const blocker = [{ layer: "project", name: "ext", id: "m1", status: "pending" }] as Parameters<typeof enforceMandatoryMigrationWriteGate>[2];
+      const judge = async (command: string, args: string[], options: Record<string, unknown>): Promise<boolean> => {
+        const isRefused = await enforceMutationGuardPreflight(command, args, options, { author: "unknown", json: true }, context.pmPath).then(() => false, (error: PmCliError) => {
+          if (error.context?.code === "mutation_author_required") return true;
+          throw error;
+        });
+        // Both gates ask the same question.
+        if (isRefused) expect(() => enforceMandatoryMigrationWriteGate(command, options, blocker, args)).toThrow("extension_migration_blocking");
+        else expect(() => enforceMandatoryMigrationWriteGate(command, options, blocker, args)).not.toThrow();
+        expect(() => enforceMandatoryMigrationWriteGate(command, { ...options, force: true }, blocker, args)).not.toThrow();
+        return isRefused;
+      };
+      for (const command of ["comments", "notes", "learnings"]) {
+        for (const [args, options] of [[["pm-a", "a text"], {}], [["pm-a"], { add: "x" }], [["pm-a"], { text: "x" }], [["pm-a"], { stdin: true }], [["pm-a"], { file: "-" }], [["pm-a"], { edit: "1" }], [["pm-a"], { delete: "1" }]] as Array<[string[], Record<string, unknown>]>) expect(await judge(command, args, options), `${command} ${JSON.stringify([args, options])}`).toBe(true);
+        for (const options of [{}, { limit: "3" }, { add: undefined, stdin: false }]) expect(await judge(command, ["add-field"], options), `${command} ${JSON.stringify(options)}`).toBe(false);
+      }
+      expect(await judge("files discover", ["pm-a"], { apply: true })).toBe(true);
+      expect(await judge("files discover", ["pm-a"], {})).toBe(false);
+      for (const command of ["files", "docs"]) {
+        for (const options of [{ add: ["path=x"] }, { remove: ["x"] }, { addGlob: ["src/*"] }, { migrate: ["from=a,to=b"] }]) expect(await judge(command, ["pm-a"], options), `${command} ${JSON.stringify(options)}`).toBe(true);
+        // The command has chosen its action, so this is the id of an item, and not the subcommand that only reads.
+        for (const id of ["lookup", "discover"]) expect(await judge(command, [id], { add: ["path=x"] }), `${command} ${id}`).toBe(true);
+        for (const options of [{}, { list: true }, { add: [], remove: [] }]) expect(await judge(command, ["update"], options), `${command} ${JSON.stringify(options)}`).toBe(false);
+      }
+    });
+  });
+
   it("are told by the schema subcommand, not by the name of a field", async () => {
     await withTempPmPath(async (context) => {
       const settingsFile = path.join(context.pmPath, "settings.json");

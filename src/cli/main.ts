@@ -1843,7 +1843,7 @@ function attachProgramLifecycleHooks(rootProgram: Command, invocationArgv?: stri
     }
     /* c8 ignore next */
     if (enforcesMigrations) {
-      enforceMandatoryMigrationWriteGate(commandPath, commandOptions, migrationBlockers);
+      enforceMandatoryMigrationWriteGate(commandPath, commandOptions, migrationBlockers, commandArgs);
     }
   });
   /* c8 ignore stop */

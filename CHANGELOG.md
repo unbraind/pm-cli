@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A comment given as plain text is stored without the attributed author the tracker asks for ([pm-author-gate-positional-text](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-author-gate-positional-text.toon))
+
+### Security
+
+- SDK: locateItem follows an id with ../ out of the tracker ([pm-gh1973](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1973.toon))
+
 ## 2027.1.2 - 2027-01-02
 
 ### Added

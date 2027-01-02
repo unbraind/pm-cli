@@ -11,7 +11,7 @@ import { createEmptyExtensionRegistrationRegistry } from "../../../../src/core/e
 import { createHistoryEntry } from "../../../../src/core/history/history.js";
 import { replayHistoryToTarget } from "../../../../src/core/history/projection.js";
 import { parseItemDocument, serializeItemDocument } from "../../../../src/core/item/item-format.js";
-import { listAllItemMetadataWithBody } from "../../../../src/core/store/item-store.js";
+import { listAllItemMetadataWithBody, locateExactItem } from "../../../../src/core/store/item-store.js";
 import { readSettings, runWithConfigurationOnlySettings, writeSettings } from "../../../../src/core/store/settings.js";
 import { resolveTrackerReadScope } from "../../../../src/core/store/tracker-read-scope.js";
 import { mergeHistoryStreams, mergeItemDocuments } from "../../../../src/sdk/merge/three-way.js";
@@ -114,6 +114,46 @@ describe("reads that name only the tracker", () => {
       expect(prefixed).toMatch(/^lab-/u);
       expect(await locateItem(pmPath, prefixed.slice("lab-".length))).toMatchObject({ id: prefixed });
       expect(await locateItem(pmPath, task.slice("pm-".length), "pm-")).toMatchObject({ id: task });
+    });
+  });
+
+  it("find no item by an id that leads out of its type folder", async () => {
+    await withTempPmPath(async (context) => {
+      const { pmPath } = context;
+      const { task: taskId } = await seed(pmPath);
+      const text = await readFile(path.join(pmPath, "tasks", `${taskId}.toon`), "utf8");
+      const places = [path.join(context.tempRoot, "other", ".agents", "pm", "tasks"), path.join(pmPath, "tasks", "nested"), path.join(pmPath, "notes")];
+      const settings = await readSettings(pmPath);
+      const folders = (await resolveTrackerReadScope(pmPath, { typeToFolder: undefined })).typeToFolder;
+      const client = new PmClient({ pmRoot: pmPath });
+      for (const place of places) {
+        await mkdir(place, { recursive: true });
+        await writeFile(path.join(place, "pm-outside.toon"), text.replaceAll(taskId, "pm-outside"));
+        const relative = path.relative(path.join(pmPath, "tasks"), path.join(place, "pm-outside"));
+        // Both separators count everywhere, because a tracker moves between systems.
+        for (const id of [relative.split(path.sep).join("/"), relative.split(path.sep).join("\\"), `#${relative}`, `./${relative}`]) {
+          expect(await locateItem(pmPath, id), id).toBeNull();
+          expect(await locateItem(pmPath, id, settings.id_prefix, settings.item_format, folders), id).toBeNull();
+          expect(await locateExactItem(pmPath, id, settings.item_format, folders), id).toBeNull();
+          await expect(client.get(id), id).rejects.toThrow("expected a single filename");
+          await expect(client.update(id, { title: "Taken over" }), id).rejects.toThrow();
+        }
+        // An import hands the writer an id and a path, and nothing is stored under either.
+        const before = await readdir(context.tempRoot, { recursive: true });
+        const imported = path.join(path.dirname(path.relative(path.join(pmPath, "tasks"), place)), path.basename(place), "pm-imported");
+        await expect(commitImportedItem({
+          pmRoot: pmPath, id: imported, itemPath: path.join(pmPath, "tasks", `${imported}.toon`), document: parseItemDocument(text, { format: "toon", schema: settings.schema }),
+          author: "importer", message: "import", settings, conflictWarningPrefix: "conflict",
+        } as Parameters<typeof commitImportedItem>[0])).rejects.toThrow("expected a single filename");
+        expect(await readdir(context.tempRoot, { recursive: true })).toEqual(before);
+        expect(await readFile(path.join(place, "pm-outside.toon"), "utf8")).not.toContain("Taken over");
+      }
+      // On POSIX a backslash can be part of a file name, and such a file would be another one on Windows.
+      if (process.platform !== "win32") {
+        await writeFile(path.join(pmPath, "tasks", "a\\b.toon"), text);
+        expect(await locateItem(pmPath, "a\\b")).toBeNull();
+      }
+      expect(await locateItem(pmPath, taskId)).toMatchObject({ id: taskId });
     });
   });
 

@@ -30,6 +30,7 @@ import {
   isLegacyNoneToken,
   settleRequestedStatus,
 } from "../sdk/runtime-primitives.js";
+import { readHandlerOptions } from "../sdk/cli-contracts/command-invocation.js";
 import { resolveCommandWriteTargets } from "../sdk/cli-contracts/command-write-contracts.js";
 import { resolveSchemaAction } from "./schema-registration-helpers.js";
 import { emitPreflightWarning, resolvePreflightJsonMode } from "./preflight-warnings.js";
@@ -214,15 +215,35 @@ export function decideWriteGate(
   return { isMutation: false, forceCapable: false, forceRequested: false };
 }
 
+/** Whether a call changes something, by the write contract of its command, which knows every option with its aliases. */
+function writesByContract(operation: string, operands: string[], options: Record<string, unknown>): boolean {
+  return resolveCommandWriteTargets({ operation, operands, options: readHandlerOptions(operation, options) })!.length > 0;
+}
+
+/** Commands that add a text or a link. Their write contract decides for the gates, and each of them takes `--force`. */
+const ARTIFACT_COMMANDS = new Set(["comments", "notes", "learnings", "files", "files discover", "docs"]);
+
+/** The decision for the gates that refuse a write: these commands also write a text given as an operand, and by other options. */
+function decideRefusableWrite(commandPath: string, operands: string[], options: Record<string, unknown>): WriteGateDecision {
+  if (!ARTIFACT_COMMANDS.has(commandPath)) return decideWriteGate(commandPath, options);
+  // The parser has chosen the action of files and docs, so an id that is called like one of their subcommands is an id.
+  const isMutation = writesByContract(commandPath, TEXT_APPEND_COMMANDS.has(commandPath) ? operands : [], options);
+  return { isMutation, forceCapable: true, forceRequested: options.force === true };
+}
+
 function isMutationInvocation(
   commandPath: string,
   commandArgs: string[],
   options: Record<string, unknown>,
 ): boolean {
-  if (decideWriteGate(commandPath, options).isMutation) {
+  if (decideRefusableWrite(commandPath, commandArgs, options).isMutation) {
     return true;
   }
   const normalizedCommand = commandPath.trim().toLowerCase();
+  // That decision is complete for these: what is left are ids and text, which can read like a verb.
+  if (ARTIFACT_COMMANDS.has(normalizedCommand)) {
+    return false;
+  }
   if (!isMutationAction(normalizedCommand)) {
     return false;
   }
@@ -247,13 +268,12 @@ function isMutationInvocation(
 }
 
 /** Whether a schema call writes, by the contract of its subcommand. Its operands are names, and a field or a policy can be named like a verb. */
-async function writesSchema(operands: string[], { dryRun, infer, apply }: Record<string, unknown>): Promise<boolean> {
+async function writesSchema(operands: string[], options: Record<string, unknown>): Promise<boolean> {
   const { SCHEMA_SUBCOMMANDS } = await import("../sdk/schema.js");
   const { action } = resolveSchemaAction(operands[0], operands[1], SCHEMA_SUBCOMMANDS);
   // The command itself says what is wrong with a word it does not know.
   if (action.length > 0 && !SCHEMA_SUBCOMMANDS.some((known) => known === action)) return false;
-  const switches = Object.entries({ "--dry-run": dryRun, "--infer": infer, "--apply": apply }).filter(([, value]) => value === true);
-  return resolveCommandWriteTargets({ operation: "schema", operands: [action], options: new Map(switches.map(([flag]) => [flag, []])) })!.length > 0;
+  return writesByContract("schema", [action], options);
 }
 
 /** Convert incomplete schema-evolution CLI invocations into typed usage errors. */
@@ -399,11 +419,12 @@ export function enforceMandatoryMigrationWriteGate(
   commandPath: string,
   options: Record<string, unknown>,
   blockers: MandatoryMigrationBlocker[],
+  operands: string[] = [],
 ): void {
   if (blockers.length === 0) {
     return;
   }
-  const decision = decideWriteGate(commandPath, options);
+  const decision = decideRefusableWrite(commandPath, operands, options);
   if (!decision.isMutation) {
     return;
   }
