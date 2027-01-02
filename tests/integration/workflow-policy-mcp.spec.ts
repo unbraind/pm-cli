@@ -24,7 +24,7 @@ describe("declarative policy MCP parity", () => {
         { properties: { subcommand: { const: "policy-mode" } }, required: ["subcommand"] },
         { properties: { name: { not: { enum: ["advise", "refuse"] } } }, required: ["name"] },
       ] } });
-      expect(properties.definition).toMatchObject({ anyOf: [{ type: "object" }, { type: "string" }] });
+      expect(properties.definition).toMatchObject({ anyOf: [{ type: "object" }, { type: "array", items: { type: "object" } }, { type: "string" }] });
       for (const mode of ["advise", "refuse"]) {
         expect(await handleRequest({ jsonrpc: "2.0", id: 5, method: "tools/call", params: {
           name: "pm_schema", arguments: { path: pmPath, subcommand: "policy-mode", name: mode, dryRun: true },

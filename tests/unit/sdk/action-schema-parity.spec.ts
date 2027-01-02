@@ -57,9 +57,9 @@ describe("action-scoped MCP schema parity", () => {
     expect(schema.allOf).toContainEqual({ not: { required: ["update", "updateIndex"] } });
   });
 
-  it("accepts workflow policy definitions as objects or JSON strings", () => {
+  it("accepts schema definitions as objects, lists of fields or JSON strings", () => {
     const schema = _testOnlyCliContracts.buildActionScopedToolSchema("schema") as SchemaWithProperties;
-    expect(schema.properties?.definition).toMatchObject({ type: ["object", "string"] });
+    expect(schema.properties?.definition).toMatchObject({ type: ["object", "array", "string"] });
     expect(PM_TOOL_PARAMETER_PROPERTIES.definition).toEqual({ type: "object" });
   });
   it("accepts the policy-gated stale takeover on claim and its start-task alias (GH-1336)", () => {

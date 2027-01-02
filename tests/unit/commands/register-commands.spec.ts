@@ -138,6 +138,7 @@ vi.mock("../../../src/cli/commands/workspace/schema.js", () => ({
     "add-status",
     "remove-status",
     "add-field",
+    "add-fields",
     "remove-field",
     "list-fields",
     "show-field",
@@ -154,6 +155,7 @@ vi.mock("../../../src/cli/commands/workspace/schema.js", () => ({
   runSchemaAddStatus: vi.fn(),
   runSchemaRemoveStatus: vi.fn(),
   runSchemaAddField: vi.fn(),
+  runSchemaAddFields: vi.fn(),
   runSchemaRemoveField: vi.fn(),
   runSchemaListFields: vi.fn(),
   runSchemaShowField: vi.fn(),
@@ -168,6 +170,7 @@ vi.mock("../../../src/cli/commands/workspace/schema.js", () => ({
   formatSchemaAddStatusHuman: vi.fn(() => "added status"),
   formatSchemaRemoveStatusHuman: vi.fn(() => "removed status"),
   formatSchemaAddFieldHuman: vi.fn(() => "added field"),
+  formatSchemaAddFieldsHuman: vi.fn(() => "added fields"),
   formatSchemaRemoveFieldHuman: vi.fn(() => "removed field"),
   formatSchemaListFieldsHuman: vi.fn(() => "schema fields"),
   formatSchemaShowFieldHuman: vi.fn(() => "schema field"),
@@ -293,6 +296,7 @@ import {
   formatSchemaAddStatusHuman,
   formatSchemaAddTypeHuman,
   formatSchemaAddFieldHuman,
+  formatSchemaAddFieldsHuman,
   formatSchemaRemoveFieldHuman,
   formatSchemaListFieldsHuman,
   formatSchemaShowFieldHuman,
@@ -307,6 +311,7 @@ import {
   runSchemaAddStatus,
   runSchemaAddType,
   runSchemaAddField,
+  runSchemaAddFields,
   runSchemaRemoveField,
   runSchemaListFields,
   runSchemaShowField,
@@ -509,6 +514,10 @@ beforeEach(() => {
   } as never);
   vi.mocked(runSchemaAddField).mockResolvedValue({
     action: "add-field",
+    warnings: [],
+  } as never);
+  vi.mocked(runSchemaAddFields).mockResolvedValue({
+    action: "add-fields",
     warnings: [],
   } as never);
   vi.mocked(runSchemaRemoveField).mockResolvedValue({
@@ -2639,6 +2648,10 @@ describe("mutation command actions", () => {
       expect.objectContaining({ migrationId: "rename-legacy" }),
       expect.anything(),
     );
+
+    await runCliRaw("schema", "add-fields", "--definition", '[{"key":"team"}]', "--force");
+    expect(runSchemaAddFields).toHaveBeenLastCalledWith('[{"key":"team"}]', expect.objectContaining({ force: true }), expect.anything());
+    expect(vi.mocked(formatSchemaAddFieldsHuman)).toHaveBeenCalledTimes(1);
 
     await runCliRaw(
       "schema",

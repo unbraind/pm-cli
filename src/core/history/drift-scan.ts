@@ -11,6 +11,7 @@ import {
 import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { mayWriteCaches } from "../store/cache-write-scope.js";
 import { getHistoryPath } from "../store/paths.js";
 import { isFileMissingError, writeFileAtomic } from "../fs/fs-utils.js";
 import {
@@ -36,7 +37,7 @@ import {
   type HistoryVerificationReceipt,
   HistoryVerificationReceipts,
 } from "./verification-receipts.js";
-import type { HistoryEntry, ItemMetadata } from "../../types/index.js";
+import type { HistoryEntry, ItemDocument, ItemMetadata } from "../../types/index.js";
 
 /** Documents the drift scan result payload exchanged by command, SDK, and package integrations. */
 export interface DriftScanResult {
@@ -147,6 +148,8 @@ interface StreamVerification {
   contentHash: string;
   itemHashVersion: HistoryItemHashVersion;
   hashAlgorithm?: HistoryHashAlgorithm;
+  /** Whether any part of the stream was replayed, because no receipt covers all of it. */
+  isReplayed?: boolean;
 }
 
 interface DriftScanAccumulator {
@@ -315,7 +318,7 @@ async function verifyHistoryStream(
   const chain = covered === "prefix"
     ? continueHistoryChain(entries, { entries: recordLines(bytes.toString("utf8", 0, receipt!.bytes)).length, item_hash_version: receipt!.item_hash_version })
     : verifyHistoryChainWithVersion(entries);
-  const verification = { ...describeVerifiedEntries(entries, chain), contentHash };
+  const verification = { ...describeVerifiedEntries(entries, chain), contentHash, isReplayed: true };
   const next = receiptOfVerification(verification, bytes.length);
   if (next !== undefined) await receipts.set(stream, next);
   return verification;
@@ -514,16 +517,42 @@ async function scanItemHistory(
     item_hash_version: resolved.verification.itemHashVersion,
     hash_algorithm: resolved.verification.hashAlgorithm,
   };
-  const { body, ...itemMetadata } = item;
-  if (!resolved.verification.latestHashComparable) return resolved.cacheDirty;
-  const currentHashes = hashDocumentVerificationCandidates(
-    { metadata: itemMetadata as ItemMetadata, body },
-    resolved.verification.itemHashVersion,
-    resolved.verification.hashAlgorithm,
-  );
-  if (!currentHashes.includes(resolved.verification.latestAfterHash))
+  if (resolved.verification.latestHashComparable && !isNewestRecordOf(resolved.verification, splitItemDocument(item)))
     accumulator.hashMismatches.push(item.id);
   return resolved.cacheDirty;
+}
+
+/** The document of an item row that carries its text. */
+function splitItemDocument({ body, ...metadata }: ItemMetadata & { body: string }): ItemDocument {
+  return { metadata: metadata as ItemMetadata, body };
+}
+
+/** Whether the newest record of a stream stands for this document. */
+function isNewestRecordOf(verification: StreamVerification, document: ItemDocument): boolean {
+  return hashDocumentVerificationCandidates(document, verification.itemHashVersion, verification.hashAlgorithm).includes(verification.latestAfterHash);
+}
+
+/** What the receipts can say about the history of one item. */
+export interface ItemHistoryProof {
+  /** True only for a stream without any finding whose newest record is the given document. Anything else needs a full look. */
+  isProven: boolean;
+  /** Whether any part of the stream had to be replayed. */
+  isReplayed: boolean;
+}
+
+/** Prove the history of one item with the receipts of earlier checks: each byte is read, and only what no receipt covers is replayed. */
+export async function proveItemHistory(historyPath: string, document: ItemDocument, receipts: HistoryVerificationReceipts): Promise<ItemHistoryProof> {
+  let isReplayed = false;
+  try {
+    const verification = await verifyHistoryStream(historyPath, path.basename(historyPath, ".jsonl"), receipts);
+    if (verification === null) return { isProven: false, isReplayed };
+    isReplayed = verification.isReplayed === true;
+    const isClean = verification.chainOk && !verification.versionSkew && verification.latestHashComparable;
+    return { isProven: isClean && isNewestRecordOf(verification, document), isReplayed };
+  } catch {
+    // A history nobody can read, or an item nobody can hash, such as one nested too deeply.
+    return { isProven: false, isReplayed };
+  }
 }
 
 /** Compare the verified workspace stream with every governed singleton file. */
@@ -602,10 +631,8 @@ export async function scanHistoryDrift(
   await scanWorkspaceStateAgreement(pmRoot, accumulator);
   await cacheState.receipts.store(new Set([...items.map(({ id }) => id), WORKSPACE_HISTORY_ID]));
 
-  if (
-    cacheDirty ||
-    Object.keys(previousEntries).length !== Object.keys(nextEntries).length
-  ) {
+  const isCacheStale = cacheDirty || Object.keys(previousEntries).length !== Object.keys(nextEntries).length;
+  if (isCacheStale && mayWriteCaches()) {
     const cachePath = getDriftCachePath(pmRoot);
     try {
       await fs.mkdir(path.dirname(cachePath), { recursive: true });

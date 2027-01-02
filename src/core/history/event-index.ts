@@ -26,6 +26,8 @@ import { isMillisecondPrecisionRfc3339DateTime } from "../shared/time.js";
 import { readHistorySnapshot } from "./read.js";
 import { verifyHistoryChainWithVersion } from "./replay.js";
 import { classifyHistoryEvent } from "./event-classification.js";
+import { HistoryStreamDigests, type HistoryStreamContentReceipt } from "./stream-digests.js";
+import { mayWriteCaches } from "../store/cache-write-scope.js";
 import {
   loadDatabaseSync,
   loadStableDatabaseSync,
@@ -65,12 +67,6 @@ interface AuthoritativeHistoryCache {
 interface AuthoritativeHistorySnapshot {
   events: IndexedHistoryEvent[];
   stream_receipts: ReadonlyMap<string, HistoryStreamContentReceipt>;
-}
-
-/** Full-stream byte identity, independent of filesystem timestamps. */
-interface HistoryStreamContentReceipt {
-  byte_size: number;
-  content_hash: string;
 }
 
 const authoritativeHistoryCaches = new Map<string, AuthoritativeHistoryCache>();
@@ -161,6 +157,11 @@ async function hasRecentRefusedHistoryRepair(pmRoot: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Whether a read that found no usable projection may build one. */
+async function mayRepairHistoryIndex(pmRoot: string): Promise<boolean> {
+  return mayWriteCaches() && !(await hasRecentRefusedHistoryRepair(pmRoot));
 }
 
 /** Backoff is optional derived state and cannot mask repair errors or revive removed storage. */
@@ -331,6 +332,8 @@ function hasNativeHistoryEventIndexContention(
   pmRoot: string,
   Database: DatabaseSyncConstructor,
 ): boolean {
+  // The probe opens the index for writing. A read that writes nothing takes the histories instead.
+  if (!mayWriteCaches()) return true;
   let database: DatabaseSync | undefined;
   try {
     database = new Database(eventIndexPath(pmRoot));
@@ -1131,15 +1134,10 @@ async function readHistoryEventIndexSnapshot<T>(
     const completed = database;
     database = undefined;
     completed.close();
-    const streamIds = await historyIndexValidationStreamIds(
-      [...storedSizes.keys()],
-      pmRoot,
-      requestedStreamIds,
-    );
     const sizesMatch = await historyIndexMatchesStreamContents(
       storedSizes,
       pmRoot,
-      streamIds,
+      requestedStreamIds,
     );
     const current = await listHistoryEventIndexInvalidations(pmRoot);
     if (
@@ -1295,7 +1293,7 @@ export async function readHistoryEventIndexPage(
   return {
     result: attempt === HISTORY_INDEX_CHANGED ? null : attempt,
     repair_needed:
-      attempt === null && !(await hasRecentRefusedHistoryRepair(pmRoot)),
+      attempt === null && (await mayRepairHistoryIndex(pmRoot)),
   };
 }
 
@@ -1332,12 +1330,11 @@ function collectLatestSubstantiveEvents(
   return latest;
 }
 
-/** Treat absent streams as empty while preserving unsafe paths and storage errors. */
+/** Hash the one stream an append writes, whose file name gives its id. An absent one counts as empty, and storage errors stay errors. */
 async function readHistoryStreamContentReceipt(
   pmRoot: string,
   streamId: string,
 ): Promise<HistoryStreamContentReceipt | null> {
-  if (path.basename(streamId) !== streamId) return null;
   try {
     const historyPath = path.join(pmRoot, "history", `${streamId}.jsonl`);
     const stats = await fs.stat(historyPath);
@@ -1350,16 +1347,34 @@ async function readHistoryStreamContentReceipt(
   }
 }
 
-/** Compare captured projection receipts with complete authoritative content outside SQLite. */
+/**
+ * Compare captured projection receipts with the authoritative streams outside SQLite. A stream is read and hashed
+ * when it changed since its digest was last taken, so a page costs what it holds and not the whole history (GH-1967).
+ */
 async function historyIndexMatchesStreamContents(
   storedSizes: ReadonlyMap<string, HistoryStreamContentReceipt>,
   pmRoot: string,
+  requestedStreamIds: readonly string[] | undefined,
+): Promise<boolean> {
+  const streamIds = await historyIndexValidationStreamIds([...storedSizes.keys()], pmRoot, requestedStreamIds);
+  const isSelection = requestedStreamIds !== undefined && requestedStreamIds.length > 0;
+  const digests = await HistoryStreamDigests.open(pmRoot, streamIds.length, isSelection);
+  const isCurrent = await storedReceiptsMatch(storedSizes, digests, streamIds);
+  // Only a read of all streams knows which ones are gone.
+  if (!isSelection) await digests.commit(streamIds);
+  return isCurrent;
+}
+
+/** Whether each of these streams still has the bytes the projection was built from. */
+async function storedReceiptsMatch(
+  storedSizes: ReadonlyMap<string, HistoryStreamContentReceipt>,
+  digests: HistoryStreamDigests,
   streamIds: readonly string[],
 ): Promise<boolean> {
   for (let start = 0; start < streamIds.length; start += HISTORY_STREAM_CONTENT_READ_CONCURRENCY) {
     const chunk = streamIds.slice(start, start + HISTORY_STREAM_CONTENT_READ_CONCURRENCY);
     const currentSizes = await Promise.all(
-      chunk.map((streamId) => readHistoryStreamContentReceipt(pmRoot, streamId)),
+      chunk.map((streamId) => digests.read(streamId)),
     );
     for (const [index, currentSize] of currentSizes.entries()) {
       if (currentSize === null) return false;
@@ -1473,7 +1488,7 @@ export async function readLatestSubstantiveHistoryEvents(
   if (
     Database &&
     indexed !== HISTORY_INDEX_CHANGED &&
-    !(await hasRecentRefusedHistoryRepair(pmRoot))
+    (await mayRepairHistoryIndex(pmRoot))
   ) {
     try {
       if (await rebuildHistoryEventIndex(pmRoot, { lockWaitMs: 0 })) {
@@ -1492,8 +1507,8 @@ export async function readLatestSubstantiveHistoryEvents(
     }
   }
   const authoritative: IndexedHistoryEvent[] = [];
-  await Promise.all(
-    uniqueIds.map(async (streamId) => {
+  for (let start = 0; start < uniqueIds.length; start += HISTORY_STREAM_CONTENT_READ_CONCURRENCY) await Promise.all(
+    uniqueIds.slice(start, start + HISTORY_STREAM_CONTENT_READ_CONCURRENCY).map(async (streamId) => {
       const historyPath = path.join(pmRoot, "history", `${streamId}.jsonl`);
       const entries = await readIndexableHistoryEntries(
         historyPath,

@@ -78,6 +78,16 @@ stream only while the stream's stat signature (device, inode, size, mtime,
 ctime and the reader's credentials) is unchanged; it is safe to delete, and trackers
 under 500 history streams never write it.
 
+A scan that parses many item files resolves the schema once
+([pm-gh1969](../.agents/pm/issues/pm-gh1969.toon)); before, each file paid for it,
+which was more than half of a cold listing. The index keeps the SHA-256 of the
+bytes each row was read from, so a file with the same bytes is not decoded again:
+the storage check of `pm validate` and `verifyItemHistories` read every item file
+and decode only those the index does not know. A new optional field decodes, of
+the files the index knows, only those that name it or hold an escaped character,
+because their stored values are judged; a required one decodes every file. Times and
+sizes of files do not count there, nor what the index says about an item.
+
 The metadata read cache is rebuildable derived state. Workspaces with at least
 500 indexed items use its directory-validated fast path to avoid per-item
 stats; validation and recovery can force a canonical source scan. Every

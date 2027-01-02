@@ -4,7 +4,7 @@ import { stringArrayOption } from "../option-values.js";
 import { WORKFLOW_POLICY_ACTIONS } from "../../sdk/cli-contracts/enum-contracts.js";
 import { EXIT_CODE, PmCliError, assertSchemaPreviewSupported, createUnknownSubcommandError, type GlobalOptions } from "../../sdk/runtime-primitives.js";
 import * as schemaModule from "../commands/workspace/schema.js";
-import { looksLikeSchemaSubcommandTypo, parseSchemaOrderOption } from "../schema-registration-helpers.js";
+import { parseSchemaOrderOption, resolveSchemaAction } from "../schema-registration-helpers.js";
 import { addHiddenOption, collect, formatHookWarnings, getGlobalOptions, printError, printResult, readOptionString, writeStdout } from "../registration-helpers.js";
 
 /** Derive dispatch and presentation contracts from the existing command adapter. */
@@ -19,6 +19,7 @@ type SchemaCommandResult =
   | Awaited<ReturnType<SchemaCommandModule["runSchemaAddStatus"]>>
   | Awaited<ReturnType<SchemaCommandModule["runSchemaRemoveStatus"]>>
   | Awaited<ReturnType<SchemaCommandModule["runSchemaAddField"]>>
+  | Awaited<ReturnType<SchemaCommandModule["runSchemaAddFields"]>>
   | Awaited<ReturnType<SchemaCommandModule["runSchemaRemoveField"]>>
   | Awaited<ReturnType<SchemaCommandModule["runSchemaListFields"]>>
   | Awaited<ReturnType<SchemaCommandModule["runSchemaShowField"]>>
@@ -159,6 +160,8 @@ async function dispatchSchemaSubcommand(
         },
         globalOptions,
       );
+    case "add-fields":
+      return schema.runSchemaAddFields(options.definition as string | undefined, { author, force }, globalOptions);
     case "add-status":
       return schema.runSchemaAddStatus(
         typeName,
@@ -241,6 +244,9 @@ function renderSchemaResultHuman(
     case "add-field":
       writeStdout(`${schema.formatSchemaAddFieldHuman(result)}\n`);
       break;
+    case "add-fields":
+      writeStdout(`${schema.formatSchemaAddFieldsHuman(result)}\n`);
+      break;
     case "add-status":
       writeStdout(`${schema.formatSchemaAddStatusHuman(result)}\n`);
       break;
@@ -281,19 +287,8 @@ async function runSchemaAction(
   const globalOptions = getGlobalOptions(command);
   const startedAt = Date.now();
   const { SCHEMA_SUBCOMMANDS } = schemaModule;
-  let normalizedSubcommand = (subcommand ?? "").trim().toLowerCase();
-  let typeName = name;
+  const { action: normalizedSubcommand, name: typeName } = resolveSchemaAction(subcommand, name, SCHEMA_SUBCOMMANDS);
   assertSchemaSubcommandPresent(normalizedSubcommand, SCHEMA_SUBCOMMANDS);
-  if (
-    !SCHEMA_SUBCOMMANDS.includes(
-      normalizedSubcommand as (typeof SCHEMA_SUBCOMMANDS)[number],
-    ) &&
-    typeName === undefined &&
-    !looksLikeSchemaSubcommandTypo(subcommand!)
-  ) {
-    typeName = subcommand;
-    normalizedSubcommand = "add-type";
-  }
   if (
     !SCHEMA_SUBCOMMANDS.includes(
       normalizedSubcommand as (typeof SCHEMA_SUBCOMMANDS)[number],
@@ -370,6 +365,7 @@ function assertSchemaSubcommandPresent(
         "pm schema add-status review --role active --alias in_review",
         "pm schema remove-status review",
         "pm schema add-field severity_level --type string --commands create,update",
+        `pm schema add-fields --definition '[{"key":"team"},{"key":"points","type":"number"}]'`,
         "pm schema list-fields",
         "pm schema apply-preset agile",
         "pm schema add-type --infer --min-count 10",
@@ -385,7 +381,7 @@ function assertSchemaSubcommandPresent(
 export function registerSchemaCommand(program: Command): void {
   const schemaCommand = program
     .command("schema")
-    .option("--definition <json>", "Policy, proposed fields, or add-field value schema JSON")
+    .option("--definition <json>", "Policy, fields to check or add, or add-field value schema JSON")
     .option("--policy <id>", "Policy id for policy-approve")
     .option("--message <text>", "Audit rationale for a policy mutation")
     .argument(

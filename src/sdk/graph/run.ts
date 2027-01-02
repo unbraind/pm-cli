@@ -10,6 +10,7 @@
  * follow-up reads without re-scanning the workspace; identical repeated
  * queries in long-lived hosts are answered from the memoized snapshot.
  */
+import { runWithCacheWrites } from "../../core/store/cache-write-scope.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { getActiveExtensionRegistrations } from "../../core/extensions/index.js";
 import { isTerminalStatus } from "../../core/item/status.js";
@@ -1503,7 +1504,8 @@ async function runGraphIndex(
       unbounded: false,
     };
     for (const warm of ["analyze", "audit"] as const) {
-      await persistDurableGraphResult(
+      // Asked for, so it is no cache a read keeps on the way.
+      await runWithCacheWrites(() => persistDurableGraphResult(
         pmRoot,
         fingerprint,
         view,
@@ -1515,7 +1517,7 @@ async function runGraphIndex(
           warmInvocation,
           isTerminal,
         ),
-      );
+      ));
     }
     action = "rebuilt";
   }

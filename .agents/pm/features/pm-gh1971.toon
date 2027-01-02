@@ -1,0 +1,53 @@
+id: pm-gh1971
+title: "GH-1971: an SDK read that uses the index and writes no cache"
+description: "Reported in GH-1971: a read through the SDK writes the metadata caches of the tracker, so a caller that must not change a byte, such as a preview or a diagnosis, has to copy the tracker and read the copy. The index is bound to the change time of each file and is not valid in a copy, so such a read costs 15.9 CPU seconds instead of 1.7 with 3,688 items. pm-github does this for identity, labels and refresh --dry-run, and a tracker on a read-only file system has the same need."
+type: Feature
+status: closed
+priority: 2
+tags[4]: "area:storage","gh:1971",performance,sdk
+created_at: "2027-01-01T20:55:18.811Z"
+updated_at: "2027-01-01T22:59:03.501Z"
+closed_at: "2027-01-01T22:59:02.780Z"
+completed_at: "2027-01-01T22:59:02.780Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "With the option no file below the tracker root changes, also when the index is missing, old or damaged, and no folder is created; with a valid index the read takes as long as without the option; the rows and the completeness receipt are the same as without the option; a spec compares the bytes and the times of all files before and after for a valid, an old and a missing index"
+parent: pm-9rxu
+risk: medium
+confidence: high
+resolution: "PmClient({ cacheWrites: false }) and runWithoutCacheWrites keep every read from writing below the tracker root. Work that is asked to write leaves the scope"
+expected_result: "A client option keeps every read of that client from writing below the tracker root, at the cost of an ordinary read"
+actual_result: "27 kinds of read leave bytes, modes, inodes and times of all files and folders as they were with valid, old, damaged and missing caches; with a valid index a complete listing costs the same"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1970,related,"2027-01-01T20:55:18.811Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2027-01-01T22:58:29.779Z","harness:claude-code","PmClient({ cacheWrites: false }) and runWithoutCacheWrites. A spec makes 27 kinds of read with valid, old, damaged and missing caches and compares bytes, mode, inode and both times of every file and folder below the tracker. listAllComplete with a valid index takes 0.4 to 0.7 CPU seconds, as without the option. Work that is asked to write leaves the scope: mutations, restore, reindex, graph index --rebuild, stop and resume of a test run. Limit, documented: the preview of a mutation takes and releases the lock of its item, as for any other client.\n"
+learnings[1]{created_at,author,text}:
+  "2027-01-01T22:58:31.282Z","harness:claude-code","A scope that forbids cache writes needs two rules to hold by construction: what is asked to write leaves it at its own entry, and a read that saw more than the published index tells the reads behind it. Guards at single places missed a writer in each review round."
+files[7]{path,scope}:
+  src/core/store/cache-write-scope.ts,project
+  src/core/test/background-runs.ts,project
+  src/sdk/governance/validate-history-drift.ts,project
+  src/sdk/relationship-history.ts,project
+  src/sdk/runtime-public-contracts.ts,project
+  src/sdk/runtime.ts,project
+  tests/unit/sdk/storage/reads-without-cache-writes.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/storage/reads-without-cache-writes.spec.ts,project,240,"harness:claude-code","2027-01-01T22:14:05.512Z",local_mutation,perf/sdk-read-costs
+test_runs[1]:
+  - run_id: test-local-mydlg22w-905bmf
+    kind: test
+    status: passed
+    started_at: "2027-01-01T22:57:54.734Z"
+    finished_at: "2027-01-01T22:58:10.952Z"
+    recorded_at: "2027-01-01T22:58:10.952Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/sdk/storage/reads-without-cache-writes.spec.ts,schema,schema,source,local_source_ref
+docs[1]{path,scope}:
+  docs/SDK.md,project
+close_reason: A client can read without changing the tracker
+body: ""

@@ -5,19 +5,38 @@
  * check contract without adding history-specific weight to the main validate
  * orchestration module.
  */
+import path from "node:path";
 import { scanHistoryDrift, scanItemHistoryDrift, type DriftScanResult } from "../../core/history/drift-scan.js";
 import { getActiveExtensionRegistrations } from "../../core/extensions/index.js";
 import { resolveItemTypeRegistry } from "../../core/item/type-registry.js";
+import { readBetweenWrites } from "../../core/history/read-between-writes.js";
 import { acquireLock } from "../../core/lock/lock.js";
+import { mayWriteCaches } from "../../core/store/cache-write-scope.js";
 import { locateItem, readLocatedItem } from "../../core/store/item-store.js";
+import { listItemPlaces } from "../../core/store/paths.js";
 import { readSettings } from "../../core/store/settings.js";
 import { WORKSPACE_HISTORY_ID } from "../../core/history/workspace-history.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
+import type { PmSettings } from "../../types/index.js";
 import type { ValidateCheck } from "./validate.js";
 import type { ValidateItem } from "./validate-item-reader.js";
 
 const DEFAULT_DIAGNOSTIC_LIMIT = 5;
+
+/**
+ * Run a check of one item that no writer interleaves: under the lock writers hold, or, for a read that writes nothing,
+ * between two looks that see no writer.
+ */
+async function checkUndisturbed<T>(pmRoot: string, id: string, typeToFolder: Record<string, string>, locks: PmSettings["locks"], check: () => Promise<T>): Promise<T> {
+  if (!mayWriteCaches()) return readBetweenWrites({ pmRoot, lockId: id, files: [path.join(pmRoot, "history", `${id}.jsonl`), ...listItemPlaces(pmRoot, id, typeToFolder)], waitMs: locks.wait_ms }, check);
+  const release = await acquireLock(pmRoot, id, locks.ttl_seconds, "history-drift-read", false, true, locks.wait_ms);
+  try {
+    return await check();
+  } finally {
+    await release();
+  }
+}
 
 /**
  * Recheck item-hash discrepancies under the same lock ordinary writers
@@ -37,11 +56,7 @@ async function recheckItemHistoryDrift(
     getActiveExtensionRegistrations(),
   );
   for (const id of ids) {
-    const release = await acquireLock(
-      pmRoot, id, settings.locks.ttl_seconds, "history-drift-read",
-      false, true, settings.locks.wait_ms,
-    );
-    try {
+    const verified = await checkUndisturbed(pmRoot, id, registry.type_to_folder, settings.locks, async () => {
       const located = await locateItem(
         pmRoot, id, settings.id_prefix, settings.item_format, registry.type_to_folder,
       );
@@ -60,28 +75,26 @@ async function recheckItemHistoryDrift(
           required: "Restore the canonical item identity and validate storage integrity before retrying history validation.",
         });
       }
-      const verified = await scanItemHistoryDrift(
+      return scanItemHistoryDrift(
         pmRoot,
         { ...document.metadata, body: document.body },
       );
-      for (const key of [
-        "missingStreams", "unreadableStreams", "hashMismatches",
-        "chainMismatches", "versionSkews", "driftedItems",
-      ] as const) {
-        drift[key] = [
-          ...drift[key].filter((itemId) => itemId !== id),
-          ...verified[key].filter((itemId) => itemId === id),
-        ].sort((left, right) => left.localeCompare(right));
-      }
-      const identities = [
-        ...(drift.identityDiscontinuities ?? []).filter((finding) => finding.item_id !== id),
-        ...(verified.identityDiscontinuities ?? []).filter((finding) => finding.item_id === id),
-      ];
-      if (identities.length > 0) drift.identityDiscontinuities = identities;
-      else delete drift.identityDiscontinuities;
-    } finally {
-      await release();
+    });
+    for (const key of [
+      "missingStreams", "unreadableStreams", "hashMismatches",
+      "chainMismatches", "versionSkews", "driftedItems",
+    ] as const) {
+      drift[key] = [
+        ...drift[key].filter((itemId) => itemId !== id),
+        ...verified[key].filter((itemId) => itemId === id),
+      ].sort((left, right) => left.localeCompare(right));
     }
+    const identities = [
+      ...(drift.identityDiscontinuities ?? []).filter((finding) => finding.item_id !== id),
+      ...(verified.identityDiscontinuities ?? []).filter((finding) => finding.item_id === id),
+    ];
+    if (identities.length > 0) drift.identityDiscontinuities = identities;
+    else delete drift.identityDiscontinuities;
   }
 }
 

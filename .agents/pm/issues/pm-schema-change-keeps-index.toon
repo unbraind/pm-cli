@@ -1,0 +1,22 @@
+id: pm-schema-change-keeps-index
+title: "Every schema change makes the next listing decode every item again, also when it concerns no item"
+description: "The metadata index belongs to one schema, so after pm schema add-field the next listing decodes every item file and writes all caches again: 11 CPU seconds on this tracker with 3,695 items, against 1.7 for a listing with its index. Most schema changes concern no item: a new optional field that no file names reads every item as before, and the registration has just proven that (pm-gh1969). A package that registers its fields at its first use therefore still pays for one full listing afterwards, and a second registration before the next listing decodes every file too."
+type: Issue
+status: open
+priority: 3
+tags[3]: "area:schema","area:storage",performance
+created_at: "2027-01-01T22:14:35.812Z"
+updated_at: "2027-01-01T22:14:35.812Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "After a registration that decoded no item file the next listing decodes none either; a change that concerns an item, such as a required field or a field a file names, still decodes what it concerns; the index never serves a row that the new schema reads otherwise; a spec counts the decoded files"
+parent: pm-9rxu
+risk: medium
+confidence: high
+severity: low
+repro_steps: "pm list --all --json twice, pm schema add-field trial --type string, then time pm list --all --json"
+expected_result: A listing after a schema change that concerns no item costs what it cost before
+actual_result: The whole index is built again
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1969,discovered_from,"2027-01-01T22:14:35.812Z","harness:claude-code","cli:create:dep",detected
+body: ""

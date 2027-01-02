@@ -959,6 +959,7 @@ const PM_TOOL_ACTION_SCHEMA_CONTRACTS: Record<string, PmActionSchemaContract> =
         { property: "subcommand", value: "remove-status", required: ["name"] },
         // field subcommands pass the field key as `name`.
         { property: "subcommand", value: "add-field", required: ["name"] },
+        { property: "subcommand", value: "add-fields", required: ["definition"] },
         { property: "subcommand", value: "remove-field", required: ["name"] },
         { property: "subcommand", value: "show-field", required: ["name"] },
         {

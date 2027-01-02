@@ -42,6 +42,8 @@ import {
   removeField,
   serializeFieldsFile,
   upsertField,
+  type FieldsFile,
+  type NormalizedAddFieldInput,
   type RuntimeFieldDefinition,
   type RuntimeFieldValueSchema,
 } from "../core/schema/fields-file.js";
@@ -58,6 +60,7 @@ import {
 import {
   DEFAULT_RUNTIME_SCHEMA_FILE_PATHS,
   filePathForSchemaSection,
+  inspectRuntimeFieldDefinition,
   normalizeRuntimeSchemaSettings,
   parseRuntimeFieldValueSchema,
   resolveRuntimeFieldRegistry,
@@ -83,10 +86,12 @@ import {
 } from "../core/extensions/index.js";
 import { resolvePmRoot } from "../core/store/paths.js";
 import {
+  isSettingsReadFallback,
   readSettings,
   resolveGovernanceKnobs,
 } from "../core/store/settings.js";
 import { assertFieldMetadataKeyWritable, assertFieldOptionsAvailable } from "./schema/field-option-collisions.js";
+import { assertNoNewlySharedOptions } from "./schema/shared-field-options.js";
 import { refuseUncheckedStoredItems, refuseUnreadableStoredItems } from "./schema/stored-item-refusals.js";
 import { resolvePmToolCustomFieldCollision } from "./cli-contracts/tool-schema.js";
 import { WORKFLOW_POLICY_ACTIONS } from "./governance/workflow-policy.js";
@@ -100,6 +105,7 @@ export const SCHEMA_SUBCOMMANDS = [
   "add-status",
   "remove-status",
   "add-field",
+  "add-fields",
   "remove-field",
   "list-fields",
   "show-field",
@@ -317,6 +323,20 @@ export interface SchemaAddFieldCommandOptions {
   force?: boolean;
 }
 
+/** One field of a registration of several: its key with the options `schema add-field` takes for one field. */
+export interface SchemaFieldRegistration extends Omit<SchemaAddFieldCommandOptions, "author" | "force"> {
+  /** Field key, as `schema add-field <key>` takes it. */
+  key: string;
+}
+
+/** Options of a registration of several fields, which hold for the whole call. */
+export interface SchemaAddFieldsCommandOptions {
+  /** Explicit author of the one history record; omitted uses the detected identity. */
+  author?: string;
+  /** Take over a stale lock where the workspace asks for a force. */
+  force?: boolean;
+}
+
 /** Documents the schema remove field command options payload exchanged by command, SDK, and package integrations. */
 export interface SchemaRemoveFieldCommandOptions {
   /** Value that configures or reports author for this contract. */
@@ -387,6 +407,25 @@ export interface SchemaAddFieldResult {
     fields: number;
   };
   /** Value that configures or reports warnings for this contract. */
+  warnings: string[];
+  /** ISO 8601 timestamp recording when generated occurred. */
+  generated_at: string;
+}
+
+/** What a registration of several fields stored. */
+export interface SchemaAddFieldsResult {
+  /** The operation that ran. */
+  action: "add-fields";
+  /** Always true: a call that cannot register every field registers none and throws. */
+  registered: true;
+  /** Every definition in the order given, and whether it replaced a stored one. */
+  fields: Array<{ replaced: boolean; field: RuntimeFieldDefinition }>;
+  /** The registry file and how many fields it holds now. */
+  file: {
+    path: string;
+    fields: number;
+  };
+  /** Advisories about the fields and from write hooks. */
   warnings: string[];
   /** ISO 8601 timestamp recording when generated occurred. */
   generated_at: string;
@@ -1774,11 +1813,11 @@ function resolveAddFieldValueSchema(
  * stored, how it is coerced and judged, and when it must be present).
  */
 function readShapesOf(
-  schema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
+  registry: ReturnType<typeof resolveRuntimeFieldRegistry>,
   key: string,
-): unknown[] {
-  return resolveRuntimeFieldRegistry(schema)
-    .definitions.filter((definition) => definition.key === key)
+): Array<{ metadata_key: string; required: boolean }> {
+  return registry.definitions
+    .filter((definition) => definition.key === key)
     .map((definition) => ({
       metadata_key: definition.metadata_key,
       type: definition.type,
@@ -1789,129 +1828,186 @@ function readShapesOf(
     }));
 }
 
+/** What registering one or more fields changes in how stored items are read. */
+interface FieldRegistryChange {
+  /** Keys of the fields the registry reads otherwise than before. */
+  keys: string[];
+  /** Where those fields store their values, before and after. */
+  metadataKeys: string[];
+  /** Whether an item without a value for one of them can become unreadable. */
+  requiresValue: boolean;
+}
+
+/** Compare how two registries read the given field keys. */
+function compareRegistries(
+  schema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
+  proposedSchema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
+  keys: readonly string[],
+): FieldRegistryChange {
+  const today = resolveRuntimeFieldRegistry(schema);
+  const proposed = resolveRuntimeFieldRegistry(proposedSchema);
+  const change: FieldRegistryChange = { keys: [], metadataKeys: [], requiresValue: false };
+  for (const key of keys) {
+    const [before, after] = [readShapesOf(today, key), readShapesOf(proposed, key)];
+    // Compared by own member names, so no schema member is lost.
+    if (before.length === 1 && sameJsonMembers(before, after)) continue;
+    change.keys.push(key);
+    change.metadataKeys.push(...[...before, ...after].map((shape) => shape.metadata_key));
+    change.requiresValue ||= after.some((shape) => shape.required);
+  }
+  return change;
+}
+
 /**
  * Refuse a registry under which an item that is read today would no longer be
  * read. The item reader judges every stored value of a registered field, and
  * a required one that is absent, so such an item could not be repaired through
  * update either.
  *
- * The item reader itself is the judge: every item source file is read once
- * and its bytes parsed under the proposed registry, and under today's where
- * the proposed one refuses them. The files are read from disk, without the
- * listing caches, so a value is judged as it is stored and nothing read under a
- * registry that is only proposed is published. A file that could not be read,
- * or that the reader refuses already, was not judged, which refuses the
- * registration too, as unchecked.
+ * The item reader itself is the judge: an item source file is read once and
+ * its bytes parsed under the proposed registry, and under today's where the
+ * proposed one refuses them. A value is judged as its file stores it, and
+ * nothing read under a registry that is only proposed is published. A file
+ * that could not be read, or that the reader refuses already, was not judged,
+ * which refuses the registration too, as unchecked. An optional field says
+ * nothing about an item without a value for it, so a file the index of the
+ * listings covers and that holds none is not read at all, and one pass serves
+ * any number of fields (pm-gh1969).
  */
 async function assertStoredItemsReadable(
   pmRoot: string,
   settings: PmSettings,
   schema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
   proposedSchema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
-  key: string,
+  keys: readonly string[],
 ): Promise<void> {
+  const change = compareRegistries(schema, proposedSchema, keys);
+  if (change.keys.length === 0) return;
   const folders = resolveItemTypeRegistry(
     settings,
     getActiveExtensionRegistrations(),
   ).type_to_folder;
-  const scan = await compareItemSourceFiles(pmRoot, folders, schema, proposedSchema);
+  const scan = await compareItemSourceFiles(
+    pmRoot,
+    folders,
+    schema,
+    proposedSchema,
+    change.requiresValue ? undefined : { listedSchema: settings.schema, optionalKeys: change.metadataKeys },
+  );
+  const named = change.keys.join(", ");
   if (scan.unreadable_folders.length + scan.unchecked_files.length > 0) {
-    refuseUncheckedStoredItems(key, scan.unreadable_folders, scan.unchecked_files);
+    refuseUncheckedStoredItems(named, scan.unreadable_folders, scan.unchecked_files);
   }
-  if (scan.stranded.length > 0) refuseUnreadableStoredItems(key, scan.stranded);
+  if (scan.stranded.length > 0) refuseUnreadableStoredItems(named, scan.stranded);
+}
+
+/** Run a step of a registration whose plain errors describe wrong input. */
+function asRegistrationRefusal<T>(step: () => T, exitCode: number = EXIT_CODE.USAGE): T {
+  try {
+    return step();
+  } catch (error) {
+    if (error instanceof PmCliError) throw error;
+    throw new PmCliError(
+      error instanceof Error ? error.message : String(error),
+      exitCode,
+    );
+  }
+}
+
+/** Refuse a definition the registry would drop, because an entry keeps members the caller did not name, such as a damaged value schema. */
+function assertFieldRegistrable(definition: RuntimeFieldDefinition): void {
+  const { dropped } = inspectRuntimeFieldDefinition(definition).loss;
+  if (dropped === undefined) return;
+  throw new PmCliError(`Field "${definition.key}" was not registered: its stored entry keeps a member that makes the registry drop the whole field (${dropped}).`, EXIT_CODE.USAGE, {
+    code: "schema_field_definition_dropped",
+    field: definition.key,
+    required: "An entry the registry reads. A registration keeps the members it does not take, such as metadata_key, and value_schema when no definition is given.",
+    nextSteps: [`Give a new value schema with --definition, or remove the entry with pm schema remove-field ${definition.key} and register the field again.`],
+  });
+}
+
+/** A list of field definitions with its entries merged into the registry document, before anything is written. */
+interface PreparedFieldUpserts {
+  file: FieldsFile;
+  fields: Array<{ replaced: boolean; field: RuntimeFieldDefinition }>;
 }
 
 /**
- * Merge the definition into the registry document and judge the result before
- * anything is written: the merged type against its schema, and the registry as
+ * Merge the definitions into the registry document and judge the result before
+ * anything is written: each merged type against its schema, and the registry as
  * it would be against the items already stored. The items are read only when
- * the field becomes active or the way the registry reads it changes.
+ * a field becomes active or the way the registry reads it changes.
  */
-async function prepareFieldUpsert(
+async function prepareFieldUpserts(
   pmRoot: string,
   settings: PmSettings,
   schema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
-  parsed: Parameters<typeof upsertField>[0],
-  normalized: Parameters<typeof upsertField>[1],
-): Promise<ReturnType<typeof upsertField>> {
-  let upsert;
-  try {
-    upsert = upsertField(parsed, normalized);
-  } catch (error) {
-    throw new PmCliError(
-      error instanceof Error ? error.message : String(error),
-      EXIT_CODE.USAGE,
-    );
+  parsed: FieldsFile,
+  normalized: readonly NormalizedAddFieldInput[],
+): Promise<PreparedFieldUpserts> {
+  const prepared: PreparedFieldUpserts = { file: parsed, fields: [] };
+  for (const input of normalized) {
+    const upsert = asRegistrationRefusal(() => upsertField(prepared.file, input));
+    // An upsert keeps a stored metadata key; one pm owns would make the registered field drop on the next read.
+    assertFieldMetadataKeyWritable(upsert.definition);
+    assertFieldRegistrable(upsert.definition);
+    prepared.file = upsert.file;
+    prepared.fields.push({ replaced: upsert.replaced, field: upsert.definition });
   }
-  // An upsert keeps a stored metadata key; one pm owns would make the registered field drop on the next read.
-  assertFieldMetadataKeyWritable(upsert.definition);
   // What decides is the registry before and after, not the stored entries: a
   // key named twice reads as its last entry, and an entry the registry drops
   // reads as no field at all, so an upsert can change how items are read
   // without changing a member of the entry it replaces.
-  const { key } = upsert.definition;
+  const keys = prepared.fields.map(({ field }) => field.key);
   const proposedSchema = {
     ...schema,
     fields: [
-      ...schema.fields.filter((field) => normalizeFieldKey(field.key) !== key),
-      upsert.definition,
+      ...schema.fields.filter((field) => !keys.includes(normalizeFieldKey(field.key))),
+      ...prepared.fields.map(({ field }) => field),
     ],
   };
-  const before = readShapesOf(schema, key);
-  // Compared by own member names, so no schema member is lost.
-  const unchanged =
-    before.length === 1 &&
-    sameJsonMembers(before, readShapesOf(proposedSchema, key));
-  if (!unchanged) {
-    await assertStoredItemsReadable(pmRoot, settings, schema, proposedSchema, key);
-  }
-  return upsert;
+  assertNoNewlySharedOptions(resolveRuntimeFieldRegistry(schema).definitions, resolveRuntimeFieldRegistry(proposedSchema).definitions);
+  await assertStoredItemsReadable(pmRoot, settings, schema, proposedSchema, keys);
+  return prepared;
 }
 
-/** Implements run schema add field for the public runtime surface of this module. */
-export async function runSchemaAddField(
-  key: string | undefined,
-  options: SchemaAddFieldCommandOptions,
-  global: GlobalOptions,
-): Promise<SchemaAddFieldResult> {
-  const pmRoot = resolvePmRoot(process.cwd(), global.path);
-  await ensureInitialized(pmRoot);
+/** Read one field as a caller describes it, and refuse one that no command could take. */
+function normalizeFieldRegistration(registration: Omit<SchemaFieldRegistration, "key"> & { key: string | undefined }): NormalizedAddFieldInput {
+  const { cliFlag, alias, definition, ...rest } = registration;
+  const normalized = asRegistrationRefusal(() =>
+    normalizeAddFieldInput({
+      key: rest.key,
+      type: rest.type,
+      commands: rest.commands,
+      description: rest.description,
+      cliFlag,
+      aliases: alias,
+      required: rest.required,
+      requiredOnCreate: rest.requiredOnCreate,
+      allowUnset: rest.allowUnset,
+      requiredTypes: rest.requiredTypes,
+      valueSchema: resolveAddFieldValueSchema(definition),
+    }));
+  assertFieldOptionsAvailable(normalized, { cliFlag, aliases: alias });
+  return normalized;
+}
 
-  let normalized;
-  try {
-    normalized = normalizeAddFieldInput({
-      key,
-      type: options.type,
-      commands: options.commands,
-      description: options.description,
-      cliFlag: options.cliFlag,
-      aliases: options.alias,
-      required: options.required,
-      requiredOnCreate: options.requiredOnCreate,
-      allowUnset: options.allowUnset,
-      requiredTypes: options.requiredTypes,
-      valueSchema: resolveAddFieldValueSchema(options.definition),
-    });
-  } catch (error) {
-    throw new PmCliError(
-      error instanceof Error ? error.message : String(error),
-      EXIT_CODE.USAGE,
-    );
-  }
+/** An MCP input that a field of this key would collide with is an advisory: the nested spelling still reaches the field. */
+function fieldCollisionWarnings({ key }: NormalizedAddFieldInput): string[] {
+  const collision = resolvePmToolCustomFieldCollision(key);
+  return collision
+    ? [`custom_field_mcp_input_collision:${collision.field}:${collision.property}:${collision.owner}:use=${collision.nested_path}`]
+    : [];
+}
 
-  assertFieldOptionsAvailable(normalized, { cliFlag: options.cliFlag, aliases: options.alias });
-
+/** Store normalized fields in the registry with one pass over the items, one write and one history record. */
+async function registerFields(
+  pmRoot: string,
+  normalized: readonly NormalizedAddFieldInput[],
+  options: SchemaAddFieldsCommandOptions,
+): Promise<PreparedFieldUpserts & { path: string; warnings: string[] }> {
   const settings = await readSettings(pmRoot);
-  const schema = normalizeRuntimeSchemaSettings(settings.schema);
-  const fieldsPath = fieldsPathFor(pmRoot, schema);
-
-  const warnings: string[] = [];
-  const mcpCollision = resolvePmToolCustomFieldCollision(normalized.key);
-  if (mcpCollision) {
-    warnings.push(
-      `custom_field_mcp_input_collision:${mcpCollision.field}:${mcpCollision.property}:${mcpCollision.owner}:use=${mcpCollision.nested_path}`,
-    );
-  }
+  const warnings = normalized.flatMap(fieldCollisionWarnings);
   const author = resolveAuthor(options.author, settings.author_default);
   const governance = resolveGovernanceKnobs(settings);
 
@@ -1924,26 +2020,31 @@ export async function runSchemaAddField(
     governance.force_required_for_stale_lock,
     settings.locks.wait_ms,
   );
-  let upsert;
   try {
-    const previousRaw = await readFileIfExists(fieldsPath);
-    let parsed;
-    try {
-      parsed = parseFieldsFile(previousRaw);
-    } catch (error) {
-      throw new PmCliError(
-        error instanceof Error ? error.message : String(error),
-        EXIT_CODE.GENERIC_FAILURE,
-      );
+    // Another writer may have finished while this one waited, so everything from here on goes by what is stored now.
+    clearSettingsReadCache(pmRoot);
+    await ensureInitialized(pmRoot);
+    const current = await readSettings(pmRoot);
+    if (isSettingsReadFallback(current)) {
+      // The defaults that stand in for them name the default registry, which need not be the one in use.
+      throw new PmCliError("No field was registered: the settings of the tracker, or a schema file they name, cannot be read.", EXIT_CODE.GENERIC_FAILURE, {
+        code: "settings_unreadable",
+        required: "Settings and schema files that can be read, because they say where the fields are stored.",
+        nextSteps: ["Run pm health to see which file is damaged, repair it, and register the field again."],
+      });
     }
-    upsert = await prepareFieldUpsert(pmRoot, settings, schema, parsed, normalized);
+    const schema = normalizeRuntimeSchemaSettings(current.schema);
+    const fieldsPath = fieldsPathFor(pmRoot, schema);
+    const previousRaw = await readFileIfExists(fieldsPath);
+    const parsed = asRegistrationRefusal(() => parseFieldsFile(previousRaw), EXIT_CODE.GENERIC_FAILURE);
+    const prepared = await prepareFieldUpserts(pmRoot, current, schema, parsed, normalized);
     await writeAuditedSchemaFile({
       pmRoot,
       filePath: fieldsPath,
-      raw: serializeFieldsFile(upsert.file),
+      raw: serializeFieldsFile(prepared.file),
       op: "schema:add-field",
       author,
-      settings,
+      settings: current,
     });
     warnings.push(
       ...(await runActiveOnWriteHooks({
@@ -1952,20 +2053,127 @@ export async function runSchemaAddField(
         op: "schema:add-field",
       })),
     );
+    return { ...prepared, path: fieldsPath, warnings: finalizeWarnings(warnings) };
   } finally {
     await releaseLock();
   }
+}
 
+/** Implements run schema add field for the public runtime surface of this module. */
+export async function runSchemaAddField(
+  key: string | undefined,
+  options: SchemaAddFieldCommandOptions,
+  global: GlobalOptions,
+): Promise<SchemaAddFieldResult> {
+  const pmRoot = resolvePmRoot(process.cwd(), global.path);
+  await ensureInitialized(pmRoot);
+  const { author, force, ...field } = options;
+  const stored = await registerFields(pmRoot, [normalizeFieldRegistration({ ...field, key })], { author, force });
   return {
     action: "add-field",
     registered: true,
-    replaced: upsert.replaced,
-    field: upsert.definition,
+    ...stored.fields[0]!,
     file: {
-      path: fieldsPath,
-      fields: upsert.file.fields.length,
+      path: stored.path,
+      fields: stored.file.fields.length,
     },
-    warnings: finalizeWarnings(warnings),
+    warnings: stored.warnings,
+    generated_at: nowIso(),
+  };
+}
+
+/** The members of one entry of a registration of several fields, with the check of each. */
+const FIELD_REGISTRATION_MEMBERS: Readonly<Record<keyof SchemaFieldRegistration, (value: unknown) => boolean>> = {
+  key: isText,
+  type: isText,
+  commands: isTextList,
+  description: isText,
+  cliFlag: isText,
+  alias: isTextList,
+  required: isSwitch,
+  requiredOnCreate: isSwitch,
+  allowUnset: isSwitch,
+  requiredTypes: isTextList,
+  definition: () => true,
+};
+
+function isText(value: unknown): boolean {
+  return typeof value === "string";
+}
+
+function isSwitch(value: unknown): boolean {
+  return typeof value === "boolean";
+}
+
+function isTextList(value: unknown): boolean {
+  return Array.isArray(value) && value.every(isText);
+}
+
+/** Refuse a list of fields that is none, with the shape a caller has to send. */
+function refuseFieldList(problem: string): never {
+  throw new PmCliError(`${problem} No field was registered.`, EXIT_CODE.USAGE, {
+    code: "invalid_argument_value",
+    field: "definition",
+    required: `A JSON array with one object for each field. Members: ${Object.keys(FIELD_REGISTRATION_MEMBERS).join(", ")}; only key is needed.`,
+    examples: [`pm schema add-fields --definition '[{"key":"team","type":"string"},{"key":"points","type":"number"}]'`],
+  });
+}
+
+/** Read the fields of a registration of several, as values or as the JSON text of the command line. */
+function readFieldRegistrations(given: unknown): SchemaFieldRegistration[] {
+  let fields = given;
+  if (typeof given === "string") {
+    try {
+      fields = JSON.parse(given) as unknown;
+    } catch {
+      refuseFieldList("The list of fields is not valid JSON.");
+    }
+  }
+  if (!Array.isArray(fields) || fields.length === 0) refuseFieldList("A registration of several fields needs a list with at least one field.");
+  for (const [index, field] of (fields as unknown[]).entries()) {
+    if (typeof field !== "object" || field === null || Array.isArray(field)) refuseFieldList(`Field ${index + 1} is not an object.`);
+    for (const [member, value] of Object.entries(field)) {
+      if (!Object.hasOwn(FIELD_REGISTRATION_MEMBERS, member)) refuseFieldList(`Field ${index + 1} has the unknown member ${JSON.stringify(member)}.`);
+      if (value !== undefined && !FIELD_REGISTRATION_MEMBERS[member as keyof SchemaFieldRegistration](value)) refuseFieldList(`Field ${index + 1} has a value of the wrong type for ${member}.`);
+    }
+  }
+  return fields as SchemaFieldRegistration[];
+}
+
+/**
+ * Register several custom fields at once: all of them, or none when one cannot
+ * be registered. The stored items are looked at once, whatever the number of
+ * fields, and the registry gets one write and one history record, so a package
+ * that brings five fields pays for one (pm-gh1969).
+ */
+export async function runSchemaAddFields(
+  given: readonly SchemaFieldRegistration[] | string | undefined,
+  options: SchemaAddFieldsCommandOptions,
+  global: GlobalOptions,
+): Promise<SchemaAddFieldsResult> {
+  const pmRoot = resolvePmRoot(process.cwd(), global.path);
+  await ensureInitialized(pmRoot);
+  const registrations = readFieldRegistrations(given);
+  const normalized = registrations.map((registration, index) => {
+    try {
+      return normalizeFieldRegistration(registration);
+    } catch (error: unknown) {
+      const refusal = error as PmCliError;
+      throw new PmCliError(`Field ${index + 1} of ${registrations.length} cannot be registered, so none was. ${refusal.message}`, refusal.exitCode, refusal.context);
+    }
+  });
+  const repeated = normalized.find(({ key }, index) => normalized.findIndex((other) => other.key === key) !== index);
+  if (repeated !== undefined) refuseFieldList(`The list names the field "${repeated.key}" more than once.`);
+  const stored = await registerFields(pmRoot, normalized, options);
+  return {
+    action: "add-fields",
+    registered: true,
+    fields: stored.fields,
+    file: {
+      path: stored.path,
+      fields: stored.file.fields.length,
+    },
+    warnings: stored.warnings,
     generated_at: nowIso(),
   };
 }
@@ -2581,6 +2789,15 @@ export function formatSchemaAddFieldHuman(
 ): string {
   const verb = result.replaced ? "Updated" : "Registered";
   return `${verb} custom field "${result.field.key}" in ${result.file.path}. Use it: pm create "<title>" --${(result.field.cli_flag ?? result.field.key).replaceAll("_", "-")} <value>`;
+}
+
+/** Say in one line which fields a registration of several stored. */
+export function formatSchemaAddFieldsHuman(result: SchemaAddFieldsResult): string {
+  const named = (verb: string, replaced: boolean): string[] => {
+    const keys = result.fields.filter((entry) => entry.replaced === replaced).map((entry) => entry.field.key);
+    return keys.length === 0 ? [] : [`${verb} ${keys.join(", ")}`];
+  };
+  return `Custom fields in ${result.file.path}: ${[...named("registered", false), ...named("updated", true)].join("; ")}.`;
 }
 
 /** Implements format schema remove field human for the public runtime surface of this module. */

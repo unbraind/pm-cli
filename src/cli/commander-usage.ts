@@ -110,6 +110,7 @@ const SEMANTIC_UNKNOWN_OPTION_SUGGESTIONS: Record<
 
 const SCHEMA_SUBCOMMAND_VALUES = [
   "add-field",
+  "add-fields",
   "add-status",
   "add-type",
   "apply-preset",

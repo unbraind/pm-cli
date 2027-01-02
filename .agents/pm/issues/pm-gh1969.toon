@@ -1,0 +1,66 @@
+id: pm-gh1969
+title: "GH-1969: schema add-field and the storage scan read and decode every item file several times, 11 CPU seconds for each field"
+description: "Reported in GH-1969 with pm 2027.1.1 on a copy of this tracker with a warm index: pm schema add-field takes 11 CPU seconds for each new field, against 1.7 for list --all --full --json. In a profile the same path that reads and decodes the item documents appears three times below the schema change. A package that registers five fields at its first use pays more than 60 seconds. scanStorageIntegrity of the SDK decodes every item file again on each call as well, 10.7 and 9.0 seconds for two calls in one process."
+type: Issue
+status: closed
+priority: 2
+tags[4]: "gh:1969",performance,schema,sdk
+created_at: "2027-01-01T19:46:03.040Z"
+updated_at: "2027-01-02T00:36:30.067Z"
+closed_at: "2027-01-01T22:58:59.244Z"
+completed_at: "2027-01-01T22:58:59.244Z"
+author: "harness:claude-code"
+estimated_minutes: 300
+acceptance_criteria: "schema add-field on a tracker with 3,700 items and a warm index is not slower than list --all --full --json; an SDK call adds several fields at once and refuses all of them when one is invalid; an item whose stored value does not fit the new field is still found and reported; scanStorageIntegrity does not decode a file again whose bytes a valid index entry covers, and still reports one that cannot be read; a spec counts how many item files are read"
+parent: pm-9rxu
+risk: medium
+confidence: high
+severity: medium
+repro_steps: time pm schema add-field trial_one --type string on a tracker with some thousand items
+resolution: "A scan resolves the schema once, the index names the bytes it read, and only files whose bytes it does not know or that name a changed key are decoded. schema add-fields and PmClient.schemaAddFields register several fields at once, or none"
+expected_result: One look at the items for any number of new fields
+actual_result: "add-field 2.0 CPU seconds instead of 11.8, as much as a listing, and the same for five fields in one call; scanStorageIntegrity 1.5 instead of 9 to 10; an item whose value does not fit, and a file nobody can read, still refuse the registration"
+affected_version: 2027.1.1
+component: schema
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1966,related,"2027-01-01T19:46:03.040Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2027-01-01T22:58:28.308Z","harness:claude-code","Two causes. Each parsed item file resolved the whole schema twice, which was more than half of its cost, also in cold listings, searches, reindex and health. And every new field decoded every item. CPU seconds with 3,695 items: add-field 2.0 with a current index (11.8 before), the same as list --all --full --json in the same run; five fields with one add-fields call 2.0 (five times 11 before); scanStorageIntegrity 1.2 to 1.5 (9 to 10 before); a listing after a schema change 11.4 (15.3 before). The index keeps the SHA-256 of the bytes each row was read from. A file is decoded when the index does not know its bytes, or when they name a changed key. What the index says about an item does not count as proof, because reading an item can drop a value its file holds.\n"
+learnings[1]{created_at,author,text}:
+  "2027-01-01T22:58:30.597Z","harness:claude-code","An index is proof only for the bytes it read. Times and sizes are not, and neither is what it says about the content: reading an item can drop a value. Three review rounds kept finding cases until each row, in each tier, named the digest of its bytes."
+files[7]{path,scope}:
+  src/core/item/item-format.ts,project
+  src/core/store/item-metadata-cache.ts,project
+  src/core/store/item-source-scan.ts,project
+  src/sdk/governance/storage-integrity.ts,project
+  src/sdk/schema.ts,project
+  src/sdk/schema/shared-field-options.ts,project
+  tests/unit/sdk/schema/add-fields.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/schema/add-fields.spec.ts tests/unit/core/store/item-source-scan.spec.ts tests/unit/sdk/storage-integrity.spec.ts,project,240,"harness:claude-code","2027-01-01T22:14:04.093Z",local_mutation,perf/sdk-read-costs
+test_runs[1]:
+  - run_id: test-local-mydlf8ip-mv7luk
+    kind: test
+    status: passed
+    started_at: "2027-01-01T22:57:20.554Z"
+    finished_at: "2027-01-01T22:57:32.641Z"
+    recorded_at: "2027-01-01T22:57:32.641Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/sdk/schema/add-fields.spec.ts tests/unit/core/store/item-source-scan.spec.ts tests/unit/sdk/storage-integrity.spec.ts,schema,schema,source,local_source_ref
+docs[2]{path,scope}:
+  docs/COMMANDS.md,project
+  docs/PERFORMANCE.md,project
+close_reason: One look at the items for any number of new fields
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1969
+  gate_id: schema-field-decoded-items
+  negative_control: Decoding every item for a new field again decodes all three files where the spec allows none
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/schema/add-fields.spec.ts
+  hosted_checks[1]: Gates (coverage)
+body: ""

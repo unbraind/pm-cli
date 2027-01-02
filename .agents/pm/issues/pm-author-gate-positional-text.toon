@@ -1,0 +1,25 @@
+id: pm-author-gate-positional-text
+title: A comment given as plain text is stored without the attributed author the tracker asks for
+description: "With mutation_guard.require_attributed_author the CLI refuses a write whose author is unknown. The gate recognizes a comment, a note or a learning only by --add, so pm comments <id> \"text\" passes it and is stored with the author unknown. The write contract of each command already knows such a write, and pm schema asks it since the batch registration of fields. Found by the review of that change."
+type: Issue
+status: open
+priority: 3
+tags[3]: "area:cli",attribution,mutation-guard
+created_at: "2027-01-02T02:24:16.380Z"
+updated_at: "2027-01-02T02:47:52.648Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "With the setting on and no known author, comments, notes and learnings refuse a text given as an operand as they refuse --add, and reading them by the bare id stays possible; the gate takes its decision from the write contract of the command for every native command; an unknown subcommand keeps its own refusal"
+parent: pm-9rxu
+risk: low
+confidence: high
+severity: medium
+repro_steps: "Set mutation_guard.require_attributed_author to true, run pm comments <id> \"text\" --author unknown, then the same with --add"
+expected_result: Both calls are refused with mutation_author_required
+actual_result: Only the call with --add is refused
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1969,discovered_from,"2027-01-02T02:24:16.380Z","harness:claude-code","cli:create:dep",detected
+  pm-h90s,related,"2027-01-02T02:24:16.380Z","harness:claude-code","cli:create:dep",detected
+files[1]{path,scope}:
+  src/cli/migration-gates.ts,project
+body: ""

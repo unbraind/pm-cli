@@ -22,7 +22,7 @@ describe("Commander positional subcommand recovery", () => {
       unknownSubcommandToken: "add type",
       suggestedRetryCommand: "pm workspace schema add-type Example --json",
     });
-    expect(context.unknownSubcommandAllowedValues).toHaveLength(15);
+    expect(context.unknownSubcommandAllowedValues).toHaveLength(16);
 
     const envelope = formatCommanderErrorForJson(
       context.message,

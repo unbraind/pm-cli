@@ -117,6 +117,7 @@ export {
   enforceHistoryStreamPolicyForItems,
 } from "../core/history/history-stream-policy.js";
 export { publishReadOnlyDeclaration } from "../core/extensions/command-visibility-tier.js";
+export { runWithoutCacheWrites } from "../core/store/cache-write-scope.js";
 export { protectTracker, runWithTrackerProtection } from "../core/store/tracker-protection.js";
 /** Version pins of a project for hosts that change it without the CLI or a client. */
 export { admitDispatchedCommand, protectIncompatibleTracker, type DispatchedCommand, type TrackerAccess } from "./environment/dispatched-writes.js";
@@ -184,6 +185,7 @@ export {
   normalizeItemMetadata,
   parseItemDocument,
   serializeItemDocument,
+  withResolvedItemSchema,
 } from "../core/item/item-format.js";
 export { toItemRecord } from "../core/item/item-record.js";
 export {

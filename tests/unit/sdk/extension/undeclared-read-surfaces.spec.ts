@@ -432,6 +432,8 @@ describe("undeclared extension read surfaces (GH-1814)", () => {
       "runtime/history-event-index.sqlite-wal",
       "runtime/history-event-index-repair-deferred",
       "runtime/history-stream-summary.json",
+      "runtime/history-stream-digests.json",
+      "runtime/history-verification-receipts.json",
       "runtime/graph-cache.json",
       "runtime/metadata-cache-delta.json",
       "runtime/metadata-query-index.sqlite",

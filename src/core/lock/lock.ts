@@ -578,6 +578,45 @@ export async function hasUnexpiredLockOwner(
   );
 }
 
+/**
+ * Whether a writer can be at work under a lock, seen without acquiring it or changing storage. A lock nobody can read,
+ * or whose owner has not finished writing it, counts as held, as it does for who wants to take it.
+ */
+export async function isLockHeld(pmRoot: string, id: string): Promise<boolean> {
+  const entryPath = getLockPath(pmRoot, id);
+  const read = await readLockInfo(entryPath, false);
+  if (read.info === null) return isOwnerlessLockHeld(read, entryPath, { ttlSeconds: 0, force: false });
+  return !(await isReclaimableLock(read.info, { ttlSeconds: read.info.ttl_seconds })) || (await isCommitRunning(`${entryPath}${STALE_CLEANUP_GATE_SUFFIX}`));
+}
+
+/** Whether a commit can still be running under a lock whose lease is over. It holds the cleanup gate until it has ended. */
+async function isCommitRunning(gatePath: string): Promise<boolean> {
+  const before = await observeGate(gatePath);
+  // A commit that has just ended took its gate along.
+  if (before === undefined) return false;
+  if (await isGateInUse(gatePath, Date.now() - before.madeAt)) return true;
+  // What was judged must still be the gate that is there: another one belongs to another commit.
+  const after = await observeGate(gatePath);
+  return after !== undefined && after.generation !== before.generation;
+}
+
+/** Name the gate that is there and when it was made. One nobody can look at counts as just made, and undefined stands for none. */
+async function observeGate(gatePath: string): Promise<{ generation: string; madeAt: number } | undefined> {
+  return fs.lstat(gatePath).then(
+    ({ ino, mtimeMs }) => ({ generation: `${ino}:${mtimeMs}`, madeAt: mtimeMs }),
+    (error: unknown) => (isFileMissingError(error) ? undefined : { generation: "unknown", madeAt: Date.now() }),
+  );
+}
+
+/** Whether the owner of a gate can still be at work, by the rules under which a contender retires one that was left behind. */
+async function isGateInUse(gatePath: string, ageMs: number): Promise<boolean> {
+  const owner = await readStaleCleanupGateOwner(gatePath);
+  if (owner === undefined) return true;
+  if (owner !== null && (await inspectProcessOwner(owner)) === "dead") return false;
+  if (owner !== null && !(await canProbeGateOwner(owner))) return true;
+  return ageMs <= STALE_CLEANUP_GATE_STALE_MS || (owner !== null && (await isProcessIdentityAlive(owner, ageMs, Number.POSITIVE_INFINITY)));
+}
+
 function lockOwnerSuffix(info: LockInfo | null): string {
   return info?.owner ? ` (owner ${info.owner})` : "";
 }
@@ -622,7 +661,7 @@ function parseNonNegativeIntegerWaitMs(
 }
 
 /** Resolves the effective bounded wait budget for a contended lock: the PM_LOCK_WAIT_MS environment override wins when it parses as a non-negative integer, then the caller-provided budget (settings `locks.wait_ms`), then 0 (fail-fast, the pre-wait behavior). */
-function resolveLockWaitMs(waitMs: number | undefined): number {
+export function resolveLockWaitMs(waitMs: number | undefined): number {
   const envRaw = process.env.PM_LOCK_WAIT_MS;
   const envParsed = parseNonNegativeIntegerWaitMs(envRaw);
   if (envParsed !== undefined) {

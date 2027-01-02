@@ -12,12 +12,13 @@ import {
   runActiveOnReadHooks,
 } from "../extensions/index.js";
 import { collectRegisteredItemFieldNames } from "../extensions/item-fields.js";
-import { parseItemDocument } from "../item/item-format.js";
+import { isSupportedItemFormat, parseItemDocument, withResolvedItemSchema, type ItemDocumentFormatOptions } from "../item/item-format.js";
 import { ITEM_FILE_KEYS, isStoredUnderItemFileKey } from "../schema/runtime-schema.js";
 import { evictOldestMemoEntries } from "../shared/memo.js";
 import { ownCopy } from "../shared/own-copy.js";
 import { decodeUtf8File, isFileMissingError, writeFileAtomic } from "../fs/fs-utils.js";
 import { acquireLock } from "../lock/lock.js";
+import { hasUnpublishedItems, mayWriteCaches, noteUnpublishedItems, runWithoutCacheWrites } from "./cache-write-scope.js";
 import { ITEM_FILE_EXTENSIONS, getItemFormatFromPath } from "./paths.js";
 import {
   rebuildItemMetadataQueryIndex,
@@ -66,16 +67,22 @@ interface StatSignature {
   size: number;
 }
 
-interface CachedEntry extends StatSignature {
+/** One file in one tier of the cache. */
+interface CachedRow extends StatSignature {
+  /** SHA-256 of the bytes the row was parsed from; absent after a write of pm, and for an item in a format only a newer pm supports. */
+  content_hash?: string;
+}
+
+interface CachedEntry extends CachedRow {
   metadata: ItemMetadata;
   body_length: number;
 }
 
-interface CachedBody extends StatSignature {
+interface CachedBody extends CachedRow {
   body: string;
 }
 
-interface CachedCollections extends StatSignature {
+interface CachedCollections extends CachedRow {
   collections: Record<string, unknown>;
 }
 
@@ -175,6 +182,19 @@ export interface CachedDocumentCandidate {
   item_format: ItemFormat;
   /** Filesystem path used for item resolution. */
   item_path: string;
+  /** SHA-256 of the file bytes every part of the document was parsed from, where the index knows that; see {@link digestItemFile}. */
+  content_hash?: string;
+}
+
+/** Digest of the bytes of an item file, as the index keeps it. */
+export function digestItemFile(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** The bytes all these rows were parsed from, or undefined when one does not say or names others. The tiers are kept apart, so one can be older. */
+function commonContentHash(...rows: Array<CachedRow | undefined>): string | undefined {
+  const known = new Set(rows.filter((row) => row !== undefined).map((row) => row.content_hash));
+  return known.size === 1 ? [...known][0] : undefined;
 }
 
 function computeContextFingerprint(
@@ -186,6 +206,8 @@ function computeContextFingerprint(
   const hash = createHash("sha256");
   // A read without a format prefers toon, so it shares the index of one that names it.
   hash.update(`format:${preferredFormat ?? "toon"}`);
+  // Each row names the bytes it was read from. An index of an older pm stays beside this one under its own name.
+  hash.update("|rows:content_hash");
   const sortedTypes = Object.entries(typeToFolder)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([type, folder]) => `${type}=${folder}`)
@@ -510,7 +532,8 @@ async function loadDerivedIndexDelta(pmRoot: string): Promise<{
       typeof parsed.directory_signatures !== "object" ||
       parsed.directory_signatures === null ||
       typeof parsed.changes !== "object" ||
-      parsed.changes === null
+      parsed.changes === null ||
+      Object.values(parsed.changes as Record<string, unknown>).some((change) => typeof change !== "object" || change === null)
     ) {
       return null;
     }
@@ -547,7 +570,7 @@ async function loadDerivedIndexManifest(
   if (manifest) return manifest;
   try {
     await fs.stat(manifestPath);
-    await removeDerivedIndexFiles(pmRoot);
+    await discardUnusableIndex(pmRoot);
   } catch {
     // Missing manifests are the normal pre-index and small-workspace state.
   }
@@ -729,8 +752,8 @@ interface DocumentCacheReadContext {
   warnings: string[] | undefined;
   /** The warnings of what the read leaves out; with one, its rows are not the whole tracker. */
   omissions: string[];
-  schema: RuntimeSchemaSettings | undefined;
-  extensionFieldNames: readonly string[];
+  /** The schema and the fields of extensions, resolved with the first file that has to be read. */
+  itemSchema: () => ItemDocumentFormatOptions;
   includeBody: boolean;
   includeCollections: boolean;
   forceSourceRead: boolean;
@@ -750,6 +773,10 @@ interface CachedDocumentReadParts {
   heavyMetadata: Record<string, unknown> | undefined;
   bodyLength: number;
   body: string | undefined;
+  /** The bytes the metadata was parsed from. */
+  contentHash: string | undefined;
+  /** The bytes every part of the document was parsed from. */
+  documentHash: string | undefined;
 }
 
 async function readItemDirectoryFiles(
@@ -867,18 +894,14 @@ async function dispatchCachedDocumentReadHooks(
   }
 }
 
-function selectHeavyMetadata(
-  includeCollections: boolean,
-  collectionsCached: boolean,
-  cachedCollections: CachedCollections | undefined,
-  parsedCollections: Record<string, unknown> | undefined,
-): Record<string, unknown> | undefined {
-  if (!includeCollections) {
-    return undefined;
-  }
-  return collectionsCached && cachedCollections
-    ? cachedCollections.collections
-    : parsedCollections;
+/** The rows of each cache tier that still describe this revision of a file. A tier a read does not ask for is empty. */
+function findCurrentRows(relativePath: string, { mtimeMs, ctimeMs, size }: { mtimeMs: number; ctimeMs: number; size: number }, context: DocumentCacheReadContext): { entry?: CachedEntry; body?: CachedBody; collections?: CachedCollections } {
+  const current = <Row extends StatSignature>(tier: Record<string, Row>): Row | undefined => {
+    const row = tier[relativePath];
+    return row !== undefined && statMatches(row, mtimeMs, ctimeMs, size) ? row : undefined;
+  };
+  if (context.forceSourceRead) return {};
+  return { entry: current(context.previousEntries), body: current(context.previousBodies), collections: current(context.previousCollections) };
 }
 
 async function readCachedDocumentParts(
@@ -886,11 +909,8 @@ async function readCachedDocumentParts(
   relativePath: string,
   context: DocumentCacheReadContext,
 ): Promise<CachedDocumentReadParts> {
-  const stat = await fs.stat(filePath);
-  const mtimeMs = stat.mtimeMs;
-  const ctimeMs = stat.ctimeMs;
-  const { size } = stat;
-  const itemFormat = getItemFormatFromPath(filePath) as ItemFormat;
+  const { mtimeMs, ctimeMs, size } = await fs.stat(filePath);
+  const revision = { mtimeMs, ctimeMs, size, itemFormat: getItemFormatFromPath(filePath) as ItemFormat };
 
   await dispatchCachedDocumentReadHooks(
     filePath,
@@ -898,74 +918,47 @@ async function readCachedDocumentParts(
     context.dispatchReadHooks,
   );
 
-  const cachedEntry = context.previousEntries[relativePath];
-  const metadataCached =
-    !context.forceSourceRead &&
-    cachedEntry !== undefined &&
-    statMatches(cachedEntry, mtimeMs, ctimeMs, size);
-  const cachedBody = context.previousBodies[relativePath];
-  const bodyCached =
-    !context.forceSourceRead &&
-    cachedBody !== undefined &&
-    statMatches(cachedBody, mtimeMs, ctimeMs, size);
-  const cachedCollections = context.previousCollections[relativePath];
-  const collectionsCached =
-    !context.forceSourceRead &&
-    cachedCollections !== undefined &&
-    statMatches(cachedCollections, mtimeMs, ctimeMs, size);
-  const needRead =
-    !metadataCached ||
-    (context.includeBody && !bodyCached) ||
-    (context.includeCollections && !collectionsCached);
-
-  if (!needRead) {
+  const { includeBody, includeCollections } = context;
+  const { entry, body, collections } = findCurrentRows(relativePath, revision, context);
+  if (entry !== undefined && (!includeBody || body !== undefined) && (!includeCollections || collections !== undefined)) {
     return {
-      mtimeMs,
-      ctimeMs,
-      size,
-      itemFormat,
-      lightMetadata: cachedEntry.metadata,
-      heavyMetadata: selectHeavyMetadata(
-        context.includeCollections,
-        collectionsCached,
-        cachedCollections,
-        undefined,
-      ),
-      bodyLength: cachedEntry.body_length,
-      body: context.includeBody ? cachedBody.body : undefined,
+      ...revision,
+      lightMetadata: entry.metadata,
+      heavyMetadata: collections?.collections,
+      bodyLength: entry.body_length,
+      body: body?.body,
+      contentHash: entry.content_hash,
+      documentHash: commonContentHash(entry, body, collections),
     };
   }
 
   // The read of one item refuses a file that is not UTF-8, so a list must not show it either (pm-hz2o6h).
-  const parsed = parseItemDocument(decodeUtf8File(await fs.readFile(filePath)), {
-    format: itemFormat,
-    schema: context.schema,
-    extensionFieldNames: context.extensionFieldNames,
+  const bytes = await fs.readFile(filePath);
+  const parsed = parseItemDocument(decodeUtf8File(bytes), {
+    ...context.itemSchema(),
+    format: revision.itemFormat,
     onWarning: (warning) => appendWarning(context.warnings, warning),
   });
+  // Every part comes from these bytes, also one a tier still had, so that the digest stands for all of them.
   const split = splitHeavyMetadata(parsed.metadata);
+  // The read of one item refuses a newer format, so the rows must not vouch for such a file.
+  const contentHash = isSupportedItemFormat(parsed.metadata) ? digestItemFile(bytes) : undefined;
   markDocumentCacheMisses(
     context.state.misses,
-    context.includeBody,
-    context.includeCollections,
-    metadataCached,
-    bodyCached,
-    collectionsCached,
+    includeBody,
+    includeCollections,
+    entry !== undefined,
+    body !== undefined,
+    collections !== undefined,
   );
   return {
-    mtimeMs,
-    ctimeMs,
-    size,
-    itemFormat,
-    lightMetadata: metadataCached ? cachedEntry.metadata : split.light,
-    heavyMetadata: selectHeavyMetadata(
-      context.includeCollections,
-      collectionsCached,
-      cachedCollections,
-      split.heavy,
-    ),
-    bodyLength: metadataCached ? cachedEntry.body_length : parsed.body.length,
-    body: context.includeBody ? parsed.body : undefined,
+    ...revision,
+    lightMetadata: split.light,
+    heavyMetadata: includeCollections ? split.heavy : undefined,
+    bodyLength: parsed.body.length,
+    body: includeBody ? parsed.body : undefined,
+    contentHash,
+    documentHash: contentHash,
   };
 }
 
@@ -981,9 +974,11 @@ function recordCachedDocumentCandidate(
     size: parts.size,
     metadata: parts.lightMetadata,
     body_length: parts.bodyLength,
+    content_hash: parts.contentHash,
   };
   if (context.includeBody && parts.body !== undefined) {
     context.state.newBodies[relativePath] = {
+      content_hash: parts.documentHash,
       mtime_ms: parts.mtimeMs,
       ctime_ms: parts.ctimeMs,
       size: parts.size,
@@ -992,6 +987,7 @@ function recordCachedDocumentCandidate(
   }
   if (context.includeCollections && parts.heavyMetadata !== undefined) {
     context.state.newCollections[relativePath] = {
+      content_hash: parts.documentHash,
       mtime_ms: parts.mtimeMs,
       ctime_ms: parts.ctimeMs,
       size: parts.size,
@@ -1008,6 +1004,7 @@ function recordCachedDocumentCandidate(
     body: parts.body,
     item_format: parts.itemFormat,
     item_path: filePath,
+    content_hash: parts.documentHash,
   };
   if (
     shouldRecordCachedDocumentCandidate(
@@ -1374,6 +1371,8 @@ export async function readItemMetadataDerivedIndexStateUnder(
   folders: readonly string[] | undefined,
   context: ItemMetadataDerivedIndexReadContext | undefined,
 ): Promise<ItemMetadataDerivedIndexState | null> {
+  // The cursor stands for the published items, and this read already goes by others.
+  if (hasUnpublishedItems(pmRoot)) return null;
   const manifest = await loadDerivedIndexManifest(pmRoot);
   if (manifest === null) return null;
   if (context !== undefined && manifest.context_fingerprint !== computeContextFingerprint(context.preferredFormat, context.typeToFolder, context.schema, resolveActiveExtensionFieldNames())) {
@@ -1381,7 +1380,7 @@ export async function readItemMetadataDerivedIndexStateUnder(
   }
   const delta = await loadDerivedIndexDelta(pmRoot);
   if (delta.invalid) {
-    await removeDerivedIndexFiles(pmRoot).catch(() => {});
+    await discardUnusableIndex(pmRoot).catch(() => {});
     return null;
   }
   const published = publishedGeneration(manifest, delta.envelope);
@@ -1421,6 +1420,11 @@ async function removeDerivedIndexFiles(pmRoot: string): Promise<void> {
     }),
   );
   await removeItemMetadataQueryIndex(pmRoot);
+}
+
+/** Remove an index a read found damaged, so that the next one rebuilds it. A read that writes no cache leaves it, unused. */
+async function discardUnusableIndex(pmRoot: string): Promise<void> {
+  if (mayWriteCaches()) await removeDerivedIndexFiles(pmRoot);
 }
 
 async function createDerivedIndexDeltaChange(params: {
@@ -1655,6 +1659,11 @@ function candidatesFromDerivedIndex(params: {
             : undefined,
           item_format: itemFormat,
           item_path: path.join(params.pmRoot, relativePath),
+          content_hash: commonContentHash(
+            entry,
+            ...(params.includeBody ? [params.previousBodies[relativePath]] : []),
+            ...(params.includeCollections ? [params.previousCollections[relativePath]] : []),
+          ),
         },
       });
     }
@@ -1683,6 +1692,7 @@ async function publishedUnderContext(
 }
 
 function canUseDerivedIndex(params: {
+  pmRoot: string;
   forceSourceScan: boolean;
   contextFingerprint: string;
   existingCache: CacheEnvelope | null;
@@ -1698,6 +1708,8 @@ function canUseDerivedIndex(params: {
 }): boolean {
   if (
     params.forceSourceScan ||
+    // A read before this one, which may not publish what it saw, found other items than the index has.
+    hasUnpublishedItems(params.pmRoot) ||
     hasActiveOnReadHooks() ||
     params.existingCache?.context_fingerprint !== params.contextFingerprint ||
     params.entryKeys.length < params.minimumIndexedItems ||
@@ -1766,7 +1778,7 @@ async function loadCurrentCaches(
   if (delta.invalid) {
     // The tiers miss the writes of a change file no one can read, such as one of another release. They go, and where
     // the tracker cannot be written they stay unused, so the read takes the item files either way.
-    await removeDerivedIndexFiles(pmRoot).catch(() => {});
+    await discardUnusableIndex(pmRoot).catch(() => {});
     return { existingCache: null, existingBodyCache: null, existingCollectionsCache: null };
   }
   const existingCache = await loadCache(pmRoot, contextFingerprint, read.cacheDiagnostics);
@@ -1774,6 +1786,135 @@ async function loadCurrentCaches(
   const existingCollectionsCache = read.includeCollections ? await loadCollectionsCache(pmRoot, contextFingerprint) : null;
   applyDerivedIndexDelta(existingCache, existingBodyCache, existingCollectionsCache, delta.envelope);
   return { existingCache, existingBodyCache, existingCollectionsCache };
+}
+
+/** Whether the index read exactly these bytes of an item file under its schema, so that nothing has to decode them again to know that they can be read. */
+export type ItemFileCoverage = (relativePath: string, bytes: Uint8Array) => boolean;
+
+/**
+ * Open the index to ask which item files it covers (pm-gh1969). Only the digest of the bytes counts, which the caller
+ * reads from the file: no time of a file, and nothing else the index says about the item, which a schema can have
+ * changed or left out. Without a usable index no file is covered.
+ */
+export async function openItemFileCoverage(
+  pmRoot: string,
+  context: { typeToFolder: Record<string, string>; schema: RuntimeSchemaSettings | undefined; extensionFieldNames: readonly string[] },
+): Promise<ItemFileCoverage> {
+  // How a file is read does not depend on the format the tracker prefers, but its index is kept under it.
+  for (const format of ["toon", "json_markdown"] as const) {
+    const fingerprint = computeContextFingerprint(format, context.typeToFolder, context.schema, context.extensionFieldNames);
+    // Asking changes nothing, also where the index turns out to be damaged.
+    const { existingCache } = await runWithoutCacheWrites(() => loadCurrentCaches(pmRoot, fingerprint, { includeBody: false, includeCollections: false, cacheDiagnostics: undefined }));
+    if (existingCache?.context_fingerprint !== fingerprint) continue;
+    return (relativePath, bytes) => {
+      const known = existingCache.entries[relativePath]?.content_hash;
+      return known !== undefined && known === digestItemFile(bytes);
+    };
+  }
+  return () => false;
+}
+
+/** What one scan of the item files found, and the cache tiers it started from. */
+interface FinishedScan {
+  pmRoot: string;
+  contextFingerprint: string;
+  folders: readonly string[];
+  directorySignaturesBefore: DirectorySignatures;
+  state: DocumentCacheMutableState;
+  minimumIndexedItems: number;
+  includeBody: boolean;
+  includeCollections: boolean;
+  existingCache: CacheEnvelope | null;
+  existingBodyCache: BodyCacheEnvelope | null;
+  existingCollectionsCache: CollectionsCacheEnvelope | null;
+  previousEntries: Record<string, CachedEntry>;
+  previousBodies: Record<string, CachedBody>;
+  previousCollections: Record<string, CachedCollections>;
+  /** The scan left out an item or a folder it could not read. */
+  incomplete: boolean;
+}
+
+/** Whether the published index has the items as a scan found them. */
+async function isPublished({ pmRoot, contextFingerprint, state, previousEntries, minimumIndexedItems, incomplete }: FinishedScan): Promise<boolean> {
+  return (
+    !incomplete &&
+    !state.misses.metadata &&
+    Object.keys(previousEntries).length === Object.keys(state.newEntries).length &&
+    (await publishedUnderContext(pmRoot, contextFingerprint, { includeCollections: false, minimumIndexedItems }))
+  );
+}
+
+/**
+ * Write the cache tiers a finished scan changed, and publish the index when the scan saw the whole tracker. A read that
+ * writes no cache only remembers, for the reads behind it, that the index has other items.
+ */
+async function keepScanForNextRead(scan: FinishedScan): Promise<void> {
+  if (!mayWriteCaches()) {
+    if (!(await isPublished(scan))) noteUnpublishedItems(scan.pmRoot);
+    return;
+  }
+  const { pmRoot, contextFingerprint, folders, directorySignaturesBefore, state, minimumIndexedItems, includeBody, includeCollections } = scan;
+  const { existingCache, existingBodyCache, existingCollectionsCache, previousEntries, previousBodies, previousCollections } = scan;
+  const directorySignaturesAfter = await readDirectorySignatures(
+    pmRoot,
+    folders,
+  );
+  // Without signatures no read takes these entries for the whole tracker, whatever index another read publishes.
+  const stableDirectorySignatures = !scan.incomplete && directorySignaturesMatch(
+    directorySignaturesBefore,
+    directorySignaturesAfter,
+  )
+    ? directorySignaturesAfter
+    : {};
+  const metadataChanged =
+    state.misses.metadata ||
+    Object.keys(previousEntries).length !==
+      Object.keys(state.newEntries).length ||
+    !directorySignaturesMatch(
+      existingCache?.directory_signatures,
+      stableDirectorySignatures,
+    );
+  const sourceCursor =
+    metadataChanged || existingCache === null
+      ? randomUUID()
+      : existingCache.source_cursor;
+
+  // Rewrite a cache file only when its contents changed: any re-parsed (missing or
+  // stale) entry, or a different set of keys (additions/deletions).
+  await persistMetadataCacheIfNeeded({
+    pmRoot,
+    contextFingerprint,
+    sourceCursor,
+    existingCache,
+    previousEntries,
+    directorySignatures: stableDirectorySignatures,
+    state,
+    minimumIndexedItems,
+    includeCollections,
+    incomplete: scan.incomplete,
+  });
+
+  if (includeBody) {
+    await persistBodyCacheIfNeeded({
+      pmRoot,
+      contextFingerprint,
+      sourceCursor,
+      existingBodyCache,
+      previousBodies,
+      state,
+    });
+  }
+
+  if (includeCollections) {
+    await persistCollectionsCacheIfNeeded({
+      pmRoot,
+      contextFingerprint,
+      sourceCursor,
+      existingCollectionsCache,
+      previousCollections,
+      state,
+    });
+  }
 }
 
 /**
@@ -1838,6 +1979,7 @@ export async function listSharedDocumentCandidates(
   );
   if (
     canUseDerivedIndex({
+      pmRoot,
       forceSourceScan: options.forceSourceScan === true,
       contextFingerprint,
       existingCache,
@@ -1871,13 +2013,13 @@ export async function listSharedDocumentCandidates(
 
   const dispatchReadHooks = hasActiveOnReadHooks();
   const state = createDocumentCacheMutableState();
+  let itemSchema: ItemDocumentFormatOptions | undefined;
   const context: DocumentCacheReadContext = {
     pmRoot,
     preferredFormat,
     warnings,
     omissions,
-    schema,
-    extensionFieldNames,
+    itemSchema: () => (itemSchema ??= withResolvedItemSchema({ schema, extensionFieldNames })),
     includeBody,
     includeCollections,
     forceSourceRead: options.forceSourceScan === true,
@@ -1890,67 +2032,11 @@ export async function listSharedDocumentCandidates(
 
   await processCachedDocumentFiles(dirResults, context);
   for (const omission of omissions) appendWarning(warnings, omission);
-
-  const directorySignaturesAfter = await readDirectorySignatures(
-    pmRoot,
-    folders,
-  );
-  // Without signatures no read takes these entries for the whole tracker, whatever index another read publishes.
-  const stableDirectorySignatures = omissions.length === 0 && directorySignaturesMatch(
-    directorySignaturesBefore,
-    directorySignaturesAfter,
-  )
-    ? directorySignaturesAfter
-    : {};
-  const metadataChanged =
-    state.misses.metadata ||
-    Object.keys(previousEntries).length !==
-      Object.keys(state.newEntries).length ||
-    !directorySignaturesMatch(
-      existingCache?.directory_signatures,
-      stableDirectorySignatures,
-    );
-  const sourceCursor =
-    metadataChanged || existingCache === null
-      ? randomUUID()
-      : existingCache.source_cursor;
-
-  // Rewrite a cache file only when its contents changed: any re-parsed (missing or
-  // stale) entry, or a different set of keys (additions/deletions).
-  await persistMetadataCacheIfNeeded({
-    pmRoot,
-    contextFingerprint,
-    sourceCursor,
-    existingCache,
-    previousEntries,
-    directorySignatures: stableDirectorySignatures,
-    state,
-    minimumIndexedItems,
-    includeCollections,
+  await keepScanForNextRead({
+    pmRoot, contextFingerprint, folders, directorySignaturesBefore, state, minimumIndexedItems, includeBody, includeCollections,
+    existingCache, existingBodyCache, existingCollectionsCache, previousEntries, previousBodies, previousCollections,
     incomplete: omissions.length > 0,
   });
-
-  if (includeBody) {
-    await persistBodyCacheIfNeeded({
-      pmRoot,
-      contextFingerprint,
-      sourceCursor,
-      existingBodyCache,
-      previousBodies,
-      state,
-    });
-  }
-
-  if (includeCollections) {
-    await persistCollectionsCacheIfNeeded({
-      pmRoot,
-      contextFingerprint,
-      sourceCursor,
-      existingCollectionsCache,
-      previousCollections,
-      state,
-    });
-  }
 
   return sortedCachedDocumentCandidates(state);
 }

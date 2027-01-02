@@ -8,6 +8,7 @@
  * ancestors. For a workspace writable by an untrusted concurrent actor, set
  * PM_CONTEXT_USAGE_DISABLED=1 or use an isolated copy owned by the caller.
  */
+import { mayWriteCaches } from "../core/store/cache-write-scope.js";
 import { randomUUID } from "node:crypto";
 import {
   appendEvents, readEvents, resolveNow, ContextUsageValidationError, CONTEXT_USAGE_LIMITS, type ContextUsageWriteReceipt,
@@ -304,6 +305,16 @@ export async function finalizeContextUsageDelivery(options: {
   return true;
 }
 
+/** Whether the log of served context is switched off for the process or the call. */
+function isUsageSwitchedOff(options: Pick<ContextUsageLedgerOptions, "enabled">): boolean {
+  return process.env.PM_CONTEXT_USAGE_DISABLED === "1" || options.enabled === false;
+}
+
+/** Whether nothing is recorded. A read that writes no cache records nothing either, and still goes by what is there. */
+function recordsNoUsage(options: Pick<ContextUsageLedgerOptions, "enabled">): boolean {
+  return isUsageSwitchedOff(options) || !mayWriteCaches();
+}
+
 /** Records a bounded prefix of ranked context candidates with explicit sampling counts. */
 export async function recordContextUsageServing(
   options: ContextUsageLedgerOptions & {
@@ -313,13 +324,7 @@ export async function recordContextUsageServing(
     rows: ContextUsageServingRow[];
   },
 ): Promise<ContextUsageServingReceipt | null> {
-  if (
-    [
-      process.env.PM_CONTEXT_USAGE_DISABLED === "1",
-      options.enabled === false,
-    ].includes(true)
-  )
-    return null;
+  if (recordsNoUsage(options)) return null;
   if (
     !options.author.trim() ||
     options.rows.some(
@@ -382,8 +387,7 @@ export async function recordContextUsageDelivery(
 ): Promise<void> {
   if (
     options.receipt === null ||
-    process.env.PM_CONTEXT_USAGE_DISABLED === "1" ||
-    options.enabled === false
+    recordsNoUsage(options)
   ) {
     return;
   }
@@ -422,8 +426,7 @@ export async function recordContextUsageTouch(
   },
 ): Promise<void> {
   if (
-    process.env.PM_CONTEXT_USAGE_DISABLED === "1" ||
-    options.enabled === false
+    recordsNoUsage(options)
   )
     return;
   if (
@@ -458,8 +461,7 @@ export async function recordContextUsageTouches(
   },
 ): Promise<void> {
   if (
-    process.env.PM_CONTEXT_USAGE_DISABLED === "1" ||
-    options.enabled === false ||
+    recordsNoUsage(options) ||
     options.itemIds.length === 0
   )
     return;
@@ -546,8 +548,7 @@ export async function readContextUsageAffinity(
   },
 ): Promise<ContextUsageAffinity> {
   if (
-    process.env.PM_CONTEXT_USAGE_DISABLED === "1" ||
-    options.enabled === false
+    isUsageSwitchedOff(options)
   )
     return {
       affinity: {},

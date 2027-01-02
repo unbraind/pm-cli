@@ -2,7 +2,7 @@
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   _testOnly,
   appendHistoryEntryWithEventIndex,
@@ -13,6 +13,7 @@ import {
 } from "../../../../src/core/history/event-index.js";
 import { appendHistoryEntry } from "../../../../src/core/history/history.js";
 import { acquireLock } from "../../../../src/core/lock/lock.js";
+import { runWithoutCacheWrites } from "../../../../src/core/store/cache-write-scope.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 const first = {
@@ -585,6 +586,31 @@ describe("history index read snapshots", () => {
         else process.env.PM_LOCK_WAIT_MS = previous;
         await release();
       }
+    });
+  });
+
+  it("leaves a contended projection unprobed, and a missing one unbuilt, for a read that writes nothing", async () => {
+    await withTempPmPath(async ({ pmPath }) => {
+      await appendHistoryEntry(path.join(pmPath, "history", "pm-snapshot.jsonl"), first);
+      const runtime = path.join(pmPath, "runtime");
+      const entriesOf = async (): Promise<string[]> => (await fs.readdir(runtime, { recursive: true })).sort();
+      await rebuildHistoryEventIndex(pmPath);
+      const marker = path.join(runtime, "history-event-index-invalidations", "other.contended.committed");
+      await fs.mkdir(path.dirname(marker), { recursive: true });
+      await fs.writeFile(marker, "committed\n");
+      const contended = await entriesOf();
+      const opened: unknown[] = [];
+      onTestFinished(_testOnly.setDatabaseSync(new Proxy(DatabaseSync, { construct: (target, args: ConstructorParameters<typeof DatabaseSync>) => { opened.push(args[1]); return new target(...args); } })));
+      expect(await runWithoutCacheWrites(() => queryHistoryEventIndex(pmPath, { limit: 10 }))).toBeNull();
+      const latest = () => runWithoutCacheWrites(() => readLatestSubstantiveHistoryEvents(pmPath, ["pm-snapshot"]));
+      expect(await latest()).toMatchObject({ "pm-snapshot": { entry: first } });
+      expect(await entriesOf()).toEqual(contended);
+      // The probe would open the projection for writing.
+      expect(opened.every((options) => (options as { readOnly?: boolean } | undefined)?.readOnly === true)).toBe(true);
+      await fs.rm(runtime, { recursive: true });
+      await fs.mkdir(runtime);
+      expect(await latest()).toMatchObject({ "pm-snapshot": { entry: first } });
+      expect(await entriesOf()).toEqual([]);
     });
   });
 

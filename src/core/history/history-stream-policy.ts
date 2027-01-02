@@ -9,6 +9,7 @@ import { hasActiveOnWriteHooks, runActiveOnWriteHooks } from "../extensions/inde
 import { ensureDir, pathExists } from "../fs/fs-utils.js";
 import { EXIT_CODE } from "../shared/constants.js";
 import { PmCliError } from "../shared/errors.js";
+import { mayWriteCaches } from "../store/cache-write-scope.js";
 import { getHistoryPath } from "../store/paths.js";
 import { isTrackerProtected } from "../store/tracker-protection.js";
 import type { PmSettings } from "../../types/index.js";
@@ -167,8 +168,8 @@ export async function enforceHistoryStreamPolicyForItems(
     if (strict) {
       throw strictMissingStreamError(itemId, params.commandLabel);
     }
-    // An older pm that reads a pinned project reports the gap and leaves it (pm-cqbh53).
-    if (params.isPreview === true || isTrackerProtected(params.pmRoot)) {
+    // An older pm that reads a pinned project reports the gap and leaves it (pm-cqbh53), as does a read that writes nothing (pm-gh1971).
+    if (params.isPreview === true || isTrackerProtected(params.pmRoot) || !mayWriteCaches()) {
       warnings.push(`history_stream_missing:${itemId}`);
       continue;
     }

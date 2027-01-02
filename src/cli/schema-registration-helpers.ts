@@ -51,6 +51,21 @@ export function looksLikeSchemaSubcommandTypo(value: string): boolean {
 }
 
 /**
+ * The action a schema call runs and the name it runs it for: the action it
+ * names, or `add-type` for a bare type name (`pm schema Bug`). A word that is
+ * neither stays as it is, so the command can correct it.
+ */
+export function resolveSchemaAction(
+  subcommand: string | undefined,
+  name: string | undefined,
+  known: readonly string[],
+): { action: string; name: string | undefined } {
+  const action = (subcommand ?? "").trim().toLowerCase();
+  const isTypeName = action.length > 0 && name === undefined && !known.includes(action) && !looksLikeSchemaSubcommandTypo(subcommand!);
+  return isTypeName ? { action: "add-type", name: subcommand } : { action, name };
+}
+
+/**
  * Parse the integer `--order` value accepted by `pm schema add-status`.
  *
  * Undefined and blank values remain absent, while explicitly invalid values

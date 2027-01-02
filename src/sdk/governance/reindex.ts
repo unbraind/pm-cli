@@ -3,6 +3,7 @@
  *
  * Implements the pm reindex command surface and its agent-facing runtime behavior.
  */
+import { runWithCacheWrites } from "../../core/store/cache-write-scope.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -18,6 +19,7 @@ import {
   writeFileAtomic,
   resolveItemTypeRegistry,
   parseItemDocument,
+  withResolvedItemSchema,
   acquireLock,
   buildSearchCorpus,
   buildSemanticCorpusInput,
@@ -157,9 +159,10 @@ async function hydrateDocuments(
   warnings: string[],
   itemIds?: Set<string>,
 ): Promise<ItemDocument[]> {
-  const extensionFieldNames = collectRegisteredItemFieldNames(
-    getActiveExtensionRegistrations(),
-  );
+  const itemSchema = withResolvedItemSchema({
+    schema,
+    extensionFieldNames: collectRegisteredItemFieldNames(getActiveExtensionRegistrations()),
+  });
   const hydrated: ItemDocument[] = [];
   for (const candidate of candidates) {
     if (itemIds && !itemIds.has(candidate.metadata.id)) {
@@ -175,9 +178,8 @@ async function hydrateDocuments(
     try {
       const raw = decodeUtf8File(await fs.readFile(candidate.item_path));
       const parsed = parseItemDocument(raw, {
+        ...itemSchema,
         format: candidate.item_format,
-        schema,
-        extensionFieldNames,
         onWarning: (warning) => warnings.push(warning),
       });
       hydrated.push({
@@ -1353,6 +1355,14 @@ async function writeReindexArtifacts(params: {
 
 /** Implements run reindex for the public runtime surface of this module. */
 export async function runReindex(
+  options: ReindexOptions,
+  global: GlobalOptions,
+): Promise<ReindexResult> {
+  return runWithCacheWrites(() => rebuildSearchIndexes(options, global));
+}
+
+/** Read every item file again and rebuild what searches and listings use. */
+async function rebuildSearchIndexes(
   options: ReindexOptions,
   global: GlobalOptions,
 ): Promise<ReindexResult> {

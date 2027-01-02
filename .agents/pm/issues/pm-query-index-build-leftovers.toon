@@ -1,0 +1,22 @@
+id: pm-query-index-build-leftovers
+title: "A process stopped while it builds the metadata query index leaves its temporary database in runtime, and nothing removes it"
+description: "rebuildItemMetadataQueryIndex builds the index in runtime/metadata-query-index.sqlite.<uuid>.tmp and renames it when it is complete. A process that is stopped in between leaves that file and its journal behind. This tracker holds four of them, from August, November and today, 65 MB together. No later build removes them, pm gc --scope runtime does not list them, and a workspace snapshot or a copy of the tracker takes them along."
+type: Issue
+status: open
+priority: 3
+tags[4]: "area:storage",cache,disk,gc
+created_at: "2027-01-01T22:14:34.865Z"
+updated_at: "2027-01-01T22:14:34.865Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "A build of the index removes the temporary files of builds whose process is gone and leaves those of a running one; pm gc --scope runtime lists and removes them, with dry run; the same holds for the temporary file of the history event index; a spec stops a build and proves both"
+parent: pm-9rxu
+risk: low
+confidence: high
+severity: low
+repro_steps: "Stop a pm list with SIGKILL while it builds the query index of a tracker with 500 items or more, then look into .agents/pm/runtime"
+expected_result: No leftover outlives the next build or pm gc
+actual_result: The temporary database and its journal stay for good
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1971,discovered_from,"2027-01-01T22:14:34.865Z","harness:claude-code","cli:create:dep",detected
+body: ""

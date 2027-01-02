@@ -46,6 +46,7 @@ import { resolveItemTypeRegistry, toDefaultFolder } from "../item/type-registry.
 import { effectiveItemFormatVersion, requiredItemFormatVersion } from "../item/item-format-version.js";
 import { assertTrackerItemFormatGuard } from "../../sdk/environment/project-runtime-pins.js";
 import { acquireLockLease, type LockLease } from "../lock/lock.js";
+import { runWithCacheWrites } from "./cache-write-scope.js";
 import { isFileMissingError, writeFileAtomic } from "../fs/fs-utils.js";
 import { isUtf8 } from "node:buffer";
 import { normalizeItemId, normalizeRawItemId } from "../item/id.js";
@@ -142,6 +143,13 @@ function resolveItemFormatSearchOrder(
   return ["toon", "json_markdown"];
 }
 
+/** The ids an item can be stored under when it is asked for by this one, in the order a lookup tries them. */
+export function listStorageIdCandidates(rawId: string, idPrefix: string): string[] {
+  const trimmed = rawId.trim();
+  const exact = trimmed.startsWith("#") ? trimmed.slice(1) : trimmed;
+  return exact.length === 0 ? [] : [...new Set([exact, normalizeItemId(rawId, idPrefix), normalizeRawItemId(rawId)])].filter((candidate) => candidate.length > 0);
+}
+
 /**
  * Resolve exact then normalized identifiers across registered type folders.
  * Refuse multiple physical documents for the selected identifier; format
@@ -159,18 +167,7 @@ export async function locateItem(
   const scope = await resolveTrackerReadScope(pmRoot, { idPrefix, typeToFolder });
   const pinned = pinnedStorageId(pmRoot, rawId);
   if (pinned !== undefined) return locateExactItem(pmRoot, pinned, preferredFormat, scope.typeToFolder);
-  const trimmedRawId = rawId.trim();
-  const exactRawId = trimmedRawId.startsWith("#")
-    ? trimmedRawId.slice(1)
-    : trimmedRawId;
-  if (exactRawId.length === 0) {
-    return null;
-  }
-  const normalizedId = normalizeItemId(rawId, scope.idPrefix);
-  const rawNormalizedId = normalizeRawItemId(rawId);
-  const candidateIds = [
-    ...new Set([exactRawId, normalizedId, rawNormalizedId]),
-  ].filter((candidateId) => candidateId.length > 0);
+  const candidateIds = listStorageIdCandidates(rawId, scope.idPrefix);
   const entries = Object.entries(scope.typeToFolder) as Array<[ItemType, string]>;
   const searchOrder = resolveItemFormatSearchOrder(preferredFormat);
   for (const candidateId of candidateIds) {
@@ -1119,7 +1116,7 @@ async function performOperations(
 }
 
 function mutateItemWithDeferredHistoryContext(params: DeferredItemMutationParams): Promise<ItemMutationResult> {
-  return withOwnAttribution((attributed) => mutateLockedItem(params, attributed));
+  return runWithCacheWrites(() => withOwnAttribution((attributed) => mutateLockedItem(params, attributed)));
 }
 
 /** Perform one locked item mutation; `attributed` reads what the bulk operation or transaction step around it says about it. */
@@ -1438,8 +1435,8 @@ export const itemStoreTestOnly = {
   isErrno,
 };
 
-/** Implements delete item for the public runtime surface of this module. */
-export async function deleteItem(params: {
+/** Which item to delete, and for whom. */
+interface DeleteItemParams {
   pmRoot: string;
   settings: PmSettings;
   id: string;
@@ -1447,12 +1444,23 @@ export async function deleteItem(params: {
   message?: string;
   force?: boolean;
   dryRun?: boolean;
-}): Promise<{
+}
+
+/** What a deletion did, or would do. */
+interface DeleteItemResult {
   item: ItemMetadata;
   changedFields: string[];
   warnings: string[];
   targetPath?: string;
-}> {
+}
+
+/** Implements delete item for the public runtime surface of this module. */
+export async function deleteItem(params: DeleteItemParams): Promise<DeleteItemResult> {
+  return runWithCacheWrites(() => deleteLockedItem(params));
+}
+
+/** Delete one item under its lock, or say what that would do. */
+async function deleteLockedItem(params: DeleteItemParams): Promise<DeleteItemResult> {
   const prepared = await prepareLockedItem({
     pmRoot: params.pmRoot,
     settings: params.settings,

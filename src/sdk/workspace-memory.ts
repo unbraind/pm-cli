@@ -6,6 +6,7 @@
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { isFileAbsentError, writeFileAtomic } from "../core/fs/fs-utils.js";
+import { mayWriteCaches } from "../core/store/cache-write-scope.js";
 import { normalizeStatusForRegistry } from "../core/item/status.js";
 import { stableStringify } from "../core/shared/serialization.js";
 import { readItemMetadataDerivedIndexState } from "../core/store/item-metadata-cache.js";
@@ -399,7 +400,7 @@ export async function readWorkspaceMemory(
     now: options.now,
   });
   try {
-    await writeFileAtomic(filePath, `${JSON.stringify(snapshot)}\n`);
+    if (mayWriteCaches()) await writeFileAtomic(filePath, `${JSON.stringify(snapshot)}\n`);
   } catch {
     warnings.push("workspace_memory_write_failed");
   }

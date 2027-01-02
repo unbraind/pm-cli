@@ -18,6 +18,7 @@ import {
   type ContextSignalProvenance,
   type ItemContextRelevanceCandidate,
 } from "./context-relevance.js";
+import { mayWriteCaches } from "../core/store/cache-write-scope.js";
 import type { ItemMetadata } from "../types/index.js";
 import { readItemMetadataDerivedIndexState } from "./item-metadata-index.js";
 import { readLatestSubstantiveHistoryEvents } from "../core/history/event-index.js";
@@ -514,6 +515,17 @@ export class JsonFileContextSignalStoreAdapter implements ContextSignalStoreAdap
   }
 }
 
+/** Whether stored signals are the ones these items give. */
+function describesItems(snapshot: ContextSignalSnapshot, options: BuildContextSignalSnapshotOptions, recencyFingerprint: string, itemIds: readonly string[]): boolean {
+  return (
+    snapshot.source_cursor === options.sourceCursor &&
+    snapshot.recency_evidence_fingerprint === recencyFingerprint &&
+    snapshot.source === options.source &&
+    snapshot.items.length === itemIds.length &&
+    snapshot.items.every(({ id }, index) => id === itemIds[index])
+  );
+}
+
 /** Cursor-aware feature store that self-heals from absent, stale, or corrupt state. */
 export class ContextSignalStore {
   private readonly adapter: ContextSignalStoreAdapter;
@@ -543,7 +555,6 @@ export class ContextSignalStore {
     const authoritativeIds = items
       .map((item) => item.id)
       .sort((left, right) => left.localeCompare(right));
-    const snapshotIds = snapshot?.items.map((item) => item.id) ?? [];
     const authoritativeCandidates = buildItemContextRelevanceCandidates(
       items,
       stableSnapshotOptions(items, options),
@@ -551,16 +562,10 @@ export class ContextSignalStore {
     const authoritativeFingerprint = recencyEvidenceFingerprint(
       authoritativeCandidates,
     );
-    const fresh =
-      snapshot !== null &&
-      snapshot.source_cursor === options.sourceCursor &&
-      snapshot.recency_evidence_fingerprint === authoritativeFingerprint &&
-      snapshot.source === options.source &&
-      snapshotIds.length === authoritativeIds.length &&
-      snapshotIds.every((id, index) => id === authoritativeIds[index]);
+    const stored = snapshot !== null && describesItems(snapshot, options, authoritativeFingerprint, authoritativeIds) ? snapshot : undefined;
     let resolvedSnapshot: ContextSignalSnapshot;
-    if (fresh && snapshot !== null) {
-      resolvedSnapshot = snapshot;
+    if (stored !== undefined) {
+      resolvedSnapshot = stored;
     } else {
       resolvedSnapshot = snapshotFromCandidates(
         authoritativeCandidates,
@@ -568,7 +573,7 @@ export class ContextSignalStore {
         authoritativeFingerprint,
       );
       try {
-        await this.adapter.write(resolvedSnapshot);
+        if (mayWriteCaches()) await this.adapter.write(resolvedSnapshot);
       } catch {
         warnings.push("context_signal_store_write_failed");
       }
@@ -588,7 +593,7 @@ export class ContextSignalStore {
           snapshotItemsById.get(candidate.id) as ContextSignalSnapshotItem
         ).signal_provenance,
       })),
-      cache_status: fresh ? "fresh" : "rebuilt",
+      cache_status: stored !== undefined ? "fresh" : "rebuilt",
       warnings,
       warning_details: warnings.map(
         (warning) =>

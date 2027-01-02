@@ -30,6 +30,8 @@ import {
   isLegacyNoneToken,
   settleRequestedStatus,
 } from "../sdk/runtime-primitives.js";
+import { resolveCommandWriteTargets } from "../sdk/cli-contracts/command-write-contracts.js";
+import { resolveSchemaAction } from "./schema-registration-helpers.js";
 import { emitPreflightWarning, resolvePreflightJsonMode } from "./preflight-warnings.js";
 import { isInProgressWorkStatus } from "../sdk/start-task-status.js";
 /** Documents the mandatory migration blocker payload exchanged by command, SDK, and package integrations. */
@@ -244,6 +246,16 @@ function isMutationInvocation(
   );
 }
 
+/** Whether a schema call writes, by the contract of its subcommand. Its operands are names, and a field or a policy can be named like a verb. */
+async function writesSchema(operands: string[], { dryRun, infer, apply }: Record<string, unknown>): Promise<boolean> {
+  const { SCHEMA_SUBCOMMANDS } = await import("../sdk/schema.js");
+  const { action } = resolveSchemaAction(operands[0], operands[1], SCHEMA_SUBCOMMANDS);
+  // The command itself says what is wrong with a word it does not know.
+  if (action.length > 0 && !SCHEMA_SUBCOMMANDS.some((known) => known === action)) return false;
+  const switches = Object.entries({ "--dry-run": dryRun, "--infer": infer, "--apply": apply }).filter(([, value]) => value === true);
+  return resolveCommandWriteTargets({ operation: "schema", operands: [action], options: new Map(switches.map(([flag]) => [flag, []])) })!.length > 0;
+}
+
 /** Convert incomplete schema-evolution CLI invocations into typed usage errors. */
 export function enforceSchemaMigrationInput(
   commandPath: string,
@@ -352,10 +364,11 @@ export async function enforceMutationGuardPreflight(
   global: { author?: string; force?: boolean; json?: boolean },
   pmRoot: string,
 ): Promise<void> {
-  if (!isMutationInvocation(commandPath, commandArgs, options)) {
+  enforceSchemaMigrationInput(commandPath, commandArgs, options);
+  const isMutation = commandPath.trim().toLowerCase() === "schema" ? await writesSchema(commandArgs, options) : isMutationInvocation(commandPath, commandArgs, options);
+  if (!isMutation) {
     return;
   }
-  enforceSchemaMigrationInput(commandPath, commandArgs, options);
   if (!(await pathExists(getSettingsPath(pmRoot)))) {
     return;
   }

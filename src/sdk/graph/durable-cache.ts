@@ -21,6 +21,7 @@ import {
   writeFileAtomic,
 } from "../../core/fs/fs-utils.js";
 import { acquireLock } from "../../core/lock/lock.js";
+import { mayWriteCaches } from "../../core/store/cache-write-scope.js";
 import {
   isSemanticContextKind,
   type RelationshipAuditFindingCode,
@@ -161,6 +162,7 @@ export async function persistDurableGraphResult(
   queryKey: string,
   result: unknown,
 ): Promise<void> {
+  if (!mayWriteCaches()) return;
   const release = await acquireDurableGraphCacheLock(pmRoot);
   try {
     const envelope = decodeEnvelope(

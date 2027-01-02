@@ -99,6 +99,12 @@ const GC_TARGETS: readonly GcTarget[] = [
     relativePath: "runtime/history-stream-summary.json",
     kind: "file",
   },
+  {
+    // Digests of unchanged streams for event pages (GH-1967); the next page hashes every stream once.
+    scope: "runtime",
+    relativePath: "runtime/history-stream-digests.json",
+    kind: "file",
+  },
 ] as const;
 
 /** Documents the gc command options payload exchanged by command, SDK, and package integrations. */
@@ -376,6 +382,7 @@ const RUNTIME_CACHE_GUIDANCE: ReadonlyArray<readonly [file: string, guidance: st
   ["runtime/history-drift-cache.json", 'History drift cache was removed; the next "pm health" run performs a full history-drift re-scan.'],
   ["runtime/history-verification-receipts.json", 'History verification receipts were removed; the next "pm validate --check-history-drift" replays every stream in full.'],
   ["runtime/history-stream-summary.json", 'History stream summary was removed; the next "pm activity" or "pm context" read parses every history stream once to rebuild it.'],
+  ["runtime/history-stream-digests.json", 'History stream digests were removed; the next process that reads "pm events" hashes every history stream once.'],
 ];
 
 function buildGcGuidance(params: {

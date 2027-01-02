@@ -8,6 +8,11 @@ import type { PmErrorCodeCatalogRow } from "./error-code-catalog-rows.js";
 /** Generated partition 2 of the exhaustive error-code catalog, as compact rows. */
 export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
   {
+    code: "merge_reconcile_receipt_evidence_untrusted",
+    exit_code: 4,
+    sources: ["sdk/history-repair.ts"],
+  },
+  {
     code: "merge_root_not_found",
     exit_code: 3,
     stable: true,
@@ -499,6 +504,11 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
     sources: ["sdk/agent/refusal-closure.ts", "sdk/agent/tracker-preflight-contracts.ts"],
   },
   {
+    code: "schema_field_definition_dropped",
+    exit_code: 2,
+    sources: ["sdk/schema.ts"],
+  },
+  {
     code: "schema_field_flag_invalid",
     exit_code: 2,
     sources: ["sdk/schema/field-option-collisions.ts"],
@@ -522,6 +532,11 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
     code: "schema_field_option_pm_owned",
     exit_code: 2,
     sources: ["sdk/schema/field-document-option.ts"],
+  },
+  {
+    code: "schema_field_shared_option",
+    exit_code: 2,
+    sources: ["sdk/schema/shared-field-options.ts"],
   },
   {
     code: "schema_field_status_conflict",
@@ -614,7 +629,7 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
   {
     code: "settings_unreadable",
     exit_code: 1,
-    sources: ["sdk/extension/static-inventory.ts"],
+    sources: ["sdk/extension/static-inventory.ts", "sdk/schema.ts"],
   },
   {
     code: "settings_write_assigned_path_invalid",

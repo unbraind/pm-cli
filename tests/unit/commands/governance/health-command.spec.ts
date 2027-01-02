@@ -814,6 +814,14 @@ describe("runHealth", () => {
         "utf8",
       );
 
+      // A file that is read anyway gives every part of its row, so the other tiers have to look current as well.
+      for (const tier of ["bodies", "collections"]) {
+        const tierPath = path.join(context.pmPath, "runtime", `metadata-cache-${tier}.json`);
+        const cached = JSON.parse(await readFile(tierPath, "utf8")) as Record<string, Record<string, object>>;
+        Object.assign(cached[tier]![itemCacheKey]!, { mtime_ms: currentItemStat.mtimeMs, ctime_ms: currentItemStat.ctimeMs, size: currentItemStat.size });
+        await writeFile(tierPath, JSON.stringify(cached), "utf8");
+      }
+
       const health = await runHealth({ path: context.pmPath });
       expect(health.warnings).not.toContain(
         `history_drift_hash_mismatch:${id}`,

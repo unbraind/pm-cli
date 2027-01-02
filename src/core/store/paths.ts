@@ -384,6 +384,11 @@ export function getItemPath(
   );
 }
 
+/** Every file an item of this id can be stored in, whatever its type and format. */
+export function listItemPlaces(pmRoot: string, id: string, typeToFolder: Readonly<Record<string, string>>): string[] {
+  return [...new Set(Object.values(typeToFolder))].flatMap((folder) => ITEM_FILE_EXTENSIONS.map((extension) => path.join(pmRoot, folder, `${id}${extension}`)));
+}
+
 /** Implements get item format from path for the public runtime surface of this module. */
 export function getItemFormatFromPath(itemPath: string): ItemFormat | null {
   const normalizedItemPath = itemPath.replaceAll("\\", "/");

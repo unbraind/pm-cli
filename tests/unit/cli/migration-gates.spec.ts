@@ -1,13 +1,11 @@
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  collectMandatoryMigrationBlockers,
-  decideWriteGate,
-  enforceMandatoryMigrationWriteGate,
-  enforceSchemaMigrationInput,
-  resolveMigrationId,
-  resolveNormalizedMigrationStatus,
-} from "../../../src/cli/migration-gates.js";
+import { collectMandatoryMigrationBlockers, decideWriteGate, enforceMandatoryMigrationWriteGate, enforceSchemaMigrationInput, resolveMigrationId, resolveNormalizedMigrationStatus, enforceMutationGuardPreflight } from "../../../src/cli/migration-gates.js";
 import { PmCliError } from "../../../src/core/shared/errors.js";
+import { readFile, writeFile } from "node:fs/promises";
+import { resolveCommandWriteTargets } from "../../../src/sdk/cli-contracts/command-write-contracts.js";
+import { SCHEMA_SUBCOMMANDS } from "../../../src/sdk/schema.js";
+import { withTempPmPath } from "../../helpers/withTempPmPath.js";
 
 describe("enforceSchemaMigrationInput", () => {
   it("ignores unrelated commands and complete migration invocations", () => {
@@ -211,5 +209,37 @@ describe("enforceMandatoryMigrationWriteGate", () => {
     } catch (error) {
       expect((error as PmCliError).message).toContain("extension_migration_blocking:project:ext-a:m1:pending");
     }
+  });
+});
+
+describe("mutations that need an author", () => {
+  it("are told by the schema subcommand, not by the name of a field", async () => {
+    await withTempPmPath(async (context) => {
+      const settingsFile = path.join(context.pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(settingsFile, "utf8")) as { mutation_guard?: object };
+      await writeFile(settingsFile, JSON.stringify({ ...settings, mutation_guard: { ...settings.mutation_guard, require_attributed_author: true } }));
+      const preflight = (command: string, args: string[], options: Record<string, unknown>): Promise<void> => enforceMutationGuardPreflight(command, args, options, { author: "unknown", json: true }, context.pmPath);
+      const guard = (...args: string[]): Promise<void> => preflight("schema", args, { to: "target" });
+      const refusal = { context: { code: "mutation_author_required" } };
+      // A subcommand that the contracts say writes needs one, and no other does.
+      for (const subcommand of SCHEMA_SUBCOMMANDS) {
+        const isRead = resolveCommandWriteTargets({ operation: "schema", operands: [subcommand], options: new Map() })?.length === 0;
+        for (const operand of ["team", "add-fields", "update"]) {
+          const call = guard(subcommand, operand);
+          if (isRead) await expect(call, `${subcommand} ${operand}`).resolves.toBeUndefined();
+          else await expect(call, `${subcommand} ${operand}`).rejects.toMatchObject(refusal);
+        }
+      }
+      await expect(guard()).resolves.toBeUndefined();
+      // A word the command does not know gets its correction from there, a preview changes nothing, and the name of a schema action can be an id elsewhere.
+      for (const unknown of [["show-fied"], ["Bug", "Task"]]) await expect(guard(...unknown), unknown.join()).resolves.toBeUndefined();
+      for (const typeName of ["Bug", "Update"]) await expect(guard(typeName), typeName).rejects.toMatchObject(refusal);
+      await expect(enforceMutationGuardPreflight("schema", ["add-type", "Bug"], {}, { author: "unknown", json: true }, path.join(context.tempRoot, "absent"))).resolves.toBeUndefined();
+      await expect(preflight("schema", ["policy-mode", "refuse"], { dryRun: true })).resolves.toBeUndefined();
+      await expect(preflight("schema", [], { infer: true })).resolves.toBeUndefined();
+      await expect(preflight("schema", ["add-type"], { infer: true, apply: true })).rejects.toMatchObject(refusal);
+      await expect(preflight("schema", ["rename-field"], { dryRun: true })).rejects.toMatchObject({ context: { code: "schema_migration_input_required" } });
+      await expect(preflight("files", ["policy-mode"], { list: true })).resolves.toBeUndefined();
+    });
   });
 });

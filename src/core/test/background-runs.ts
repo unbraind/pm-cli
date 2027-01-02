@@ -13,6 +13,7 @@ import {
   readFileIfExists,
   writeFileAtomic,
 } from "../fs/fs-utils.js";
+import { mayWriteCaches, runWithCacheWrites } from "../store/cache-write-scope.js";
 import { PmCliError } from "../shared/errors.js";
 import { EXIT_CODE } from "../shared/constants.js";
 import { nowIso } from "../shared/time.js";
@@ -371,6 +372,11 @@ async function parseBackgroundRunRecord(
   }
 }
 
+/** Keep what a look at a run found out about it, such as the end of its worker, for the next look. */
+async function keepRefreshedRunRecord(pmRoot: string, record: BackgroundTestRunRecord): Promise<void> {
+  if (mayWriteCaches()) await writeBackgroundRunRecord(pmRoot, record);
+}
+
 async function writeBackgroundRunRecord(
   pmRoot: string,
   record: BackgroundTestRunRecord,
@@ -677,7 +683,7 @@ async function refreshRunIfStale(
       record.error ??
       "Background test run worker exited before writing terminal status.",
   };
-  await writeBackgroundRunRecord(pmRoot, next);
+  await keepRefreshedRunRecord(pmRoot, next);
   return next;
 }
 
@@ -1273,11 +1279,11 @@ export async function getBackgroundTestRunStatus(
     refreshed.finished_at = nowIso();
     refreshed.error =
       refreshed.error ?? "Background run process exited unexpectedly.";
-    await writeBackgroundRunRecord(pmRoot, refreshed);
+    await keepRefreshedRunRecord(pmRoot, refreshed);
   }
   if (refreshed.status === "running") {
     refreshed.resource = await buildResourceSnapshot(refreshed);
-    await writeBackgroundRunRecord(pmRoot, refreshed);
+    await keepRefreshedRunRecord(pmRoot, refreshed);
   }
   const heartbeatAt = refreshed.progress?.heartbeat_at;
   const heartbeatAtMs = heartbeatAt ? Date.parse(heartbeatAt) : Number.NaN;
@@ -1355,6 +1361,15 @@ export async function stopBackgroundTestRun(
   runId: string,
   force = false,
 ): Promise<StopBackgroundTestRunResult> {
+  return runWithCacheWrites(() => stopRecordedRun(pmRoot, runId, force));
+}
+
+/** Signal the processes of a run and record that it was stopped. */
+async function stopRecordedRun(
+  pmRoot: string,
+  runId: string,
+  force: boolean,
+): Promise<StopBackgroundTestRunResult> {
   const loaded = await readBackgroundTestRunRecord(pmRoot, runId);
   if (!loaded) {
     throw new PmCliError(
@@ -1389,6 +1404,16 @@ export async function resumeBackgroundTestRun(
   runId: string,
   requestedBy: string,
   noExtensions = false,
+): Promise<BackgroundTestRunRecord> {
+  return runWithCacheWrites(() => resumeRecordedRun(pmRoot, runId, requestedBy, noExtensions));
+}
+
+/** Start the recorded request of a run again. */
+async function resumeRecordedRun(
+  pmRoot: string,
+  runId: string,
+  requestedBy: string,
+  noExtensions: boolean,
 ): Promise<BackgroundTestRunRecord> {
   const loaded = await readBackgroundTestRunRecord(pmRoot, runId);
   if (!loaded) {

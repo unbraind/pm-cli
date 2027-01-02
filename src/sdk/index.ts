@@ -758,6 +758,8 @@ export * from "./duplicates.js";
 export * from "./lifecycle/reopen.js";
 export * from "./history-compact.js";
 export * from "./history-read.js";
+export * from "./history/verify-items.js";
+export { runWithoutCacheWrites } from "../core/store/cache-write-scope.js";
 export * from "../core/history/operation-contract.js";
 export * from "./history/maintenance.js";
 export { readHistorySnapshot, type HistoryStreamSnapshot } from "../core/history/read.js";
@@ -1062,6 +1064,7 @@ export {
   restore,
   schema,
   schemaAddField,
+  schemaAddFields,
   schemaAddStatus,
   schemaAddType,
   schemaApplyPreset,
@@ -1209,6 +1212,9 @@ export {
   type RunHealthOptions,
   type SchemaAddFieldCommandOptions,
   type SchemaAddFieldResult,
+  type SchemaAddFieldsCommandOptions,
+  type SchemaAddFieldsResult,
+  type SchemaFieldRegistration,
   type SchemaAddStatusCommandOptions,
   type SchemaAddStatusResult,
   type SchemaAddTypeCommandOptions,

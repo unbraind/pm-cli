@@ -4,6 +4,8 @@
  * Provides an append-only, storage-independent relationship event ledger with
  * optimistic concurrency, deterministic replay, snapshots, and cursor pages.
  */
+import { mayWriteCaches } from "../core/store/cache-write-scope.js";
+import { readBetweenWrites } from "../core/history/read-between-writes.js";
 import {
   createQueryFingerprint,
   decodeQueryCursorState,
@@ -543,6 +545,7 @@ export class RelationshipEventLog {
 }
 
 const RELATIONSHIP_STORE_LOCK_ID = "relationship-event-store";
+const RELATIONSHIP_STORE_LOCK_WAIT_MS = 3_000;
 const RELATIONSHIP_NOFOLLOW_FLAG = constants.O_NOFOLLOW;
 
 function acquireRelationshipStoreLock(
@@ -555,8 +558,19 @@ function acquireRelationshipStoreLock(
     `relationship-store:${process.pid}`,
     false,
     false,
-    3_000,
+    RELATIONSHIP_STORE_LOCK_WAIT_MS,
   );
+}
+
+/** Read the store without a writer in between: under its lock, or, for a read that writes nothing, between two looks that see none. */
+async function readRelationshipStore<T>(pmRoot: string, target: string, read: () => Promise<T>): Promise<T> {
+  if (!mayWriteCaches()) return readBetweenWrites({ pmRoot, lockId: RELATIONSHIP_STORE_LOCK_ID, files: [target], waitMs: RELATIONSHIP_STORE_LOCK_WAIT_MS }, read);
+  const release = await acquireRelationshipStoreLock(pmRoot);
+  try {
+    return await read();
+  } finally {
+    await release();
+  }
 }
 
 async function resolveRelationshipEventStorePath(
@@ -578,8 +592,13 @@ async function resolveRelationshipEventStorePath(
     throw new TypeError(
       "Relationship event path must stay within the tracker root",
     );
-  await mkdir(root, { recursive: true });
-  const rootStats = await lstat(root);
+  if (mayWriteCaches()) await mkdir(root, { recursive: true });
+  const rootStats = await lstat(root).catch((error: unknown) => {
+    if (isFileMissingError(error)) return undefined;
+    throw error;
+  });
+  // Without a tracker there is no store yet, and a read that writes nothing does not create one.
+  if (rootStats === undefined) return target;
   if (rootStats.isSymbolicLink())
     throw new TypeError(
       "Relationship event tracker root must not be a symbolic link",
@@ -708,18 +727,11 @@ export class RelationshipEventStore {
       options.pmRoot,
       options.relativePath,
     );
-    const release = await acquireRelationshipStoreLock(options.pmRoot);
-    try {
+    const { log } = await readRelationshipStore(options.pmRoot, target, async () => {
       await resolveRelationshipEventStorePath(options.pmRoot, target);
-      const { log } = await loadRelationshipEventLog(
-        target,
-        nodes,
-        options.registry,
-      );
-      return new RelationshipEventStore(options, nodes, target, log);
-    } finally {
-      await release();
-    }
+      return loadRelationshipEventLog(target, nodes, options.registry);
+    });
+    return new RelationshipEventStore(options, nodes, target, log);
   }
 
   /** Absolute JSONL path, exposed for diagnostics and backup tooling. */
@@ -885,17 +897,8 @@ export class RelationshipEventStore {
 
   /** Serialize a durable refresh with writers so readers never observe a torn JSONL tail. */
   async #refreshFromDurableHistory(): Promise<RelationshipEventLog> {
-    const release = await acquireRelationshipStoreLock(this.#pmRoot);
-    try {
-      const target = await resolveRelationshipEventStorePath(
-        this.#pmRoot,
-        this.#path,
-      );
-      return (
-        await loadRelationshipEventLog(target, this.#nodes, this.#registry)
-      ).log;
-    } finally {
-      await release();
-    }
+    const { log } = await readRelationshipStore(this.#pmRoot, this.#path, async () =>
+      loadRelationshipEventLog(await resolveRelationshipEventStorePath(this.#pmRoot, this.#path), this.#nodes, this.#registry));
+    return log;
   }
 }

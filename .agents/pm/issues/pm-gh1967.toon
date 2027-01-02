@@ -1,0 +1,64 @@
+id: pm-gh1967
+title: "GH-1967: every page of history events hashes the whole history, so one event costs as much as a thousand"
+description: "Reported in GH-1967 with pm 2027.1.1 on a copy of this tracker (3,688 items, 89,246 history records, 152 MB): every page of listMutationEvents takes 0.8 to 0.9 CPU seconds, whether it holds one event or 1,000, because the index is checked against the digest of the complete history for each page. Reading all events takes 91 pages and about 75 CPU seconds, and a consumer that polls pays 0.8 seconds to learn that nothing happened."
+type: Issue
+status: closed
+priority: 2
+tags[5]: "area:history",events,"gh:1967",performance,sdk
+created_at: "2027-01-01T19:46:02.175Z"
+updated_at: "2027-01-01T22:58:58.282Z"
+closed_at: "2027-01-01T22:58:57.525Z"
+completed_at: "2027-01-01T22:58:57.525Z"
+author: "harness:claude-code"
+estimated_minutes: 240
+acceptance_criteria: "The second and every later page in one process reads only the files that changed since the page before; a page with one event in a fresh process with a valid index does not read the whole history; a history file that was changed by hand is still noticed, also when its size stays the same; a spec counts the bytes or files that are read"
+parent: pm-9rxu
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "Read pages of one and of 1,000 events with listMutationEvents and time them"
+resolution: "A page of history events hashes a history when it changed since its digest was taken. Digests are kept in the process and in runtime/history-stream-digests.json, under the trust rules of the stream summary"
+expected_result: A page costs what it holds and what changed since the last one
+actual_result: "0.1 CPU seconds a page instead of 0.9 with 3,695 items and 152 MB of history, also in a new process; an edit by hand of the same size is noticed"
+affected_version: 2027.1.1
+component: history
+dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
+  pm-strict-history-receipts,related,"2027-01-01T19:46:02.175Z","harness:claude-code","cli:create:dep",detected
+  pm-gh1894,related,"2027-01-01T19:46:16.920Z","harness:claude-code","cli:update:dep",detected
+comments[1]{created_at,author,text}:
+  "2027-01-01T22:58:27.664Z","harness:claude-code","Measured on a copy of this tracker (3,695 items, 152 MB of history), Node 26, CPU seconds: one page takes 0.11 to 0.20, whether it holds 1 or 1,000 events; before it took 0.85 to 1.1. The first page of a new process costs the same, because the digests are stored. A spec counts the histories that are read: all for the first page, none for the next and for a new process, one after one write. An edit by hand that keeps size and modification time is noticed in the same process and in a new one. A page with verify: true still reads every byte, as its documentation says.\n"
+files[6]{path,scope}:
+  src/core/history/event-index.ts,project
+  src/core/history/stream-digests.ts,project
+  src/core/history/stream-observation.ts,project
+  src/core/history/stream-summary.ts,project
+  tests/unit/core/history/event-index-snapshots.spec.ts,project
+  tests/unit/core/history/stream-digests.spec.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/core/history/stream-digests.spec.ts tests/unit/core/history/event-index-snapshots.spec.ts,project,240,"harness:claude-code","2027-01-01T22:14:03.298Z",local_mutation,perf/sdk-read-costs
+test_runs[1]:
+  - run_id: test-local-mydlgl0m-j5boqg
+    kind: test
+    status: passed
+    started_at: "2027-01-01T22:58:31.995Z"
+    finished_at: "2027-01-01T22:58:35.494Z"
+    recorded_at: "2027-01-01T22:58:35.494Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/core/history/stream-digests.spec.ts tests/unit/core/history/event-index-snapshots.spec.ts,schema,schema,source,local_source_ref
+docs[2]{path,scope}:
+  docs/COMMANDS.md,project
+  docs/SDK_CONTEXT_COORDINATION.md,project
+close_reason: Event pages hash only histories that changed
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1967
+  gate_id: event-page-read-histories
+  negative_control: Hashing every history for each page again reads 70 histories where the spec allows none
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/core/history/stream-digests.spec.ts
+  hosted_checks[1]: Gates (coverage)
+body: ""
