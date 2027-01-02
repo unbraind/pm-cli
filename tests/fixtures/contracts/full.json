@@ -28805,7 +28805,8 @@
       "owned_states": [],
       "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
       "sources": [
-        "sdk/extension/static-inventory.ts"
+        "sdk/extension/static-inventory.ts",
+        "sdk/schema.ts"
       ],
       "stability": "provisional"
     },

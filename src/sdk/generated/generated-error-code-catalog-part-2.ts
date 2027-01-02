@@ -629,7 +629,7 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
   {
     code: "settings_unreadable",
     exit_code: 1,
-    sources: ["sdk/extension/static-inventory.ts"],
+    sources: ["sdk/extension/static-inventory.ts", "sdk/schema.ts"],
   },
   {
     code: "settings_write_assigned_path_invalid",

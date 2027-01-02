@@ -86,6 +86,7 @@ import {
 } from "../core/extensions/index.js";
 import { resolvePmRoot } from "../core/store/paths.js";
 import {
+  isSettingsReadFallback,
   readSettings,
   resolveGovernanceKnobs,
 } from "../core/store/settings.js";
@@ -2027,6 +2028,14 @@ async function registerFields(
     const fieldsPath = fieldsPathFor(pmRoot, schema);
     const previousRaw = await readFileIfExists(fieldsPath);
     const parsed = asRegistrationRefusal(() => parseFieldsFile(previousRaw), EXIT_CODE.GENERIC_FAILURE);
+    if (isSettingsReadFallback(current)) {
+      // The defaults that stand in for them name the default registry, which need not be the one in use.
+      throw new PmCliError("No field was registered: the settings of the tracker, or a schema file they name, cannot be read.", EXIT_CODE.GENERIC_FAILURE, {
+        code: "settings_unreadable",
+        required: "Settings and schema files that can be read, because they say where the fields are stored.",
+        nextSteps: ["Run pm health to see which file is damaged, repair it, and register the field again."],
+      });
+    }
     const prepared = await prepareFieldUpserts(pmRoot, current, schema, parsed, normalized);
     await writeAuditedSchemaFile({
       pmRoot,

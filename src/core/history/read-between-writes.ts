@@ -16,8 +16,8 @@ const RETRY_DELAY_MS = 25;
 export interface ProtectedState {
   /** Tracker root that holds the lock. */
   pmRoot: string;
-  /** Name of the lock: the id of an item, or that of a store. */
-  lockId: string;
+  /** Name of the lock: the id of an item, or that of a store. Several when any of them can protect what is read. */
+  lockId: string | readonly string[];
   /**
    * Files and folders a writer under this lock changes, one of them in every case: for an item its history. A writer
    * that fails takes its changes back, which only the other files show.
@@ -37,7 +37,7 @@ async function revisionOf(file: string): Promise<string> {
 
 /** The revisions of the protected files, or undefined while a writer holds the lock. */
 async function observeUnlocked({ pmRoot, lockId, files }: ProtectedState): Promise<string | undefined> {
-  if (await isLockHeld(pmRoot, lockId)) return undefined;
+  for (const id of [lockId].flat()) if (await isLockHeld(pmRoot, id)) return undefined;
   return (await Promise.all(files.map(revisionOf))).join(" ");
 }
 
@@ -59,9 +59,10 @@ export async function readBetweenWrites<T>(state: ProtectedState, read: () => Pr
       }
     }
     if (Date.now() >= deadline) {
-      throw new PmCliError(`${state.lockId} was being written for ${state.waitMs} ms, so no undisturbed state of it could be read.`, EXIT_CODE.CONFLICT, {
+      const name = [state.lockId].flat().join(" or ");
+      throw new PmCliError(`${name} was being written for ${state.waitMs} ms, so no undisturbed state of it could be read.`, EXIT_CODE.CONFLICT, {
         code: "lock_conflict",
-        required: `Repeat the read when the writer of ${state.lockId} has finished.`,
+        required: `Repeat the read when the writer of ${name} has finished.`,
       });
     }
     await delay(RETRY_DELAY_MS);

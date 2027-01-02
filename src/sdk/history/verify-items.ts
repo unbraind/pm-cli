@@ -241,34 +241,48 @@ async function findClosedFolders(run: VerificationRun): Promise<string[]> {
   return folders.filter((_, index) => isClosed[index]);
 }
 
+/** The id a lookup found more than one file for, or the other one when it failed for another reason. */
+function ambiguousIdOf(error: unknown, otherwise: string): string {
+  const id = (error as Partial<PmCliError>).context?.item_id;
+  return typeof id === "string" ? id : otherwise;
+}
+
 /**
  * Look a requested item up. A writer that gives an item another type stores it in the new folder before it leaves the
- * old one, so an item that is found twice or not at all is looked up again without a writer.
+ * old one, so an item that is found twice or not at all is looked up again without a writer. An imported item goes by
+ * its id as it is, without the prefix of the workspace, and so do its lock and its history. Nobody knows yet which one
+ * it is, so the second look is free of writers of every id the lookup tries.
  */
 async function findRequestedItem(requested: string, run: VerificationRun): Promise<LocatedItem | ItemHistoryFinding> {
   const { idPrefix, preferredFormat, typeToFolder } = run.scope;
   const lookUp = (): Promise<LocatedItem | null> => locateItem(run.pmRoot, requested, idPrefix, preferredFormat, typeToFolder);
-  let ambiguousId: unknown;
+  let id = normalizeItemId(requested, idPrefix);
   const found = await lookUp().catch((error: unknown) => {
-    // An imported item goes by its id as it is, without the prefix of the workspace, and so does its lock.
-    ambiguousId = (error as Partial<PmCliError>).context?.item_id;
+    id = ambiguousIdOf(error, id);
     return null;
   });
   if (found !== null) return found;
-  const id = typeof ambiguousId === "string" ? ambiguousId : normalizeItemId(requested, idPrefix);
-  if (!isSingleFileItemId(id)) return missingItem(id);
-  const historyPath = path.join(run.pmRoot, "history", `${id}.jsonl`);
-  // The lookup tries each of these, so a move of any of them matters.
-  const places = [id, ...listStorageIdCandidates(requested, idPrefix)].filter(isSingleFileItemId).flatMap((candidate) => listItemPlaces(run.pmRoot, candidate, typeToFolder));
+  const ids = listStorageIdCandidates(requested, idPrefix).filter(isSingleFileItemId);
+  if (ids.length === 0) return missingItem(id);
+  const files = ids.flatMap((candidate) => [path.join(run.pmRoot, "history", `${candidate}.jsonl`), ...listItemPlaces(run.pmRoot, candidate, typeToFolder)]);
   try {
-    return (await readBetweenWrites({ pmRoot: run.pmRoot, lockId: id, files: [historyPath, ...places], waitMs: run.waitMs }, lookUp)) ?? missingItem(id);
+    return (await readBetweenWrites({ pmRoot: run.pmRoot, lockId: ids, files, waitMs: run.waitMs }, lookUp)) ?? missingItem(id);
   } catch (error: unknown) {
+    id = ambiguousIdOf(error, id);
     return describeUnsettled(id, `history/${id}.jsonl`, error);
   }
 }
 
+/** What to verify, and what is known to be wrong before. */
+interface Selection {
+  selected: SelectedItem[];
+  /** Files the listing could not read, of items it has from other ones. */
+  copies: SelectedItem[];
+  findings: ItemHistoryFinding[];
+}
+
 /** Find the requested items as every lookup of an item does, and report each id that names none. */
-async function selectRequestedItems(ids: readonly string[], run: VerificationRun): Promise<{ selected: SelectedItem[]; findings: ItemHistoryFinding[] }> {
+async function selectRequestedItems(ids: readonly string[], run: VerificationRun): Promise<Selection> {
   const selected = new Map<string, SelectedItem>();
   const findings = new Map<string, ItemHistoryFinding>();
   for (const requested of new Set(ids)) {
@@ -278,26 +292,26 @@ async function selectRequestedItems(ids: readonly string[], run: VerificationRun
   }
   // An item nobody finds may be in a folder nobody can enter.
   const closed = [...findings.values()].some(({ code }) => code === "item_missing") ? await findClosedFolders(run) : [];
-  return { selected: [...selected.values()], findings: [...findings.values(), ...closed.map(closedFolder)] };
+  return { selected: [...selected.values()], copies: [], findings: [...findings.values(), ...closed.map(closedFolder)] };
 }
 
 /**
  * Every item a listing returns, and a finding for each folder it had to leave out. A file it could not read is looked
  * at again with the others: a writer may have moved it meanwhile, and then the listing can have it from its new place.
  */
-async function selectAllItems(run: VerificationRun, warnings: string[]): Promise<{ selected: SelectedItem[]; findings: ItemHistoryFinding[] }> {
+async function selectAllItems(run: VerificationRun, warnings: string[]): Promise<Selection> {
   const { preferredFormat, typeToFolder, schema } = run.scope;
   const listed = await listSharedDocumentCandidates(run.pmRoot, preferredFormat, typeToFolder, warnings, schema, { includeBody: true, includeCollections: true });
   const ids = new Set(listed.map(({ metadata }) => metadata.id));
   const leftOut = placesIn(warnings, LEFT_OUT_FILE).map((file): SelectedItem => ({ file: path.join(run.pmRoot, file), format: getItemFormatFromPath(file)! }));
   const isCopy = ({ file }: SelectedItem): boolean => ids.has(path.parse(file).name);
-  const copies = await Promise.all(leftOut.filter(isCopy).map((copy) => examineCopy(copy, run)));
   return {
     selected: [
       ...listed.map(({ metadata, body, item_path: file, item_format: format, content_hash: contentHash }) => ({ file, format, indexed: { contentHash, document: { metadata, body: body! } } })),
       ...leftOut.filter((item) => !isCopy(item)),
     ],
-    findings: [...placesIn(warnings, LEFT_OUT_FOLDER).map(closedFolder), ...copies.filter((finding) => finding !== undefined)],
+    copies: leftOut.filter(isCopy),
+    findings: placesIn(warnings, LEFT_OUT_FOLDER).map(closedFolder),
   };
 }
 
@@ -313,13 +327,18 @@ async function verifySelectedHistories(pmRoot: string, options: VerifyItemHistor
     receipts: new HistoryVerificationReceipts(pmRoot),
     waitMs: locks.wait_ms,
   };
-  const { selected, findings } = options.ids === undefined ? await selectAllItems(run, warnings) : await selectRequestedItems(options.ids, run);
+  const { selected, copies, findings } = options.ids === undefined ? await selectAllItems(run, warnings) : await selectRequestedItems(options.ids, run);
   let checked = 0;
   let replayed = 0;
   for (const item of selected) {
     const { finding, isCompared, isReplayed } = await verifySelectedItem(item, run);
     if (isCompared) checked += 1;
     if (isReplayed) replayed += 1;
+    if (finding !== undefined) findings.push(finding);
+  }
+  // A writer can put a readable file beside a damaged one before it removes that. Its item was waited for by now.
+  for (const copy of copies) {
+    const finding = await examineCopy(copy, run);
     if (finding !== undefined) findings.push(finding);
   }
   await run.receipts.store();

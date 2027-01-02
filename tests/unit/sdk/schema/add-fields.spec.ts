@@ -1,5 +1,5 @@
 /** GH-1969: several fields are registered at once or not at all, and the stored items are looked at once, as far as the index does not cover them. */
-import fs, { chmod, mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
+import fs, { chmod, mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import * as itemFormat from "../../../../src/core/item/item-format.js";
@@ -164,6 +164,11 @@ describe("registration of several fields", () => {
       const other = path.join(context.pmPath, "schema", "other.json");
       expect(await adding).toMatchObject({ registered: true, file: { path: other, fields: 1 } });
       expect(await readFile(other, "utf8")).toContain("later");
+      expect(await readFile(registry, "utf8")).toBe(before);
+      // A registry nobody can read is not replaced by the default one.
+      await rm(other);
+      await mkdir(other);
+      await expect(runSchemaAddField("lost", {}, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "settings_unreadable" } });
       expect(await readFile(registry, "utf8")).toBe(before);
     });
     vi.unstubAllEnvs();

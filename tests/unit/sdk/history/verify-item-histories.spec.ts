@@ -281,6 +281,12 @@ describe("verification of many item histories", () => {
         probing.mockRestore();
       }
       await rm(plain);
+      // While its writer is at work nobody knows by which id the item goes.
+      const missing = await acquireLock(context.pmPath, "legacy", 60, "writer", false, false, 0);
+      const verifyingMissing = verifyItemHistories(context.pmPath, { ids: ["legacy"] });
+      setTimeout(() => void writeFile(plainMoved, text.replaceAll(id, "legacy")).then(() => rename(plainMoved, plain)).then(missing), 120);
+      expect(codesOf(await verifyingMissing)).toEqual(["legacy:history_missing"]);
+      await rm(plain);
       // Twice for good is an item nobody can tell apart, and the other one keeps its verdict.
       await writeFile(moved, text);
       expect(await verify()).toMatchObject({ ok: false, checked: 1, findings: [{ id, code: "item_unreadable" }] });
@@ -343,6 +349,14 @@ describe("verification of many item histories", () => {
       await writeFile(itemOf(context, id), "title: [unterminated\n");
       expect(await verifyWhen(() => rename(moved, itemOf(context, id)))).toMatchObject({ ok: true, checked: 2, findings: [] });
       await rename(itemOf(context, id), moved);
+      // A restore stores the readable file, removes the damaged one, and records it at the end.
+      await writeFile(itemOf(context, id), "title: [unterminated\n");
+      const history = await readFile(streamOf(context, id), "utf8");
+      await writeFile(streamOf(context, id), history.split("\n").slice(0, -2).concat("").join("\n"));
+      const restoring = await acquireLock(context.pmPath, id, 60, "writer", false, false, 0);
+      const verifying = verifyItemHistories(context.pmPath);
+      setTimeout(() => void rm(itemOf(context, id)).then(() => writeFile(streamOf(context, id), history)).then(restoring), 200);
+      expect(await verifying).toMatchObject({ ok: true, checked: 2, findings: [] });
       await writeFile(itemOf(context, id), "title: [unterminated\n");
       const copied = await verifyItemHistories(context.pmPath);
       expect(copied).toMatchObject({ ok: false, checked: 2 });
@@ -381,6 +395,11 @@ describe("verification of many item histories", () => {
       const settings = JSON.parse(await readFile(settingsFile, "utf8")) as { locks?: object };
       await writeFile(settingsFile, JSON.stringify({ ...settings, locks: { ...settings.locks, wait_ms: 50 } }));
       expect(await verifyItemHistories(context.pmPath)).toMatchObject({ ok: false, checked: 1, findings: [{ id, code: "item_busy" }] });
+      // The writer of an item nobody finds may be making it, under either of its ids.
+      const making = await acquireLock(context.pmPath, "absent", 60, "writer", false, false, 0);
+      const absent = await verifyItemHistories(context.pmPath, { ids: ["absent"] });
+      expect(absent.findings).toMatchObject([{ id: "pm-absent", code: "item_busy", errors: [expect.stringContaining("absent or pm-absent was being written")] }]);
+      await making();
       await writeFile(itemOf(context, id), item);
       expect(await verifyItemHistories(context.pmPath, { ids: [other] })).toMatchObject({ ok: true });
       await held();
