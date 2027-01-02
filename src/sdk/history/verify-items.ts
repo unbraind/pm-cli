@@ -20,7 +20,7 @@ import { PmCliError } from "../../core/shared/errors.js";
 import { toErrorMessage } from "../../core/shared/primitives.js";
 import { runWithoutCacheWrites } from "../../core/store/cache-write-scope.js";
 import { digestItemFile, listSharedDocumentCandidates } from "../../core/store/item-metadata-cache.js";
-import { locateExactItem, locateItem, type LocatedItem } from "../../core/store/item-store.js";
+import { listStorageIdCandidates, locateExactItem, locateItem, type LocatedItem } from "../../core/store/item-store.js";
 import { getItemFormatFromPath, isSingleFileItemId, listItemPlaces } from "../../core/store/paths.js";
 import { readSettings } from "../../core/store/settings.js";
 import { resolveTrackerReadScope, type TrackerReadScope } from "../../core/store/tracker-read-scope.js";
@@ -118,8 +118,6 @@ type VerificationScope = Pick<TrackerReadScope, "idPrefix" | "preferredFormat" |
 interface SelectedItem {
   /** The id it was asked for; absent for an item of a listing, which goes by the id its file holds. */
   requestedId?: string;
-  /** A file the listing could not read, of an item it has from another one: once it is gone, nothing is left of it. */
-  isCopy?: true;
   file: string;
   format: ItemFormat;
   indexed?: { contentHash: string | undefined; document: ItemDocument };
@@ -152,13 +150,12 @@ async function readSelectedItem({ file, format, indexed }: SelectedItem, run: Ve
  * The stored item at this moment, decoded from its file, also when a writer gave it another type and with it another
  * folder. Undefined for one that is gone.
  */
-async function readCurrentItem(id: string, { file, format, isCopy }: SelectedItem, run: VerificationRun): Promise<ItemDocument | undefined> {
+async function readCurrentItem(id: string, { file, format }: SelectedItem, run: VerificationRun): Promise<ItemDocument | undefined> {
   try {
     return await decodeItemFile(file, format, run);
   } catch (error: unknown) {
     if (!isFileMissingError(error)) throw error;
   }
-  if (isCopy) return undefined;
   const located = await locateExactItem(run.pmRoot, id, run.scope.preferredFormat, run.scope.typeToFolder);
   return located === null ? undefined : decodeItemFile(located.itemPath, located.item_format, run);
 }
@@ -186,6 +183,19 @@ async function settleItemHistory(id: string, historyPath: string, item: Selected
   // One item that stays busy says nothing about the others.
   return readBetweenWrites({ pmRoot: run.pmRoot, lockId: id, files: [historyPath, item.file, ...listItemPlaces(run.pmRoot, id, run.scope.typeToFolder)], waitMs: run.waitMs }, settle)
     .catch((error: unknown) => uncompared(describeUnsettled(id, trackerPath(run, item.file), error)));
+}
+
+/**
+ * Look again at a file the listing could not read, of an item it has from another one. That item is checked with the
+ * others, so all there is to say is whether this file is there and still cannot be read.
+ */
+async function examineCopy({ file, format }: SelectedItem, run: VerificationRun): Promise<ItemHistoryFinding | undefined> {
+  try {
+    await decodeItemFile(file, format, run);
+  } catch (error: unknown) {
+    if (!isFileMissingError(error)) return { id: path.parse(file).name, path: trackerPath(run, file), code: "item_unreadable", errors: [toErrorMessage(error)] };
+  }
+  return undefined;
 }
 
 /** What became of one item. */
@@ -248,8 +258,10 @@ async function findRequestedItem(requested: string, run: VerificationRun): Promi
   const id = typeof ambiguousId === "string" ? ambiguousId : normalizeItemId(requested, idPrefix);
   if (!isSingleFileItemId(id)) return missingItem(id);
   const historyPath = path.join(run.pmRoot, "history", `${id}.jsonl`);
+  // The lookup tries each of these, so a move of any of them matters.
+  const places = [id, ...listStorageIdCandidates(requested, idPrefix)].filter(isSingleFileItemId).flatMap((candidate) => listItemPlaces(run.pmRoot, candidate, typeToFolder));
   try {
-    return (await readBetweenWrites({ pmRoot: run.pmRoot, lockId: id, files: [historyPath, ...listItemPlaces(run.pmRoot, id, typeToFolder)], waitMs: run.waitMs }, lookUp)) ?? missingItem(id);
+    return (await readBetweenWrites({ pmRoot: run.pmRoot, lockId: id, files: [historyPath, ...places], waitMs: run.waitMs }, lookUp)) ?? missingItem(id);
   } catch (error: unknown) {
     return describeUnsettled(id, `history/${id}.jsonl`, error);
   }
@@ -277,14 +289,15 @@ async function selectAllItems(run: VerificationRun, warnings: string[]): Promise
   const { preferredFormat, typeToFolder, schema } = run.scope;
   const listed = await listSharedDocumentCandidates(run.pmRoot, preferredFormat, typeToFolder, warnings, schema, { includeBody: true, includeCollections: true });
   const ids = new Set(listed.map(({ metadata }) => metadata.id));
-  // A copy that is gone by now was the old file of a moved item, and the listing has that from its new place.
-  const leftOut = placesIn(warnings, LEFT_OUT_FILE).map((file): SelectedItem => ({ file: path.join(run.pmRoot, file), format: getItemFormatFromPath(file)!, ...(ids.has(path.posix.parse(file).name) ? { isCopy: true as const } : {}) }));
+  const leftOut = placesIn(warnings, LEFT_OUT_FILE).map((file): SelectedItem => ({ file: path.join(run.pmRoot, file), format: getItemFormatFromPath(file)! }));
+  const isCopy = ({ file }: SelectedItem): boolean => ids.has(path.parse(file).name);
+  const copies = await Promise.all(leftOut.filter(isCopy).map((copy) => examineCopy(copy, run)));
   return {
     selected: [
       ...listed.map(({ metadata, body, item_path: file, item_format: format, content_hash: contentHash }) => ({ file, format, indexed: { contentHash, document: { metadata, body: body! } } })),
-      ...leftOut,
+      ...leftOut.filter((item) => !isCopy(item)),
     ],
-    findings: placesIn(warnings, LEFT_OUT_FOLDER).map(closedFolder),
+    findings: [...placesIn(warnings, LEFT_OUT_FOLDER).map(closedFolder), ...copies.filter((finding) => finding !== undefined)],
   };
 }
 

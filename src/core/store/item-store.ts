@@ -143,6 +143,13 @@ function resolveItemFormatSearchOrder(
   return ["toon", "json_markdown"];
 }
 
+/** The ids an item can be stored under when it is asked for by this one, in the order a lookup tries them. */
+export function listStorageIdCandidates(rawId: string, idPrefix: string): string[] {
+  const trimmed = rawId.trim();
+  const exact = trimmed.startsWith("#") ? trimmed.slice(1) : trimmed;
+  return exact.length === 0 ? [] : [...new Set([exact, normalizeItemId(rawId, idPrefix), normalizeRawItemId(rawId)])].filter((candidate) => candidate.length > 0);
+}
+
 /**
  * Resolve exact then normalized identifiers across registered type folders.
  * Refuse multiple physical documents for the selected identifier; format
@@ -160,18 +167,7 @@ export async function locateItem(
   const scope = await resolveTrackerReadScope(pmRoot, { idPrefix, typeToFolder });
   const pinned = pinnedStorageId(pmRoot, rawId);
   if (pinned !== undefined) return locateExactItem(pmRoot, pinned, preferredFormat, scope.typeToFolder);
-  const trimmedRawId = rawId.trim();
-  const exactRawId = trimmedRawId.startsWith("#")
-    ? trimmedRawId.slice(1)
-    : trimmedRawId;
-  if (exactRawId.length === 0) {
-    return null;
-  }
-  const normalizedId = normalizeItemId(rawId, scope.idPrefix);
-  const rawNormalizedId = normalizeRawItemId(rawId);
-  const candidateIds = [
-    ...new Set([exactRawId, normalizedId, rawNormalizedId]),
-  ].filter((candidateId) => candidateId.length > 0);
+  const candidateIds = listStorageIdCandidates(rawId, scope.idPrefix);
   const entries = Object.entries(scope.typeToFolder) as Array<[ItemType, string]>;
   const searchOrder = resolveItemFormatSearchOrder(preferredFormat);
   for (const candidateId of candidateIds) {

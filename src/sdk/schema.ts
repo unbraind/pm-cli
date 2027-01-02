@@ -2006,7 +2006,6 @@ async function registerFields(
   options: SchemaAddFieldsCommandOptions,
 ): Promise<PreparedFieldUpserts & { path: string; warnings: string[] }> {
   const settings = await readSettings(pmRoot);
-  const fieldsPath = fieldsPathFor(pmRoot, normalizeRuntimeSchemaSettings(settings.schema));
   const warnings = normalized.flatMap(fieldCollisionWarnings);
   const author = resolveAuthor(options.author, settings.author_default);
   const governance = resolveGovernanceKnobs(settings);
@@ -2021,9 +2020,11 @@ async function registerFields(
     settings.locks.wait_ms,
   );
   try {
-    // Another registration may have finished while this one waited, and both are judged by what is registered now.
+    // Another writer may have finished while this one waited, so everything from here on goes by what is stored now.
+    clearSettingsReadCache(pmRoot);
     const current = await readSettings(pmRoot);
     const schema = normalizeRuntimeSchemaSettings(current.schema);
+    const fieldsPath = fieldsPathFor(pmRoot, schema);
     const previousRaw = await readFileIfExists(fieldsPath);
     const parsed = asRegistrationRefusal(() => parseFieldsFile(previousRaw), EXIT_CODE.GENERIC_FAILURE);
     const prepared = await prepareFieldUpserts(pmRoot, current, schema, parsed, normalized);
@@ -2033,7 +2034,7 @@ async function registerFields(
       raw: serializeFieldsFile(prepared.file),
       op: "schema:add-field",
       author,
-      settings,
+      settings: current,
     });
     warnings.push(
       ...(await runActiveOnWriteHooks({

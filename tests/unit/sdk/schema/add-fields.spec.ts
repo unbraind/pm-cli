@@ -1,8 +1,9 @@
 /** GH-1969: several fields are registered at once or not at all, and the stored items are looked at once, as far as the index does not cover them. */
-import fs, { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import fs, { chmod, mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import * as itemFormat from "../../../../src/core/item/item-format.js";
+import { acquireLock } from "../../../../src/core/lock/lock.js";
 import { readSettings } from "../../../../src/core/store/settings.js";
 import { scanStorageIntegrity } from "../../../../src/sdk/governance/storage-integrity.js";
 import { PmClient, schemaAddFields, type SchemaFieldRegistration } from "../../../../src/sdk/index.js";
@@ -97,27 +98,75 @@ describe("registration of several fields", () => {
       // A short flag is delivered under its letter, which is stored in lower case.
       await expect(add({ key: "left", alias: ["-x"] }, { key: "x" })).rejects.toMatchObject(shared("x", "create"));
       await expect(add({ key: "upper", alias: ["-Y"] }, { key: "lower", alias: ["-y"] })).rejects.toMatchObject(shared("y", "create"));
-      expect(await registryOf(context)).not.toContain("left");
-      expect(before).not.toContain("cost");
+      expect(await registryOf(context)).toBe(before);
       await add({ key: "cost_2" }, { key: "apart", alias: ["cost2x"] });
       await expect(runSchemaAddField("cost2", {}, { path: context.pmPath })).rejects.toMatchObject(shared("cost2", "create"));
       await expect(runSchemaAddField("other", { alias: ["apart"] }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_shared_option" } });
       // On commands of their own they never meet, and a field stays itself when it is registered again.
       await add({ key: "cost2", commands: ["list"] }, { key: "cost_2", description: "again" });
     });
-    await withTempPmPath(async (context) => {
+    const store = async (context: TempPmContext, ...fields: object[]): Promise<void> => {
       await mkdir(path.join(context.pmPath, "schema"), { recursive: true });
-      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: ["cost_2", "cost2"].map((key) => ({ key, type: "number", commands: ["create", "update"] })) }));
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: fields.map((field) => ({ type: "number", commands: ["create", "update"], ...field })) }));
+    };
+    await withTempPmPath(async (context) => {
+      await store(context, { key: "cost_2" }, { key: "cost2" });
       await expect(runSchemaAddFields([{ key: "cost2", type: "number", description: "stored before" }, { key: "unrelated" }], {}, { path: context.pmPath })).resolves.toMatchObject({ registered: true });
+      const kept = JSON.parse(await registryOf(context)) as { fields: Array<{ key: string }> };
+      expect(kept.fields.map(({ key }) => key).sort()).toEqual(["cost2", "cost_2", "unrelated"]);
       // The pair met on two commands, so a third one is new.
       await expect(runSchemaAddFields([{ key: "cost2", type: "number", commands: ["create", "update", "list"] }, { key: "cost_2", type: "number", commands: ["create", "update", "list"] }], {}, { path: context.pmPath })).rejects.toMatchObject(shared("cost2", "list"));
     });
+    await withTempPmPath(async (context) => {
+      // Neither field takes the option as it is typed from its key alone, so the flag makes it a shared one.
+      await store(context, { key: "story.points", cli_flag: "estimate-points" }, { key: "points", cli_flag: "story.points" });
+      await expect(runSchemaAddField("story.points", { type: "number" }, { path: context.pmPath })).rejects.toMatchObject(shared("story.points", "create"));
+      // A negated flag, which only a stored field can have, is delivered under the name it negates.
+      await store(context, { key: "quiet", cli_flag: "no-loud" });
+      await expect(runSchemaAddField("loud", {}, { path: context.pmPath })).rejects.toMatchObject(shared("loud", "create"));
+      // Two spellings of one name sort as equals, so the order of a stored pair says nothing.
+      const spellings = ["NFC", "NFD"].map((form) => "caf\u00e9".normalize(form));
+      await store(context, ...spellings.map((key) => ({ key, cli_flag: "market" })));
+      for (const key of spellings) await expect(runSchemaAddField(key, { type: "number", cliFlag: "market", description: "again" }, { path: context.pmPath })).resolves.toMatchObject({ replaced: true });
+    });
+  }, 60_000);
+
+  it("judges and stores a field by what is registered once it holds the lock", async () => {
+    vi.stubEnv("PM_LOCK_WAIT_MS", "20000");
     await withTempPmPath(async (context) => {
       // Two at once are judged one after the other.
       const both = await Promise.allSettled(["cost_2", "cost2"].map((key) => runSchemaAddField(key, {}, { path: context.pmPath })));
       expect(both.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
       expect(both.find((result) => result.status === "rejected")).toMatchObject({ reason: { context: { code: "schema_field_shared_option" } } });
     });
+    await withTempPmPath(async (context) => {
+      const registry = path.join(context.pmPath, "schema", "fields.json");
+      const storeFlag = async (flag: string): Promise<void> => {
+        await mkdir(path.dirname(registry), { recursive: true });
+        await writeFile(registry, JSON.stringify({ fields: [{ key: "score", type: "number", commands: ["create"], cli_flag: flag }] }));
+        await utimes(registry, 1_700_000_000, 1_700_000_000);
+      };
+      // A file of the same size and time is read again.
+      await storeFlag("mark1");
+      await readSettings(context.pmPath);
+      await storeFlag("mark2");
+      await expect(runSchemaAddField("mark2", {}, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_shared_option" } });
+      await expect(runSchemaAddField("mark1", {}, { path: context.pmPath })).resolves.toMatchObject({ registered: true });
+      // The registry can be another file by the time the lock is free.
+      const before = await readFile(registry, "utf8");
+      const release = await acquireLock(context.pmPath, "schema-fields", 60, "writer", false, false, 0);
+      const adding = runSchemaAddField("later", {}, { path: context.pmPath });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const settingsFile = path.join(context.pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(settingsFile, "utf8")) as { schema?: { files?: object } };
+      await writeFile(settingsFile, JSON.stringify({ ...settings, schema: { ...settings.schema, files: { ...settings.schema?.files, fields: "schema/other.json" } } }));
+      await release();
+      const other = path.join(context.pmPath, "schema", "other.json");
+      expect(await adding).toMatchObject({ registered: true, file: { path: other, fields: 1 } });
+      expect(await readFile(other, "utf8")).toContain("later");
+      expect(await readFile(registry, "utf8")).toBe(before);
+    });
+    vi.unstubAllEnvs();
   }, 60_000);
 
   it("registers none when one cannot be, and says which", async () => {

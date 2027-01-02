@@ -146,6 +146,17 @@ describe("digests of unchanged history streams", () => {
 
   it("loads what is stored for all histories however few they are, and for a selection only when it is large", async () => {
     await withTempPmPath(async (context) => {
+      await seed(context);
+      await listMutationEvents({ pmRoot: context.pmPath });
+      for (const [size, hashed] of [[64, 0], [63, 63]] as const) {
+        startProcess();
+        const selection = Array.from({ length: size }, (_, index) => nameOf(index));
+        const { result, streams } = await streamsReadBy(() => readHistoryEventIndexPage(context.pmPath, { stream_ids: selection, limit: 1 }));
+        expect(result.result, String(size)).not.toBeNull();
+        expect(streams, String(size)).toHaveLength(hashed);
+      }
+    });
+    await withTempPmPath(async (context) => {
       for (let index = 0; index < 3; index += 1) await appendHistoryEntry(streamOf(context, index), entry(index));
       await rebuildHistoryEventIndex(context.pmPath);
       await listMutationEvents({ pmRoot: context.pmPath });

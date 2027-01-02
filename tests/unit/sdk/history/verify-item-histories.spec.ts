@@ -262,6 +262,25 @@ describe("verification of many item histories", () => {
       setTimeout(() => void rm(plainMoved).then(plainRelease), 120);
       expect(codesOf(await verifyingPlain)).toEqual(["legacy:history_missing"]);
       await rm(plain);
+      // Nobody finds it at first, and then a move that is taken back shows it twice for a moment.
+      const access = fs.access.bind(fs) as (...args: unknown[]) => Promise<never>;
+      const probes = new Map<unknown, number>();
+      const probing = vi.spyOn(fs, "access").mockImplementation((async (...args: unknown[]) => {
+        if (args[0] !== plain && args[0] !== plainMoved) return access(...args);
+        probes.set(args[0], (probes.get(args[0]) ?? 0) + 1);
+        if (probes.get(args[0]) !== 2) return access(...args);
+        const isFirst = probes.get(args[0] === plain ? plainMoved : plain) !== 2;
+        if (isFirst) for (const file of [plain, plainMoved]) await writeFile(file, text.replaceAll(id, "legacy"));
+        const answer = await access(...args);
+        if (!isFirst) await rm(plainMoved);
+        return answer;
+      }) as never);
+      try {
+        expect(codesOf(await verifyItemHistories(context.pmPath, { ids: ["legacy"] }))).toEqual(["legacy:history_missing"]);
+      } finally {
+        probing.mockRestore();
+      }
+      await rm(plain);
       // Twice for good is an item nobody can tell apart, and the other one keeps its verdict.
       await writeFile(moved, text);
       expect(await verify()).toMatchObject({ ok: false, checked: 1, findings: [{ id, code: "item_unreadable" }] });
@@ -303,16 +322,27 @@ describe("verification of many item histories", () => {
       // A copy a merge left behind, which nobody can read, is no moved item, and once it is gone nothing is left to say.
       await writeFile(itemOf(context, id), "title: [unterminated\n");
       const readFileOf = fs.readFile.bind(fs) as (...args: unknown[]) => Promise<never>;
-      let looks = 0;
-      const vanishing = vi.spyOn(fs, "readFile").mockImplementation((async (...args: unknown[]) => {
-        if (args[0] === itemOf(context, id) && (looks += 1) === 2) await rm(itemOf(context, id), { force: true });
-        return readFileOf(...args);
-      }) as typeof fs.readFile);
-      try {
-        expect(await verifyItemHistories(context.pmPath)).toMatchObject({ ok: true, checked: 2, findings: [] });
-      } finally {
-        vanishing.mockRestore();
-      }
+      const verifyWhen = async (onSecondLook: () => Promise<void>): Promise<ItemHistoriesReport> => {
+        let looks = 0;
+        const reading = vi.spyOn(fs, "readFile").mockImplementation((async (...args: unknown[]) => {
+          if (args[0] === itemOf(context, id) && (looks += 1) === 2) await onSecondLook();
+          return readFileOf(...args);
+        }) as typeof fs.readFile);
+        try {
+          return await verifyItemHistories(context.pmPath);
+        } finally {
+          reading.mockRestore();
+        }
+      };
+      // Nothing has to be waited for to see that the file is gone.
+      await mkdir(path.join(context.pmPath, "locks"), { recursive: true });
+      const release = await acquireLock(context.pmPath, id, 60, "writer", false, false, 0);
+      expect(await verifyWhen(() => rm(itemOf(context, id)))).toMatchObject({ ok: true, checked: 2, findings: [] });
+      await release();
+      // A move that is taken back leaves one item, which counts once.
+      await writeFile(itemOf(context, id), "title: [unterminated\n");
+      expect(await verifyWhen(() => rename(moved, itemOf(context, id)))).toMatchObject({ ok: true, checked: 2, findings: [] });
+      await rename(itemOf(context, id), moved);
       await writeFile(itemOf(context, id), "title: [unterminated\n");
       const copied = await verifyItemHistories(context.pmPath);
       expect(copied).toMatchObject({ ok: false, checked: 2 });

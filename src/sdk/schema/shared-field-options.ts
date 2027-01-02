@@ -5,9 +5,10 @@
  * read by option key, so `cost_2` and `cost2` both take what `--cost2` gives,
  * and one flag would change two fields (pm-custom-fields-one-option).
  */
+import { commanderOptionAttribute, resolveCandidateOptionKeys } from "../../core/schema/runtime-field-values.js";
+import type { RuntimeFieldDefinitionResolved } from "../../core/schema/runtime-schema.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
 import { PmCliError } from "../../core/shared/errors.js";
-import { fieldOptionKeys, type FieldOptionSource } from "./field-option-collisions.js";
 
 /** Two custom fields that one option reaches on a command both are registered for. */
 export interface SharedFieldOption {
@@ -19,9 +20,14 @@ export interface SharedFieldOption {
   option: string;
 }
 
+/** Every option that reaches a field: the ones its reader takes, and the ones the parser delivers for its flags, `x` for `--no-x` among them. */
+function optionKeysOf(field: RuntimeFieldDefinitionResolved): Set<string> {
+  return new Set([...resolveCandidateOptionKeys(field), ...[field.cli_flag, ...field.cli_aliases].map(commanderOptionAttribute)]);
+}
+
 /** Name every option two fields share, on every command. */
-function findSharedFieldOptions(fields: readonly FieldOptionSource[]): SharedFieldOption[] {
-  const keysOf = new Map(fields.map((field) => [field, new Set(fieldOptionKeys(field))]));
+function findSharedFieldOptions(fields: readonly RuntimeFieldDefinitionResolved[]): SharedFieldOption[] {
+  const keysOf = new Map(fields.map((field) => [field, optionKeysOf(field)]));
   return fields.flatMap((left, index) => fields.slice(index + 1).flatMap((right) => {
     const commands = left.commands.filter((candidate) => right.commands.includes(candidate));
     const options = [...keysOf.get(left)!].filter((key) => keysOf.get(right)!.has(key));
@@ -30,8 +36,8 @@ function findSharedFieldOptions(fields: readonly FieldOptionSource[]): SharedFie
 }
 
 /** Refuse a registry in which two fields share an option on a command where they did not before; a stored pair stays as it is. */
-export function assertNoNewlySharedOptions(before: readonly FieldOptionSource[], after: readonly FieldOptionSource[]): void {
-  const nameOf = ({ command, fields, option }: SharedFieldOption): string => [...fields, command, option].join("\n");
+export function assertNoNewlySharedOptions(before: readonly RuntimeFieldDefinitionResolved[], after: readonly RuntimeFieldDefinitionResolved[]): void {
+  const nameOf = ({ command, fields, option }: SharedFieldOption): string => [...[...fields].sort(), command, option].join("\n");
   const known = new Set(findSharedFieldOptions(before).map(nameOf));
   const shared = findSharedFieldOptions(after).find((pair) => !known.has(nameOf(pair)));
   if (shared === undefined) return;
