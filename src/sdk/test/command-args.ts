@@ -136,3 +136,22 @@ export function buildBackgroundTestAllCommandArgs(
   pushSharedBackgroundTestCommandArgs(args, options);
   return args;
 }
+
+/** The options of a recorded test command that are followed by a value. */
+const VALUE_FLAGS: ReadonlySet<string> = new Set([
+  "--add", "--add-json", "--env-clear", "--env-set", "--limit", "--match", "--measure", "--message", "--metric-below", "--metric-diff", "--offset",
+  "--only-index", "--pm-context", "--remove", "--remove-index", "--status", "--timeout", "--workspace-context",
+]);
+
+/** A recorded test command without the author it names. A value that reads like the option stays, and so does all behind `--`. */
+export function withoutRecordedAuthor(args: readonly string[]): string[] {
+  const kept: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]!;
+    if (arg === "--") return [...kept, ...args.slice(index)];
+    if (arg === "--author") index += 1;
+    else if (VALUE_FLAGS.has(arg)) kept.push(...args.slice(index, (index += 1) + 1));
+    else if (!arg.startsWith("--author=")) kept.push(arg);
+  }
+  return kept;
+}

@@ -30941,6 +30941,23 @@
     },
     {
       "aliases": [],
+      "canonical_code": "validate_schema_field_shared_option",
+      "class": "generic_failure",
+      "code": "validate_schema_field_shared_option",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 1,
+      "meaning": "Validate schema field shared option condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "core/diagnostics/remediation.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "validate_storage_duplicate_item_ids",
       "class": "generic_failure",
       "code": "validate_storage_duplicate_item_ids",

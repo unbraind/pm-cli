@@ -13,6 +13,7 @@ import {
   type UnknownExtensionCapabilityWarningDetails,
 } from "./extension-types.js";
 import { levenshteinDistanceWithinLimit } from "../shared/levenshtein.js";
+import { ownValue } from "../shared/primitives.js";
 
 /** Implements normalize names for the public runtime surface of this module. */
 export function normalizeNames(values: string[]): string[] {
@@ -55,7 +56,7 @@ export function resolveLegacyExtensionCapabilityAlias(
   if (normalized.length === 0) {
     return null;
   }
-  return EXTENSION_CAPABILITY_LEGACY_ALIASES[normalized] ?? null;
+  return ownValue(EXTENSION_CAPABILITY_LEGACY_ALIASES, normalized) ?? null;
 }
 
 /** Implements normalize manifest capabilities for the public runtime surface of this module. */

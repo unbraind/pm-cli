@@ -82,6 +82,11 @@ export interface StorageIntegrityScanResult {
   item_files_on_disk: number;
   /** Number of distinct item ids present on disk. */
   item_ids_on_disk: number;
+  /**
+   * Item files this scan decoded itself. The others were read from the same bytes by a listing with the types, schema and
+   * extension fields of this call. So many decoded files right after a listing mean that the two were given other ones.
+   */
+  item_files_decoded: number;
   /** Number of items the standard read path successfully parsed. */
   parsed_items: number;
   /** Item files whose ids the standard read path could not parse (silently skipped elsewhere). */
@@ -179,6 +184,12 @@ interface ListedItemFiles {
   isCovered: ItemFileCoverage;
 }
 
+/** How the item files of a scan are decoded, and how many were. */
+interface ItemFileDecoder {
+  options: ItemDocumentFormatOptions;
+  decoded: number;
+}
+
 /**
  * Read one item file as the item reader does, and say why a listing leaves it
  * out; undefined when it does not. Without listed ids no listing is asked, and
@@ -188,15 +199,17 @@ async function findUnreadableReason(
   pmRoot: string,
   file: ItemFileOnDisk,
   listed: ListedItemFiles | undefined,
-  parseOptions: ItemDocumentFormatOptions,
+  decoder: ItemFileDecoder,
 ): Promise<string | undefined> {
   const absolutePath = path.join(pmRoot, file.relativePath);
   try {
     const bytes = await fs.readFile(absolutePath);
     const isListed = listed?.ids.has(file.id) === true;
     if (isListed && listed.isCovered(path.normalize(file.relativePath), bytes)) return undefined;
-    const document = parseItemDocument(decodeUtf8File(bytes), {
-      ...parseOptions,
+    const text = decodeUtf8File(bytes);
+    decoder.decoded += 1;
+    const document = parseItemDocument(text, {
+      ...decoder.options,
       format: absolutePath.toLowerCase().endsWith(".md") ? "json_markdown" : "toon",
       requireSupportedFormat: true,
     });
@@ -217,12 +230,12 @@ async function findUnreadableItemFiles(
   pmRoot: string,
   files: readonly ItemFileOnDisk[],
   listed: ListedItemFiles | undefined,
-  parseOptions: ItemDocumentFormatOptions,
+  decoder: ItemFileDecoder,
 ): Promise<UnreadableItemFileRow[]> {
   const rows: UnreadableItemFileRow[] = [];
   for (let start = 0; start < files.length; start += READ_BATCH) {
     const batch = files.slice(start, start + READ_BATCH);
-    const reasons = await Promise.all(batch.map((file) => findUnreadableReason(pmRoot, file, listed, parseOptions)));
+    const reasons = await Promise.all(batch.map((file) => findUnreadableReason(pmRoot, file, listed, decoder)));
     rows.push(...batch.flatMap(({ relativePath, id }, index) => (reasons[index] === undefined ? [] : [{ path: relativePath, id, reason: reasons[index] }])));
   }
   return rows;
@@ -461,6 +474,14 @@ async function scanConfigFiles(pmRoot: string): Promise<{
  * unreadable document that `pm get` would hard-error on while list-based
  * commands silently skip it. A file the index read from the same bytes is not
  * decoded again, so a scan beside a listing costs little more than its histories.
+ *
+ * That holds only for the types, the schema and the extension fields of the
+ * listing. With installed packages these are
+ * `resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).type_to_folder`
+ * and `collectRegisteredItemFieldNames(getActiveExtensionRegistrations())`. With
+ * other ones every file is decoded again, which `item_files_decoded` shows
+ * (pm-gh1975), and a schema that rejects unknown fields can find files
+ * unreadable that the listing reads.
  */
 export async function scanStorageIntegrity(
   pmRoot: string,
@@ -491,9 +512,11 @@ export async function scanStorageIntegrity(
   const unregisteredFiles = unregistered.item_files.map((relativePath) => ({ relativePath, id: path.parse(relativePath).name }));
   const { schema, extensionFieldNames = [] } = itemParseOptions;
   const listed: ListedItemFiles = { ids: parsedItemIds, isCovered: await openItemFileCoverage(pmRoot, { typeToFolder, schema, extensionFieldNames }) };
+  const registeredDecoder: ItemFileDecoder = { options: withResolvedItemSchema({ schema, extensionFieldNames }), decoded: 0 };
+  const unregisteredDecoder: ItemFileDecoder = { options: withResolvedItemSchema({ schema: unregisteredItemSchema(schema) }), decoded: 0 };
   const unreadableItemFiles = [
-    ...(await findUnreadableItemFiles(pmRoot, itemFiles, listed, withResolvedItemSchema({ schema, extensionFieldNames }))),
-    ...(await findUnreadableItemFiles(pmRoot, unregisteredFiles, undefined, withResolvedItemSchema({ schema: unregisteredItemSchema(schema) }))),
+    ...(await findUnreadableItemFiles(pmRoot, itemFiles, listed, registeredDecoder)),
+    ...(await findUnreadableItemFiles(pmRoot, unregisteredFiles, undefined, unregisteredDecoder)),
   ];
   // "Live" for resurrection detection means an item file exists on disk —
   // deleted items keep their history stream but lose the document, so a
@@ -503,6 +526,7 @@ export async function scanStorageIntegrity(
   return {
     item_files_on_disk: itemFiles.length,
     item_ids_on_disk: idsOnDisk.size,
+    item_files_decoded: registeredDecoder.decoded + unregisteredDecoder.decoded,
     parsed_items: parsedItemIds.size,
     unreadable_item_files: unreadableItemFiles,
     unreadable_item_folders: [...unreadableFolders, ...unregistered.unreadable_folders].sort(),

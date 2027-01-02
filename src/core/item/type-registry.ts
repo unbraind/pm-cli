@@ -5,6 +5,7 @@
  */
 import path from "node:path";
 import { TYPE_TO_FOLDER } from "../shared/constants.js";
+import { ownValue } from "../shared/primitives.js";
 import type { ExtensionRegistrationRegistry } from "../extensions/loader.js";
 import type {
   ItemTypeCommandOptionPolicy,
@@ -352,7 +353,7 @@ export function canonicalizeCommandOptionKey(
   if (normalizedToken.length === 0) {
     return undefined;
   }
-  const aliased = commandOptionAliases(command)[normalizedToken];
+  const aliased = ownValue(commandOptionAliases(command), normalizedToken);
   if (aliased) {
     return aliased;
   }
@@ -371,7 +372,7 @@ export function commandOptionFlagLabel(
       ? CREATE_COMMAND_OPTION_FLAG_LABELS
       : UPDATE_COMMAND_OPTION_FLAG_LABELS;
   return (
-    labels[optionKey] ??
+    ownValue(labels, optionKey) ??
     `--${optionKey.replace(/([A-Z])/g, "-$1").toLowerCase()}`
   );
 }
@@ -635,7 +636,7 @@ export function resolveTypeName(
   if (rawType === undefined) {
     return undefined;
   }
-  return registry.alias_to_type[rawType.trim().toLowerCase()];
+  return ownValue(registry.alias_to_type, rawType.trim().toLowerCase());
 }
 
 /** Implements resolve type definition for the public runtime surface of this module. */
@@ -821,7 +822,7 @@ export function validateTypeOptions(
   const errors: string[] = [];
   const optionByAlias = buildTypeOptionAliasMap(typeDefinition);
 
-  const normalized: Record<string, string> = {};
+  const normalized = new Map<string, string>();
   for (const [rawKey, rawValue] of Object.entries(rawTypeOptions ?? {})) {
     const trimmedKey = rawKey.trim();
     const trimmedValue = rawValue.trim();
@@ -853,21 +854,18 @@ export function validateTypeOptions(
     if (resolvedValue === undefined) {
       continue;
     }
-    normalized[optionDefinition.key] = resolvedValue;
+    normalized.set(optionDefinition.key, resolvedValue);
   }
 
   for (const option of typeDefinition.options) {
-    if (option.required && !(option.key in normalized)) {
+    if (option.required && !normalized.has(option.key)) {
       errors.push(
         `Missing required type option "${option.key}" for type "${typeDefinition.name}"`,
       );
     }
   }
 
-  const sortedKeys = Object.keys(normalized).sort((left, right) =>
-    left.localeCompare(right),
-  );
-  if (sortedKeys.length === 0) {
+  if (normalized.size === 0) {
     return {
       normalized: undefined,
       errors,
@@ -875,7 +873,7 @@ export function validateTypeOptions(
   }
   return {
     normalized: Object.fromEntries(
-      sortedKeys.map((key) => [key, normalized[key]]),
+      [...normalized].sort(([left], [right]) => left.localeCompare(right)),
     ),
     errors,
   };

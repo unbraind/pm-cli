@@ -20,6 +20,7 @@ describe("item source scan (pm-23lmm5)", () => {
       await writeFile(path.join(context.pmPath, "tasks", "notes.txt"), "not an item", "utf8");
       expect(await compareItemSourceFiles(context.pmPath, FOLDERS, schema, schema)).toEqual({
         unreadable_folders: [],
+        alike_files: new Map(),
         unchecked_files: [],
         stranded: [],
       });
@@ -33,6 +34,7 @@ describe("item source scan (pm-23lmm5)", () => {
       const [task] = (await readdir(path.join(context.pmPath, "tasks"))).filter((file) => file !== "notes.txt");
       expect(await compareItemSourceFiles(context.pmPath, FOLDERS, schema, requiring)).toEqual({
         unreadable_folders: [],
+        alike_files: new Map(),
         unchecked_files: [],
         // Folders and files are read in name order.
         stranded: [
@@ -60,6 +62,7 @@ describe("item source scan (pm-23lmm5)", () => {
       await writeFile(path.join(context.pmPath, "tasks", "pm-broken.toon"), "id: pm-broken\ntitle: [unterminated\n", "utf8");
       expect(await compareItemSourceFiles(context.pmPath, FOLDERS, schema, schema)).toEqual({
         unreadable_folders: [],
+        alike_files: new Map(),
         unchecked_files: ["tasks/pm-broken.toon"],
         stranded: [],
       });
@@ -80,6 +83,7 @@ describe("item source scan (pm-23lmm5)", () => {
       const spellings = { Task: "tasks", Spike: "tasks/", Probe: "./tasks", Report: "tasks/reports.toon" };
       expect(await compareItemSourceFiles(context.pmPath, spellings, schema, requiring)).toEqual({
         unreadable_folders: [],
+        alike_files: new Map(),
         unchecked_files: [],
         stranded: [{ path: `tasks/${task}`, reason: "missing required schema field: owner_team" }],
       });
@@ -117,6 +121,7 @@ describe("item source scan (pm-23lmm5)", () => {
           // The link sorts first, so it names the folder; the sealed directory is a folder that cannot be listed.
           expect(await compareItemSourceFiles(context.pmPath, { Task: "tasks", Alias: "alias", Sealed: "tasks/sealed.toon" }, schema, requiring)).toEqual({
             unreadable_folders: ["tasks/sealed.toon"],
+            alike_files: new Map(),
             unchecked_files: [],
             stranded: [{ path: `alias/${task}`, reason: "missing required schema field: owner_team" }],
           });
@@ -159,6 +164,7 @@ describe("item source scan (pm-23lmm5)", () => {
         try {
           expect(await compareItemSourceFiles(context.pmPath, FOLDERS, schema, schema)).toEqual({
             unreadable_folders: ["tasks"],
+            alike_files: new Map(),
             unchecked_files: [],
             stranded: [],
           });

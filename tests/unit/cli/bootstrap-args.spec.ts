@@ -441,6 +441,11 @@ describe("normalizeLegacyExtensionActionSyntax", () => {
 });
 
 describe("normalizeBootstrapInvocation", () => {
+  it("takes no alias from the members every object has", () => {
+    for (const word of ["constructor", "__proto__", "Constructor"]) expect(normalizeBootstrapInvocation([word, "x"]).argv, word).toEqual([word, "x"]);
+    expect(normalizeBootstrapInvocation(["validate"]).argv).toEqual(["ops", "validate"]);
+  });
+
   it.each([
     { label: "collection discovery", input: ["test", "pm-a1b2", "--add", "--help"], expected: ["item", "test", "pm-a1b2", "--help", "--help"] },
     { label: "short body discovery", input: ["create", "-b", "-h"], expected: ["create", "-h", "-h"] },

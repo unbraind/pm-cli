@@ -12,13 +12,21 @@
  */
 import { defaultConfigScope } from "../../core/config/positional-value.js";
 import type { CommandInvocation } from "./command-invocation.js";
+import { MERGE_SUBCOMMAND_VALUES } from "./enum-contracts.js";
 import { PACKAGE_OWNED_COMMANDS, resolveSubcommandFlagContractsForCommand } from "./flag-contracts.js";
+import { PM_POSITIONAL_ACTION_CONTRACTS } from "./grammar-contracts.js";
 
 /** One place an invocation writes to, before it is resolved to a folder. */
 export type CommandWriteTarget =
   | {
       /** The tracker the invocation selects. */
       kind: "tracker";
+      /**
+       * Set when no item, history or setting changes: `derived-files` are rebuilt by pm or describe a process of this
+       * machine, `test-results` become part of an item only where `testing.record_results_to_items` is on, and an
+       * `unknown-action` is a word the command does not know and refuses itself.
+       */
+      only?: "derived-files" | "test-results" | "unknown-action";
     }
   | {
       /** The tracker and workspace `pm init` is given. */
@@ -65,6 +73,9 @@ type WriteRule = (input: RuleInput) => readonly CommandWriteTarget[] | undefined
 
 const NOTHING: readonly CommandWriteTarget[] = [];
 const TRACKER: readonly CommandWriteTarget[] = [{ kind: "tracker" }];
+const DERIVED_FILES: readonly CommandWriteTarget[] = [{ kind: "tracker", only: "derived-files" }];
+const TEST_RESULTS: readonly CommandWriteTarget[] = [{ kind: "tracker", only: "test-results" }];
+const UNKNOWN_ACTION: readonly CommandWriteTarget[] = [{ kind: "tracker", only: "unknown-action" }];
 
 /** Whether one of the flags is given in any way. It decides where the flag adds a write. */
 function has({ options }: RuleInput, ...flags: readonly string[]): boolean {
@@ -119,6 +130,14 @@ function writesExcept(readActions: readonly string[], otherwise: WriteRule = wri
   return (input) => (readActions.includes(actionOf(input)) ? NOTHING : otherwise(input));
 }
 
+/** The same for a command whose actions are all known, so that any other word is no action of it. */
+function actionsOf(actions: readonly string[], rule: WriteRule): WriteRule {
+  return (input) => (["", ...actions].includes(actionOf(input)) ? rule(input) : UNKNOWN_ACTION);
+}
+
+/** The actions a command declares in the grammar. */
+const declaredActions = (command: string): string[] => PM_POSITIONAL_ACTION_CONTRACTS.filter(({ parent }) => parent === command).map(({ action }) => action);
+
 /** An entry is added by a text behind the item id, also `-` for stdin, or by one of the flags. */
 const annotation = writesWhen((input) => input.operands.length > 1 || has(input, "--add", "--add-json", "--stdin", "--file", "--edit", "--delete"));
 
@@ -128,8 +147,9 @@ const CONFIG_READS = ["", "get", "list", "export"];
 /** `pm config set <key>` leaves the scope out, and the key decides it. */
 const config: WriteRule = ({ operands: [first = "", second] }) => {
   const [scope, action = ""] = first === "set" ? [defaultConfigScope(second), first] : [first, second];
-  const onlyReads = CONFIG_READS.includes(first) || CONFIG_READS.includes(action.trim().toLowerCase());
-  return onlyReads || scope.trim().toLowerCase() === "global" ? NOTHING : TRACKER;
+  const verb = action.trim().toLowerCase();
+  if (CONFIG_READS.includes(first) || CONFIG_READS.includes(verb) || scope.trim().toLowerCase() === "global") return NOTHING;
+  return verb === "set" ? TRACKER : UNKNOWN_ACTION;
 };
 
 /** Schema actions whose handler writes nothing with `--dry-run`; the other writing actions refuse the flag or ignore it. */
@@ -157,6 +177,7 @@ const merge: WriteRule = (input) => {
   if (actionOf(input) === "report") return NOTHING;
   if (actionOf(input) === "driver") return mergeDriverTargets(input);
   if (isOn(input, "--dry-run")) return NOTHING;
+  if (!MERGE_SUBCOMMAND_VALUES.some((action) => action === actionOf(input))) return UNKNOWN_ACTION;
   return actionOf(input) === "install" ? [{ kind: "checkout" }] : [...TRACKER, { kind: "repository" }];
 };
 
@@ -195,7 +216,7 @@ const packages: WriteRule = (input) => {
   const flags = Object.keys(PACKAGE_ACTIONS).filter((action) => has(input, `--${action}`));
   const isSubcommand = Object.hasOwn(PACKAGE_ACTIONS, first) && first !== "";
   const actions = isSubcommand ? [first, ...flags] : flags.length > 0 ? flags : [actionOf(input)];
-  return actions.flatMap((action) => (Object.hasOwn(PACKAGE_ACTIONS, action) ? PACKAGE_ACTIONS[action]!(input, isSubcommand ? second : input.operands[0]) : packageState(input)));
+  return actions.flatMap((action) => (Object.hasOwn(PACKAGE_ACTIONS, action) ? PACKAGE_ACTIONS[action]!(input, isSubcommand ? second : input.operands[0]) : packageState(input).length === 0 ? NOTHING : UNKNOWN_ACTION));
 };
 
 /** Forms of `changelog generate` that print instead of writing the changelog. */
@@ -233,6 +254,29 @@ const init: WriteRule = (input) => {
   return [{ kind: "init", operand: input.operands[0], workspace: valueOf(input, "--workspace"), mergeFence: workspaceFiles && !isOn(input, "--no-merge-fence"), workspaceFiles }];
 };
 
+/** Commands whose rule also judges their subcommands, which run as commands of their own, by the names it knows. */
+const COMMAND_FAMILIES: Readonly<Record<string, readonly string[]>> = {
+  changelog: ["audit", "contracts", "corrections", "drift", "export", "generate", "milestone create", "upgrades"],
+  package: Object.keys(PACKAGE_ACTIONS),
+  templates: ["list", "save", "show"],
+  "test-runs": ["list", "logs", "resume", "status", "stop"],
+};
+
+/** What a command for background test runs writes: the record of the process, and the results of a run it resumes. */
+const testRuns: WriteRule = (input) => (actionOf(input) === "resume" ? TEST_RESULTS : DERIVED_FILES);
+
+/** What `pm test` writes: the linked tests of an item, or only the results of a run. */
+const linkedTests: WriteRule = (input) => {
+  if (has(input, "--acknowledge-linked-tests", "--add", "--add-json", "--remove", "--remove-index", "--update", "--update-index")) return TRACKER;
+  return has(input, "--background", "--measure", "--run") ? TEST_RESULTS : NOTHING;
+};
+
+/** What `pm graph` writes: the baseline of an audit. Every other analysis refuses the option. */
+const graph: WriteRule = (input) => {
+  if (!has(input, "--save-baseline")) return NOTHING;
+  return actionOf(input) === "audit" ? TRACKER : UNKNOWN_ACTION;
+};
+
 /** Every declared command by its stable name; the longest name that fits an invocation decides. */
 const COMMAND_WRITE_RULES: ReadonlyMap<string, WriteRule> = new Map<string, WriteRule>([
   ...[
@@ -243,18 +287,19 @@ const COMMAND_WRITE_RULES: ReadonlyMap<string, WriteRule> = new Map<string, Writ
   ].map((command) => [command, reads] as const),
   ...["item", "ops", "workspace"].map((command) => [command, group] as const),
   ...[
-    "append", "beads import", "claim", "close", "close-task", "copy", "create", "event", "item reopen", "meet", "pause-task", "reindex",
-    "release", "remind", "restore", "start-task", "test-all", "test-runs-worker",
-    "todos import", "update",
+    "append", "beads import", "claim", "close", "close-task", "copy", "create", "event", "item reopen", "meet", "pause-task",
+    "release", "remind", "restore", "start-task", "todos import", "update",
   ].map((command) => [command, writes] as const),
   ...[
     "close-many", "delete", "gc", "history-author-acknowledge", "history-compact", "history-redact", "history-repair", "item complete",
     "item mutate", "update-many",
   ].map((command) => [command, writesUnlessDryRun] as const),
-  ["assurance", writesExcept(["", "lineages", "list", "presets", "risk", "show", "verdicts"], (input) => {
+  // The index of the search is built from the items. The worker keeps the record of its run, and runs a command of its own.
+  ...["reindex", "test-runs-worker"].map((command) => [command, () => DERIVED_FILES] as const),
+  ["assurance", actionsOf(declaredActions("assurance"), writesExcept(["", "lineages", "list", "presets", "risk", "show", "verdicts"], (input) => {
     if (actionOf(input) === "derive") return writesWith("--apply")(input);
     return actionOf(input) === "run" ? writesUnlessDryRun(input) : TRACKER;
-  })],
+  }))],
   ["changelog", changelog],
   ["comments", annotation],
   ["config", config],
@@ -263,8 +308,9 @@ const COMMAND_WRITE_RULES: ReadonlyMap<string, WriteRule> = new Map<string, Writ
   ["files", linkedArtifact],
   ["files discover", writesWith("--apply")],
   ["focus", writesWhen((input) => input.operands.length > 0 || has(input, "--clear"))],
-  ["graph", writesWith("--save-baseline")],
-  ["health", writesWhen((input) => has(input, "--refresh-vectors") && !(isOn(input, "--skip-vectors") && !has(input, "--full")))],
+  ["graph", graph],
+  // The vectors of the search are built from the items.
+  ["health", (input) => (has(input, "--refresh-vectors") && !(isOn(input, "--skip-vectors") && !has(input, "--full")) ? DERIVED_FILES : NOTHING)],
   ["history-attest", (input) => writtenFile(input, "--output")],
   ["init", init],
   ["learnings", annotation],
@@ -272,28 +318,21 @@ const COMMAND_WRITE_RULES: ReadonlyMap<string, WriteRule> = new Map<string, Writ
   ["normalize", writesWith("--apply")],
   ["notes", annotation],
   ["package", packages],
-  ["plan", writesExcept(["", "show"])],
-  ["profile", writesExcept(["", "lint", "list", "show"], writesUnlessDryRun)],
+  ["plan", actionsOf(declaredActions("plan"), writesExcept(["", "show"]))],
+  ["profile", actionsOf(["apply", "lint", "list", "show"], writesExcept(["", "lint", "list", "show"], writesUnlessDryRun))],
   ["schema", schema],
   ["stats", writesWhen(recordsObservation)],
-  ["templates", writesExcept(["", "list", "show"])],
-  ["test", writesWith("--acknowledge-linked-tests", "--add", "--add-json", "--background", "--measure", "--remove", "--remove-index", "--run", "--update", "--update-index")],
+  ["templates", actionsOf(COMMAND_FAMILIES.templates!, writesExcept(["", "list", "show"]))],
+  ["test", linkedTests],
+  ["test-all", () => TEST_RESULTS],
   // `list` and `status` settle the record of a run whose worker is gone.
-  ["test-runs", writesExcept(["logs"])],
+  ["test-runs", actionsOf(COMMAND_FAMILIES["test-runs"]!, writesExcept(["logs"], testRuns))],
   // The Markdown files go to a folder below the current one.
   ["todos export", (input) => place(valueOf(input, "--folder")?.trim() || ".pm/todos")],
   ["validate", writesWhen((input) => has(input, "--auto-fix", "--prune-missing") && !isOn(input, "--dry-run"))],
   // Creating and deleting a snapshot accept `--dry-run` and write all the same.
-  ["workspace snapshot", writesExcept(["", "inspect", "list"], (input) => (actionOf(input) === "restore" ? writesUnlessDryRun(input) : TRACKER))],
+  ["workspace snapshot", actionsOf(declaredActions("workspace snapshot"), writesExcept(["", "inspect", "list"], (input) => (actionOf(input) === "restore" ? writesUnlessDryRun(input) : TRACKER)))],
 ]);
-
-/** Commands whose rule also judges their subcommands, which run as commands of their own, by the names it knows. */
-const COMMAND_FAMILIES: Readonly<Record<string, readonly string[]>> = {
-  changelog: ["audit", "contracts", "corrections", "drift", "export", "generate", "milestone create", "upgrades"],
-  package: Object.keys(PACKAGE_ACTIONS),
-  templates: ["list", "save", "show"],
-  "test-runs": ["list", "logs", "resume", "status", "stop"],
-};
 
 /** Whether the rule of a command judges a longer command below it. A package can add one that it says nothing about. */
 function judgesSubcommand(name: string, subcommand: string): boolean {
@@ -330,6 +369,13 @@ export function resolveCommandWriteTargets({ operation, operands, options }: Com
     if (rule !== undefined && (length >= command.length || judgesSubcommand(name, command.slice(length).join(" ")))) return rule({ operands: words.slice(length), options });
   }
   return undefined;
+}
+
+/** What an invocation changes that someone has to answer for: an item, a history or a setting, or at most the recorded results of tests. */
+export function resolveRecordChange(invocation: CommandInvocation): "records" | "test-results" | undefined {
+  const written = (resolveCommandWriteTargets(invocation) ?? []).flatMap((target) => (target.kind === "tracker" ? [target.only] : []));
+  if (written.includes(undefined)) return "records";
+  return written.includes("test-results") ? "test-results" : undefined;
 }
 
 /** The flag that makes this very invocation write nothing, when its command has one. */

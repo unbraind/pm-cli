@@ -1008,12 +1008,17 @@ for (const bundle of [ROOT_HELP_BUNDLE, ...Object.values(HELP_BY_COMMAND_PATH)])
   });
 }
 
+/** The entry of a help table for a typed path. The helper of the SDK would load all of it with every help text. */
+function helpEntry<Value>(table: Readonly<Record<string, Value>>, commandPath: string): Value | undefined {
+  return Object.hasOwn(table, commandPath) ? table[commandPath] : undefined;
+}
+
 function resolveCanonicalHelpPath(commandPath: string | undefined): string {
   const normalized = normalizeHelpCommandPath(commandPath ?? "");
   if (!normalized) {
     return "";
   }
-  return HELP_PATH_ALIASES[normalized] ?? normalized;
+  return helpEntry(HELP_PATH_ALIASES, normalized) ?? normalized;
 }
 
 /** Implements resolve help bundle for path for the public runtime surface of this module. */
@@ -1024,7 +1029,7 @@ export function resolveHelpBundleForPath(
   if (!canonicalPath) {
     return ROOT_HELP_BUNDLE;
   }
-  return HELP_BY_COMMAND_PATH[canonicalPath] ?? ROOT_HELP_BUNDLE;
+  return helpEntry(HELP_BY_COMMAND_PATH, canonicalPath) ?? ROOT_HELP_BUNDLE;
 }
 
 /** Implements resolve help narrative for the public runtime surface of this module. */

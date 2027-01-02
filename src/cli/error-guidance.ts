@@ -395,7 +395,8 @@ function resolveKnownPackageCommandHint(
   if (!primary) {
     return undefined;
   }
-  return KNOWN_PACKAGE_COMMAND_HINTS[primary];
+  // Read without the helper of the SDK, which would load all of it with every error.
+  return Object.hasOwn(KNOWN_PACKAGE_COMMAND_HINTS, primary) ? KNOWN_PACKAGE_COMMAND_HINTS[primary] : undefined;
 }
 
 function renderList(title: string, entries: string[]): string[] {

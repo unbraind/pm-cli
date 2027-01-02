@@ -31,6 +31,7 @@ export { normalizeTagFlagText } from "../core/item/parse.js";
 import { levenshteinDistanceWithinLimit } from "../core/shared/levenshtein.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
+import { ownValue } from "../core/shared/primitives.js";
 import { findPmNamespacedCommand, resolvePmCommandOperation } from "./cli-contracts/command-aliases.js";
 import { normalizeItemAddressInvocation } from "./agent/item-addressing.js";
 import {
@@ -478,7 +479,7 @@ function rewriteCommandAlias(
     return argv;
   }
   const token = argv[index];
-  const canonical = EXECUTABLE_COMMAND_ALIASES[token.trim().toLowerCase()];
+  const canonical = ownValue(EXECUTABLE_COMMAND_ALIASES, token.trim().toLowerCase());
   if (!canonical) {
     return argv;
   }

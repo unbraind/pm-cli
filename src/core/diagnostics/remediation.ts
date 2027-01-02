@@ -484,6 +484,12 @@ export const REMEDIATION_REGISTRY: readonly RemediationEntry[] = Object.freeze([
       "A custom field shadows a built-in option of a command it is registered for; rename it (item values move with it), or re-register the same key with another flag or a narrower --commands list.",
   },
   {
+    code: "validate_schema_field_shared_option",
+    command: "pm schema rename-field <key> --to <new-key>",
+    summary:
+      "Two custom fields take the same option of a command, so one value is stored in both. Rename one whose key gives the option (item values move with it). A rename keeps aliases: for a shared alias, register the key again with pm schema add-field and another --alias, or with a narrower --commands list.",
+  },
+  {
     code: "validate_metadata_missing_estimate",
     command: 'pm update <id> --estimate "<estimate>"',
     summary: "Backfill the missing estimate on the reported item(s).",

@@ -7,6 +7,7 @@
  */
 import { levenshteinDistanceWithinLimit } from "../../core/shared/levenshtein.js";
 import { PM_COMMAND_ALIAS_CONTRACTS, resolvePmCommandAlias, resolvePmCommandOperation } from "../cli-contracts/command-aliases.js";
+import { ownValue } from "../../core/shared/primitives.js";
 
 /** Resolve the longest exact misplaced suffix under registered namespaces only when one canonical command owns it. */
 export function resolveMisnestedCommandPath(
@@ -52,7 +53,7 @@ export function scoreCommandPathMatch(
   if (normalizedToken.length === 0) return Number.POSITIVE_INFINITY;
   const segments = normalizedPath.split(" ");
   const semanticIndex =
-    COMMAND_SYNONYMS[normalizedToken]?.indexOf(resolvePmCommandOperation(normalizedPath));
+    ownValue(COMMAND_SYNONYMS, normalizedToken)?.indexOf(resolvePmCommandOperation(normalizedPath));
   if (semanticIndex !== undefined && semanticIndex >= 0) return semanticIndex;
   if (normalizedPath === normalizedToken) return 10;
   if (segments.includes(normalizedToken)) return 11;

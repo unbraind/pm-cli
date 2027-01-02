@@ -7,6 +7,7 @@
  * guarantees.
  */
 import { assertFieldDefinitionOptionsAvailable, assertFieldRenameKeysMovable } from "./schema/field-option-collisions.js";
+import { assertStoredFieldsKeepOptions } from "./schema/shared-field-options.js";
 import { assertInitializedTracker } from "./environment/tracker-preflight.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -45,7 +46,7 @@ import {
   readLocatedItem,
 } from "../core/store/item-store.js";
 import {resolvePmRoot } from "../core/store/paths.js";
-import { readSettings } from "../core/store/settings.js";
+import { inlineFieldDefinitions, readSettings } from "../core/store/settings.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import type { GlobalOptions } from "../core/shared/command-types.js";
 import { PmCliError } from "../core/shared/errors.js";
@@ -323,9 +324,18 @@ function assertRenameTargetOptionsAvailable(schemaRaw: string, settings: PmSetti
   // The stored entry staging copies, read the way staging reads it, so a preview refuses exactly what execution would,
   // a definition the registry dropped included. A source the fields file does not hold (declared inline in
   // settings.json) is judged by the registry's entry, as before; execution then refuses it as no custom definition.
-  const source = parseFieldsFile(schemaRaw).fields.find((definition) => definition.key === request.from)
+  const file = parseFieldsFile(schemaRaw).fields;
+  const source = file.find((definition) => definition.key === request.from)
     ?? settings.schema.fields.find((definition) => normalizeStatusToken(definition.key) === request.from);
-  if (source !== undefined) assertFieldDefinitionOptionsAvailable(renamedFieldDefinition(source, request.to));
+  if (source === undefined) return;
+  const target = renamedFieldDefinition(source, request.to);
+  assertFieldDefinitionOptionsAvailable(target);
+  // Compared as the file is now and as the migration leaves it, beside the fields declared elsewhere (pm-custom-fields-one-option).
+  if (!file.includes(source)) return;
+  // A definition in settings.json counts again once the one of the same key has left the file.
+  const elsewhere = inlineFieldDefinitions(settings);
+  const migrated = parseFieldsFile(mutateFieldDefinition(mutateFieldDefinition(schemaRaw, request, "stage"), request, "retire")).fields;
+  assertStoredFieldsKeepOptions([...elsewhere, ...file], [...elsewhere, ...migrated], request);
 }
 
 function mutateFieldDefinition(

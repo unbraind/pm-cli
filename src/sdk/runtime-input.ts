@@ -7,7 +7,7 @@
 import { EXIT_CODE } from "../core/shared/constants.js";
 import type { GlobalOptions } from "../core/shared/command-types.js";
 import { PmCliError } from "../core/shared/errors.js";
-import { asRecordClone } from "../core/shared/primitives.js";
+import { asRecordClone, ownValue } from "../core/shared/primitives.js";
 import { resolveCheckpointRollbackId } from "../core/checkpoint/mutation-checkpoint.js";
 import { withLiteralMutationInput } from "./lifecycle/cli-input.js";
 import { isCliMutationInput } from "../core/item/literal-mutation-input.js";
@@ -579,7 +579,7 @@ function nestedOptionPresent(
 /** Every top-level argument an action reads from options: its hand-listed keys, declared read parameters, and universal read-output controls. */
 function hoistedActionOptionKeys(action: string): readonly string[] {
   return [
-    ...(HOISTED_ACTION_OPTION_KEYS[action] ?? []),
+    ...(ownValue(HOISTED_ACTION_OPTION_KEYS, action) ?? []),
     ...declaredContractActionOptionKeys(action),
     ...UNIVERSAL_READ_OUTPUT_OPTION_KEYS,
   ];

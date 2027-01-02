@@ -17,6 +17,7 @@ import {
   locateItem,
   runActiveServiceOverride,
   levenshteinDistanceWithinLimit,
+  ownValue,
 } from "../sdk/runtime-primitives.js";
 import { BUILTIN_ITEM_TYPE_VALUES } from "../types/index.js";
 import { collectRuntimeFieldFlagCommandPaths } from "./runtime-field-commands.js";
@@ -131,7 +132,7 @@ function getSemanticUnknownOptionSuggestions(
   commandName: string,
   unknownOption: string,
 ): string[] {
-  const commandSuggestions = SEMANTIC_UNKNOWN_OPTION_SUGGESTIONS[commandName];
+  const commandSuggestions = ownValue(SEMANTIC_UNKNOWN_OPTION_SUGGESTIONS, commandName);
   if (!commandSuggestions) {
     return [];
   }
@@ -322,12 +323,12 @@ function renderAttemptedCommand(argv: string[]): string {
 }
 
 function resolveOptionalPackageInstallHint(commandPath: string): { packageAlias: string; canonicalPath: string; installCommand: string } | null {
-  const canonicalPath = resolvePmCommandAlias(commandPath)?.canonical ?? EXECUTABLE_COMMAND_ALIASES[commandPath] ?? commandPath;
+  const canonicalPath = resolvePmCommandAlias(commandPath)?.canonical ?? ownValue(EXECUTABLE_COMMAND_ALIASES, commandPath) ?? commandPath;
   const topLevel = canonicalPath.split(" ")[0]?.trim().toLowerCase();
   if (!topLevel) {
     return null;
   }
-  const packageAlias = OPTIONAL_PACKAGE_INSTALL_HINTS[topLevel];
+  const packageAlias = ownValue(OPTIONAL_PACKAGE_INSTALL_HINTS, topLevel);
   if (!packageAlias) {
     return null;
   }

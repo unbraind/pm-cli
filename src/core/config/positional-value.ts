@@ -9,6 +9,7 @@
  * validators in config.ts still run on the routed value, so bad values keep their
  * good error messages.
  */
+import { ownValue } from "../shared/primitives.js";
 
 /** Successful routing of a positional value to a single-value typed flag. */
 export interface ConfigPositionalScalarRouted {
@@ -148,7 +149,7 @@ function toCanonicalKey(keyOrAlias: string): ConfigKey | undefined {
 /** Map an enabled/disabled-style value through its synonyms (case-insensitive). Values that are not synonyms pass through unchanged so the downstream validator can reject them with its own message. */
 function normalizeEnabledDisabled(value: string): string {
   const normalized = value.trim().toLowerCase();
-  return ENABLED_DISABLED_SYNONYMS[normalized] ?? value;
+  return ownValue(ENABLED_DISABLED_SYNONYMS, normalized) ?? value;
 }
 
 /**

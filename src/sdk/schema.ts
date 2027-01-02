@@ -74,10 +74,12 @@ import {
   type ResolvedItemTypeDefinition,
 } from "../core/item/type-registry.js";
 import { listAllItemMetadataLight } from "../core/store/item-store.js";
+import { carryItemMetadataIndex, type AlikeItemFiles, type ItemMetadataDerivedIndexReadContext } from "../core/store/item-metadata-cache.js";
 import { compareItemSourceFiles } from "../core/store/item-source-scan.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import type { GlobalOptions } from "../core/shared/command-types.js";
-import type { PmSettings } from "../types/index.js";
+import { stableValueEquals } from "../core/shared/serialization.js";
+import type { PmSettings, RuntimeSchemaSettings } from "../types/index.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { nowIso } from "../core/shared/time.js";
 import {
@@ -1880,9 +1882,9 @@ async function assertStoredItemsReadable(
   schema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
   proposedSchema: ReturnType<typeof normalizeRuntimeSchemaSettings>,
   keys: readonly string[],
-): Promise<void> {
+): Promise<AlikeItemFiles> {
   const change = compareRegistries(schema, proposedSchema, keys);
-  if (change.keys.length === 0) return;
+  if (change.keys.length === 0) return "all";
   const folders = resolveItemTypeRegistry(
     settings,
     getActiveExtensionRegistrations(),
@@ -1899,6 +1901,28 @@ async function assertStoredItemsReadable(
     refuseUncheckedStoredItems(named, scan.unreadable_folders, scan.unchecked_files);
   }
   if (scan.stranded.length > 0) refuseUnreadableStoredItems(named, scan.stranded);
+  return scan.alike_files;
+}
+
+/** What decides how a schema reads an item: its fields as the registry resolves them, and everything beside them. */
+const readingOf = (schema: RuntimeSchemaSettings): unknown => ({ ...normalizeRuntimeSchemaSettings(schema), fields: resolveRuntimeFieldRegistry(schema).definitions });
+
+/**
+ * Hand the index of the listings over to the stored registry for the items it reads as before, which the registration
+ * has just compared (pm-schema-change-keeps-index). The index is a cache: where this fails, or another writer changed
+ * types or statuses meanwhile, the next listing builds it again.
+ */
+async function carryIndexToRegistry(pmRoot: string, before: PmSettings, { alike, schema }: PreparedFieldUpserts, author: string): Promise<void> {
+  if (alike !== "all" && alike.size === 0) return;
+  clearSettingsReadCache(pmRoot);
+  const stored = await readSettings(pmRoot);
+  const [from, to] = [before, stored].map((settings) => ({
+    preferredFormat: settings.item_format,
+    typeToFolder: resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).type_to_folder,
+    schema: settings.schema,
+  })) as [ItemMetadataDerivedIndexReadContext, ItemMetadataDerivedIndexReadContext];
+  if (isSettingsReadFallback(stored) || !stableValueEquals([from.typeToFolder, readingOf(schema)], [to.typeToFolder, readingOf(stored.schema)])) return;
+  await carryItemMetadataIndex({ pmRoot, author, from, to, alike });
 }
 
 /** Run a step of a registration whose plain errors describe wrong input. */
@@ -1929,6 +1953,10 @@ function assertFieldRegistrable(definition: RuntimeFieldDefinition): void {
 /** A list of field definitions with its entries merged into the registry document, before anything is written. */
 interface PreparedFieldUpserts {
   file: FieldsFile;
+  /** The schema with the fields in it, as the stored items were judged by it. */
+  schema: RuntimeSchemaSettings;
+  /** The items it reads as today's schema does. */
+  alike: AlikeItemFiles;
   fields: Array<{ replaced: boolean; field: RuntimeFieldDefinition }>;
 }
 
@@ -1945,7 +1973,7 @@ async function prepareFieldUpserts(
   parsed: FieldsFile,
   normalized: readonly NormalizedAddFieldInput[],
 ): Promise<PreparedFieldUpserts> {
-  const prepared: PreparedFieldUpserts = { file: parsed, fields: [] };
+  const prepared: PreparedFieldUpserts = { file: parsed, schema, alike: new Map(), fields: [] };
   for (const input of normalized) {
     const upsert = asRegistrationRefusal(() => upsertField(prepared.file, input));
     // An upsert keeps a stored metadata key; one pm owns would make the registered field drop on the next read.
@@ -1967,8 +1995,7 @@ async function prepareFieldUpserts(
     ],
   };
   assertNoNewlySharedOptions(resolveRuntimeFieldRegistry(schema).definitions, resolveRuntimeFieldRegistry(proposedSchema).definitions);
-  await assertStoredItemsReadable(pmRoot, settings, schema, proposedSchema, keys);
-  return prepared;
+  return { ...prepared, schema: proposedSchema, alike: await assertStoredItemsReadable(pmRoot, settings, schema, proposedSchema, keys) };
 }
 
 /** Read one field as a caller describes it, and refuse one that no command could take. */
@@ -2053,6 +2080,7 @@ async function registerFields(
         op: "schema:add-field",
       })),
     );
+    await carryIndexToRegistry(pmRoot, current, prepared, author).catch(() => undefined);
     return { ...prepared, path: fieldsPath, warnings: finalizeWarnings(warnings) };
   } finally {
     await releaseLock();

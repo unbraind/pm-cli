@@ -9,6 +9,7 @@ import { levenshteinDistanceWithinLimit } from "../shared/levenshtein.js";
 import type { RuntimeStatusRegistry } from "../schema/runtime-schema.js";
 import type { ItemStatus } from "../../types/index.js";
 import { normalizeStatusInput } from "./status.js";
+import { ownValue } from "../shared/primitives.js";
 
 // Workflow-group aliases shared by every status-filter consumer so that the
 // agent-friendly `open`/`closed`/`canceled` shorthands resolve to whatever the
@@ -54,7 +55,7 @@ export function resolveStatusFilterToken(
   if (trimmed.length === 0) {
     return undefined;
   }
-  const group = STATUS_GROUP_ALIASES[trimmed];
+  const group = ownValue(STATUS_GROUP_ALIASES, trimmed);
   if (group) {
     return registry[group] as ItemStatus;
   }

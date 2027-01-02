@@ -21,6 +21,7 @@ import { acquireLock } from "../lock/lock.js";
 import { hasUnpublishedItems, mayWriteCaches, noteUnpublishedItems, runWithoutCacheWrites } from "./cache-write-scope.js";
 import { ITEM_FILE_EXTENSIONS, getItemFormatFromPath } from "./paths.js";
 import {
+  carryItemMetadataQueryIndex,
   rebuildItemMetadataQueryIndex,
   removeItemMetadataQueryIndex,
   updateItemMetadataQueryIndex,
@@ -1465,6 +1466,29 @@ function selectDerivedIndexDeltaChanges(
     : {};
 }
 
+/** Bring the query index to a write that was just published, or remove it where it is of another generation. */
+async function publishQueryIndexRow(
+  { document, pmRoot }: ItemMetadataDerivedIndexMutation,
+  published: { contextFingerprint: string; expectedSourceCursor: string; sourceCursor: string; relativePath: string; previousRelativePath: string | undefined },
+): Promise<void> {
+  const { previousRelativePath, relativePath, ...generation } = published;
+  const isUpdated = await updateItemMetadataQueryIndex({
+    pmRoot,
+    ...generation,
+    row: document === null ? null : { relativePath, metadata: splitHeavyMetadata(document.metadata).light, linkedFiles: document.metadata.files },
+    deletedRelativePaths: [...(previousRelativePath === undefined ? [] : [previousRelativePath]), ...(document === null ? [relativePath] : [])],
+  });
+  if (!isUpdated) await removeItemMetadataQueryIndex(pmRoot);
+}
+
+/**
+ * What becomes of an index that is not of the schema an item was stored under. A registration may have handed it over
+ * before this write, or while it ran, so it can vouch for an older row of the item, and the folder need not show that.
+ */
+async function publishOntoOtherIndex(pmRoot: string, index: DerivedIndexManifest | null): Promise<string[]> {
+  return index === null ? [] : withdrawItemMetadataDerivedIndex(pmRoot);
+}
+
 /**
  * Project one already-committed authoritative item write into every compatible
  * derived-index tier. Callers hold {@link acquireItemMetadataDerivedIndexLock}
@@ -1496,12 +1520,7 @@ export async function publishItemMetadataDerivedIndex(
       resolveActiveExtensionFieldNames(),
     );
     const existingCache = await loadDerivedIndexManifest(mutation.pmRoot);
-    if (
-      existingCache === null ||
-      existingCache.context_fingerprint !== contextFingerprint
-    ) {
-      return [];
-    }
+    if (existingCache?.context_fingerprint !== contextFingerprint) return publishOntoOtherIndex(mutation.pmRoot, existingCache);
     const baseSourceCursor = existingCache.source_cursor;
     const delta = await loadDerivedIndexDelta(mutation.pmRoot);
     if (delta.invalid) {
@@ -1534,27 +1553,7 @@ export async function publishItemMetadataDerivedIndex(
       ]),
       changes,
     });
-    const queryIndexUpdated = await updateItemMetadataQueryIndex({
-      pmRoot: mutation.pmRoot,
-      contextFingerprint,
-      expectedSourceCursor,
-      sourceCursor,
-      row:
-        mutation.document === null
-          ? null
-          : {
-              relativePath,
-              metadata: splitHeavyMetadata(mutation.document.metadata).light,
-              linkedFiles: mutation.document.metadata.files,
-            },
-      deletedRelativePaths: [
-        ...(previousRelativePath === undefined ? [] : [previousRelativePath]),
-        ...(mutation.document === null ? [relativePath] : []),
-      ],
-    });
-    if (!queryIndexUpdated) {
-      await removeItemMetadataQueryIndex(mutation.pmRoot);
-    }
+    await publishQueryIndexRow(mutation, { contextFingerprint, expectedSourceCursor, sourceCursor, relativePath, previousRelativePath });
     return [];
   } catch {
     await removeDerivedIndexFiles(mutation.pmRoot).catch(() => {});
@@ -1812,6 +1811,89 @@ export async function openItemFileCoverage(
     };
   }
   return () => false;
+}
+
+/** The item files two schemas read alike: every one, or those below the tracker root with these digests. */
+export type AlikeItemFiles = "all" | ReadonlyMap<string, string>;
+
+/**
+ * What goes along of a cache tier: its cursor, and the rows that were read from exactly the bytes that were compared.
+ * Nothing of a tier that belongs to another schema.
+ */
+function carriedTier<Tier extends { context_fingerprint: string; source_cursor: string }, Row extends CachedRow>(
+  tier: Tier | null,
+  contextFingerprint: string,
+  alike: AlikeItemFiles,
+  rowsOf: (tier: Tier) => Record<string, Row>,
+): { cursor: string; rows: Record<string, Row> } | null {
+  if (tier?.context_fingerprint !== contextFingerprint) return null;
+  const isAlike = ([relativePath, row]: [string, Row]): boolean => alike === "all" || (row.content_hash !== undefined && row.content_hash === alike.get(relativePath));
+  return { cursor: tier.source_cursor, rows: Object.fromEntries(Object.entries(rowsOf(tier)).filter(isAlike)) };
+}
+
+/** Whether a manifest, with the writes published onto it, stands for the rows of a schema that have this cursor. */
+async function publishes(pmRoot: string, manifest: DerivedIndexManifest, contextFingerprint: string, cursor: string): Promise<boolean> {
+  return manifest.context_fingerprint === contextFingerprint && publishedGeneration(manifest, (await loadDerivedIndexDelta(pmRoot)).envelope).source_cursor === cursor;
+}
+
+/** Hand the index over from one context to another, and leave it published only if no other writer can publish meanwhile. */
+async function handIndexOver({ after, alike, before, isLocked, pmRoot }: { pmRoot: string; before: string; after: string; alike: AlikeItemFiles; isLocked: boolean }): Promise<void> {
+  const manifest = await loadDerivedIndexManifest(pmRoot);
+  const { existingCache, existingBodyCache, existingCollectionsCache } = await loadCurrentCaches(pmRoot, before, { includeBody: true, includeCollections: true, cacheDiagnostics: undefined });
+  // A write of this process is applied to the rows in memory, so what belongs together is read before anything waits.
+  const items = carriedTier(existingCache, before, alike, ({ entries }) => entries);
+  if (existingCache === null || items === null || manifest?.context_fingerprint === after) return;
+  const bodies = carriedTier(existingBodyCache, before, alike, (tier) => tier.bodies);
+  const collections = carriedTier(existingCollectionsCache, before, alike, (tier) => tier.collections);
+  const { directory_signatures: signatures } = existingCache;
+  const entryCount = Object.keys(items.rows).length;
+  const isComplete = entryCount === Object.keys(existingCache.entries).length;
+  const published = isLocked && isComplete && manifest !== null && (await publishes(pmRoot, manifest, before, items.cursor)) ? manifest : null;
+  // Without signatures no read takes the rows for the whole tracker. A cursor of their own keeps the writes published
+  // onto another index, such as an earlier one of this schema, from giving them some.
+  const source = { version: CACHE_VERSION, context_fingerprint: after, source_cursor: published ? items.cursor : randomUUID() };
+  await persistCache(getCachePath(pmRoot), { ...source, directory_signatures: published ? signatures : {}, entries: items.rows });
+  // A tier of another generation than the rows keeps a cursor that matches none.
+  const sourceOf = (tier: { cursor: string }) => ({ ...source, source_cursor: tier.cursor === items.cursor ? source.source_cursor : randomUUID() });
+  if (bodies) await persistCache(getBodyCachePath(pmRoot), { ...sourceOf(bodies), bodies: bodies.rows });
+  if (collections) await persistCache(getCollectionsCachePath(pmRoot), { ...sourceOf(collections), collections: collections.rows });
+  if (published) await publishHandedOver(pmRoot, before, published, { ...published, ...source, entry_count: entryCount, directory_signatures: signatures });
+}
+
+/** Publish an index that was handed over, in place of the one it was. */
+async function publishHandedOver(pmRoot: string, before: string, from: DerivedIndexManifest, to: DerivedIndexManifest): Promise<void> {
+  await carryItemMetadataQueryIndex({ pmRoot, from: before, to: to.context_fingerprint, sourceCursor: to.source_cursor });
+  // A writer that began before there was an index to lock withdraws one it did not start from, and it stays withdrawn.
+  if ((await loadDerivedIndexManifest(pmRoot))?.source_cursor !== from.source_cursor) return;
+  // The rows hold the writes published since the index was built. The change file with them names the index before this
+  // one, so no read applies it, and it stays: a writer may be replacing it just now.
+  await persistCache(getManifestCachePath(pmRoot), to);
+}
+
+/**
+ * Hand the index of one schema over to another that reads item files alike, so that the next listing decodes none of
+ * them again (pm-schema-change-keeps-index). A row goes along only when it was read from exactly the bytes that were
+ * compared. With every row, and while no other writer can publish, the index stays published; else the next listing
+ * looks at each file and decodes the rest. That holds for every tracker too small for the lock of the index, where a
+ * write that overlaps another one may still have to withdraw it. An index that a listing has built for the new schema
+ * meanwhile is newer than these rows, and stays.
+ */
+export async function carryItemMetadataIndex({ alike, author, from, pmRoot, to }: {
+  pmRoot: string;
+  author: string;
+  from: ItemMetadataDerivedIndexReadContext;
+  to: ItemMetadataDerivedIndexReadContext;
+  alike: AlikeItemFiles;
+}): Promise<void> {
+  const extensionFieldNames = resolveActiveExtensionFieldNames();
+  const [before, after] = [from, to].map((context) => computeContextFingerprint(context.preferredFormat, context.typeToFolder, context.schema, extensionFieldNames)) as [string, string];
+  if (before === after) return;
+  const releaseLock = await acquireItemMetadataDerivedIndexLock(pmRoot, author);
+  try {
+    await handIndexOver({ pmRoot, before, after, alike, isLocked: !(HOLDS_NO_LOCK in releaseLock) });
+  } finally {
+    await releaseLock();
+  }
 }
 
 /** What one scan of the item files found, and the cache tiers it started from. */

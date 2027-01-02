@@ -19,6 +19,7 @@ import {
 } from "../session/session-state.js";
 import { isFileAbsentError } from "../fs/fs-utils.js";
 import { assertIdentityWithoutUrlCredentials } from "./url-credentials.js";
+import { ownValue } from "./primitives.js";
 
 /** Stable provenance categories recorded beside newly appended history authors. */
 export type AuthorSource = "asserted" | "configured" | "detected" | "unknown";
@@ -1461,7 +1462,7 @@ export function normalizeAgentProvenanceAdapterValue(
       max: "max",
       ultra: "ultra",
     };
-    normalized = effortAliases[normalized] ?? normalized;
+    normalized = ownValue(effortAliases, normalized) ?? normalized;
   }
   return { raw, normalized, vocabulary: "v1" };
 }

@@ -11,6 +11,7 @@ import {
   type RuntimeStatusRegistry,
 } from "../schema/runtime-schema.js";
 import { resolveStatusTokenId } from "../schema/status-token.js";
+import { ownValue } from "../shared/primitives.js";
 
 const STATUS_ALIAS_MAP: Readonly<Record<string, string>> = {
   "in-progress": "in_progress",
@@ -38,7 +39,7 @@ export function normalizeStatusInput(
   if (!normalized) {
     return undefined;
   }
-  const canonical = STATUS_ALIAS_MAP[normalized] ?? normalized;
+  const canonical = ownValue(STATUS_ALIAS_MAP, normalized) ?? normalized;
   if (!(STATUS_VALUES as readonly string[]).includes(canonical)) {
     return undefined;
   }

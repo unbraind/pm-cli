@@ -132,6 +132,11 @@ export interface BackgroundTestRunRecord {
   updated_at: string;
   /** Value that configures or reports requested by for this contract. */
   requested_by: string;
+  /**
+   * The author a caller named for the results of the run. The worker hands the name to the command it runs. It is no
+   * part of `command_args`, so the same selection of tests is the same run, whoever asks for it.
+   */
+  author?: string;
   /** Value that configures or reports fingerprint for this contract. */
   fingerprint: string;
   /** Value that configures or reports command args for this contract. */
@@ -182,6 +187,8 @@ export interface BackgroundTestRunRecord {
 
 /** Documents the start background test run options payload exchanged by command, SDK, and package integrations. */
 export interface StartBackgroundTestRunOptions {
+  /** The author a caller named for the results of the run. */
+  author?: string;
   /** Value that configures or reports pm root for this contract. */
   pmRoot: string;
   /** Value that configures or reports global pm root for this contract. */
@@ -740,6 +747,7 @@ export async function startBackgroundTestRun(
     created_at: createdAt,
     updated_at: createdAt,
     requested_by: options.requestedBy,
+    author: options.author,
     fingerprint,
     command_args: normalizedArgs,
     command_label: summarizeCommandLabel(normalizedArgs),
@@ -857,9 +865,8 @@ function buildBackgroundWorkerChildArgs(
   record: BackgroundTestRunRecord,
   noExtensions: boolean,
 ): string[] {
-  return noExtensions
-    ? ["--no-extensions", ...record.command_args]
-    : [...record.command_args];
+  // In front of the command, as a recorded `--` ends its options. An author a program has put into the command counts.
+  return [...(noExtensions ? ["--no-extensions"] : []), ...(record.author === undefined ? [] : ["--author", record.author]), ...record.command_args];
 }
 
 function createBackgroundRunRecordWriteScheduler(
@@ -1404,16 +1411,17 @@ export async function resumeBackgroundTestRun(
   runId: string,
   requestedBy: string,
   noExtensions = false,
+  author?: string,
+  commandArgsOf: (recorded: readonly string[]) => readonly string[] = (recorded) => recorded,
 ): Promise<BackgroundTestRunRecord> {
-  return runWithCacheWrites(() => resumeRecordedRun(pmRoot, runId, requestedBy, noExtensions));
+  return runWithCacheWrites(() => resumeRecordedRun(pmRoot, runId, { requestedBy, noExtensions, author, commandArgsOf }));
 }
 
 /** Start the recorded request of a run again. */
 async function resumeRecordedRun(
   pmRoot: string,
   runId: string,
-  requestedBy: string,
-  noExtensions: boolean,
+  { author, commandArgsOf, noExtensions, requestedBy }: { requestedBy: string; noExtensions: boolean; author: string | undefined; commandArgsOf: (recorded: readonly string[]) => readonly string[] },
 ): Promise<BackgroundTestRunRecord> {
   const loaded = await readBackgroundTestRunRecord(pmRoot, runId);
   if (!loaded) {
@@ -1433,7 +1441,8 @@ async function resumeRecordedRun(
     pmRoot: refreshed.pm_root,
     globalPmRoot: refreshed.global_pm_root,
     kind: refreshed.kind,
-    commandArgs: refreshed.command_args,
+    commandArgs: [...commandArgsOf(refreshed.command_args)],
+    author,
     requestedBy,
     targetId: refreshed.target_id,
     statusFilter: refreshed.status_filter,

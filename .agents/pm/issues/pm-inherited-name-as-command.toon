@@ -1,0 +1,53 @@
+id: pm-inherited-name-as-command
+title: A typed word such as constructor ends with an unhandled error instead of the refusal for an unknown word
+description: "GH-1976. Tables of aliases, types, packages and hints were read by index with the word a caller typed. For constructor or __proto__ the lookup returned a member every object inherits. pm constructor, pm help constructor, pm create constructor, pm update --type constructor and pm install constructor ended with a TypeError as unknown_error and exit code 1. The first change covered one table only, and the built command still failed in the code that writes the refusal."
+type: Issue
+status: closed
+priority: 2
+tags[4]: "area:cli",bootstrap,"gh:1976",sdk
+created_at: "2027-01-02T07:33:00.723Z"
+updated_at: "2027-01-02T12:09:04.776Z"
+closed_at: "2027-01-02T11:23:33.031Z"
+completed_at: "2027-01-02T11:23:33.031Z"
+author: "harness:claude-code"
+estimated_minutes: 15
+acceptance_criteria: "pm constructor and pm __proto__, alone, with an operand, with --help and behind help, get the same refusal as any unknown word, exit code 2 and unknown_command; the same holds for a type, a status, a subcommand and a package with such a name; every declared alias and package hint still resolves; the SDK refuses such an action; a spec compares each refusal with that of an unknown word through the built command"
+parent: pm-9rxu
+risk: low
+confidence: high
+severity: low
+repro_steps: pm constructor --json
+resolution: "ownValue reads a plain table only for its own members. The tables of command aliases, command hints, help, item types and their synonyms, statuses, packages, templates, configuration criteria and SDK actions use it."
+expected_result: "pm constructor is refused with unknown_command and exit code 2, as any other unknown word is."
+actual_result: "The refusal of such a word equals that of an unknown word of the same shape, for commands, help, types, statuses, packages, templates and criteria."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-author-gate-other-commands,discovered_from,"2027-01-02T07:33:00.723Z","harness:claude-code","cli:create:dep",detected
+comments[3]{created_at,author,text}:
+  "2027-01-02T07:33:00.723Z","harness:claude-code","Search for an existing item: constructor, prototype, alias lookup. No open item covers it."
+  "2027-01-02T10:15:50.352Z","harness:claude-code","The lookup of a command alias took members every object inherits, so pm constructor and pm __proto__ ended with a TypeError. It now asks for own members only. The spec fails on the previous commit and checks that every declared alias still resolves."
+  "2027-01-02T11:23:32.231Z","harness:claude-code","GH-1976 reports the same crash and shows that the first fix was not enough: the built pm constructor still failed in the code that writes the refusal. A sweep of 420 command lines with such words found 16 that ended in an unhandled error, in the refusal, the help, create, update --type and install. Every lookup of a typed word in a plain table now goes through one helper, ownValue. The same sweep finds none, and the refusal equals that of any other unknown word. The spec compares them through the built command and fails on release 2027.1.2."
+files[11]{path,scope}:
+  src/cli/commander-usage.ts,project
+  src/cli/error-guidance.ts,project
+  src/cli/help-content.ts,project
+  src/core/item/type-registry.ts,project
+  src/core/shared/primitives.ts,project
+  src/sdk/agent/command-suggestions.ts,project
+  src/sdk/cli-bootstrap.ts,project
+  src/sdk/extension/bundled-catalog.ts,project
+  src/sdk/runtime-input.ts,project
+  tests/unit/cli/bootstrap-args.spec.ts,project
+  tests/unit/cli/inherited-names.spec.ts,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/cli/bootstrap-args.spec.ts,project,"harness:claude-code","2027-01-02T08:44:46.930Z",local_mutation,fix/author-gate-index-leftovers-schema-index
+  node scripts/run-tests.mjs test -- tests/unit/cli/inherited-names.spec.ts,project,"harness:claude-code","2027-01-02T10:33:33.646Z",local_mutation,fix/author-gate-index-leftovers-schema-index
+close_reason: A typed word such as constructor names no entry of a table any more and gets the refusal every unknown word gets.
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-inherited-name-as-command
+  gate_id: inherited-names
+  negative_control: On release 2027.1.2 pm constructor ends with unknown_error and exit code 1 in the built command
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/cli/inherited-names.spec.ts
+  hosted_checks[1]: Gates (coverage)
+body: ""

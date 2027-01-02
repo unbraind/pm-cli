@@ -23,7 +23,7 @@ import { RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH, resolveRuntimeFieldOptionSpellin
 import { ANNOTATION_OPTION_REFUSAL_CODE, repairAnnotationOptionRecovery } from "./runtime/annotation-option-retry.js";
 import { STRICT_CREATE_CLEAR_REFUSAL_REASON, repairStrictCreateClearRecovery } from "./runtime/strict-create-clear-retry.js";
 import { CLOSE_FIELDS_REFUSAL_CODE, repairCloseFieldsRecovery } from "./runtime/close-fields-retry.js";
-import { admitDispatchedCommand, protectIncompatibleTracker, WORKSPACE_HISTORY_ID, runWithTrackerProtection } from "../sdk/runtime-primitives.js";
+import { admitDispatchedCommand, ownValue, protectIncompatibleTracker, WORKSPACE_HISTORY_ID, runWithTrackerProtection } from "../sdk/runtime-primitives.js";
 import { MISSING_OPTIONS_REFUSAL_CODE, type ParsedCommandOptions, repairMissingOptionsRecovery } from "./runtime/missing-options-retry.js";
 import { resolvePmCommandScopeArgs } from "../sdk/command-line.js";
 import { applyInvocationAuthorOverride } from "../sdk/invocation-author.js";
@@ -762,7 +762,7 @@ function addRuntimeFieldOption(command: Command, flagToken: string, description:
 }
 
 async function collectRuntimeFieldLooseFlagDefinitionsForCommand(commandPath: string, pmRoot: string): Promise<LooseCommandFlagDefinition[]> {
-  const runtimeCommand = RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH[commandPath];
+  const runtimeCommand = ownValue(RUNTIME_FIELD_COMMAND_BY_COMMAND_PATH, commandPath);
   if (!runtimeCommand) {
     return [];
   }

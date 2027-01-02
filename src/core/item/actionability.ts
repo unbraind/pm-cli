@@ -20,11 +20,12 @@ import {
   isExternalDependencyReference,
   isExternalDependencySourceKind,
 } from "./dependency-reference.js";
+import { ownValue } from "../shared/primitives.js";
 
 /** Resolve dispatch semantics once for SDK callers, honoring custom and extension type aliases before built-in defaults. */
 export function resolveItemExecutionRole(type: string, registry?: ItemTypeRegistry): "agent" | "human" | "gate" {
   const definition = registry === undefined ? undefined : resolveTypeDefinition(type, registry);
-  return definition?.execution_role ?? BUILTIN_ITEM_EXECUTION_ROLES[type.trim().toLowerCase()] ?? "agent";
+  return definition?.execution_role ?? ownValue(BUILTIN_ITEM_EXECUTION_ROLES, type.trim().toLowerCase()) ?? "agent";
 }
 
 /** Dependency kind that marks "this item is blocked by the referenced item". */

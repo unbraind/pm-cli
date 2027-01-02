@@ -1,0 +1,24 @@
+id: pm-author-gate-tool-calls
+title: "The MCP server asks for an author by the name of an action, so writes of eight actions pass and reads of others are refused"
+description: "With mutation_guard.require_attributed_author the CLI now decides by the write contract of a command. The MCP server still asks isMutationAction, which knows the action and not what the call does: assurance, graph with saveBaseline, normalize, validate with autoFix, merge, workspace, stats with an observation and item-reopen are not on that list, and plan show or a config read are refused although they write nothing. describeActionCommand already names the command, the operands and the options of a tool call for the version pins, so the same contract can decide. The author of a tool call is nearly always known from the client, so this matters for a host without an identity."
+type: Issue
+status: open
+priority: 3
+tags[3]: "area:mcp",attribution,mutation-guard
+created_at: "2027-01-02T07:33:02.026Z"
+updated_at: "2027-01-02T07:33:02.026Z"
+author: "harness:claude-code"
+estimated_minutes: 150
+acceptance_criteria: "A tool call that changes a record of the tracker needs an author, and a read, a preview and a rebuild of derived files need none, by the same contract as the CLI; a spec walks every native action; the secret scan covers the calls that were added"
+parent: pm-9rxu
+risk: medium
+confidence: high
+severity: low
+repro_steps: "Set mutation_guard.require_attributed_author, call pm_run with action normalize and options apply true from a client without an identity"
+expected_result: mutation_author_required
+actual_result: The change is stored with the author unknown
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-author-gate-other-commands,discovered_from,"2027-01-02T07:33:02.026Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2027-01-02T07:33:02.026Z","harness:claude-code",Compared the action list with the write contracts on 2027-01-02. Kept apart from the CLI change because tool arguments need their own translation.
+body: ""

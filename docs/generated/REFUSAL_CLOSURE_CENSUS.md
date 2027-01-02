@@ -4,12 +4,12 @@ Tracker: `pm-f05lsg`.
 
 Every catalog code is listed. An `uncovered` row is an explicit closure obligation, never an omission or implied approval.
 
-- Catalog error codes: 533
+- Catalog error codes: 534
 - Executable error codes: 19
 - Executable-code ratchet floor: 18
 - Required executable canonical codes: `bulk_ids_input_empty`, `bulk_ids_input_missing_path`, `bulk_ids_input_unreadable`, `invalid_argument_value`, `manifest_unknown_key`, `missing_lifecycle_target`, `missing_required_argument`, `no_version_bounds_declared`, `projection_options_mutually_exclusive`, `tracker_not_initialized`, `tracker_root_missing`, `tracker_root_not_directory`, `tracker_root_unreadable`, `unknown_context_intent`, `unknown_field_projection`, `unknown_option`, `unknown_subcommand`
-- Uncovered error codes: 514
-- Coverage fraction: 0.035647
+- Uncovered error codes: 515
+- Coverage fraction: 0.035581
 - Closed-domain probes: 19
 - Grammar probes: 117
 
@@ -513,6 +513,7 @@ Every catalog code is listed. An `uncovered` row is an explicit closure obligati
 | `validate_metadata_missing_sprint` | `validate_metadata_missing_sprint` | uncovered | none | 0 |
 | `validate_resolution_missing_fields` | `validate_resolution_missing_fields` | uncovered | none | 0 |
 | `validate_schema_field_option_collision` | `validate_schema_field_option_collision` | uncovered | none | 0 |
+| `validate_schema_field_shared_option` | `validate_schema_field_shared_option` | uncovered | none | 0 |
 | `validate_storage_duplicate_item_ids` | `validate_storage_duplicate_item_ids` | uncovered | none | 0 |
 | `validate_storage_history_conflict_markers` | `integrity_history_conflict_marker` | uncovered | none | 0 |
 | `validate_storage_resurrected_items` | `validate_storage_resurrected_items` | uncovered | none | 0 |

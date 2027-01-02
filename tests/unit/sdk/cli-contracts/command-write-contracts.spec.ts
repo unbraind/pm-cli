@@ -62,25 +62,37 @@ describe("declared writes of a command (pm-1o4d8t)", () => {
 
   it.each([
     "create Task x", "update t-1 --title x", "claim t-1", "claim --next", "release t-1", "close t-1 done", "copy t-1", "append t-1 more", "restore t-1 1",
-    "item reopen t-1 because", "test-all", "reindex", "meet Talk", "calendar event Talk", "beads import", "test-runs stop r", "test-runs status r",
+    "item reopen t-1 because", "meet Talk", "calendar event Talk", "beads import",
     "comments t-1 text", "comments t-1 -", "item notes t-1 text", "learnings t-1 --learning x", "comments --id t-1 text", "comments t-1 --text=x", "notes t-1 --delete 1",
     "files t-1 --add a.md", "files t-1 --list --add a.md", "docs t-1 --migrate from=a,to=b", "files discover t-1 --apply",
-    "test t-1 --run", "test t-1 --acknowledge-linked-tests", "test t-1 --update-index 1 --set-json {}",
+    "test t-1 --run --add command=true", "test t-1 --acknowledge-linked-tests", "test t-1 --update-index 1 --set-json {}",
     "focus t-1", "context focus --clear", "plan create x", "plan approve t-1", "graph audit --save-baseline", "gc", "ops gc --scope index",
-    "health --refresh-vectors", "validate --auto-fix", "normalize --apply", "dedupe-merge --keep a --close b --apply",
+    "validate --auto-fix", "normalize --apply", "dedupe-merge --keep a --close b --apply",
     "config set id-prefix q", "workspace config --policy strict set governance-preset", "config project set telemetry-tracking off", "config set",
     "schema add-field size --type string", "schema policy-mode advise", "schema apply-preset agile", "schema add-type --infer --apply",
     "profile apply agile", "templates save x", "workspace snapshot create x", "workspace snapshot restore x --force",
     "assurance put assertion x", "assurance derive --apply", "assurance run gate --trigger ci",
     "package install calendar", "install calendar", "upgrade", "package upgrade --packages-only", "extension --install calendar", "package doctor --fix-managed-state",
-    "package manage --fix-managed-state", "package activate x", "package migrate", "package migrate --global", "package Whatever",
+    "package manage --fix-managed-state", "package activate x", "package migrate", "package migrate --global",
     "changelog corrections append x", "changelog milestone create x --export-change-receipts=r.json",
     `stats --analytics '{"observe":["a=1"]}'`, "stats --analytics '{broken'",
     // Previews that write: the handler accepts the flag, or an override sets it, and ignores it.
     "workspace snapshot create x --dry-run", "workspace snapshot delete x --dry-run", "assurance put assertion x --dry-run", "assurance derive --apply --dry-run",
-    "create Task x --dry-run", "todos import", "item mutate --from --dry-run", "health --refresh-vectors --skip-vectors --full", "package Doctor --fix-managed-state",
+    "create Task x --dry-run", "todos import", "item mutate --from --dry-run", "package Doctor --fix-managed-state",
   ])("takes %s for a write to the tracker", (line) => {
     expect(targetsOf(line)).toEqual([{ kind: "tracker" }]);
+  });
+
+  it.each(["reindex", "test-runs list", "test-runs status r", "test-runs stop r", "test-runs-worker r", "health --refresh-vectors", "health --refresh-vectors --skip-vectors --full"])("takes %s for a write of files no one has to answer for", (line) => {
+    expect(targetsOf(line)).toEqual([{ kind: "tracker", only: "derived-files" }]);
+  });
+
+  it.each(["test t-1 --run", "test t-1 --run --measure a=1", "test t-1 --run --background", "test-all", "ops test-all --status open", "test-runs resume r"])("takes %s for a write of test results", (line) => {
+    expect(targetsOf(line)).toEqual([{ kind: "tracker", only: "test-results" }]);
+  });
+
+  it.each(["package Whatever", "plan stamp x", "assurance stamp", "profile stamp", "merge stamp", "templates stamp", "test-runs stamp", "workspace snapshot stamp", "config project stamp", "graph audti --save-baseline"])("tells %s from an action of its command", (line) => {
+    expect(targetsOf(line)).toEqual([{ kind: "tracker", only: "unknown-action" }]);
   });
 
   it.each([

@@ -536,6 +536,11 @@ function getSettingsPersistSourceSnapshot(
   return candidate as SettingsPersistSourceSnapshot;
 }
 
+/** The custom fields settings.json defines itself, those included that a definition of the fields file hides. */
+export function inlineFieldDefinitions(settings: PmSettings): PmSettings["schema"]["fields"] {
+  return getSettingsPersistSourceSnapshot(settings)?.source_schema_fields ?? settings.schema.fields;
+}
+
 /**
  * Mark the runtime-selected item format as intentional persisted state while
  * preserving every other default-backed setting as a sparse omission.

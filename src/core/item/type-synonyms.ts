@@ -11,6 +11,8 @@
  * Keys are compared case-insensitively after trimming. Values are canonical built-in
  * type names (resolved through the registry, never written verbatim).
  */
+import { ownValue } from "../shared/primitives.js";
+
 /** Public contract for type synonyms, shared by SDK and presentation-layer consumers. */
 export const TYPE_SYNONYMS: Readonly<Record<string, string>> = {
   bug: "Issue",
@@ -34,5 +36,5 @@ export function resolveTypeSynonym(
   if (rawType === undefined) {
     return undefined;
   }
-  return TYPE_SYNONYMS[rawType.trim().toLowerCase()];
+  return ownValue(TYPE_SYNONYMS, rawType.trim().toLowerCase());
 }

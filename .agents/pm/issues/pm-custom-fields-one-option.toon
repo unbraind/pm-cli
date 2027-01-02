@@ -2,11 +2,13 @@ id: pm-custom-fields-one-option
 title: "Two custom fields whose keys differ only in punctuation share one option, so a single flag changes both"
 description: "A custom field is read under the camel-case key of its flag. cost_2 and cost2 get the flags --cost-2 and --cost2, which both reach the option key cost2, so pm update <id> --cost2 1 stores the value in both fields. schema add-field compares a new field with the built-in options of its commands (pm-pta8um), and not with the other custom fields; add-fields keeps that rule for the fields of one list. The same holds for an alias of one field that equals the flag of another. Found by the review of the batch registration."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[3]: "area:schema",flags,sdk
 created_at: "2027-01-01T22:56:30.288Z"
-updated_at: "2027-01-02T00:36:29.364Z"
+updated_at: "2027-01-02T12:09:06.649Z"
+closed_at: "2027-01-02T10:22:55.500Z"
+completed_at: "2027-01-02T10:22:55.500Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "add-field and add-fields refuse a field that shares an option key, flag or alias with another custom field on a common command, with a typed code that names both; pm validate names stored pairs; registering a field again under its own key stays possible; fields that share no command keep working"
@@ -15,13 +17,34 @@ risk: low
 confidence: high
 severity: medium
 repro_steps: "pm schema add-field cost_2 --type number, pm schema add-field cost2 --type number, pm update <id> --cost2 1, pm get <id> --full"
-expected_result: The second registration is refused with the field and the option it shares
-actual_result: Both are registered and one flag changes both values
+resolution: "One check compares the fields of a schema before and after a change. add-field, add-fields, profile apply, schema rename-field, settings writers and the commands of packages use it. validate reports validate_schema_field_shared_option for pairs stored earlier."
+expected_result: Two custom fields that share an option on a common command are refused with a typed code that names both.
+actual_result: "A new pair is refused with schema_field_shared_option, and a stored pair is reported as validate_schema_field_shared_option."
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1969,discovered_from,"2027-01-01T22:56:30.288Z","harness:claude-code","cli:create:dep",detected
   pm-pta8um,related,"2027-01-01T22:56:30.288Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2027-01-02T00:36:28.726Z","harness:claude-code","The refusal is delivered with the batch registration: schema_field_shared_option for add-field and add-fields, compared with every registered field, and a pair stored before stays as it is. What is left: pm validate names stored pairs, and the other writers of the registry (profile apply, settings import, schema rename-field) use the same check."
-files[1]{path,scope}:
+  "2027-01-02T08:44:50.036Z","harness:claude-code","Profile apply, schema rename-field and the settings writer of extensions compare the registry as it is stored before and after. validate reports stored pairs as validate_schema_field_shared_option."
+  "2027-01-02T12:09:06.648Z","harness:claude-code","A rename also counts a definition of settings.json that the fields file hid until then. A write that repairs a schema nobody could read passes with a pair in it, because nothing says which pair is new; validate names it."
+files[6]{path,scope}:
+  src/sdk/extension-command-context.ts,project
+  src/sdk/governance/validate.ts,project
+  src/sdk/profile.ts,project
+  src/sdk/schema-migration.ts,project
   src/sdk/schema/shared-field-options.ts,project
+  tests/unit/sdk/schema/shared-field-options-writers.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/schema/shared-field-options-writers.spec.ts,project,"harness:claude-code","2027-01-02T08:44:44.856Z",local_mutation,fix/author-gate-index-leftovers-schema-index
+docs[1]{path,scope}:
+  docs/COMMANDS.md,project
+close_reason: "Every writer of fields refuses two custom fields that take the same option, and validate names a stored pair."
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-custom-fields-one-option
+  gate_id: shared-field-option-writers
+  negative_control: "On the previous commit profile apply, schema rename-field and the settings writers store two fields with one option"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/schema/shared-field-options-writers.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: ""
