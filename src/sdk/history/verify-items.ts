@@ -232,7 +232,9 @@ async function verifySelectedItem(item: SelectedItem, run: VerificationRun): Pro
   if (!isSingleFileItemId(id)) return { finding: { id, path: "history", code: "history_unreadable", errors: [`The item id ${JSON.stringify(id)} names no history.`] }, isCompared: true, isReplayed: false };
   const historyPath = path.join(run.pmRoot, "history", `${id}.jsonl`);
   const proof = await proveItemHistory(historyPath, stored, run.receipts);
-  return proof.isProven ? { isCompared: true, isReplayed: proof.isReplayed } : settleItemHistory(id, historyPath, item, run);
+  if (proof.isProven) return { isCompared: true, isReplayed: proof.isReplayed };
+  const settled = await settleItemHistory(id, historyPath, item, run);
+  return { ...settled, isReplayed: proof.isReplayed || settled.isReplayed };
 }
 
 /** Say why an item stayed out of reach, by what the last look at it ended with. */

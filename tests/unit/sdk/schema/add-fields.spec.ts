@@ -1,7 +1,7 @@
 /** GH-1969: several fields are registered at once or not at all, and the stored items are looked at once, as far as the index does not cover them. */
 import fs, { chmod, mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import * as itemFormat from "../../../../src/core/item/item-format.js";
 import { acquireLock } from "../../../../src/core/lock/lock.js";
 import { readSettings } from "../../../../src/core/store/settings.js";
@@ -133,6 +133,7 @@ describe("registration of several fields", () => {
 
   it("judges and stores a field by what is registered once it holds the lock", async () => {
     vi.stubEnv("PM_LOCK_WAIT_MS", "20000");
+    onTestFinished(() => void vi.unstubAllEnvs());
     await withTempPmPath(async (context) => {
       // Two at once are judged one after the other.
       const both = await Promise.allSettled(["cost_2", "cost2"].map((key) => runSchemaAddField(key, {}, { path: context.pmPath })));
@@ -179,7 +180,6 @@ describe("registration of several fields", () => {
       await orphan;
       expect(await readFile(registry, "utf8")).toBe(before);
     });
-    vi.unstubAllEnvs();
   }, 60_000);
 
   it("registers none when one cannot be, and says which", async () => {

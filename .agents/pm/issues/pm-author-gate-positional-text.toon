@@ -1,12 +1,12 @@
 id: pm-author-gate-positional-text
 title: A comment given as plain text is stored without the attributed author the tracker asks for
-description: "With mutation_guard.require_attributed_author the CLI refuses a write whose author is unknown. The gate recognizes a comment, a note or a learning only by --add, so pm comments <id> \"text\" passes it and is stored with the author unknown. The same holds for a type added by its bare name (pm schema Bug). The write contract of each command already knows both, and pm schema asks it since the batch registration of fields. Found by the review of that change."
+description: "With mutation_guard.require_attributed_author the CLI refuses a write whose author is unknown. The gate recognizes a comment, a note or a learning only by --add, so pm comments <id> \"text\" passes it and is stored with the author unknown. The write contract of each command already knows such a write, and pm schema asks it since the batch registration of fields. Found by the review of that change."
 type: Issue
 status: open
 priority: 3
 tags[3]: "area:cli",attribution,mutation-guard
 created_at: "2027-01-02T02:24:16.380Z"
-updated_at: "2027-01-02T02:24:17.561Z"
+updated_at: "2027-01-02T02:47:52.648Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "With the setting on and no known author, comments, notes and learnings refuse a text given as an operand as they refuse --add, and reading them by the bare id stays possible; the gate takes its decision from the write contract of the command for every native command; an unknown subcommand keeps its own refusal"

@@ -232,7 +232,9 @@ describe("mutations that need an author", () => {
       }
       await expect(guard()).resolves.toBeUndefined();
       // A word the command does not know gets its correction from there, a preview changes nothing, and the name of a schema action can be an id elsewhere.
-      await expect(guard("show-fied")).resolves.toBeUndefined();
+      for (const unknown of [["show-fied"], ["Bug", "Task"]]) await expect(guard(...unknown), unknown.join()).resolves.toBeUndefined();
+      for (const typeName of ["Bug", "Update"]) await expect(guard(typeName), typeName).rejects.toMatchObject(refusal);
+      await expect(enforceMutationGuardPreflight("schema", ["add-type", "Bug"], {}, { author: "unknown", json: true }, path.join(context.tempRoot, "absent"))).resolves.toBeUndefined();
       await expect(preflight("schema", ["policy-mode", "refuse"], { dryRun: true })).resolves.toBeUndefined();
       await expect(preflight("schema", [], { infer: true })).resolves.toBeUndefined();
       await expect(preflight("schema", ["add-type"], { infer: true, apply: true })).rejects.toMatchObject(refusal);

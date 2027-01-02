@@ -1,7 +1,7 @@
 /** GH-1970: many histories are verified with the receipts of the strict check, and the verdict stays that of verifyHistoryEntries. */
 import fs, { appendFile, chmod, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { HISTORY_VERIFICATION_RECEIPTS_PATH } from "../../../../src/core/history/verification-receipts.js";
 import { readBetweenWrites } from "../../../../src/core/history/read-between-writes.js";
 import { acquireLock } from "../../../../src/core/lock/lock.js";
@@ -406,6 +406,7 @@ describe("verification of many item histories", () => {
       // The environment decides how long a lock is waited for, for who looks as for who takes it.
       const late = await acquireLock(context.pmPath, id, 60, "writer", false, false, 0);
       vi.stubEnv("PM_LOCK_WAIT_MS", "5000");
+      onTestFinished(() => void vi.unstubAllEnvs());
       const patient = readBetweenWrites({ pmRoot: context.pmPath, lockId: id, files: [], waitMs: 10 }, async () => "read");
       setTimeout(() => void late(), 120);
       await expect(patient).resolves.toBe("read");
@@ -422,6 +423,9 @@ describe("verification of many item histories", () => {
       const settings = JSON.parse(await readFile(settingsFile, "utf8")) as { locks?: object };
       await writeFile(settingsFile, JSON.stringify({ ...settings, locks: { ...settings.locks, wait_ms: 50 } }));
       expect(await verifyItemHistories(context.pmPath)).toMatchObject({ ok: false, checked: 1, findings: [{ id, code: "item_busy" }] });
+      // What was replayed before the item turned out to be busy counts as replayed.
+      await rm(receiptsOf(context), { force: true });
+      expect(await verifyItemHistories(context.pmPath)).toMatchObject({ checked: 1, replayed: 2, findings: [{ id, code: "item_busy" }] });
       // The writer of an item nobody finds may be making it, under either of its ids.
       const making = await acquireLock(context.pmPath, "absent", 60, "writer", false, false, 0);
       const absent = await verifyItemHistories(context.pmPath, { ids: ["absent"] });

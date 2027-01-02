@@ -4,7 +4,7 @@ import { stringArrayOption } from "../option-values.js";
 import { WORKFLOW_POLICY_ACTIONS } from "../../sdk/cli-contracts/enum-contracts.js";
 import { EXIT_CODE, PmCliError, assertSchemaPreviewSupported, createUnknownSubcommandError, type GlobalOptions } from "../../sdk/runtime-primitives.js";
 import * as schemaModule from "../commands/workspace/schema.js";
-import { looksLikeSchemaSubcommandTypo, parseSchemaOrderOption } from "../schema-registration-helpers.js";
+import { parseSchemaOrderOption, resolveSchemaAction } from "../schema-registration-helpers.js";
 import { addHiddenOption, collect, formatHookWarnings, getGlobalOptions, printError, printResult, readOptionString, writeStdout } from "../registration-helpers.js";
 
 /** Derive dispatch and presentation contracts from the existing command adapter. */
@@ -287,19 +287,8 @@ async function runSchemaAction(
   const globalOptions = getGlobalOptions(command);
   const startedAt = Date.now();
   const { SCHEMA_SUBCOMMANDS } = schemaModule;
-  let normalizedSubcommand = (subcommand ?? "").trim().toLowerCase();
-  let typeName = name;
+  const { action: normalizedSubcommand, name: typeName } = resolveSchemaAction(subcommand, name, SCHEMA_SUBCOMMANDS);
   assertSchemaSubcommandPresent(normalizedSubcommand, SCHEMA_SUBCOMMANDS);
-  if (
-    !SCHEMA_SUBCOMMANDS.includes(
-      normalizedSubcommand as (typeof SCHEMA_SUBCOMMANDS)[number],
-    ) &&
-    typeName === undefined &&
-    !looksLikeSchemaSubcommandTypo(subcommand!)
-  ) {
-    typeName = subcommand;
-    normalizedSubcommand = "add-type";
-  }
   if (
     !SCHEMA_SUBCOMMANDS.includes(
       normalizedSubcommand as (typeof SCHEMA_SUBCOMMANDS)[number],
