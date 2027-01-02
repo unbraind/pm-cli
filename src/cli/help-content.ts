@@ -22,6 +22,7 @@ import {
   PM_RELOCATED_COMMAND_ALIASES,
   renderPmCommandAliasMigrationHint,
 } from "../sdk/cli-contracts.js";
+import { ownValue } from "../sdk/runtime-primitives.js";
 
 const COMMAND_HELP_VISIBILITY_TIERS = new WeakMap<
   Command,
@@ -1013,7 +1014,7 @@ function resolveCanonicalHelpPath(commandPath: string | undefined): string {
   if (!normalized) {
     return "";
   }
-  return HELP_PATH_ALIASES[normalized] ?? normalized;
+  return ownValue(HELP_PATH_ALIASES, normalized) ?? normalized;
 }
 
 /** Implements resolve help bundle for path for the public runtime surface of this module. */
@@ -1024,7 +1025,7 @@ export function resolveHelpBundleForPath(
   if (!canonicalPath) {
     return ROOT_HELP_BUNDLE;
   }
-  return HELP_BY_COMMAND_PATH[canonicalPath] ?? ROOT_HELP_BUNDLE;
+  return ownValue(HELP_BY_COMMAND_PATH, canonicalPath) ?? ROOT_HELP_BUNDLE;
 }
 
 /** Implements resolve help narrative for the public runtime surface of this module. */

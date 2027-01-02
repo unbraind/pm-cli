@@ -5,6 +5,7 @@
  */
 import path from "node:path";
 import { TYPE_TO_FOLDER } from "../shared/constants.js";
+import { ownValue } from "../shared/primitives.js";
 import type { ExtensionRegistrationRegistry } from "../extensions/loader.js";
 import type {
   ItemTypeCommandOptionPolicy,
@@ -352,7 +353,7 @@ export function canonicalizeCommandOptionKey(
   if (normalizedToken.length === 0) {
     return undefined;
   }
-  const aliased = commandOptionAliases(command)[normalizedToken];
+  const aliased = ownValue(commandOptionAliases(command), normalizedToken);
   if (aliased) {
     return aliased;
   }
@@ -371,7 +372,7 @@ export function commandOptionFlagLabel(
       ? CREATE_COMMAND_OPTION_FLAG_LABELS
       : UPDATE_COMMAND_OPTION_FLAG_LABELS;
   return (
-    labels[optionKey] ??
+    ownValue(labels, optionKey) ??
     `--${optionKey.replace(/([A-Z])/g, "-$1").toLowerCase()}`
   );
 }
@@ -635,7 +636,7 @@ export function resolveTypeName(
   if (rawType === undefined) {
     return undefined;
   }
-  return registry.alias_to_type[rawType.trim().toLowerCase()];
+  return ownValue(registry.alias_to_type, rawType.trim().toLowerCase());
 }
 
 /** Implements resolve type definition for the public runtime surface of this module. */
@@ -857,7 +858,7 @@ export function validateTypeOptions(
   }
 
   for (const option of typeDefinition.options) {
-    if (option.required && !(option.key in normalized)) {
+    if (option.required && !Object.hasOwn(normalized, option.key)) {
       errors.push(
         `Missing required type option "${option.key}" for type "${typeDefinition.name}"`,
       );

@@ -2,11 +2,13 @@ id: pm-query-index-build-leftovers
 title: "A process stopped while it builds the metadata query index leaves its temporary database in runtime, and nothing removes it"
 description: "rebuildItemMetadataQueryIndex builds the index in runtime/metadata-query-index.sqlite.<uuid>.tmp and renames it when it is complete. A process that is stopped in between leaves that file and its journal behind. This tracker holds four of them, from August, November and today, 65 MB together. No later build removes them, pm gc --scope runtime does not list them, and a workspace snapshot or a copy of the tracker takes them along."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[4]: "area:storage",cache,disk,gc
 created_at: "2027-01-01T22:14:34.865Z"
-updated_at: "2027-01-01T22:14:34.865Z"
+updated_at: "2027-01-02T11:32:56.351Z"
+closed_at: "2027-01-02T10:22:56.378Z"
+completed_at: "2027-01-02T10:22:56.378Z"
 author: "harness:claude-code"
 estimated_minutes: 90
 acceptance_criteria: "A build of the index removes the temporary files of builds whose process is gone and leaves those of a running one; pm gc --scope runtime lists and removes them, with dry run; the same holds for the temporary file of the history event index; a spec stops a build and proves both"
@@ -15,8 +17,32 @@ risk: low
 confidence: high
 severity: low
 repro_steps: "Stop a pm list with SIGKILL while it builds the query index of a tracker with 500 items or more, then look into .agents/pm/runtime"
-expected_result: No leftover outlives the next build or pm gc
-actual_result: The temporary database and its journal stay for good
+resolution: "The file name has the process id, its start and the host. A build removes the files whose process is gone, pm gc --scope runtime lists and removes them, and a file with an unknown owner goes after 24 hours. The history event index does the same."
+expected_result: A stopped build leaves nothing behind for longer than until the next build.
+actual_result: Each stopped build left its temporary database in runtime for good; this tracker had eight files with 65 MB.
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1971,discovered_from,"2027-01-01T22:14:34.865Z","harness:claude-code","cli:create:dep",detected
+comments[3]{created_at,author,text}:
+  "2027-01-02T08:44:49.243Z","harness:claude-code","The name of the temporary database holds the process id, its start and the host, so inspectProcessOwner decides. Where it cannot, as on macOS and Windows or for a file of an earlier pm, a file counts as left over after a day. This tracker holds eight such files (65 MB) of earlier versions, which the next build removes once the change is installed."
+  "2027-01-02T10:15:49.504Z","harness:claude-code","The name of a temporary database has 16 digits of the host identity instead of 64, so that it stays below the 143 bytes some encrypted file systems allow. A host that does not tell its identity is covered by the age rule, with a spec."
+  "2027-01-02T10:59:23.732Z","harness:claude-code","A build leaves a runtime folder alone that is a link, as pm gc does. Not taken from the review: a build that was suspended for more than a day on a host without process identities and goes on in the moment of the removal, which the next listing builds again; and a terminated worker thread, whose file goes once its process has ended."
+files[5]{path,scope}:
+  src/core/history/event-index.ts,project
+  src/core/store/index-build-leftovers.ts,project
+  src/core/store/item-metadata-query-index.ts,project
+  src/sdk/governance/gc.ts,project
+  tests/unit/core/store/index-build-leftovers.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/core/store/index-build-leftovers.spec.ts,project,"harness:claude-code","2027-01-02T08:44:45.576Z",local_mutation,fix/author-gate-index-leftovers-schema-index
+docs[1]{path,scope}:
+  docs/COMMANDS.md,project
+close_reason: "The temporary database of an index build names its process, and the next build or pm gc removes the file of one that was stopped."
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-query-index-build-leftovers
+  gate_id: index-build-leftovers
+  negative_control: On the previous commit the file of a build that is killed stays after the next build and after pm gc
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/core/store/index-build-leftovers.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: ""

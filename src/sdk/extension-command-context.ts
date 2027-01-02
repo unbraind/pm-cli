@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import type { PmSettings } from "../types.js";
 import type { ExtensionCommandSdk } from "../core/extensions/extension-types.js";
 import { runActiveOnWriteHooks } from "../core/extensions/index.js";
+import type { RuntimeFieldDefinitionResolved } from "../core/schema/runtime-schema.js";
 import { mutateWorkspaceJsonWithHistory } from "../core/history/workspace-history.js";
 import { resolveAuthor } from "../core/shared/author.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
@@ -164,9 +165,16 @@ async function assertChangedSchemaFieldsAvailable(current: PmSettings, next: PmS
     sources.before === undefined ? new Map() : effectiveFieldDefinitions(resolved, current.schema.fields, sources.before),
     sources.after === undefined ? new Map() : effectiveFieldDefinitions(resolved, sources.inlineAfter, sources.after),
   ) as typeof changed);
-  if (changed.length === 0) return;
-  const { assertFieldDefinitionOptionsAvailable } = await import("./schema/field-option-collisions.js");
-  for (const definition of changed) assertFieldDefinitionOptionsAvailable(definition);
+  if (changed.length > 0) {
+    const { assertFieldDefinitionOptionsAvailable } = await import("./schema/field-option-collisions.js");
+    for (const definition of changed) assertFieldDefinitionOptionsAvailable(definition);
+  }
+  // The registries are compared whole: a definition they drop hides the one before it, and is none that changed.
+  // A proposal that repairs a schema brings its stored pairs back, which validate reports (pm-custom-fields-one-option).
+  if (sources.before === undefined || sources.after === undefined) return;
+  const { assertNoNewlySharedOptions } = await import("./schema/shared-field-options.js");
+  const registryOf = (inline: readonly unknown[], file: readonly unknown[]): RuntimeFieldDefinitionResolved[] => resolveRuntimeFieldRegistry({ fields: [...inline, ...file] } as PmSettings["schema"]).definitions;
+  assertNoNewlySharedOptions(registryOf(current.schema.fields, sources.before), registryOf(sources.inlineAfter, sources.after));
 }
 
 /**

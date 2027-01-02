@@ -2,11 +2,13 @@ id: pm-author-gate-other-commands
 title: "Plan steps, history maintenance and recorded test runs pass without the author the tracker asks for"
 description: "With mutation_guard.require_attributed_author the CLI refuses most writes of an unknown author. Comments, notes, learnings, files, docs and schema take the decision from their write contract. For other commands the gate still looks for a verb among the operands, and misses plan add-step and plan approve, history-repair, history-compact, history-redact, test --run, test-all, gc, reindex, normalize --apply, dedupe-merge --apply, validate --auto-fix, graph with --save-baseline, assurance run, item mutate and merge reconcile. A plan step and a compaction were recorded with the author unknown in a scratch tracker. Found by a comparison of the gate with the write contracts."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[3]: "area:cli",attribution,mutation-guard
 created_at: "2027-01-02T04:02:51.234Z"
-updated_at: "2027-01-02T04:25:56.577Z"
+updated_at: "2027-01-02T11:32:54.960Z"
+closed_at: "2027-01-02T10:22:54.465Z"
+completed_at: "2027-01-02T10:22:54.465Z"
 author: "harness:claude-code"
 estimated_minutes: 180
 acceptance_criteria: A spec walks every native command of the write contracts and finds no call that writes to the tracker and passes the gate without an author; each command that writes only derived files is named there with the reason; a preview and a read need no author; an unknown subcommand keeps its own refusal
@@ -15,11 +17,34 @@ risk: medium
 confidence: high
 severity: medium
 repro_steps: "Set mutation_guard.require_attributed_author to true, run pm plan add-step <plan> --step-title step --author unknown"
-expected_result: mutation_author_required
-actual_result: The step is stored with the author unknown
+resolution: "The gate resolves the write targets of the call from the command contracts instead of a list of verbs. A contract says when a write touches only derived files, records test results, or names an action the command does not know. A background test-all hands the author to its worker."
+expected_result: "With mutation_guard.require_attributed_author on, no command changes the tracker without an author, and a preview or a read needs none."
+actual_result: "58 of 285 compared command lines wrote without an author, such as plan steps, history maintenance, gc, normalize, validate --auto-fix and recorded test runs; 11 previews and reads were refused."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-author-gate-positional-text,discovered_from,"2027-01-02T04:02:51.234Z","harness:claude-code","cli:create:dep",detected
-files[2]{path,scope}:
+comments[1]{created_at,author,text}:
+  "2027-01-02T08:44:47.767Z","harness:claude-code","The gate asks resolveCommandWriteTargets for every command. Compared with the gate before over 285 command lines: 58 writes that passed are refused now, 11 reads and previews that were refused pass. A target says with the member only when a write touches derived files, results of tests or an action the command does not know. A spec walks every command of the core tree and of the packages."
+files[9]{path,scope}:
   src/cli/migration-gates.ts,project
+  src/cli/register-operations.ts,project
+  src/core/test/background-runs.ts,project
   src/sdk/cli-contracts/command-write-contracts.ts,project
+  src/sdk/init.ts,project
+  src/sdk/test/command-args.ts,project
+  src/sdk/test/runs.ts,project
+  tests/unit/cli/author-gate-commands.spec.ts,project
+  tests/unit/sdk/cli-contracts/command-write-contracts.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/cli/author-gate-commands.spec.ts tests/unit/sdk/cli-contracts/command-write-contracts.spec.ts,project,"harness:claude-code","2027-01-02T08:44:44.190Z",local_mutation,fix/author-gate-index-leftovers-schema-index
+docs[1]{path,scope}:
+  docs/MUTATION_INTEGRITY.md,project
+close_reason: "The author gate asks the write contract of a command, so every write to the tracker needs the author the tracker asks for, and previews and reads need none."
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-author-gate-other-commands
+  gate_id: author-gate-write-contracts
+  negative_control: "With the gate of release 2027.1.2 the walker spec finds 58 command lines that write without an author, such as plan add-step and gc"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/cli/author-gate-commands.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: ""

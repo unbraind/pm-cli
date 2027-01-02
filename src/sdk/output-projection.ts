@@ -7,6 +7,7 @@ import { EXIT_CODE } from "../core/shared/constants.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { resolvePmCommandOperation } from "./cli-contracts/command-aliases.js";
 import { lifecycleCommandSpelling, PACKAGE_CATALOG_SPELLINGS, PACKAGE_MANAGE_SPELLINGS } from "./read-output/surfaces.js";
+import { ownValue } from "../core/shared/primitives.js";
 
 /** One field group that a richer output projection can restore. */
 export interface OutputProjectionFieldGroup {
@@ -396,9 +397,9 @@ function resolveRowContractRoot(command: string): string {
  * whatever command name the result is finalized under (pm-pe2llr, pm-bmov36).
  */
 function isDeclaredReadResult(rootCommand: string, result: Record<string, unknown>): boolean {
-  const sentinelKeys = READ_RESULT_SENTINEL_KEYS[rootCommand];
+  const sentinelKeys = ownValue(READ_RESULT_SENTINEL_KEYS, rootCommand);
   if (sentinelKeys === undefined || !sentinelKeys.some((key) => Object.hasOwn(result, key))) return false;
-  const action = PACKAGE_READ_ACTIONS[rootCommand];
+  const action = ownValue(PACKAGE_READ_ACTIONS, rootCommand);
   return action === undefined || result.action === action;
 }
 
@@ -421,7 +422,7 @@ export function resolveReadRowContract(
     const subcommand =
       typeof result.subcommand === "string" ? result.subcommand : "";
     if (subcommand.length === 0) return undefined;
-    const rowKeys = GRAPH_ROW_KEYS[subcommand];
+    const rowKeys = ownValue(GRAPH_ROW_KEYS, subcommand);
     if (rowKeys === undefined) return undefined;
     const activeRowKeys = rowKeys.filter(
       (key) => Array.isArray(result[key]) || isRecord(result[key]),

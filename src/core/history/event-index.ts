@@ -28,6 +28,7 @@ import { verifyHistoryChainWithVersion } from "./replay.js";
 import { classifyHistoryEvent } from "./event-classification.js";
 import { HistoryStreamDigests, type HistoryStreamContentReceipt } from "./stream-digests.js";
 import { mayWriteCaches } from "../store/cache-write-scope.js";
+import { indexBuildPath, removeAbandonedIndexBuilds } from "../store/index-build-leftovers.js";
 import {
   loadDatabaseSync,
   loadStableDatabaseSync,
@@ -676,7 +677,8 @@ export async function rebuildHistoryEventIndex(
         return false;
       const targetPath = eventIndexPath(pmRoot);
       await fs.mkdir(path.dirname(targetPath), { recursive: true });
-      const temporaryPath = `${targetPath}.${randomUUID()}.tmp`;
+      await removeAbandonedIndexBuilds(pmRoot);
+      const temporaryPath = await indexBuildPath(targetPath);
       let database: DatabaseSync | undefined;
       try {
         database = new Database(temporaryPath);

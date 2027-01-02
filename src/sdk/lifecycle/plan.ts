@@ -31,6 +31,7 @@ import {
   preserveMutationStdinTokenFields,
   transferMutationStdinTokenPolicy,
 } from "../runtime-primitives.js";
+import { ownValue } from "../../core/shared/primitives.js";
 import type {
   DependencyKind,
   ItemDocument,
@@ -2484,7 +2485,7 @@ const PLAN_DISPATCHERS: Record<PlanSubcommand, PlanDispatcher> = {
 };
 
 function resolvePlanDispatcher(subcommand: PlanSubcommand): PlanDispatcher {
-  const dispatcher = PLAN_DISPATCHERS[subcommand];
+  const dispatcher = ownValue(PLAN_DISPATCHERS, subcommand);
   if (!dispatcher) {
     throw createUnknownSubcommandError({
       command_path: "plan",

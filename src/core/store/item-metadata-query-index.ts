@@ -5,10 +5,11 @@
  */
 import fs from "node:fs/promises";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { ItemMetadata, LinkedFile, LinkScope } from "../../types/index.js";
+import { pathExists } from "../fs/fs-utils.js";
+import { indexBuildPath, removeAbandonedIndexBuilds } from "./index-build-leftovers.js";
 import { loadDatabaseSync, loadStableDatabaseSync } from "./sqlite-runtime.js";
 
 const QUERY_INDEX_FILENAME = "metadata-query-index.sqlite";
@@ -275,7 +276,8 @@ export async function rebuildItemMetadataQueryIndex(options: {
     return;
   }
   await fs.mkdir(path.dirname(targetPath), { recursive: true });
-  const temporaryPath = `${targetPath}.${randomUUID()}.tmp`;
+  await removeAbandonedIndexBuilds(options.pmRoot);
+  const temporaryPath = await indexBuildPath(targetPath);
   let database: DatabaseSync | undefined;
   try {
     database = new Database(temporaryPath);
@@ -295,6 +297,20 @@ export async function rebuildItemMetadataQueryIndex(options: {
     database?.close();
     await Promise.allSettled([fs.rm(temporaryPath, { force: true })]);
     throw error;
+  }
+}
+
+/** Name another read context for a complete index whose rows it reads alike. Any other index stays as it is, and no reader of that context uses it. */
+export async function carryItemMetadataQueryIndex(options: { pmRoot: string; from: string; to: string; sourceCursor: string }): Promise<void> {
+  const Database = resolveDatabaseSync();
+  const indexPath = queryIndexPath(options.pmRoot);
+  if (!Database || !(await pathExists(indexPath))) return;
+  const database = new Database(indexPath);
+  try {
+    const metadata = readIndexMetadata(database);
+    if (metadata.version === QUERY_INDEX_VERSION && metadata.context_fingerprint === options.from && metadata.source_cursor === options.sourceCursor) writeMetadata(database, "context_fingerprint", options.to);
+  } finally {
+    database.close();
   }
 }
 

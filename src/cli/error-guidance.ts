@@ -13,6 +13,7 @@ import {
   type PmCliErrorDetailsOmission,
 } from "../sdk/errors.js";
 import {
+  ownValue,
   type PmCliErrorContext,
   type PmCliErrorRecoveryPayload,
 } from "../sdk/runtime-primitives.js";
@@ -395,7 +396,7 @@ function resolveKnownPackageCommandHint(
   if (!primary) {
     return undefined;
   }
-  return KNOWN_PACKAGE_COMMAND_HINTS[primary];
+  return ownValue(KNOWN_PACKAGE_COMMAND_HINTS, primary);
 }
 
 function renderList(title: string, entries: string[]): string[] {

@@ -22,8 +22,9 @@ import { PmCliError } from "../core/shared/errors.js";
 import { resolveAuthor } from "../core/shared/author.js";
 import { nowIso } from "../core/shared/time.js";
 import type { GlobalOptions } from "../core/shared/command-types.js";
-import type { RuntimeFieldDefinition } from "../types/index.js";
+import type { RuntimeFieldDefinition, RuntimeSchemaSettings } from "../types/index.js";
 import {resolvePmRoot } from "../core/store/paths.js";
+import { clearSettingsReadCache } from "../core/store/settings-read-cache.js";
 import {
   readSettings,
   resolveGovernanceKnobs,
@@ -42,6 +43,7 @@ import {
 import { serializeStatusDefsFile } from "../core/schema/status-defs-file.js";
 import { normalizeAddFieldInput, normalizeFieldKey, parseFieldsFile, serializeFieldsFile } from "../core/schema/fields-file.js";
 import { assertFieldMetadataKeyWritable, assertFieldOptionsAvailable } from "./schema/field-option-collisions.js";
+import { assertStoredFieldsKeepOptions } from "./schema/shared-field-options.js";
 import {
   resolveNestedSettingDescriptor,
   writeNestedSettingValue,
@@ -527,7 +529,7 @@ export async function runProfileApply(
       settings,
       profile,
     );
-    const plan = planProfile(profile, state);
+    const plan = planProfile(profile, state, schema);
     return buildApplyResult(profile, plan, false, true, [...mergeWarnings]);
   }
 
@@ -564,7 +566,9 @@ export async function runProfileApply(
       settings,
       profile,
     );
-    plan = planProfile(profile, state);
+    // Another writer may have registered a field while this one waited for the locks.
+    clearSettingsReadCache(pmRoot);
+    plan = planProfile(profile, state, normalizeRuntimeSchemaSettings((await readSettings(pmRoot)).schema));
 
     if (plan.types.changed) {
       const typesPath = filePathForSchemaSection(
@@ -691,6 +695,7 @@ export async function runProfileApply(
 function planProfile(
   profile: ProjectProfileDefinition,
   state: ProfileCurrentState,
+  schema: RuntimeSchemaSettings,
 ): ProfileApplicationPlan {
   let plan: ProfileApplicationPlan;
   try {
@@ -713,6 +718,9 @@ function planProfile(
     if (definition === undefined || (resolveFieldTypeMismatch(definition) !== undefined && copies.length > 0 && copies.every((entry) => isDeepStrictEqual(entry, definition)))) continue;
     assertFieldMetadataKeyWritable(definition);
   }
+  // Two fields of a profile, or one and a stored field, must not take the same option either (pm-custom-fields-one-option).
+  const changed = plan.fields.changes.map(({ key }) => key);
+  assertStoredFieldsKeepOptions(schema.fields, [...schema.fields, ...plan.fields.file.fields.filter((field) => changed.includes(normalizeFieldKey(field.key)))]);
   return plan;
 }
 

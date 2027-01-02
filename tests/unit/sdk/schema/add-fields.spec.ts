@@ -219,8 +219,8 @@ describe("item files a new field has to look at", () => {
     await withTempPmPath(async (context) => {
       const { ids, client } = await seed(context);
       expect(await itemFilesUsedBy(() => runSchemaAddFields(FIELDS, {}, { path: context.pmPath }))).toMatchObject({ read: ids, decoded: [] });
-      // The index belongs to the schema it was read under, so until the next listing every file is decoded, once for all fields.
-      expect(await itemFilesUsedBy(() => runSchemaAddFields([{ key: "first" }, { key: "second" }], {}, { path: context.pmPath }))).toMatchObject({ read: ids, decoded: ids });
+      // The registration hands the index over to the new schema, so the next one decodes nothing either (pm-schema-change-keeps-index).
+      expect(await itemFilesUsedBy(() => runSchemaAddFields([{ key: "first" }, { key: "second" }], {}, { path: context.pmPath }))).toMatchObject({ read: ids, decoded: [] });
 
       const held = itemOf(context, ids[0]!);
       await writeFile(held, `${(await readFile(held, "utf8")).trimEnd()}\nphase: hello\n`);
@@ -229,7 +229,8 @@ describe("item files a new field has to look at", () => {
       expect(stranding).toMatchObject({ read: ids, result: { context: { code: "schema_field_unreadable_items", details: { sample: [{ id: ids[0] }] } } } });
       // Once under the proposed schema and once under today's.
       expect(stranding.decoded).toEqual([ids[0], ids[0]]);
-      expect((await itemFilesUsedBy(() => runSchemaAddField("phase", { type: "string" }, { path: context.pmPath }))).decoded).toEqual([ids[0]]);
+      // Once under each schema, to tell whether the row of the index still says what the file holds.
+      expect((await itemFilesUsedBy(() => runSchemaAddField("phase", { type: "string" }, { path: context.pmPath }))).decoded).toEqual([ids[0], ids[0]]);
 
       // A required field concerns every item, and so does a name every object inherits.
       await client.listAllComplete();
@@ -311,10 +312,11 @@ describe("item files a storage scan decodes", () => {
       const settings = await readSettings(context.pmPath);
       const folders = Object.fromEntries((await client.schemaList()).builtin.map(({ name, folder }) => [name, folder]));
       const scan = () => scanStorageIntegrity(context.pmPath, new Set(ids), folders, { schema: settings.schema });
-      expect(await itemFilesUsedBy(scan)).toMatchObject({ read: ids, decoded: [], result: { item_files_on_disk: 3, unreadable_item_files: [] } });
+      expect(await itemFilesUsedBy(scan)).toMatchObject({ read: ids, decoded: [], result: { item_files_on_disk: 3, item_files_decoded: 0, unreadable_item_files: [] } });
       await writeFile(itemOf(context, ids[1]!), "title: [unterminated\n");
       const damaged = await itemFilesUsedBy(scan);
       expect(damaged.decoded).toEqual(["?"]);
+      expect(damaged.result.item_files_decoded).toBe(1);
       expect(damaged.result.unreadable_item_files).toMatchObject([{ id: ids[1], path: `tasks/${ids[1]}.toon` }]);
       if (process.platform !== "win32" && process.getuid?.() !== 0) {
         // The index of another account says nothing about what this one may read.
@@ -322,6 +324,10 @@ describe("item files a storage scan decodes", () => {
         expect((await scan()).unreadable_item_files.map(({ id }) => id)).toEqual([ids[1], ids[2]].sort());
         await chmod(itemOf(context, ids[2]!), 0o644);
       }
+      // A type the listing did not know makes it another reading too, and the result says what that costs (pm-gh1975).
+      const others = await itemFilesUsedBy(() => scanStorageIntegrity(context.pmPath, new Set(ids), { ...folders, Visit: "visits" }, { schema: settings.schema }));
+      expect(others.decoded).toHaveLength(3);
+      expect(others.result).toMatchObject({ item_files_on_disk: 3, item_files_decoded: 3, unreadable_item_files: [{ id: ids[1] }] });
       // Without the schema the index belongs to another reading of the files, and an item no listing has is decoded.
       expect((await itemFilesUsedBy(() => scanStorageIntegrity(context.pmPath, new Set(ids), folders))).decoded).toHaveLength(3);
       expect((await itemFilesUsedBy(() => scanStorageIntegrity(context.pmPath, new Set(), folders, { schema: settings.schema }))).decoded).toHaveLength(3);

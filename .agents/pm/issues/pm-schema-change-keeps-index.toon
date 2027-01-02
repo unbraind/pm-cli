@@ -2,11 +2,13 @@ id: pm-schema-change-keeps-index
 title: "Every schema change makes the next listing decode every item again, also when it concerns no item"
 description: "The metadata index belongs to one schema, so after pm schema add-field the next listing decodes every item file and writes all caches again: 11 CPU seconds on this tracker with 3,695 items, against 1.7 for a listing with its index. Most schema changes concern no item: a new optional field that no file names reads every item as before, and the registration has just proven that (pm-gh1969). A package that registers its fields at its first use therefore still pays for one full listing afterwards, and a second registration before the next listing decodes every file too."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[3]: "area:schema","area:storage",performance
 created_at: "2027-01-01T22:14:35.812Z"
-updated_at: "2027-01-01T22:14:35.812Z"
+updated_at: "2027-01-02T11:32:57.043Z"
+closed_at: "2027-01-02T10:22:57.478Z"
+completed_at: "2027-01-02T10:22:57.478Z"
 author: "harness:claude-code"
 estimated_minutes: 240
 acceptance_criteria: "After a registration that decoded no item file the next listing decodes none either; a change that concerns an item, such as a required field or a field a file names, still decodes what it concerns; the index never serves a row that the new schema reads otherwise; a spec counts the decoded files"
@@ -15,8 +17,31 @@ risk: medium
 confidence: high
 severity: low
 repro_steps: "pm list --all --json twice, pm schema add-field trial --type string, then time pm list --all --json"
-expected_result: A listing after a schema change that concerns no item costs what it cost before
-actual_result: The whole index is built again
+resolution: "The registration compares how the files read under both schemas and keeps the rows of those that read alike. From 500 items on, where writers take the lock of the index, the index stays published; a smaller tracker keeps its rows. A row the new schema reads otherwise is dropped."
+expected_result: After a registration that concerns no item the next listing decodes no item file.
+actual_result: "The next listing decoded every item: 9.5 CPU seconds on 3,700 items, 1.1 with the change."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1969,discovered_from,"2027-01-01T22:14:35.812Z","harness:claude-code","cli:create:dep",detected
+comments[3]{created_at,author,text}:
+  "2027-01-02T08:44:48.539Z","harness:claude-code","Measured on a copy of this tracker with 3,700 items, CPU seconds: the listing after add-field 9.5 before and 1.1 now, the full listing 12.5 and 2.0, the registration itself 2.0 and 2.8. A row goes along only when it was read from exactly the bytes that were compared under both schemas. A randomized spec compares the index with the item files after registrations, writes and edits."
+  "2027-01-02T10:15:48.651Z","harness:claude-code","A published index is handed over only under its writer lock, which trackers from 500 items have. A smaller tracker keeps the rows, and its next listing looks at each file and decodes none. A write under the earlier schema now withdraws an index that was handed over while the write was running, and a withdrawn index is not published again. Overlapping real processes, one registration and two updates with 30 items: 24 wrong listings in 1,346 rounds before this rule, 0 in 699 after it; 0 in 114 rounds with 520 items. The spec fails when any of the three rules is taken out."
+  "2027-01-02T10:59:22.697Z","harness:claude-code","Second review, three points. Fixed: a program that changes a file in place and refreshes the index under the earlier schema withdraws it too, with a spec. Not taken: between the last look at the manifest and its replacement a writer could withdraw the index, and the registration would put it back. That needs a writer that began before any index existed and still runs after a listing, another write and the registration, and then hits that moment; no rule without a lock for every writer closes it."
+files[4]{path,scope}:
+  src/core/store/item-metadata-cache.ts,project
+  src/core/store/item-source-scan.ts,project
+  src/sdk/schema.ts,project
+  tests/unit/sdk/schema/schema-change-keeps-index.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/schema/schema-change-keeps-index.spec.ts,project,"harness:claude-code","2027-01-02T08:44:46.248Z",local_mutation,fix/author-gate-index-leftovers-schema-index
+docs[1]{path,scope}:
+  docs/COMMANDS.md,project
+close_reason: A registration of fields hands the index of the listings over to the new schema for every file both schemas read alike.
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-schema-change-keeps-index
+  gate_id: schema-change-keeps-index
+  negative_control: "On the previous commit the listing after a registration decodes every item, and without the row check the index serves a value the new schema reads otherwise"
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/schema/schema-change-keeps-index.spec.ts
+  hosted_checks[1]: Gates (coverage)
 body: ""

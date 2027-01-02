@@ -20,6 +20,7 @@ import { resolvePriority } from "../core/item/priority.js";
 import {resolvePmRoot } from "../core/store/paths.js";
 import { readSettings } from "../core/store/settings.js";
 import { CREATE_COMMANDER_REPEATABLE_OPTION_CONTRACTS } from "./cli-contracts.js";
+import { ownValue } from "../core/shared/primitives.js";
 
 const TEMPLATE_DIRECTORY_NAME = "templates";
 const TEMPLATE_FILE_EXTENSION = ".json";
@@ -301,7 +302,7 @@ export function parseStoredTemplateDocument(
 function builtinTemplateDocument(
   normalizedName: string,
 ): StoredCreateTemplateDocument | null {
-  const options = BUILTIN_TEMPLATES[normalizedName];
+  const options = ownValue(BUILTIN_TEMPLATES, normalizedName);
   if (!options) {
     return null;
   }

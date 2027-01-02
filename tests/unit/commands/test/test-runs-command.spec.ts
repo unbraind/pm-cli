@@ -517,6 +517,7 @@ describe("background test run lifecycle", () => {
         ...(await readBackgroundTestRunRecord(context.pmPath, started.run.id)),
         status: "failed",
         finished_at: "2000-01-01T00:00:01.000Z",
+        command_args: ["test", "pm-stale", "--author", "first-author", "--force"],
       };
       await writeJsonFile(getTestRunRecordPath(context.pmPath, started.run.id), terminal);
       const cliEntry = path.join(context.tempRoot, "background-entry.cjs");
@@ -526,8 +527,10 @@ describe("background test run lifecycle", () => {
         const resumed = await runTestRunsResume(started.run.id, { author: "resume-author", noExtensions: true }, {
           path: context.pmPath,
         });
-        const run = resumed.run as { id: string; attempt?: number; resumed_from?: string; resumed_by?: string };
+        const run = resumed.run as { id: string; attempt?: number; command_args?: string[]; resumed_from?: string; resumed_by?: string };
         expect(resumed.resumed_from).toBe(started.run.id);
+        // The results belong to whoever resumes the run.
+        expect(run.command_args).toEqual(["test", "pm-stale", "--force", "--author", "resume-author"]);
         expect(run.id).not.toBe(started.run.id);
         expect(run.attempt).toBe(2);
         expect(run.resumed_from).toBe(started.run.id);

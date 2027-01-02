@@ -317,6 +317,7 @@ export async function runTestRunsResume(
     runId,
     requestedBy,
     options.noExtensions === true,
+    options.author,
   );
   return {
     resumed_from: runId,

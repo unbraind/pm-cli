@@ -39,7 +39,7 @@ import {
   SETTINGS_DEFAULTS,
 } from "../core/shared/constants.js";
 import type { GlobalOptions } from "../core/shared/command-types.js";
-import { readAuthorEnvironment, resolveAuthor } from "../core/shared/author.js";
+import { readAuthorEnvironment, resolveAuthor, resolveAuthorIdentity } from "../core/shared/author.js";
 import { PmCliError } from "../core/shared/errors.js";
 import { renderReplayablePath, resolveGlobalPmRoot } from "../core/store/paths.js";
 import { resolveTelemetryEnvironmentPolicy } from "../core/telemetry/policy.js";
@@ -1081,7 +1081,10 @@ async function applyInitAgentGuidance(params: {
   });
   params.warnings.push(...agentGuidanceResult.warnings);
   if (agentGuidanceResult.settings_changed) {
-    await writeSettings(params.pmRoot, params.settings, undefined, initSettingsWriteOptions(params.pmRoot));
+    // A repeated call may note what it found. Where the tracker asks for an author, it does so only for a known one.
+    const { author_default: fallback, mutation_guard: guard } = params.settings;
+    if (guard.require_attributed_author && resolveAuthorIdentity(undefined, fallback).author.toLowerCase() === "unknown") params.warnings.push("agent_guidance:not_recorded:author_required");
+    else await writeSettings(params.pmRoot, params.settings, undefined, initSettingsWriteOptions(params.pmRoot));
   }
   return {
     ...agentGuidanceResult.summary,

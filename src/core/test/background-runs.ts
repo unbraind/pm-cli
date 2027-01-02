@@ -1404,8 +1404,15 @@ export async function resumeBackgroundTestRun(
   runId: string,
   requestedBy: string,
   noExtensions = false,
+  author?: string,
 ): Promise<BackgroundTestRunRecord> {
-  return runWithCacheWrites(() => resumeRecordedRun(pmRoot, runId, requestedBy, noExtensions));
+  return runWithCacheWrites(() => resumeRecordedRun(pmRoot, runId, requestedBy, noExtensions, author));
+}
+
+/** The command of a run as somebody else starts it again: its results belong to them, and not to the author of the first run. */
+function commandArgsFor(author: string | undefined, args: readonly string[]): string[] {
+  const own = args.filter((arg, index) => arg !== "--author" && args[index - 1] !== "--author");
+  return author === undefined ? own : [...own, "--author", author];
 }
 
 /** Start the recorded request of a run again. */
@@ -1414,6 +1421,7 @@ async function resumeRecordedRun(
   runId: string,
   requestedBy: string,
   noExtensions: boolean,
+  author: string | undefined,
 ): Promise<BackgroundTestRunRecord> {
   const loaded = await readBackgroundTestRunRecord(pmRoot, runId);
   if (!loaded) {
@@ -1433,7 +1441,7 @@ async function resumeRecordedRun(
     pmRoot: refreshed.pm_root,
     globalPmRoot: refreshed.global_pm_root,
     kind: refreshed.kind,
-    commandArgs: refreshed.command_args,
+    commandArgs: commandArgsFor(author, refreshed.command_args),
     requestedBy,
     targetId: refreshed.target_id,
     statusFilter: refreshed.status_filter,

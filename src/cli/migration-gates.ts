@@ -19,7 +19,6 @@ import {
   toNonEmptyStringOrUndefined,
   printError,
   evaluateMutationGuard,
-  isMutationAction,
   resolveAuthor,
   locateItem,
   readLocatedItem,
@@ -31,7 +30,7 @@ import {
   settleRequestedStatus,
 } from "../sdk/runtime-primitives.js";
 import { readHandlerOptions } from "../sdk/cli-contracts/command-invocation.js";
-import { resolveCommandWriteTargets } from "../sdk/cli-contracts/command-write-contracts.js";
+import { resolveCommandWriteTargets, resolveRecordChange } from "../sdk/cli-contracts/command-write-contracts.js";
 import { resolveSchemaAction } from "./schema-registration-helpers.js";
 import { emitPreflightWarning, resolvePreflightJsonMode } from "./preflight-warnings.js";
 import { isInProgressWorkStatus } from "../sdk/start-task-status.js";
@@ -148,41 +147,6 @@ const FORCEABLE_MUTATING_COMMANDS = new Set([
 ]);
 const TEXT_APPEND_COMMANDS = new Set(["comments", "notes", "learnings"]);
 const LIST_MUTATION_COMMANDS = new Set(["files", "docs", "test"]);
-const POSITIONAL_MUTATION_VERBS = new Set([
-  "activate",
-  "add",
-  "add-field",
-  "add-status",
-  "add-type",
-  "apply",
-  "compact",
-  "create",
-  "deactivate",
-  "delete",
-  "disable",
-  "edit",
-  "enable",
-  "import",
-  "infer",
-  "install",
-  "materialize",
-  "migrate",
-  "redact",
-  "remove",
-  "remove-field",
-  "remove-status",
-  "remove-type",
-  "remap-status",
-  "rename-field",
-  "rename-type",
-  "repair",
-  "run",
-  "save",
-  "set",
-  "unset",
-  "update",
-  "upgrade",
-]);
 
 /** Implements decide write gate for the public runtime surface of this module. */
 export function decideWriteGate(
@@ -231,49 +195,60 @@ function decideRefusableWrite(commandPath: string, operands: string[], options: 
   return { isMutation, forceCapable: true, forceRequested: options.force === true };
 }
 
-function isMutationInvocation(
-  commandPath: string,
-  commandArgs: string[],
-  options: Record<string, unknown>,
-): boolean {
-  if (decideRefusableWrite(commandPath, commandArgs, options).isMutation) {
-    return true;
-  }
-  const normalizedCommand = commandPath.trim().toLowerCase();
-  // That decision is complete for these: what is left are ids and text, which can read like a verb.
-  if (ARTIFACT_COMMANDS.has(normalizedCommand)) {
-    return false;
-  }
-  if (!isMutationAction(normalizedCommand)) {
-    return false;
-  }
-  if (
-    [
-      "close-many",
-      "close-task",
-      "copy",
-      "delete",
-      "discover",
-      "focus",
-      "pause-task",
-      "start-task",
-      "update-many",
-    ].includes(normalizedCommand)
-  ) {
-    return true;
-  }
-  return commandArgs.some((argument) =>
-    POSITIONAL_MUTATION_VERBS.has(argument.trim().toLowerCase()),
-  );
+/** What a call changes that its tracker may ask an author for. */
+interface AuthoredChange {
+  /** The tracker, which a call of `init` can name itself. */
+  pmRoot: string;
+  /** What changes there. Results of tests count only where the tracker records them. */
+  change: "records" | "test-results";
 }
 
-/** Whether a schema call writes, by the contract of its subcommand. Its operands are names, and a field or a policy can be named like a verb. */
-async function writesSchema(operands: string[], options: Record<string, unknown>): Promise<boolean> {
+/**
+ * The options that make a repeated `init` change the settings or the schema of a tracker that exists. Without one of
+ * them a call can be repeated as it is.
+ */
+function changesExistingTracker(options: Record<string, unknown>): boolean {
+  const guidance = toNonEmptyStringOrUndefined(options.agentGuidance)?.toLowerCase();
+  return options.force === true || options.withPackages === true || options.typePreset !== undefined || guidance === "add" || guidance === "skip";
+}
+
+/**
+ * Find what a call changes, by the write contract of its command; undefined for a read, a preview, an action the
+ * command does not know and the files pm rebuilds. Nothing is known about a command of an extension.
+ */
+async function findAuthoredChange(operation: string, operands: string[], options: Record<string, unknown>, selected: { path?: string; pmRoot: string }): Promise<AuthoredChange | undefined> {
+  if (operation === "init") {
+    if (!changesExistingTracker(options)) return undefined;
+    const { resolveInitInvocation } = await import("../sdk/environment/init-target.js");
+    return { pmRoot: resolveInitInvocation(process.cwd(), { path: selected.path }, operands[0], toNonEmptyStringOrUndefined(options.workspace)).pmRoot, change: "records" };
+  }
+  const change = await readRecordChange(operation, operands, options);
+  return change && { pmRoot: selected.pmRoot, change };
+}
+
+/** What a call changes, with its operands read as the command reads them. */
+async function readRecordChange(operation: string, operands: string[], options: Record<string, unknown>): Promise<AuthoredChange["change"] | undefined> {
+  if (ARTIFACT_COMMANDS.has(operation)) return decideRefusableWrite(operation, operands, options).isMutation ? "records" : undefined;
+  const words = operation === "schema" ? await readSchemaAction(operands) : operands;
+  return words && resolveRecordChange({ operation, operands: words, options: readHandlerOptions(operation, options) });
+}
+
+/** The action of a schema call; undefined for a word it does not know, which the command itself corrects. Its operands are names, and a field or a policy can be named like a verb. */
+async function readSchemaAction(operands: string[]): Promise<string[] | undefined> {
   const { SCHEMA_SUBCOMMANDS } = await import("../sdk/schema.js");
   const { action } = resolveSchemaAction(operands[0], operands[1], SCHEMA_SUBCOMMANDS);
-  // The command itself says what is wrong with a word it does not know.
-  if (action.length > 0 && !SCHEMA_SUBCOMMANDS.some((known) => known === action)) return false;
-  return writesByContract("schema", [action], options);
+  return action.length > 0 && !SCHEMA_SUBCOMMANDS.some((known) => known === action) ? undefined : [action];
+}
+
+/** The author a call names. An observation of `stats` names its own inside the document, and is recorded with exactly that one. */
+function readNamedAuthor(operation: string, options: Record<string, unknown>, author: string | undefined): string | undefined {
+  if (operation !== "stats" || typeof options.analytics !== "string") return author;
+  try {
+    const { author: observer } = JSON.parse(options.analytics) as { author?: unknown };
+    return typeof observer === "string" ? observer : author;
+  } catch {
+    return author;
+  }
 }
 
 /** Convert incomplete schema-evolution CLI invocations into typed usage errors. */
@@ -381,18 +356,23 @@ export async function enforceMutationGuardPreflight(
   commandPath: string,
   commandArgs: string[],
   options: Record<string, unknown>,
-  global: { author?: string; force?: boolean; json?: boolean },
-  pmRoot: string,
+  global: { author?: string; force?: boolean; json?: boolean; path?: string },
+  selectedRoot: string,
 ): Promise<void> {
   enforceSchemaMigrationInput(commandPath, commandArgs, options);
-  const isMutation = commandPath.trim().toLowerCase() === "schema" ? await writesSchema(commandArgs, options) : isMutationInvocation(commandPath, commandArgs, options);
-  if (!isMutation) {
+  const operation = commandPath.trim().toLowerCase();
+  const authored = await findAuthoredChange(operation, commandArgs, options, { path: global.path, pmRoot: selectedRoot });
+  if (authored === undefined) {
     return;
   }
+  const { change, pmRoot } = authored;
   if (!(await pathExists(getSettingsPath(pmRoot)))) {
     return;
   }
   const settings = await readSettingsWithMetadata(pmRoot);
+  if (change === "test-results" && !settings.settings.testing.record_results_to_items) {
+    return;
+  }
   if (!resolvePreflightJsonMode(global.json === true)) {
     // An advisory refuses nothing: update refuses what cannot be read or settled, once it has read every input.
     await warnForUnclaimedInProgressUpdate(
@@ -404,7 +384,7 @@ export async function enforceMutationGuardPreflight(
     ).catch(() => undefined);
   }
   const result = evaluateMutationGuard({
-    author: resolveAuthor(global.author, settings.settings.author_default),
+    author: resolveAuthor(readNamedAuthor(operation, options, global.author), settings.settings.author_default),
     payload: { command: commandPath, args: commandArgs, options },
     settings: settings.settings.mutation_guard,
     force: global.force === true || options.force === true,
@@ -452,7 +432,8 @@ export async function enforceItemFormatWriteGateAndPreflightMigration(
   decision: PreflightRuntimeDecision,
 ): Promise<void> {
   const writeGate = decideWriteGate(commandPath, options);
-  if (!writeGate.isMutation) {
+  // A preview changes nothing, so it does not settle the format of the tracker either.
+  if (!writeGate.isMutation || (options.dryRun === true && !writesByContract(commandPath, [], options))) {
     return;
   }
   if (

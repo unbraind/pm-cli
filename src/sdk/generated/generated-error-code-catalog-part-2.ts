@@ -1354,6 +1354,11 @@ export const PM_ERROR_CODE_CATALOG_PART_2: PmErrorCodeCatalogRow[] = [
     sources: ["core/diagnostics/remediation.ts"],
   },
   {
+    code: "validate_schema_field_shared_option",
+    exit_code: 1,
+    sources: ["core/diagnostics/remediation.ts"],
+  },
+  {
     code: "validate_storage_duplicate_item_ids",
     exit_code: 1,
     stable: true,

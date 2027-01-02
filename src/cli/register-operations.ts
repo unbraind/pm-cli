@@ -352,8 +352,9 @@ async function runTestAllAction(
     const result = await runStartBackgroundRun(
       {
         kind: "test-all",
-        commandArgs: buildBackgroundTestAllCommandArgs(options),
+        commandArgs: buildBackgroundTestAllCommandArgs({ ...options, author: globalOptions.author }),
         statusFilter: readOptionString(options, "status"),
+        author: globalOptions.author,
         noExtensions: globalOptions.noExtensions === true,
       },
       globalOptions,

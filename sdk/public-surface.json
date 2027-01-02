@@ -4106,6 +4106,15 @@
       ],
       "package_version": "2027.1.1",
       "reason": "Additive only: PmClient gains schemaAddFields and verifyItemHistories, PmClientOptions the optional cacheWrites, and SchemaResult the result of the new add-fields subcommand. No member or behaviour is removed."
+    },
+    {
+      "changes": [
+        "signature ./sdk:CommandWriteTarget",
+        "signature ./sdk:StorageIntegrityScanResult",
+        "signature ./sdk/governance:StorageIntegrityScanResult"
+      ],
+      "package_version": "2027.1.2",
+      "reason": "Additive only: the tracker target of CommandWriteTarget gains the optional member only, which says that a write changes no record, and StorageIntegrityScanResult gains the count item_files_decoded. Every other member stays as it is."
     }
   ],
   "entrypoints": {
@@ -7032,7 +7041,7 @@
           "classification": "advanced_export",
           "kind": "type",
           "name": "CommandWriteTarget",
-          "signature": "export type CommandWriteTarget = { kind: \"tracker\"; } | { kind: \"init\"; operand?: string; workspace?: string; mergeFence: boolean; workspaceFiles: boolean; } | { kind: \"checkout\"; } | { kind: \"merge-fence\"; } | { kind: \"repository\"; } | { kind: \"merge-receipt\"; itemPath: string; } | { kind: \"path\"; path: string; };"
+          "signature": "export type CommandWriteTarget = { kind: \"tracker\"; only?: \"derived-files\" | \"test-results\" | \"unknown-action\"; } | { kind: \"init\"; operand?: string; workspace?: string; mergeFence: boolean; workspaceFiles: boolean; } | { kind: \"checkout\"; } | { kind: \"merge-fence\"; } | { kind: \"repository\"; } | { kind: \"merge-receipt\"; itemPath: string; } | { kind: \"path\"; path: string; };"
         },
         {
           "classification": "supported",
@@ -14911,6 +14920,12 @@
           "kind": "interface",
           "name": "OwnershipConflictGuidance",
           "signature": "export interface OwnershipConflictGuidance { required: string; examples: string[]; nextSteps: string[]; }"
+        },
+        {
+          "classification": "advanced_export",
+          "kind": "function",
+          "name": "ownValue",
+          "signature": "<Value>(table: Readonly<Record<string, Value>>, word: string) => Value | undefined | calls: <Value>(table: Readonly<Record<string, Value>>, word: string) => Value | undefined"
         },
         {
           "classification": "contract_data",
@@ -23946,7 +23961,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "StorageIntegrityScanResult",
-          "signature": "export interface StorageIntegrityScanResult { item_files_on_disk: number; item_ids_on_disk: number; parsed_items: number; unreadable_item_files: UnreadableItemFileRow[]; unreadable_item_folders: string[]; unregistered_type_folders: UnregisteredItemFolder[]; duplicate_item_ids: DuplicateItemIdRow[]; history_streams_scanned: number; history_conflict_marker_streams: HistoryStreamIntegrityRow[]; history_unparseable_streams: HistoryStreamIntegrityRow[]; resurrected_items: ResurrectedItemRow[]; history_repair_reconciliations: number; config_files_scanned: number; unparseable_config_files: UnparseableConfigRow[]; }"
+          "signature": "export interface StorageIntegrityScanResult { item_files_on_disk: number; item_ids_on_disk: number; item_files_decoded: number; parsed_items: number; unreadable_item_files: UnreadableItemFileRow[]; unreadable_item_folders: string[]; unregistered_type_folders: UnregisteredItemFolder[]; duplicate_item_ids: DuplicateItemIdRow[]; history_streams_scanned: number; history_conflict_marker_streams: HistoryStreamIntegrityRow[]; history_unparseable_streams: HistoryStreamIntegrityRow[]; resurrected_items: ResurrectedItemRow[]; history_repair_reconciliations: number; config_files_scanned: number; unparseable_config_files: UnparseableConfigRow[]; }"
         },
         {
           "classification": "advanced_export",
@@ -33990,7 +34005,7 @@
           "classification": "supported",
           "kind": "interface",
           "name": "StorageIntegrityScanResult",
-          "signature": "export interface StorageIntegrityScanResult { item_files_on_disk: number; item_ids_on_disk: number; parsed_items: number; unreadable_item_files: UnreadableItemFileRow[]; unreadable_item_folders: string[]; unregistered_type_folders: UnregisteredItemFolder[]; duplicate_item_ids: DuplicateItemIdRow[]; history_streams_scanned: number; history_conflict_marker_streams: HistoryStreamIntegrityRow[]; history_unparseable_streams: HistoryStreamIntegrityRow[]; resurrected_items: ResurrectedItemRow[]; history_repair_reconciliations: number; config_files_scanned: number; unparseable_config_files: UnparseableConfigRow[]; }"
+          "signature": "export interface StorageIntegrityScanResult { item_files_on_disk: number; item_ids_on_disk: number; item_files_decoded: number; parsed_items: number; unreadable_item_files: UnreadableItemFileRow[]; unreadable_item_folders: string[]; unregistered_type_folders: UnregisteredItemFolder[]; duplicate_item_ids: DuplicateItemIdRow[]; history_streams_scanned: number; history_conflict_marker_streams: HistoryStreamIntegrityRow[]; history_unparseable_streams: HistoryStreamIntegrityRow[]; resurrected_items: ResurrectedItemRow[]; history_repair_reconciliations: number; config_files_scanned: number; unparseable_config_files: UnparseableConfigRow[]; }"
         },
         {
           "classification": "supported",
@@ -43418,6 +43433,7 @@
     "validate_metadata_missing_sprint",
     "validate_resolution_missing_fields",
     "validate_schema_field_option_collision",
+    "validate_schema_field_shared_option",
     "validate_storage_duplicate_item_ids",
     "validate_storage_history_conflict_markers",
     "validate_storage_resurrected_items",
@@ -43464,7 +43480,7 @@
       "referenced_types": 0
     },
     "./sdk": {
-      "checked_functions": 1417,
+      "checked_functions": 1418,
       "checked_values": 416,
       "exempt_test_seams": 15,
       "referenced_types": 1102

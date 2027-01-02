@@ -1,0 +1,39 @@
+id: pm-gh1975
+title: "SDK: a storage scan with other types than the listing decodes every item file again and does not say so"
+description: "GH-1975. scanStorageIntegrity skips item files the index has read from the same bytes, but only for the types, schema and extension fields of the listing. A caller that leaves out the types of installed packages gets the right findings and decodes every file, 6 of 13 CPU seconds with 3,700 items in pm-brief. Neither the result nor the documentation says so."
+type: Issue
+status: closed
+priority: 3
+tags[4]: "area:storage","gh:1975",performance,sdk
+created_at: "2027-01-02T10:33:22.158Z"
+updated_at: "2027-01-02T11:32:58.546Z"
+closed_at: "2027-01-02T11:23:34.710Z"
+completed_at: "2027-01-02T11:23:34.710Z"
+author: "harness:claude-code"
+estimated_minutes: 45
+acceptance_criteria: "The result of scanStorageIntegrity counts the item files it decoded; the count is 0 right after a listing with the same types, schema and fields, and the number of files with other types; the documentation of the function names the calls that give the values of the listing"
+parent: pm-9rxu
+risk: low
+confidence: high
+severity: low
+repro_steps: "List a tracker with an installed package that registers a type, then call scanStorageIntegrity with resolveItemTypeRegistry(settings).type_to_folder"
+resolution: "item_files_decoded is 0 right after a listing with the same types, schema and extension fields, and the number of files with other ones."
+expected_result: A caller sees that its types are not those of the listing.
+actual_result: "Every file was decoded again, and neither the result nor the documentation said so."
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-gh1969,related,"2027-01-02T10:33:22.158Z","harness:claude-code","cli:create:dep",detected
+files[2]{path,scope}:
+  src/sdk/governance/storage-integrity.ts,project
+  tests/unit/sdk/schema/add-fields.spec.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/sdk/schema/add-fields.spec.ts tests/unit/sdk/storage-integrity.spec.ts,project,"harness:claude-code","2027-01-02T10:33:34.437Z",local_mutation,fix/author-gate-index-leftovers-schema-index
+close_reason: "The result of scanStorageIntegrity counts the item files it decoded itself, and its documentation names the calls that give the values of the listing."
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1975
+  gate_id: storage-scan-decoded-count
+  negative_control: On release 2027.1.2 the result of a scan with other types than the listing has no item_files_decoded
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/sdk/schema/add-fields.spec.ts
+  hosted_checks[1]: Gates (coverage)
+body: ""

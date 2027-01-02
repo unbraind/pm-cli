@@ -20,6 +20,7 @@ import { EXIT_CODE } from "../../core/shared/constants.js";
 import type { GlobalOptions } from "../../core/shared/command-types.js";
 import { PmCliError } from "../../core/shared/errors.js";
 import { nowIso } from "../../core/shared/time.js";
+import { findIndexBuildFiles, isRedirectedRuntimeDirectory } from "../../core/store/index-build-leftovers.js";
 import {resolvePmRoot } from "../../core/store/paths.js";
 import { readSettings } from "../../core/store/settings.js";
 
@@ -267,22 +268,32 @@ async function removePathTargets(
   if (runtimeRedirected) {
     warnings.push("redirected_runtime_directory:runtime");
   } else if (scopes.includes("runtime")) {
-    const snapshotTempResult = await sweepWorkspaceSnapshotTemps(pmRoot, dryRun);
-    removed.push(...snapshotTempResult.removed);
-    retained.push(...snapshotTempResult.retained);
-    warnings.push(...snapshotTempResult.warnings);
+    for (const sweep of [sweepIndexBuilds, sweepWorkspaceSnapshotTemps]) {
+      const result = await sweep(pmRoot, dryRun);
+      removed.push(...result.removed);
+      retained.push(...result.retained);
+      warnings.push(...result.warnings);
+    }
   }
   return { removed, retained, warnings };
 }
 
-/** Whether runtime/ exists but is not a real directory (a symbolic link, junction or file). */
-async function isRedirectedRuntimeDirectory(pmRoot: string): Promise<boolean> {
-  try {
-    return !(await fs.lstat(path.join(pmRoot, "runtime"))).isDirectory();
-  } catch (error: unknown) {
-    if (isFileMissingError(error)) return false;
-    throw error;
+/** Remove the temporary databases of index builds whose process was stopped, and keep those of a build that runs. */
+async function sweepIndexBuilds(
+  pmRoot: string,
+  dryRun: boolean,
+): Promise<{ removed: string[]; retained: string[]; warnings: string[] }> {
+  const { abandoned, active } = await findIndexBuildFiles(pmRoot);
+  const removed: string[] = [];
+  const retained = active.map((name) => `runtime/${name}`);
+  const warnings: string[] = [];
+  for (const name of abandoned) {
+    const target: GcTarget = { scope: "runtime", relativePath: `runtime/${name}`, kind: "file" };
+    const result = await removeCacheFile(pmRoot, target, dryRun);
+    (result.removed ? removed : retained).push(target.relativePath);
+    warnings.push(...result.warnings);
   }
+  return { removed, retained, warnings };
 }
 
 async function sweepWorkspaceSnapshotTemps(

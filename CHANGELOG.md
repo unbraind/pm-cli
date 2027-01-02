@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- SDK: a storage scan with other types than the listing decodes every item file again and does not say so ([pm-gh1975](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1975.toon))
+- A typed word such as constructor ends with an unhandled error instead of the refusal for an unknown word ([pm-inherited-name-as-command](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-inherited-name-as-command.toon))
+- Every schema change makes the next listing decode every item again, also when it concerns no item ([pm-schema-change-keeps-index](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-schema-change-keeps-index.toon))
+- A process stopped while it builds the metadata query index leaves its temporary database in runtime, and nothing removes it ([pm-query-index-build-leftovers](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-query-index-build-leftovers.toon))
+- Two custom fields whose keys differ only in punctuation share one option, so a single flag changes both ([pm-custom-fields-one-option](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-custom-fields-one-option.toon))
+- Plan steps, history maintenance and recorded test runs pass without the author the tracker asks for ([pm-author-gate-other-commands](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-author-gate-other-commands.toon))
 - A comment given as plain text is stored without the attributed author the tracker asks for ([pm-author-gate-positional-text](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-author-gate-positional-text.toon))
 
 ### Security

@@ -7,6 +7,7 @@ import { throwFirstItemRevisionConflict } from "../lifecycle/item-revision.js";
 import { assertInitializedTracker } from "../environment/tracker-preflight.js";
 import { applyClosureTimestampFix, scanClosureTimestamps } from "./closure-timestamps.js";
 import { scanFieldOptionCollisions } from "../schema/field-option-collisions.js";
+import { scanSharedFieldOptions } from "../schema/shared-field-options.js";
 import { scanFieldDefinitionLosses } from "../schema/field-definition-losses.js";
 import { scanSchemaFileEntryLosses } from "../schema/schema-file-entry-losses.js";
 import { readWorkflowCompletenessCheck } from "./workflow-completeness.js";
@@ -37,7 +38,7 @@ import {
 } from "../../core/shared/constants.js";
 import type { GlobalOptions } from "../../core/shared/command-types.js";
 import { PmCliError } from "../../core/shared/errors.js";
-import { toNonEmptyStringOrUndefined } from "../../core/shared/primitives.js";
+import { toNonEmptyStringOrUndefined, ownValue } from "../../core/shared/primitives.js";
 import { nowIso } from "../../core/shared/time.js";
 import {
   CURRENT_ITEM_FORMAT_VERSION,
@@ -713,7 +714,7 @@ function normalizeMetadataRequiredFieldsFromSettings(
     ),
   ];
   return normalized
-    .map((value) => METADATA_REQUIRED_FIELD_ALIASES[value])
+    .map((value) => ownValue(METADATA_REQUIRED_FIELD_ALIASES, value))
     .filter(
       (value): value is ValidateMetadataRequiredField => value !== undefined,
     )
@@ -3304,6 +3305,7 @@ async function appendSchemaDefinitionScans(
 ): Promise<void> {
   const scans = [
     scanFieldOptionCollisions(schema, limit),
+    scanSharedFieldOptions(schema, limit),
     await scanFieldDefinitionLosses(pmRoot, schema, limit),
     await scanSchemaFileEntryLosses(pmRoot, schema, limit),
   ];

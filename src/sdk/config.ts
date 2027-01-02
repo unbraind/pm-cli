@@ -64,6 +64,7 @@ import type {
   ValidateMetadataRequiredField,
 } from "../types/index.js";
 import { CONTEXT_DEPTH_VALUES } from "../types/index.js";
+import { ownValue } from "../core/shared/primitives.js";
 
 const CONFIG_SCOPE_VALUES = ["project", "global"] as const;
 type ConfigScope = (typeof CONFIG_SCOPE_VALUES)[number];
@@ -878,9 +879,7 @@ function normalizeMetadataRequiredFields(
   const lowered = normalized.map((value) =>
     value.toLowerCase().replaceAll("-", "_"),
   );
-  const unsupported = lowered.filter(
-    (value) => METADATA_REQUIRED_FIELD_ALIAS_MAP[value] === undefined,
-  );
+  const unsupported = lowered.filter((value) => ownValue(METADATA_REQUIRED_FIELD_ALIAS_MAP, value) === undefined);
   if (unsupported.length > 0) {
     throw new PmCliError(
       `Config set metadata-required-fields received unsupported values: ${unsupported.join(", ")}. ` +

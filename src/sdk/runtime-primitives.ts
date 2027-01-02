@@ -413,6 +413,7 @@ export { isPureSnakeCaseAlias } from "../core/shared/option-alias-visibility.js"
 export {
   asRecordClone,
   asRecordOrNull,
+  ownValue,
   toErrorMessage,
   toNonEmptyStringOrUndefined,
 } from "../core/shared/primitives.js";

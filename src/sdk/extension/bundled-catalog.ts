@@ -12,6 +12,7 @@ import {
 } from "../../core/packages/manifest.js";
 import { resolvePmPackageRootFromModule } from "../../core/packages/root.js";
 import { pathExists } from "../../core/fs/fs-utils.js";
+import { ownValue } from "../../core/shared/primitives.js";
 import type { GlobalOptions } from "../../core/shared/command-types.js";
 import { parseListingFields } from "./listing-fields.js";
 import { resolveExtensionRoots } from "../../core/extensions/loader.js";
@@ -67,7 +68,7 @@ export async function resolveBundledExtensionAliasSource(
     return packageRoot;
   }
 
-  const alias = LEGACY_BUNDLED_PACKAGE_ALIASES[normalized];
+  const alias = ownValue(LEGACY_BUNDLED_PACKAGE_ALIASES, normalized);
   /* c8 ignore start -- known aliases resolve through package manifests in normal runtime */
   if (!alias) {
     return null;

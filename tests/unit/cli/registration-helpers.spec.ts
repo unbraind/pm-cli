@@ -315,6 +315,7 @@ describe("registration helpers", () => {
         requireAssertionsForPm: true,
         checkContext: true,
         autoPmContext: true,
+        author: "agent",
       }),
     ).toEqual([
       "test-all",
@@ -346,6 +347,8 @@ describe("registration helpers", () => {
       "--require-assertions-for-pm",
       "--check-context",
       "--auto-pm-context",
+      "--author",
+      "agent",
     ]);
   });
 

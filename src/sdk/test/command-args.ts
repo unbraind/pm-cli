@@ -134,5 +134,7 @@ export function buildBackgroundTestAllCommandArgs(
   pushOptionalValueFlag(args, "--limit", options.limit);
   pushOptionalValueFlag(args, "--offset", options.offset);
   pushSharedBackgroundTestCommandArgs(args, options);
+  // The run records its results as the author who asked for it, and the worker knows no other way to that name.
+  pushOptionalValueFlag(args, "--author", options.author);
   return args;
 }

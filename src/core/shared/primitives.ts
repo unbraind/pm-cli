@@ -169,3 +169,11 @@ export function bindToReceiver<T extends (...args: never[]) => unknown>(method: 
 export function bindOptionalToReceiver<T extends (...args: never[]) => unknown>(method: T | null | undefined, receiver: unknown): T | undefined {
   return method === undefined || method === null ? undefined : bindToReceiver(method, receiver);
 }
+
+/**
+ * The value a table has itself under a word a caller wrote. Every object inherits members such as `constructor` and
+ * `__proto__`, and a lookup by index takes them for entries (pm-inherited-name-as-command).
+ */
+export function ownValue<Value>(table: Readonly<Record<string, Value>>, word: string): Value | undefined {
+  return Object.hasOwn(table, word) ? table[word] : undefined;
+}

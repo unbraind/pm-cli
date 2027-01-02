@@ -13,6 +13,7 @@ import {
   TYPE_TO_FOLDER,
 } from "../shared/constants.js";
 import { PmCliError } from "../shared/errors.js";
+import { ownValue } from "../shared/primitives.js";
 import { isFileAbsentError } from "../fs/fs-utils.js";
 import { toDefaultFolder } from "../item/type-registry.js";
 import type { ItemFormat, ItemType } from "../../types/index.js";
@@ -366,7 +367,7 @@ export function getTypeDirPath(
   type: ItemType,
   typeToFolder: Record<string, string> = TYPE_TO_FOLDER,
 ): string {
-  const folder = typeToFolder[type] ?? toDefaultFolder(type);
+  const folder = ownValue(typeToFolder, type) ?? toDefaultFolder(type);
   return path.join(pmRoot, folder);
 }
 

@@ -974,7 +974,7 @@ export function attachContextIntentReceipt<
 ): Result & { context_intent?: PmContextIntentReceipt } {
   if (typeof options.for !== "string") return result;
   const normalizedCommand = command.startsWith("list-") ? "list" : command;
-  if (!(normalizedCommand in CONTEXT_INTENT_DEFAULT_APPLIERS)) return result;
+  if (!Object.hasOwn(CONTEXT_INTENT_DEFAULT_APPLIERS, normalizedCommand)) return result;
   const builtInCommand = normalizedCommand as BuiltInContextIntentCommand;
   const contract = resolveContextIntentContract(builtInCommand, options.for)!;
   const canonicalBudget = canonicalIntentOutputBudget(options);
