@@ -287,6 +287,12 @@ describe("verification of many item histories", () => {
       setTimeout(() => void writeFile(plainMoved, text.replaceAll(id, "legacy")).then(() => rename(plainMoved, plain)).then(missing), 120);
       expect(codesOf(await verifyingMissing)).toEqual(["legacy:history_missing"]);
       await rm(plain);
+      // Two files of one id are a finding whoever is at work on the item whose id only differs by the prefix.
+      for (const file of [plain, plainMoved]) await writeFile(file, text.replaceAll(id, "legacy"));
+      const namesake = await acquireLock(context.pmPath, "pm-legacy", 60, "writer", false, false, 0);
+      expect(codesOf(await verifyItemHistories(context.pmPath, { ids: ["legacy"] }))).toEqual(["legacy:item_unreadable"]);
+      await namesake();
+      for (const file of [plain, plainMoved]) await rm(file);
       // Twice for good is an item nobody can tell apart, and the other one keeps its verdict.
       await writeFile(moved, text);
       expect(await verify()).toMatchObject({ ok: false, checked: 1, findings: [{ id, code: "item_unreadable" }] });
@@ -349,6 +355,12 @@ describe("verification of many item histories", () => {
       await writeFile(itemOf(context, id), "title: [unterminated\n");
       expect(await verifyWhen(() => rename(moved, itemOf(context, id)))).toMatchObject({ ok: true, checked: 2, findings: [] });
       await rename(itemOf(context, id), moved);
+      // The same file with the same record in another format: nothing but the lock tells that the damaged one is about to go.
+      await writeFile(itemOf(context, id), "title: [unterminated\n");
+      const replacing = await acquireLock(context.pmPath, id, 60, "writer", false, false, 0);
+      const verifyingReplaced = verifyItemHistories(context.pmPath);
+      setTimeout(() => void rm(itemOf(context, id)).then(replacing), 400);
+      expect(await verifyingReplaced).toMatchObject({ ok: true, checked: 2, findings: [] });
       // A restore stores the readable file, removes the damaged one, and records it at the end.
       await writeFile(itemOf(context, id), "title: [unterminated\n");
       const history = await readFile(streamOf(context, id), "utf8");
@@ -384,6 +396,14 @@ describe("verification of many item histories", () => {
       setTimeout(() => void writeFile(itemOf(context, id), item).then(() => writeFile(streamOf(context, id), history)).then(release), 120);
       expect(await verifying).toMatchObject({ ok: true, checked: 1, findings: [] });
 
+      // The environment decides how long a lock is waited for, for who looks as for who takes it.
+      const late = await acquireLock(context.pmPath, id, 60, "writer", false, false, 0);
+      vi.stubEnv("PM_LOCK_WAIT_MS", "5000");
+      const patient = readBetweenWrites({ pmRoot: context.pmPath, lockId: id, files: [], waitMs: 10 }, async () => "read");
+      setTimeout(() => void late(), 120);
+      await expect(patient).resolves.toBe("read");
+      vi.unstubAllEnvs();
+
       const state = { pmRoot: context.pmPath, lockId: id, files: [streamOf(context, id), itemOf(context, id)], waitMs: 5_000 };
       const held = await acquireLock(context.pmPath, id, 60, "writer", false, false, 0);
       const lockText = await readFile(path.join(context.pmPath, "locks", `${id}.lock`), "utf8");
@@ -399,6 +419,12 @@ describe("verification of many item histories", () => {
       const making = await acquireLock(context.pmPath, "absent", 60, "writer", false, false, 0);
       const absent = await verifyItemHistories(context.pmPath, { ids: ["absent"] });
       expect(absent.findings).toMatchObject([{ id: "pm-absent", code: "item_busy", errors: [expect.stringContaining("absent or pm-absent was being written")] }]);
+      for (const ids of [["absent", "pm-absent"], ["pm-absent", "absent"]]) expect(codesOf(await verifyItemHistories(context.pmPath, { ids })), ids.join()).toEqual(["pm-absent:item_busy"]);
+      // A second file of an item is no finding of its own while a writer is at work on it.
+      const copyOf = path.join(context.pmPath, "issues", `${id}.toon`);
+      await writeFile(copyOf, "title: [unterminated\n");
+      expect((await verifyItemHistories(context.pmPath)).findings).toContainEqual(expect.objectContaining({ id, path: `issues/${id}.toon`, code: "item_busy" }));
+      await rm(copyOf);
       await making();
       await writeFile(itemOf(context, id), item);
       expect(await verifyItemHistories(context.pmPath, { ids: [other] })).toMatchObject({ ok: true });

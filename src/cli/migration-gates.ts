@@ -240,7 +240,9 @@ function isMutationInvocation(
   ) {
     return true;
   }
-  return commandArgs.some((argument) =>
+  // The operands of a schema subcommand are names, and a field can be named like a verb.
+  const verbs = normalizedCommand === "schema" ? commandArgs.slice(0, 1) : commandArgs;
+  return verbs.some((argument) =>
     POSITIONAL_MUTATION_VERBS.has(argument.trim().toLowerCase()),
   );
 }

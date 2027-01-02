@@ -1,13 +1,9 @@
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  collectMandatoryMigrationBlockers,
-  decideWriteGate,
-  enforceMandatoryMigrationWriteGate,
-  enforceSchemaMigrationInput,
-  resolveMigrationId,
-  resolveNormalizedMigrationStatus,
-} from "../../../src/cli/migration-gates.js";
+import { collectMandatoryMigrationBlockers, decideWriteGate, enforceMandatoryMigrationWriteGate, enforceSchemaMigrationInput, resolveMigrationId, resolveNormalizedMigrationStatus, enforceMutationGuardPreflight } from "../../../src/cli/migration-gates.js";
 import { PmCliError } from "../../../src/core/shared/errors.js";
+import { readFile, writeFile } from "node:fs/promises";
+import { withTempPmPath } from "../../helpers/withTempPmPath.js";
 
 describe("enforceSchemaMigrationInput", () => {
   it("ignores unrelated commands and complete migration invocations", () => {
@@ -211,5 +207,18 @@ describe("enforceMandatoryMigrationWriteGate", () => {
     } catch (error) {
       expect((error as PmCliError).message).toContain("extension_migration_blocking:project:ext-a:m1:pending");
     }
+  });
+});
+
+describe("mutations that need an author", () => {
+  it("are told by the schema subcommand, not by the name of a field", async () => {
+    await withTempPmPath(async (context) => {
+      const settingsFile = path.join(context.pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(settingsFile, "utf8")) as { mutation_guard?: object };
+      await writeFile(settingsFile, JSON.stringify({ ...settings, mutation_guard: { ...settings.mutation_guard, require_attributed_author: true } }));
+      const guard = (...args: string[]): Promise<void> => enforceMutationGuardPreflight("schema", args, {}, { author: "unknown", json: true }, context.pmPath);
+      for (const field of ["add-fields", "add-field", "update"]) await expect(guard("show-field", field), field).resolves.toBeUndefined();
+      for (const subcommand of ["add-fields", "add-field"]) await expect(guard(subcommand, "team"), subcommand).rejects.toMatchObject({ context: { code: "mutation_author_required" } });
+    });
   });
 });

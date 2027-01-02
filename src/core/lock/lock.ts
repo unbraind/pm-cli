@@ -661,7 +661,7 @@ function parseNonNegativeIntegerWaitMs(
 }
 
 /** Resolves the effective bounded wait budget for a contended lock: the PM_LOCK_WAIT_MS environment override wins when it parses as a non-negative integer, then the caller-provided budget (settings `locks.wait_ms`), then 0 (fail-fast, the pre-wait behavior). */
-function resolveLockWaitMs(waitMs: number | undefined): number {
+export function resolveLockWaitMs(waitMs: number | undefined): number {
   const envRaw = process.env.PM_LOCK_WAIT_MS;
   const envParsed = parseNonNegativeIntegerWaitMs(envRaw);
   if (envParsed !== undefined) {

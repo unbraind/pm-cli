@@ -170,6 +170,14 @@ describe("registration of several fields", () => {
       await mkdir(other);
       await expect(runSchemaAddField("lost", {}, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "settings_unreadable" } });
       expect(await readFile(registry, "utf8")).toBe(before);
+      // Nor is one that is gone with the settings.
+      const waited = await acquireLock(context.pmPath, "schema-fields", 60, "writer", false, false, 0);
+      const orphan = expect(runSchemaAddField("orphan", {}, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "tracker_not_initialized" } });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      await rm(settingsFile);
+      await waited();
+      await orphan;
+      expect(await readFile(registry, "utf8")).toBe(before);
     });
     vi.unstubAllEnvs();
   }, 60_000);

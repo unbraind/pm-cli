@@ -148,6 +148,14 @@ describe("digests of unchanged history streams", () => {
     await withTempPmPath(async (context) => {
       await seed(context);
       await listMutationEvents({ pmRoot: context.pmPath });
+      // The stored file describes every history of the tracker, so it is larger than the selection alone would allow.
+      const stored = new Map(Object.entries((JSON.parse(await readFile(digestsOf(context), "utf8")) as { streams: Record<string, never> }).streams));
+      for (let index = STREAMS; index < 600; index += 1) {
+        await writeFile(streamOf(context, index), "");
+        stored.set(nameOf(index), stored.get(nameOf(0))!);
+      }
+      await writeFile(digestsOf(context), serializeStreamRecords({ ..._testOnly.DIGESTS_FORMAT, encode: (row) => row }, stored));
+      expect((await stat(digestsOf(context))).size).toBeGreaterThan(4096 + 64 * 1024);
       for (const [size, hashed] of [[64, 0], [63, 63]] as const) {
         startProcess();
         const selection = Array.from({ length: size }, (_, index) => nameOf(index));
@@ -194,7 +202,7 @@ describe("digests of unchanged history streams", () => {
       const known = await digests.read(nameOf(0));
       await appendFile(streamOf(context, 0), "\n");
       expect(await digests.read(nameOf(0))).not.toEqual(known);
-      for (let tracker = 0; tracker < 9; tracker += 1) await HistoryStreamDigests.open(path.join(context.tempRoot, `other-${tracker}`), 1, true);
+      for (let tracker = 0; tracker < 9; tracker += 1) await HistoryStreamDigests.open(path.join(context.tempRoot, `other-${tracker}`), 64, true);
       const { streams } = await streamsReadBy(async () => (await HistoryStreamDigests.open(context.pmPath, 1, true)).read(nameOf(1)));
       expect(streams).toEqual([nameOf(1)]);
       // A stream that grows between the two looks has no digest.

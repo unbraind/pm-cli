@@ -190,12 +190,19 @@ async function settleItemHistory(id: string, historyPath: string, item: Selected
  * others, so all there is to say is whether this file is there and still cannot be read.
  */
 async function examineCopy({ file, format }: SelectedItem, run: VerificationRun): Promise<ItemHistoryFinding | undefined> {
-  try {
-    await decodeItemFile(file, format, run);
-  } catch (error: unknown) {
-    if (!isFileMissingError(error)) return { id: path.parse(file).name, path: trackerPath(run, file), code: "item_unreadable", errors: [toErrorMessage(error)] };
-  }
-  return undefined;
+  const id = path.parse(file).name;
+  const look = async (): Promise<ItemHistoryFinding | undefined> => {
+    try {
+      await decodeItemFile(file, format, run);
+    } catch (error: unknown) {
+      if (!isFileMissingError(error)) return { id, path: trackerPath(run, file), code: "item_unreadable", errors: [toErrorMessage(error)] };
+    }
+    return undefined;
+  };
+  if ((await look()) === undefined) return undefined;
+  // A writer that restores the item may be about to remove this file.
+  return readBetweenWrites({ pmRoot: run.pmRoot, lockId: id, files: [path.join(run.pmRoot, "history", `${id}.jsonl`), file], waitMs: run.waitMs }, look)
+    .catch((error: unknown) => describeUnsettled(id, trackerPath(run, file), error));
 }
 
 /** What became of one item. */
@@ -250,19 +257,20 @@ function ambiguousIdOf(error: unknown, otherwise: string): string {
 /**
  * Look a requested item up. A writer that gives an item another type stores it in the new folder before it leaves the
  * old one, so an item that is found twice or not at all is looked up again without a writer. An imported item goes by
- * its id as it is, without the prefix of the workspace, and so do its lock and its history. Nobody knows yet which one
- * it is, so the second look is free of writers of every id the lookup tries.
+ * its id as it is, without the prefix of the workspace, and so do its lock and its history. While nobody knows which one
+ * it is, the second look is free of writers of every id the lookup tries.
  */
 async function findRequestedItem(requested: string, run: VerificationRun): Promise<LocatedItem | ItemHistoryFinding> {
   const { idPrefix, preferredFormat, typeToFolder } = run.scope;
   const lookUp = (): Promise<LocatedItem | null> => locateItem(run.pmRoot, requested, idPrefix, preferredFormat, typeToFolder);
   let id = normalizeItemId(requested, idPrefix);
+  let ids = listStorageIdCandidates(requested, idPrefix).filter(isSingleFileItemId);
   const found = await lookUp().catch((error: unknown) => {
     id = ambiguousIdOf(error, id);
+    ids = [id];
     return null;
   });
   if (found !== null) return found;
-  const ids = listStorageIdCandidates(requested, idPrefix).filter(isSingleFileItemId);
   if (ids.length === 0) return missingItem(id);
   const files = ids.flatMap((candidate) => [path.join(run.pmRoot, "history", `${candidate}.jsonl`), ...listItemPlaces(run.pmRoot, candidate, typeToFolder)]);
   try {
@@ -287,7 +295,8 @@ async function selectRequestedItems(ids: readonly string[], run: VerificationRun
   const findings = new Map<string, ItemHistoryFinding>();
   for (const requested of new Set(ids)) {
     const found = await findRequestedItem(requested, run);
-    if ("code" in found) findings.set(found.id!, found);
+    // Two spellings can stand for one id, and an item that is busy under one of them is not missing.
+    if ("code" in found) findings.set(found.id!, found.code === "item_missing" ? (findings.get(found.id!) ?? found) : found);
     else selected.set(found.id, { requestedId: found.id, file: found.itemPath, format: found.item_format });
   }
   // An item nobody finds may be in a folder nobody can enter.

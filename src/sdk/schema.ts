@@ -2023,11 +2023,8 @@ async function registerFields(
   try {
     // Another writer may have finished while this one waited, so everything from here on goes by what is stored now.
     clearSettingsReadCache(pmRoot);
+    await ensureInitialized(pmRoot);
     const current = await readSettings(pmRoot);
-    const schema = normalizeRuntimeSchemaSettings(current.schema);
-    const fieldsPath = fieldsPathFor(pmRoot, schema);
-    const previousRaw = await readFileIfExists(fieldsPath);
-    const parsed = asRegistrationRefusal(() => parseFieldsFile(previousRaw), EXIT_CODE.GENERIC_FAILURE);
     if (isSettingsReadFallback(current)) {
       // The defaults that stand in for them name the default registry, which need not be the one in use.
       throw new PmCliError("No field was registered: the settings of the tracker, or a schema file they name, cannot be read.", EXIT_CODE.GENERIC_FAILURE, {
@@ -2036,6 +2033,10 @@ async function registerFields(
         nextSteps: ["Run pm health to see which file is damaged, repair it, and register the field again."],
       });
     }
+    const schema = normalizeRuntimeSchemaSettings(current.schema);
+    const fieldsPath = fieldsPathFor(pmRoot, schema);
+    const previousRaw = await readFileIfExists(fieldsPath);
+    const parsed = asRegistrationRefusal(() => parseFieldsFile(previousRaw), EXIT_CODE.GENERIC_FAILURE);
     const prepared = await prepareFieldUpserts(pmRoot, current, schema, parsed, normalized);
     await writeAuditedSchemaFile({
       pmRoot,

@@ -22,8 +22,12 @@ import { clearItemMetadataEnvelopeMemo, listAllDocumentCandidatesCached } from "
 import { createTestItemId } from "../../../helpers/itemFactory.js";
 import { withTempPmPath, type TempPmContext } from "../../../helpers/withTempPmPath.js";
 
-/** Every entry below a folder with its kind, mode, inode, times and bytes: also a file that was written and removed again changes the folder. */
+/** A folder and every entry below it with its kind, mode, inode, times and bytes: also a file that was written and removed again changes the folder. */
 async function snapshot(root: string, folder = ""): Promise<string[]> {
+  if (folder === "") {
+    const { mode, ino, mtimeNs, ctimeNs } = await lstat(root, { bigint: true });
+    return [[".", mode, ino, mtimeNs, ctimeNs].join(" "), ...(await snapshot(root, "."))];
+  }
   const entries = (await readdir(path.join(root, folder))).sort();
   const rows = await Promise.all(entries.map(async (name) => {
     const place = path.posix.join(folder, name);
@@ -141,8 +145,9 @@ describe("reads that write no cache", () => {
       }
       // Without the scope they write: all but those that find what an earlier look left in the process or in the file.
       for (const [name, read] of Object.entries(others).filter(([other]) => !["testRuns", "graphWithIndex"].includes(other))) {
+        const earlier = await snapshot(context.pmPath);
         await read();
-        expect(await snapshot(context.pmPath), name).not.toEqual(before);
+        expect(await snapshot(context.pmPath), name).not.toEqual(earlier);
       }
     });
   }, 60_000);

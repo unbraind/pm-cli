@@ -3451,8 +3451,10 @@ reads every byte too, but replays only what no earlier check verified: with
 `item_missing`, `item_unreadable`, `item_folder_unreadable`, `history_missing`,
 `history_unreadable`, `history_chain_invalid`, `history_item_mismatch` or
 `item_busy`. An item that is being written is waited for as long as
-`locks.wait_ms` says, and only then reported as busy; one that matches its
-history is intact, also while a writer holds it. The items come from the
+`PM_LOCK_WAIT_MS` or `locks.wait_ms` says, and only then reported as busy; one that matches its
+history is intact, also while a writer holds it. Only the locks pm stores
+itself can be seen without taking them: a writer behind a `lock_acquire`
+service of a package shows by the files it changes. The items come from the
 files: what an index holds counts only for the bytes it was read from. `cacheWrites: false` keeps the
 call from storing what it verified.
 

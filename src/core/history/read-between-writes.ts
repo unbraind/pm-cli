@@ -6,7 +6,7 @@
  */
 import fs from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { isLockHeld } from "../lock/lock.js";
+import { isLockHeld, resolveLockWaitMs } from "../lock/lock.js";
 import { EXIT_CODE } from "../shared/constants.js";
 import { PmCliError } from "../shared/errors.js";
 
@@ -23,7 +23,7 @@ export interface ProtectedState {
    * that fails takes its changes back, which only the other files show.
    */
   files: readonly string[];
-  /** How long other writers are waited for. */
+  /** How long other writers are waited for, unless `PM_LOCK_WAIT_MS` says otherwise, as it does for who takes the lock. */
   waitMs: number;
 }
 
@@ -48,7 +48,8 @@ async function observeUnlocked({ pmRoot, lockId, files }: ProtectedState): Promi
  * neither state could be told from damage.
  */
 export async function readBetweenWrites<T>(state: ProtectedState, read: () => Promise<T>): Promise<T> {
-  const deadline = Date.now() + state.waitMs;
+  const waitMs = resolveLockWaitMs(state.waitMs);
+  const deadline = Date.now() + waitMs;
   for (;;) {
     const before = await observeUnlocked(state);
     if (before !== undefined) {
@@ -60,7 +61,7 @@ export async function readBetweenWrites<T>(state: ProtectedState, read: () => Pr
     }
     if (Date.now() >= deadline) {
       const name = [state.lockId].flat().join(" or ");
-      throw new PmCliError(`${name} was being written for ${state.waitMs} ms, so no undisturbed state of it could be read.`, EXIT_CODE.CONFLICT, {
+      throw new PmCliError(`${name} was being written for ${waitMs} ms, so no undisturbed state of it could be read.`, EXIT_CODE.CONFLICT, {
         code: "lock_conflict",
         required: `Repeat the read when the writer of ${name} has finished.`,
       });
