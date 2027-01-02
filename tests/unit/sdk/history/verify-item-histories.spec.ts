@@ -297,6 +297,13 @@ describe("verification of many item histories", () => {
       await writeFile(moved, text);
       expect(await verify()).toMatchObject({ ok: false, checked: 1, findings: [{ id, code: "item_unreadable" }] });
       expect(codesOf(await verifyItemHistories(context.pmPath, { ids: ["a/b"] }))).toEqual(["pm-a/b:item_missing"]);
+      for (const folder of ["tasks", "issues"]) {
+        await mkdir(path.join(context.pmPath, folder, "a"), { recursive: true });
+        await writeFile(path.join(context.pmPath, folder, "a", "b.toon"), text);
+      }
+      const { findings } = await verifyItemHistories(context.pmPath, { ids: ["a/b"] });
+      expect(findings).toMatchObject([{ id: "a/b", code: "item_unreadable", errors: [expect.stringContaining("issues/a/b.toon, tasks/a/b.toon")] }]);
+      for (const folder of ["tasks", "issues"]) await rm(path.join(context.pmPath, folder, "a"), { recursive: true });
       await rm(moved);
       // A writer that only holds the lock does not make an intact pair doubtful.
       const held = await acquireLock(context.pmPath, id, 60, "writer", false, false, 0);

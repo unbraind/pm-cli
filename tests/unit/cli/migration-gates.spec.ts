@@ -218,17 +218,26 @@ describe("mutations that need an author", () => {
       const settingsFile = path.join(context.pmPath, "settings.json");
       const settings = JSON.parse(await readFile(settingsFile, "utf8")) as { mutation_guard?: object };
       await writeFile(settingsFile, JSON.stringify({ ...settings, mutation_guard: { ...settings.mutation_guard, require_attributed_author: true } }));
-      const guard = (...args: string[]): Promise<void> => enforceMutationGuardPreflight("schema", args, { to: "target" }, { author: "unknown", json: true }, context.pmPath);
+      const preflight = (command: string, args: string[], options: Record<string, unknown>): Promise<void> => enforceMutationGuardPreflight(command, args, options, { author: "unknown", json: true }, context.pmPath);
+      const guard = (...args: string[]): Promise<void> => preflight("schema", args, { to: "target" });
+      const refusal = { context: { code: "mutation_author_required" } };
       // A subcommand that the contracts say writes needs one, and no other does.
       for (const subcommand of SCHEMA_SUBCOMMANDS) {
         const isRead = resolveCommandWriteTargets({ operation: "schema", operands: [subcommand], options: new Map() })?.length === 0;
         for (const operand of ["team", "add-fields", "update"]) {
           const call = guard(subcommand, operand);
           if (isRead) await expect(call, `${subcommand} ${operand}`).resolves.toBeUndefined();
-          else await expect(call, `${subcommand} ${operand}`).rejects.toMatchObject({ context: { code: "mutation_author_required" } });
+          else await expect(call, `${subcommand} ${operand}`).rejects.toMatchObject(refusal);
         }
       }
       await expect(guard()).resolves.toBeUndefined();
+      // Any other word is a type to add, a preview changes nothing, and a name of a schema action is only an id elsewhere.
+      await expect(guard("Bug")).rejects.toMatchObject(refusal);
+      await expect(preflight("schema", ["policy-mode", "refuse"], { dryRun: true })).resolves.toBeUndefined();
+      await expect(preflight("schema", [], { infer: true })).resolves.toBeUndefined();
+      await expect(preflight("schema", ["add-type"], { infer: true, apply: true })).rejects.toMatchObject(refusal);
+      await expect(preflight("schema", ["rename-field"], { dryRun: true })).rejects.toMatchObject({ context: { code: "schema_migration_input_required" } });
+      await expect(preflight("files", ["policy-mode"], { list: true })).resolves.toBeUndefined();
     });
   });
 });

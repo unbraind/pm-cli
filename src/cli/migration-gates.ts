@@ -30,6 +30,7 @@ import {
   isLegacyNoneToken,
   settleRequestedStatus,
 } from "../sdk/runtime-primitives.js";
+import { resolveCommandWriteTargets } from "../sdk/cli-contracts/command-write-contracts.js";
 import { emitPreflightWarning, resolvePreflightJsonMode } from "./preflight-warnings.js";
 import { isInProgressWorkStatus } from "../sdk/start-task-status.js";
 /** Documents the mandatory migration blocker payload exchanged by command, SDK, and package integrations. */
@@ -148,12 +149,7 @@ const LIST_MUTATION_COMMANDS = new Set(["files", "docs", "test"]);
 const POSITIONAL_MUTATION_VERBS = new Set([
   "activate",
   "add",
-  "add-field",
-  "add-fields",
-  "add-status",
-  "add-type",
   "apply",
-  "apply-preset",
   "compact",
   "create",
   "deactivate",
@@ -166,18 +162,8 @@ const POSITIONAL_MUTATION_VERBS = new Set([
   "install",
   "materialize",
   "migrate",
-  "policy-approve",
-  "policy-mode",
-  "policy-put",
-  "policy-remove",
   "redact",
   "remove",
-  "remove-field",
-  "remove-status",
-  "remove-type",
-  "remap-status",
-  "rename-field",
-  "rename-type",
   "repair",
   "run",
   "save",
@@ -230,6 +216,9 @@ function isMutationInvocation(
   if (!isMutationAction(normalizedCommand)) {
     return false;
   }
+  if (normalizedCommand === "schema") {
+    return writesSchema(commandArgs, options);
+  }
   if (
     [
       "close-many",
@@ -245,11 +234,15 @@ function isMutationInvocation(
   ) {
     return true;
   }
-  // The operands of a schema subcommand are names, and a field or a policy can be named like a verb.
-  const verbs = normalizedCommand === "schema" ? commandArgs.slice(0, 1) : commandArgs;
-  return verbs.some((argument) =>
+  return commandArgs.some((argument) =>
     POSITIONAL_MUTATION_VERBS.has(argument.trim().toLowerCase()),
   );
+}
+
+/** Whether a schema call writes, by the contract of its subcommand. Its operands are names, and a field or a policy can be named like a verb. */
+function writesSchema(operands: string[], { dryRun, infer, apply }: Record<string, unknown>): boolean {
+  const switches = Object.entries({ "--dry-run": dryRun, "--infer": infer, "--apply": apply }).filter(([, value]) => value === true);
+  return resolveCommandWriteTargets({ operation: "schema", operands, options: new Map(switches.map(([flag]) => [flag, []])) })!.length > 0;
 }
 
 /** Convert incomplete schema-evolution CLI invocations into typed usage errors. */
@@ -360,10 +353,10 @@ export async function enforceMutationGuardPreflight(
   global: { author?: string; force?: boolean; json?: boolean },
   pmRoot: string,
 ): Promise<void> {
+  enforceSchemaMigrationInput(commandPath, commandArgs, options);
   if (!isMutationInvocation(commandPath, commandArgs, options)) {
     return;
   }
-  enforceSchemaMigrationInput(commandPath, commandArgs, options);
   if (!(await pathExists(getSettingsPath(pmRoot)))) {
     return;
   }

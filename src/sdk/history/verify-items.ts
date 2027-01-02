@@ -265,13 +265,16 @@ async function findRequestedItem(requested: string, run: VerificationRun): Promi
   const lookUp = (): Promise<LocatedItem | null> => locateItem(run.pmRoot, requested, idPrefix, preferredFormat, typeToFolder);
   let id = normalizeItemId(requested, idPrefix);
   let ids = listStorageIdCandidates(requested, idPrefix).filter(isSingleFileItemId);
+  let failure: unknown;
   const found = await lookUp().catch((error: unknown) => {
+    failure = error;
     id = ambiguousIdOf(error, id);
     ids = [id].filter(isSingleFileItemId);
     return null;
   });
   if (found !== null) return found;
-  if (ids.length === 0) return missingItem(id);
+  // No lock and no history goes by an id that is no file name, so there is nothing to wait for.
+  if (ids.length === 0) return failure === undefined ? missingItem(id) : describeUnsettled(id, `history/${id}.jsonl`, failure);
   const files = ids.flatMap((candidate) => [path.join(run.pmRoot, "history", `${candidate}.jsonl`), ...listItemPlaces(run.pmRoot, candidate, typeToFolder)]);
   try {
     return (await readBetweenWrites({ pmRoot: run.pmRoot, lockId: ids, files, waitMs: run.waitMs }, lookUp)) ?? missingItem(id);
