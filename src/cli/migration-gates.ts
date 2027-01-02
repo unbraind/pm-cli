@@ -220,7 +220,7 @@ function writesByContract(operation: string, operands: string[], options: Record
   return resolveCommandWriteTargets({ operation, operands, options: readHandlerOptions(operation, options) })!.length > 0;
 }
 
-/** Commands that add a text or a link, where the decision above looks for `--add` only. Each of them takes `--force`. */
+/** Commands that add a text or a link. Their write contract decides for the gates, and each of them takes `--force`. */
 const ARTIFACT_COMMANDS = new Set(["comments", "notes", "learnings", "files", "files discover", "docs"]);
 
 /** The decision for the gates that refuse a write: these commands also write a text given as an operand, and by other options. */
