@@ -63,7 +63,7 @@ describe("digests of unchanged history streams", () => {
 
       startProcess();
       // A process that took one digest itself keeps it beside the stored ones.
-      await (await HistoryStreamDigests.open(context.pmPath, 1)).read(nameOf(0));
+      await (await HistoryStreamDigests.open(context.pmPath, 1, true)).read(nameOf(0));
       const fresh = await streamsReadBy(() => listMutationEvents({ pmRoot: context.pmPath, limit: 1 }));
       expect(fresh.streams).toEqual([]);
       expect(fresh.result.source).toBe("derived_index");
@@ -79,11 +79,14 @@ describe("digests of unchanged history streams", () => {
   it("notices a hand edit that keeps the size and the modification time", async () => {
     await withTempPmPath(async (context) => {
       await seed(context);
+      // A whole second, which a time that is set again hits exactly.
+      const time = 1_700_000_000;
+      await utimes(streamOf(context, 7), time, time);
       await listMutationEvents({ pmRoot: context.pmPath });
-      const { atime, mtime, size } = await stat(streamOf(context, 7));
+      const { mtimeNs, size } = await stat(streamOf(context, 7), { bigint: true });
       await writeFile(streamOf(context, 7), (await readFile(streamOf(context, 7), "utf8")).replace("create", "crEate"));
-      await utimes(streamOf(context, 7), atime, mtime);
-      expect((await stat(streamOf(context, 7))).size).toBe(size);
+      await utimes(streamOf(context, 7), time, time);
+      expect(await stat(streamOf(context, 7), { bigint: true })).toMatchObject({ mtimeNs, size });
       for (const read of ["in the same process", "in a new one"]) {
         const page = await listMutationEvents({ pmRoot: context.pmPath, type: "crEate" });
         expect(page.events.map(({ item_id: id }) => id), read).toEqual([nameOf(7)]);
@@ -99,7 +102,7 @@ describe("digests of unchanged history streams", () => {
       await writeFile(other, (await readFile(streamOf(context, 3), "utf8")).replace("create", "crEate"));
       const open = fs.open.bind(fs);
       const redirected = vi.spyOn(fs, "open").mockImplementationOnce(() => open(other, "r"));
-      const digests = await HistoryStreamDigests.open(context.pmPath, 1);
+      const digests = await HistoryStreamDigests.open(context.pmPath, 1, true);
       const misled = await digests.read(nameOf(3));
       redirected.mockRestore();
       expect(await digests.read(nameOf(3))).not.toMatchObject({ content_hash: misled!.content_hash });
@@ -141,6 +144,17 @@ describe("digests of unchanged history streams", () => {
     });
   });
 
+  it("loads what is stored for all histories however few they are, and for a selection only when it is large", async () => {
+    await withTempPmPath(async (context) => {
+      for (let index = 0; index < 3; index += 1) await appendHistoryEntry(streamOf(context, index), entry(index));
+      await rebuildHistoryEventIndex(context.pmPath);
+      await listMutationEvents({ pmRoot: context.pmPath });
+      startProcess();
+      expect((await streamsReadBy(() => listMutationEvents({ pmRoot: context.pmPath, item: nameOf(1) }))).streams).toEqual([nameOf(1)]);
+      expect((await streamsReadBy(() => listMutationEvents({ pmRoot: context.pmPath }))).streams).toEqual([]);
+    });
+  });
+
   it("stores digests only when they save more than they cost, and only of streams that exist", async () => {
     await withTempPmPath(async (context) => {
       undo.push(_testOnly.setBytesWorthStoring(1_000_000));
@@ -161,7 +175,7 @@ describe("digests of unchanged history streams", () => {
   it("answers for absent streams and for names that are none, and keeps the digests of a few trackers", async () => {
     await withTempPmPath(async (context) => {
       await seed(context);
-      const digests = await HistoryStreamDigests.open(context.pmPath, 1);
+      const digests = await HistoryStreamDigests.open(context.pmPath, 1, true);
       expect(await digests.read("../settings")).toBeNull();
       // Such a name makes the whole projection doubtful, so the histories answer.
       expect(await readHistoryEventIndexPage(context.pmPath, { stream_ids: ["../settings"], limit: 1 })).toMatchObject({ result: null });
@@ -169,16 +183,16 @@ describe("digests of unchanged history streams", () => {
       const known = await digests.read(nameOf(0));
       await appendFile(streamOf(context, 0), "\n");
       expect(await digests.read(nameOf(0))).not.toEqual(known);
-      for (let tracker = 0; tracker < 9; tracker += 1) await HistoryStreamDigests.open(path.join(context.tempRoot, `other-${tracker}`), 1);
-      const { streams } = await streamsReadBy(async () => (await HistoryStreamDigests.open(context.pmPath, 1)).read(nameOf(1)));
+      for (let tracker = 0; tracker < 9; tracker += 1) await HistoryStreamDigests.open(path.join(context.tempRoot, `other-${tracker}`), 1, true);
+      const { streams } = await streamsReadBy(async () => (await HistoryStreamDigests.open(context.pmPath, 1, true)).read(nameOf(1)));
       expect(streams).toEqual([nameOf(1)]);
       // A stream that grows between the two looks has no digest.
       const handle = await fs.open(streamOf(context, 2), "r");
       const opening = vi.spyOn(fs, "open").mockResolvedValueOnce({ stat: () => handle.stat({ bigint: true }), readFile: async () => Buffer.from("other"), close: async () => undefined } as never);
-      expect(await (await HistoryStreamDigests.open(context.pmPath, 1)).read(nameOf(2))).toBeNull();
+      expect(await (await HistoryStreamDigests.open(context.pmPath, 1, true)).read(nameOf(2))).toBeNull();
       await handle.close();
       opening.mockRejectedValueOnce(Object.assign(new Error("denied"), { code: "EACCES" }));
-      await expect((await HistoryStreamDigests.open(context.pmPath, 1)).read(nameOf(2))).rejects.toMatchObject({ code: "EACCES" });
+      await expect((await HistoryStreamDigests.open(context.pmPath, 1, true)).read(nameOf(2))).rejects.toMatchObject({ code: "EACCES" });
       opening.mockRestore();
     });
   });

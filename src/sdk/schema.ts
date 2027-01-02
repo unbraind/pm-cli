@@ -90,6 +90,7 @@ import {
   resolveGovernanceKnobs,
 } from "../core/store/settings.js";
 import { assertFieldMetadataKeyWritable, assertFieldOptionsAvailable } from "./schema/field-option-collisions.js";
+import { assertNoNewlySharedOptions } from "./schema/shared-field-options.js";
 import { refuseUncheckedStoredItems, refuseUnreadableStoredItems } from "./schema/stored-item-refusals.js";
 import { resolvePmToolCustomFieldCollision } from "./cli-contracts/tool-schema.js";
 import { WORKFLOW_POLICY_ACTIONS } from "./governance/workflow-policy.js";
@@ -1964,6 +1965,7 @@ async function prepareFieldUpserts(
       ...prepared.fields.map(({ field }) => field),
     ],
   };
+  assertNoNewlySharedOptions(resolveRuntimeFieldRegistry(schema).definitions, resolveRuntimeFieldRegistry(proposedSchema).definitions);
   await assertStoredItemsReadable(pmRoot, settings, schema, proposedSchema, keys);
   return prepared;
 }

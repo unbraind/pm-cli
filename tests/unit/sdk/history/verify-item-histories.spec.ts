@@ -300,7 +300,19 @@ describe("verification of many item histories", () => {
       } finally {
         leaving.mockRestore();
       }
-      // A copy a merge left behind, which nobody can read, is no moved item.
+      // A copy a merge left behind, which nobody can read, is no moved item, and once it is gone nothing is left to say.
+      await writeFile(itemOf(context, id), "title: [unterminated\n");
+      const readFileOf = fs.readFile.bind(fs) as (...args: unknown[]) => Promise<never>;
+      let looks = 0;
+      const vanishing = vi.spyOn(fs, "readFile").mockImplementation((async (...args: unknown[]) => {
+        if (args[0] === itemOf(context, id) && (looks += 1) === 2) await rm(itemOf(context, id), { force: true });
+        return readFileOf(...args);
+      }) as typeof fs.readFile);
+      try {
+        expect(await verifyItemHistories(context.pmPath)).toMatchObject({ ok: true, checked: 2, findings: [] });
+      } finally {
+        vanishing.mockRestore();
+      }
       await writeFile(itemOf(context, id), "title: [unterminated\n");
       const copied = await verifyItemHistories(context.pmPath);
       expect(copied).toMatchObject({ ok: false, checked: 2 });
@@ -382,6 +394,17 @@ describe("verification of many item histories", () => {
         if (isOver) await expect(look).resolves.toBe("read");
         else await expect(look).rejects.toMatchObject({ code: "lock_conflict" });
       }
+      // A gate that was left behind can be gone, and that of another commit be there, between two looks.
+      await plainOwner(2 ** 22 + 3);
+      await old();
+      const observe = fs.lstat.bind(fs) as (...args: unknown[]) => Promise<{ ino: number }>;
+      let generation = 0;
+      const replacing = vi.spyOn(fs, "lstat").mockImplementation((async (...args: unknown[]) => {
+        const stats = await observe(...args);
+        return args[0] === `${lock}.stale-cleanup` ? Object.assign(stats, { ino: (generation += 1) }) : stats;
+      }) as never);
+      await expect(readBetweenWrites({ ...state, waitMs: 30 }, async () => "read")).rejects.toMatchObject({ code: "lock_conflict" });
+      replacing.mockRestore();
       const lstat = fs.lstat.bind(fs) as (...args: unknown[]) => Promise<never>;
       const hiding = vi.spyOn(fs, "lstat").mockImplementation(((...args: unknown[]) => (args[0] === `${lock}.stale-cleanup` ? Promise.reject(Object.assign(new Error("denied"), { code: "EACCES" })) : lstat(...args))) as typeof fs.lstat);
       await expect(readBetweenWrites({ ...state, waitMs: 30 }, async () => "read")).rejects.toMatchObject({ code: "lock_conflict" });

@@ -13,6 +13,7 @@ import { readBetweenWrites } from "../../core/history/read-between-writes.js";
 import { acquireLock } from "../../core/lock/lock.js";
 import { mayWriteCaches } from "../../core/store/cache-write-scope.js";
 import { locateItem, readLocatedItem } from "../../core/store/item-store.js";
+import { listItemPlaces } from "../../core/store/paths.js";
 import { readSettings } from "../../core/store/settings.js";
 import { WORKSPACE_HISTORY_ID } from "../../core/history/workspace-history.js";
 import { EXIT_CODE } from "../../core/shared/constants.js";
@@ -27,8 +28,8 @@ const DEFAULT_DIAGNOSTIC_LIMIT = 5;
  * Run a check of one item that no writer interleaves: under the lock writers hold, or, for a read that writes nothing,
  * between two looks that see no writer.
  */
-async function checkUndisturbed<T>(pmRoot: string, id: string, locks: PmSettings["locks"], check: () => Promise<T>): Promise<T> {
-  if (!mayWriteCaches()) return readBetweenWrites({ pmRoot, lockId: id, files: [path.join(pmRoot, "history", `${id}.jsonl`)], waitMs: locks.wait_ms }, check);
+async function checkUndisturbed<T>(pmRoot: string, id: string, typeToFolder: Record<string, string>, locks: PmSettings["locks"], check: () => Promise<T>): Promise<T> {
+  if (!mayWriteCaches()) return readBetweenWrites({ pmRoot, lockId: id, files: [path.join(pmRoot, "history", `${id}.jsonl`), ...listItemPlaces(pmRoot, id, typeToFolder)], waitMs: locks.wait_ms }, check);
   const release = await acquireLock(pmRoot, id, locks.ttl_seconds, "history-drift-read", false, true, locks.wait_ms);
   try {
     return await check();
@@ -55,7 +56,7 @@ async function recheckItemHistoryDrift(
     getActiveExtensionRegistrations(),
   );
   for (const id of ids) {
-    const verified = await checkUndisturbed(pmRoot, id, settings.locks, async () => {
+    const verified = await checkUndisturbed(pmRoot, id, registry.type_to_folder, settings.locks, async () => {
       const located = await locateItem(
         pmRoot, id, settings.id_prefix, settings.item_format, registry.type_to_folder,
       );

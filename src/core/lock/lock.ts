@@ -591,12 +591,27 @@ export async function isLockHeld(pmRoot: string, id: string): Promise<boolean> {
 
 /** Whether a commit can still be running under a lock whose lease is over. It holds the cleanup gate until it has ended. */
 async function isCommitRunning(gatePath: string): Promise<boolean> {
-  const ageMs = await fs.lstat(gatePath).then(({ mtimeMs }) => Date.now() - mtimeMs, (error: unknown) => (isFileMissingError(error) ? undefined : 0));
+  const before = await observeGate(gatePath);
   // A commit that has just ended took its gate along.
-  if (ageMs === undefined) return false;
+  if (before === undefined) return false;
+  if (await isGateInUse(gatePath, Date.now() - before.madeAt)) return true;
+  // What was judged must still be the gate that is there: another one belongs to another commit.
+  const after = await observeGate(gatePath);
+  return after !== undefined && after.generation !== before.generation;
+}
+
+/** Name the gate that is there and when it was made. One nobody can look at counts as just made, and undefined stands for none. */
+async function observeGate(gatePath: string): Promise<{ generation: string; madeAt: number } | undefined> {
+  return fs.lstat(gatePath).then(
+    ({ ino, mtimeMs }) => ({ generation: `${ino}:${mtimeMs}`, madeAt: mtimeMs }),
+    (error: unknown) => (isFileMissingError(error) ? undefined : { generation: "unknown", madeAt: Date.now() }),
+  );
+}
+
+/** Whether the owner of a gate can still be at work, by the rules under which a contender retires one that was left behind. */
+async function isGateInUse(gatePath: string, ageMs: number): Promise<boolean> {
   const owner = await readStaleCleanupGateOwner(gatePath);
   if (owner === undefined) return true;
-  // The rules by which a contender retires a gate that was left behind.
   if (owner !== null && (await inspectProcessOwner(owner)) === "dead") return false;
   if (owner !== null && !(await canProbeGateOwner(owner))) return true;
   return ageMs <= STALE_CLEANUP_GATE_STALE_MS || (owner !== null && (await isProcessIdentityAlive(owner, ageMs, Number.POSITIVE_INFINITY)));

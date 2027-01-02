@@ -45,8 +45,8 @@ const DIGESTS_FORMAT: StreamRecordsFormat<StoredDigest> = {
   },
 };
 
-/** Fewer streams are hashed in less time than the stored digests take to load. */
-const MINIMUM_STREAMS_TO_LOAD = 64;
+/** Some streams of a tracker, fewer than these, are hashed in less time than the digests of all take to load. */
+const MINIMUM_SELECTED_STREAMS_TO_LOAD = 64;
 /** Hashing less than this again costs a later process less than storing the digests costs this one. */
 const DEFAULT_BYTES_WORTH_STORING = 4 * 1024 * 1024;
 let bytesWorthStoring = DEFAULT_BYTES_WORTH_STORING;
@@ -86,10 +86,10 @@ export class HistoryStreamDigests {
     this.#known = known;
   }
 
-  /** Open the digests for a read that needs this many of them. */
-  static async open(pmRoot: string, streamCount: number): Promise<HistoryStreamDigests> {
+  /** Open the digests for a read of this many streams, which are all there are or a selection. */
+  static async open(pmRoot: string, streamCount: number, isSelection: boolean): Promise<HistoryStreamDigests> {
     const known = digestsOf(pmRoot);
-    if (!known.isLoaded && streamCount >= MINIMUM_STREAMS_TO_LOAD) {
+    if (!known.isLoaded && (!isSelection || streamCount >= MINIMUM_SELECTED_STREAMS_TO_LOAD)) {
       known.isLoaded = true;
       const { streams } = await new StreamRecordsFile(pmRoot, DIGESTS_FORMAT).read(streamCount);
       // What this process hashed itself is newer.

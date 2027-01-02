@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: "gh:1969",performance,schema,sdk
 created_at: "2027-01-01T19:46:03.040Z"
-updated_at: "2027-01-01T22:59:00.211Z"
+updated_at: "2027-01-02T00:36:30.067Z"
 closed_at: "2027-01-01T22:58:59.244Z"
 completed_at: "2027-01-01T22:58:59.244Z"
 author: "harness:claude-code"
@@ -28,12 +28,13 @@ comments[1]{created_at,author,text}:
   "2027-01-01T22:58:28.308Z","harness:claude-code","Two causes. Each parsed item file resolved the whole schema twice, which was more than half of its cost, also in cold listings, searches, reindex and health. And every new field decoded every item. CPU seconds with 3,695 items: add-field 2.0 with a current index (11.8 before), the same as list --all --full --json in the same run; five fields with one add-fields call 2.0 (five times 11 before); scanStorageIntegrity 1.2 to 1.5 (9 to 10 before); a listing after a schema change 11.4 (15.3 before). The index keeps the SHA-256 of the bytes each row was read from. A file is decoded when the index does not know its bytes, or when they name a changed key. What the index says about an item does not count as proof, because reading an item can drop a value its file holds.\n"
 learnings[1]{created_at,author,text}:
   "2027-01-01T22:58:30.597Z","harness:claude-code","An index is proof only for the bytes it read. Times and sizes are not, and neither is what it says about the content: reading an item can drop a value. Three review rounds kept finding cases until each row, in each tier, named the digest of its bytes."
-files[6]{path,scope}:
+files[7]{path,scope}:
   src/core/item/item-format.ts,project
   src/core/store/item-metadata-cache.ts,project
   src/core/store/item-source-scan.ts,project
   src/sdk/governance/storage-integrity.ts,project
   src/sdk/schema.ts,project
+  src/sdk/schema/shared-field-options.ts,project
   tests/unit/sdk/schema/add-fields.spec.ts,project
 tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/run-tests.mjs test -- tests/unit/sdk/schema/add-fields.spec.ts tests/unit/core/store/item-source-scan.spec.ts tests/unit/sdk/storage-integrity.spec.ts,project,240,"harness:claude-code","2027-01-01T22:14:04.093Z",local_mutation,perf/sdk-read-costs

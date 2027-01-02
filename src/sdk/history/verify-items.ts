@@ -9,7 +9,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { getActiveExtensionRegistrations } from "../../core/extensions/index.js";
 import { collectRegisteredItemFieldNames } from "../../core/extensions/item-fields.js";
-import { decodeUtf8File, isFileMissingError, pathExists } from "../../core/fs/fs-utils.js";
+import { decodeUtf8File, isFileMissingError } from "../../core/fs/fs-utils.js";
 import { proveItemHistory } from "../../core/history/drift-scan.js";
 import { readBetweenWrites } from "../../core/history/read-between-writes.js";
 import { readHistoryEntries } from "../../core/history/read.js";
@@ -21,7 +21,7 @@ import { toErrorMessage } from "../../core/shared/primitives.js";
 import { runWithoutCacheWrites } from "../../core/store/cache-write-scope.js";
 import { digestItemFile, listSharedDocumentCandidates } from "../../core/store/item-metadata-cache.js";
 import { locateExactItem, locateItem, type LocatedItem } from "../../core/store/item-store.js";
-import { getItemFormatFromPath, isSingleFileItemId, ITEM_FILE_EXTENSIONS } from "../../core/store/paths.js";
+import { getItemFormatFromPath, isSingleFileItemId, listItemPlaces } from "../../core/store/paths.js";
 import { readSettings } from "../../core/store/settings.js";
 import { resolveTrackerReadScope, type TrackerReadScope } from "../../core/store/tracker-read-scope.js";
 import type { ItemDocument, ItemFormat, RuntimeSchemaSettings } from "../../types/index.js";
@@ -118,6 +118,8 @@ type VerificationScope = Pick<TrackerReadScope, "idPrefix" | "preferredFormat" |
 interface SelectedItem {
   /** The id it was asked for; absent for an item of a listing, which goes by the id its file holds. */
   requestedId?: string;
+  /** A file the listing could not read, of an item it has from another one: once it is gone, nothing is left of it. */
+  isCopy?: true;
   file: string;
   format: ItemFormat;
   indexed?: { contentHash: string | undefined; document: ItemDocument };
@@ -135,11 +137,6 @@ interface VerificationRun {
 /** The path of a file below the tracker root, with forward slashes. */
 const trackerPath = (run: VerificationRun, file: string): string => path.relative(run.pmRoot, file).split(path.sep).join("/");
 
-/** Every file an item of this id can be stored in, so that a move and a write that is taken back show. */
-function placesOf(id: string, { pmRoot, scope }: VerificationRun): string[] {
-  return [...new Set(Object.values(scope.typeToFolder))].flatMap((folder) => ITEM_FILE_EXTENSIONS.map((extension) => path.join(pmRoot, folder, `${id}${extension}`)));
-}
-
 /** Decode an item file as the read of one item does. */
 async function decodeItemFile(file: string, format: ItemFormat, run: VerificationRun, bytes?: Buffer): Promise<ItemDocument> {
   return parseItemDocument(decodeUtf8File(bytes ?? (await fs.readFile(file))), { ...run.itemSchema, format, requireSupportedFormat: true });
@@ -155,12 +152,13 @@ async function readSelectedItem({ file, format, indexed }: SelectedItem, run: Ve
  * The stored item at this moment, decoded from its file, also when a writer gave it another type and with it another
  * folder. Undefined for one that is gone.
  */
-async function readCurrentItem(id: string, { file, format }: SelectedItem, run: VerificationRun): Promise<ItemDocument | undefined> {
+async function readCurrentItem(id: string, { file, format, isCopy }: SelectedItem, run: VerificationRun): Promise<ItemDocument | undefined> {
   try {
     return await decodeItemFile(file, format, run);
   } catch (error: unknown) {
     if (!isFileMissingError(error)) throw error;
   }
+  if (isCopy) return undefined;
   const located = await locateExactItem(run.pmRoot, id, run.scope.preferredFormat, run.scope.typeToFolder);
   return located === null ? undefined : decodeItemFile(located.itemPath, located.item_format, run);
 }
@@ -186,7 +184,7 @@ async function settleItemHistory(id: string, historyPath: string, item: Selected
     return { finding, isCompared: true, isReplayed: finding === undefined || finding.code === "history_chain_invalid" || finding.code === "history_item_mismatch" };
   };
   // One item that stays busy says nothing about the others.
-  return readBetweenWrites({ pmRoot: run.pmRoot, lockId: id, files: [historyPath, item.file, ...placesOf(id, run)], waitMs: run.waitMs }, settle)
+  return readBetweenWrites({ pmRoot: run.pmRoot, lockId: id, files: [historyPath, item.file, ...listItemPlaces(run.pmRoot, id, run.scope.typeToFolder)], waitMs: run.waitMs }, settle)
     .catch((error: unknown) => uncompared(describeUnsettled(id, trackerPath(run, item.file), error)));
 }
 
@@ -251,7 +249,7 @@ async function findRequestedItem(requested: string, run: VerificationRun): Promi
   if (!isSingleFileItemId(id)) return missingItem(id);
   const historyPath = path.join(run.pmRoot, "history", `${id}.jsonl`);
   try {
-    return (await readBetweenWrites({ pmRoot: run.pmRoot, lockId: id, files: [historyPath, ...placesOf(id, run)], waitMs: run.waitMs }, lookUp)) ?? missingItem(id);
+    return (await readBetweenWrites({ pmRoot: run.pmRoot, lockId: id, files: [historyPath, ...listItemPlaces(run.pmRoot, id, typeToFolder)], waitMs: run.waitMs }, lookUp)) ?? missingItem(id);
   } catch (error: unknown) {
     return describeUnsettled(id, `history/${id}.jsonl`, error);
   }
@@ -279,15 +277,12 @@ async function selectAllItems(run: VerificationRun, warnings: string[]): Promise
   const { preferredFormat, typeToFolder, schema } = run.scope;
   const listed = await listSharedDocumentCandidates(run.pmRoot, preferredFormat, typeToFolder, warnings, schema, { includeBody: true, includeCollections: true });
   const ids = new Set(listed.map(({ metadata }) => metadata.id));
-  const leftOut: string[] = [];
-  for (const file of placesIn(warnings, LEFT_OUT_FILE)) {
-    // One that is gone by now was moved, and the listing has the item from its new place. Another copy stays a finding.
-    if (!ids.has(path.posix.parse(file).name) || (await pathExists(path.join(run.pmRoot, file)))) leftOut.push(file);
-  }
+  // A copy that is gone by now was the old file of a moved item, and the listing has that from its new place.
+  const leftOut = placesIn(warnings, LEFT_OUT_FILE).map((file): SelectedItem => ({ file: path.join(run.pmRoot, file), format: getItemFormatFromPath(file)!, ...(ids.has(path.posix.parse(file).name) ? { isCopy: true as const } : {}) }));
   return {
     selected: [
       ...listed.map(({ metadata, body, item_path: file, item_format: format, content_hash: contentHash }) => ({ file, format, indexed: { contentHash, document: { metadata, body: body! } } })),
-      ...leftOut.map((file) => ({ file: path.join(run.pmRoot, file), format: getItemFormatFromPath(file)! })),
+      ...leftOut,
     ],
     findings: placesIn(warnings, LEFT_OUT_FOLDER).map(closedFolder),
   };

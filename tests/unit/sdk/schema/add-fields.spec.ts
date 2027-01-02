@@ -87,6 +87,27 @@ describe("registration of several fields", () => {
     });
   }, 60_000);
 
+  it("refuses fields one option would reach, in one list or beside a stored one, and leaves a stored pair alone", async () => {
+    await withTempPmPath(async (context) => {
+      const add = (...fields: SchemaFieldRegistration[]) => runSchemaAddFields(fields, {}, { path: context.pmPath });
+      const shared = (option: string, command: string) => ({ context: { code: "schema_field_shared_option" }, message: expect.stringMatching(new RegExp(`option ${option} on pm ${command}`, "u")) as string });
+      const before = await registryOf(context);
+      await expect(add({ key: "cost_2" }, { key: "cost2" })).rejects.toMatchObject(shared("cost2", "create"));
+      await expect(add({ key: "left", alias: ["-x"] }, { key: "right", alias: ["-x"], commands: ["update"] })).rejects.toMatchObject(shared("-x", "update"));
+      expect(await registryOf(context)).toBe(before);
+      await add({ key: "cost_2" }, { key: "apart", alias: ["cost2x"] });
+      await expect(runSchemaAddField("cost2", {}, { path: context.pmPath })).rejects.toMatchObject(shared("cost2", "create"));
+      await expect(runSchemaAddField("other", { alias: ["apart"] }, { path: context.pmPath })).rejects.toMatchObject({ context: { code: "schema_field_shared_option" } });
+      // On commands of their own they never meet, and a field stays itself when it is registered again.
+      await add({ key: "cost2", commands: ["list"] }, { key: "cost_2", description: "again" });
+    });
+    await withTempPmPath(async (context) => {
+      await mkdir(path.join(context.pmPath, "schema"), { recursive: true });
+      await writeFile(path.join(context.pmPath, "schema", "fields.json"), JSON.stringify({ fields: ["cost_2", "cost2"].map((key) => ({ key, type: "number", commands: ["create", "update"] })) }));
+      await expect(runSchemaAddFields([{ key: "cost2", type: "number", description: "stored before" }, { key: "unrelated" }], {}, { path: context.pmPath })).resolves.toMatchObject({ registered: true });
+    });
+  }, 60_000);
+
   it("registers none when one cannot be, and says which", async () => {
     await withTempPmPath(async (context) => {
       const { ids } = await seed(context);

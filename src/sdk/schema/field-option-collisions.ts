@@ -72,6 +72,11 @@ function optionKeys(flag: string): string[] {
   return [...new Set([...keys, commanderOptionAttribute(name)])];
 }
 
+/** Every option a field answers to: the keys of its flag, its aliases and its own key, and its short flags as they are. */
+export function fieldOptionKeys({ key, cli_flag: flag, cli_aliases: aliases }: FieldOptionSource): string[] {
+  return [flag, ...aliases, key].flatMap((spelling) => (isShortSpelling(spelling) ? [spelling.trim()] : optionKeys(spelling)));
+}
+
 /**
  * Item metadata a custom field may redefine (today `severity`, which the ops
  * profile ships): the built-in option then carries the field's own value, so

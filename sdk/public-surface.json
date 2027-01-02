@@ -43281,6 +43281,7 @@
     "schema_field_metadata_key_type_mismatch",
     "schema_field_option_collision",
     "schema_field_option_pm_owned",
+    "schema_field_shared_option",
     "schema_field_status_conflict",
     "schema_field_unchecked_items",
     "schema_field_unreadable_items",

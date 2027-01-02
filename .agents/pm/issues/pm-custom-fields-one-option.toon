@@ -6,7 +6,7 @@ status: open
 priority: 3
 tags[3]: "area:schema",flags,sdk
 created_at: "2027-01-01T22:56:30.288Z"
-updated_at: "2027-01-01T22:56:30.288Z"
+updated_at: "2027-01-02T00:36:29.364Z"
 author: "harness:claude-code"
 estimated_minutes: 120
 acceptance_criteria: "add-field and add-fields refuse a field that shares an option key, flag or alias with another custom field on a common command, with a typed code that names both; pm validate names stored pairs; registering a field again under its own key stays possible; fields that share no command keep working"
@@ -20,4 +20,8 @@ actual_result: Both are registered and one flag changes both values
 dependencies[2]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1969,discovered_from,"2027-01-01T22:56:30.288Z","harness:claude-code","cli:create:dep",detected
   pm-pta8um,related,"2027-01-01T22:56:30.288Z","harness:claude-code","cli:create:dep",detected
+comments[1]{created_at,author,text}:
+  "2027-01-02T00:36:28.726Z","harness:claude-code","The refusal is delivered with the batch registration: schema_field_shared_option for add-field and add-fields, compared with every registered field, and a pair stored before stays as it is. What is left: pm validate names stored pairs, and the other writers of the registry (profile apply, settings import, schema rename-field) use the same check."
+files[1]{path,scope}:
+  src/sdk/schema/shared-field-options.ts,project
 body: ""

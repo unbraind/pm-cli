@@ -28503,6 +28503,23 @@
     },
     {
       "aliases": [],
+      "canonical_code": "schema_field_shared_option",
+      "class": "usage",
+      "code": "schema_field_shared_option",
+      "emitting_commands": [
+        "*"
+      ],
+      "exit_code": 2,
+      "meaning": "Schema field shared option condition.",
+      "owned_states": [],
+      "recovery": "Inspect the structured error guidance, then retry the suggested command when one is present.",
+      "sources": [
+        "sdk/schema/shared-field-options.ts"
+      ],
+      "stability": "provisional"
+    },
+    {
+      "aliases": [],
       "canonical_code": "schema_field_status_conflict",
       "class": "usage",
       "code": "schema_field_status_conflict",

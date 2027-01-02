@@ -1357,10 +1357,11 @@ async function historyIndexMatchesStreamContents(
   requestedStreamIds: readonly string[] | undefined,
 ): Promise<boolean> {
   const streamIds = await historyIndexValidationStreamIds([...storedSizes.keys()], pmRoot, requestedStreamIds);
-  const digests = await HistoryStreamDigests.open(pmRoot, streamIds.length);
+  const isSelection = requestedStreamIds !== undefined && requestedStreamIds.length > 0;
+  const digests = await HistoryStreamDigests.open(pmRoot, streamIds.length, isSelection);
   const isCurrent = await storedReceiptsMatch(storedSizes, digests, streamIds);
   // Only a read of all streams knows which ones are gone.
-  if (!requestedStreamIds?.length) await digests.commit(streamIds);
+  if (!isSelection) await digests.commit(streamIds);
   return isCurrent;
 }
 
