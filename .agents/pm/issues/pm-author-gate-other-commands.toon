@@ -1,0 +1,25 @@
+id: pm-author-gate-other-commands
+title: "Plan steps, history maintenance and recorded test runs need no author where the tracker asks for one"
+description: "With mutation_guard.require_attributed_author the CLI refuses most writes of an unknown author. Comments, notes, learnings, files, docs and schema take the decision from their write contract. For other commands the gate still looks for a verb among the operands, and misses plan add-step and plan approve, history-repair, history-compact, history-redact, test --run, test-all, gc, reindex, normalize --apply, dedupe-merge --apply, validate --auto-fix, graph with --save-baseline, assurance run, item mutate and merge reconcile. A plan step and a compaction were recorded with the author unknown in a scratch tracker. Found by a comparison of the gate with the write contracts."
+type: Issue
+status: open
+priority: 3
+tags[3]: "area:cli",attribution,mutation-guard
+created_at: "2027-01-02T04:02:51.234Z"
+updated_at: "2027-01-02T04:02:52.338Z"
+author: "harness:claude-code"
+estimated_minutes: 180
+acceptance_criteria: A spec walks every native command of the write contracts and finds no call that writes to the tracker and passes the gate without an author; each command that writes only derived files is named there with the reason; a preview and a read need no author; an unknown subcommand keeps its own refusal
+parent: pm-9rxu
+risk: medium
+confidence: high
+severity: medium
+repro_steps: "Set mutation_guard.require_attributed_author to true, run pm plan add-step <plan> --step-title step --author unknown"
+expected_result: mutation_author_required
+actual_result: The step is stored with the author unknown
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-author-gate-positional-text,discovered_from,"2027-01-02T04:02:51.234Z","harness:claude-code","cli:create:dep",detected
+files[2]{path,scope}:
+  src/cli/migration-gates.ts,project
+  src/sdk/cli-contracts/command-write-contracts.ts,project
+body: ""

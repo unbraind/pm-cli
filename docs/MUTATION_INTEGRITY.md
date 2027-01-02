@@ -43,10 +43,13 @@ Defaults preserve author compatibility while providing secret advice:
 | `mutation_guard.stale_in_progress_hours`   | `72`     | Inactivity threshold for stale work: `pm health` advisories, `pm context` idle counts, and `pm claim --takeover-stale`. |
 
 Whether a call changes something follows from its write contract, not from one
-flag. `pm comments <id> "text"`, `--text`, `--stdin` and `--file` need an author
-as `--add` does, and so do `--add-glob` and `--migrate` of files and docs. Reading
-needs none, also for an item whose id reads like a verb
-([pm-author-gate-positional-text](../.agents/pm/issues/pm-author-gate-positional-text.toon)).
+flag. For comments, notes and learnings a text needs an author however it is given:
+as an operand (`pm comments <id> "text"`), with `--add` or `--text`, from `--stdin`
+or from a `--file`. So do `--add-glob` and `--migrate` of files and docs, and
+`pm files discover <id> --apply`. Reading needs none, also for an item whose id reads
+like a verb
+([pm-author-gate-positional-text](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-author-gate-positional-text.toon),
+repository tracker record, excluded from npm).
 
 One activity clock serves every stale-work consumer: the newer of an item's
 `updated_at` and its latest substantive history entry. Ordinary mutations

@@ -47,11 +47,11 @@ const cases = [
     after: "if (false) {",
   },
   {
-    sourcePath: "src/sdk/query/declared-blockers.ts",
-    testPath: "tests/unit/regressions/actionable-get-receipts.spec.ts",
-    testName: "keeps nonportable legacy blocker text unresolved without reading outside item folders",
-    before: '!/^(?!\\.{1,2}$)[^/\\\\:\\0]+$/u.test(id) ||',
-    after: "false ||",
+    sourcePath: "src/core/store/item-store.ts",
+    testPath: "tests/unit/core/store/tracker-read-scope.spec.ts",
+    testName: "find no item by an id that leads out of its type folder",
+    before: "if (/[\\\\/]/u.test(candidateId)) return null;",
+    after: "void candidateId;",
   },
   {
     sourcePath: "src/sdk/query/declared-blockers.ts",

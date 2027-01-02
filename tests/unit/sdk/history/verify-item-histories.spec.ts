@@ -297,6 +297,12 @@ describe("verification of many item histories", () => {
       await writeFile(moved, text);
       expect(await verify()).toMatchObject({ ok: false, checked: 1, findings: [{ id, code: "item_unreadable" }] });
       expect(codesOf(await verifyItemHistories(context.pmPath, { ids: ["a/b"] }))).toEqual(["pm-a/b:item_missing"]);
+      for (const folder of ["tasks", "issues"]) {
+        await mkdir(path.join(context.pmPath, folder, "a"), { recursive: true });
+        await writeFile(path.join(context.pmPath, folder, "a", "b.toon"), text);
+      }
+      expect(codesOf(await verifyItemHistories(context.pmPath, { ids: ["a/b"] }))).toEqual(["pm-a/b:item_missing"]);
+      for (const folder of ["tasks", "issues"]) await rm(path.join(context.pmPath, folder, "a"), { recursive: true });
       // No lock and no history goes by such an id, which an import on POSIX can have left behind.
       if (process.platform !== "win32") {
         const copies = ["tasks", "issues"].map((folder) => path.join(context.pmPath, folder, "ref:v1.toon"));

@@ -138,6 +138,14 @@ describe("reads that name only the tracker", () => {
           await expect(client.get(id), id).rejects.toThrow("expected a single filename");
           await expect(client.update(id, { title: "Taken over" }), id).rejects.toThrow();
         }
+        // An import hands the writer an id and a path, and nothing is stored under either.
+        const before = await readdir(context.tempRoot, { recursive: true });
+        const imported = path.join(path.dirname(path.relative(path.join(pmPath, "tasks"), place)), path.basename(place), "pm-imported");
+        await expect(commitImportedItem({
+          pmRoot: pmPath, id: imported, itemPath: path.join(pmPath, "tasks", `${imported}.toon`), document: parseItemDocument(text, { format: "toon", schema: settings.schema }),
+          author: "importer", message: "import", settings, conflictWarningPrefix: "conflict",
+        } as Parameters<typeof commitImportedItem>[0])).rejects.toThrow("expected a single filename");
+        expect(await readdir(context.tempRoot, { recursive: true })).toEqual(before);
         expect(await readFile(path.join(place, "pm-outside.toon"), "utf8")).not.toContain("Taken over");
       }
       expect(await locateItem(pmPath, taskId)).toMatchObject({ id: taskId });

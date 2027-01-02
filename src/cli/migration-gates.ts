@@ -221,7 +221,7 @@ function writesByContract(operation: string, operands: string[], options: Record
 }
 
 /** Commands that add a text or a link, where the decision above looks for `--add` only. */
-const ARTIFACT_COMMANDS = new Set(["comments", "notes", "learnings", "files", "docs"]);
+const ARTIFACT_COMMANDS = new Set(["comments", "notes", "learnings", "files", "files discover", "docs"]);
 
 /** The decision for the gates that refuse a write: these commands also write a text given as an operand, and by other options. */
 function decideRefusableWrite(commandPath: string, operands: string[], options: Record<string, unknown>): WriteGateDecision {

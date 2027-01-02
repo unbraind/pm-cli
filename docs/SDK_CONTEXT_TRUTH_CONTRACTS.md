@@ -56,7 +56,8 @@ the `warnings` array you pass, and the migration returns it among its `warnings`
 An item is one file of its type folder. An id with `/` or `\` in it therefore names
 no item: `locateItem` answers `null`, and an id from an imported file cannot lead
 your package out of its tracker
-([pm-gh1973](../.agents/pm/issues/pm-gh1973.toon)).
+([pm-gh1973](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1973.toon),
+repository tracker record, excluded from npm).
 
 The returned items are the caller's own
 ([pm-wh7k9x](../.agents/pm/issues/pm-wh7k9x.toon)). They hold copies of what the
