@@ -149,6 +149,9 @@ const LIST_MUTATION_COMMANDS = new Set(["files", "docs", "test"]);
 const POSITIONAL_MUTATION_VERBS = new Set([
   "activate",
   "add",
+  "add-field",
+  "add-status",
+  "add-type",
   "apply",
   "compact",
   "create",
@@ -164,6 +167,12 @@ const POSITIONAL_MUTATION_VERBS = new Set([
   "migrate",
   "redact",
   "remove",
+  "remove-field",
+  "remove-status",
+  "remove-type",
+  "remap-status",
+  "rename-field",
+  "rename-type",
   "repair",
   "run",
   "save",
@@ -216,9 +225,6 @@ function isMutationInvocation(
   if (!isMutationAction(normalizedCommand)) {
     return false;
   }
-  if (normalizedCommand === "schema") {
-    return writesSchema(commandArgs, options);
-  }
   if (
     [
       "close-many",
@@ -240,7 +246,11 @@ function isMutationInvocation(
 }
 
 /** Whether a schema call writes, by the contract of its subcommand. Its operands are names, and a field or a policy can be named like a verb. */
-function writesSchema(operands: string[], { dryRun, infer, apply }: Record<string, unknown>): boolean {
+async function writesSchema(operands: string[], { dryRun, infer, apply }: Record<string, unknown>): Promise<boolean> {
+  const { SCHEMA_SUBCOMMANDS } = await import("../sdk/schema.js");
+  const subcommand = operands[0]?.trim().toLowerCase();
+  // The command itself says what is wrong with a word it does not know.
+  if (subcommand !== undefined && !SCHEMA_SUBCOMMANDS.some((known) => known === subcommand)) return false;
   const switches = Object.entries({ "--dry-run": dryRun, "--infer": infer, "--apply": apply }).filter(([, value]) => value === true);
   return resolveCommandWriteTargets({ operation: "schema", operands, options: new Map(switches.map(([flag]) => [flag, []])) })!.length > 0;
 }
@@ -354,7 +364,8 @@ export async function enforceMutationGuardPreflight(
   pmRoot: string,
 ): Promise<void> {
   enforceSchemaMigrationInput(commandPath, commandArgs, options);
-  if (!isMutationInvocation(commandPath, commandArgs, options)) {
+  const isMutation = commandPath.trim().toLowerCase() === "schema" ? await writesSchema(commandArgs, options) : isMutationInvocation(commandPath, commandArgs, options);
+  if (!isMutation) {
     return;
   }
   if (!(await pathExists(getSettingsPath(pmRoot)))) {
