@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[3]: "area:schema","area:storage",performance
 created_at: "2027-01-01T22:14:35.812Z"
-updated_at: "2027-01-02T11:32:57.043Z"
+updated_at: "2027-01-02T12:09:04.187Z"
 closed_at: "2027-01-02T10:22:57.478Z"
 completed_at: "2027-01-02T10:22:57.478Z"
 author: "harness:claude-code"
@@ -19,7 +19,7 @@ severity: low
 repro_steps: "pm list --all --json twice, pm schema add-field trial --type string, then time pm list --all --json"
 resolution: "The registration compares how the files read under both schemas and keeps the rows of those that read alike. From 500 items on, where writers take the lock of the index, the index stays published; a smaller tracker keeps its rows. A row the new schema reads otherwise is dropped."
 expected_result: After a registration that concerns no item the next listing decodes no item file.
-actual_result: "The next listing decoded every item: 9.5 CPU seconds on 3,700 items, 1.1 with the change."
+actual_result: "The next listing decodes none and takes 1.1 CPU seconds on 3,700 items instead of 9.5; a row the new schema reads otherwise is decoded again."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1969,discovered_from,"2027-01-01T22:14:35.812Z","harness:claude-code","cli:create:dep",detected
 comments[3]{created_at,author,text}:

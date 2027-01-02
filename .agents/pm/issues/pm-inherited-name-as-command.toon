@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[4]: "area:cli",bootstrap,"gh:1976",sdk
 created_at: "2027-01-02T07:33:00.723Z"
-updated_at: "2027-01-02T11:32:57.779Z"
+updated_at: "2027-01-02T12:09:04.776Z"
 closed_at: "2027-01-02T11:23:33.031Z"
 completed_at: "2027-01-02T11:23:33.031Z"
 author: "harness:claude-code"
@@ -18,8 +18,8 @@ confidence: high
 severity: low
 repro_steps: pm constructor --json
 resolution: "ownValue reads a plain table only for its own members. The tables of command aliases, command hints, help, item types and their synonyms, statuses, packages, templates, configuration criteria and SDK actions use it."
-expected_result: "pm constructor is refused with unknown_command and exit code 2, as pm nonsense is."
-actual_result: "pm constructor ended with unknown_error, exit code 1 and the detail o.split is not a function."
+expected_result: "pm constructor is refused with unknown_command and exit code 2, as any other unknown word is."
+actual_result: "The refusal of such a word equals that of an unknown word of the same shape, for commands, help, types, statuses, packages, templates and criteria."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-author-gate-other-commands,discovered_from,"2027-01-02T07:33:00.723Z","harness:claude-code","cli:create:dep",detected
 comments[3]{created_at,author,text}:

@@ -53,8 +53,8 @@ repository tracker record, excluded from npm).
 
 The same contract decides for every other command: plan steps, history maintenance,
 `gc`, `normalize --apply`, `validate --auto-fix`, `merge reconcile`, saved graph
-baselines and the commands of the bundled packages need an author, and their previews do
-not. `pm test --run` and `test-all` need one where `testing.record_results_to_items` is
+baselines and the commands of the bundled packages that write to the tracker need an
+author, and their previews do not. `pm test --run` and `test-all` need one where `testing.record_results_to_items` is
 on, because only then the results become part of an item. Files that pm builds from the items need none
 (`reindex`, `health --refresh-vectors`), and neither does the record of a background
 test run on this machine (`test-runs list`, `status` and `stop`). `pm init` can be

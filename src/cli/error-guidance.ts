@@ -13,7 +13,6 @@ import {
   type PmCliErrorDetailsOmission,
 } from "../sdk/errors.js";
 import {
-  ownValue,
   type PmCliErrorContext,
   type PmCliErrorRecoveryPayload,
 } from "../sdk/runtime-primitives.js";
@@ -396,7 +395,8 @@ function resolveKnownPackageCommandHint(
   if (!primary) {
     return undefined;
   }
-  return ownValue(KNOWN_PACKAGE_COMMAND_HINTS, primary);
+  // Read without the helper of the SDK, which would load all of it with every error.
+  return Object.hasOwn(KNOWN_PACKAGE_COMMAND_HINTS, primary) ? KNOWN_PACKAGE_COMMAND_HINTS[primary] : undefined;
 }
 
 function renderList(title: string, entries: string[]): string[] {

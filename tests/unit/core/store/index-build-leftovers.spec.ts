@@ -1,6 +1,6 @@
 /** pm-query-index-build-leftovers: a build of an index that was stopped leaves its temporary database, and the next build or `pm gc` removes it. */
 import { spawnSync } from "node:child_process";
-import fs, { mkdir, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import fs, { mkdir, readdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
@@ -124,6 +124,38 @@ describe("temporary databases of index builds", () => {
       } finally {
         clearActiveExtensionHooks();
       }
+    });
+  });
+
+  it("are shown to read hooks, and a hook that redirects the folder stops gc there", async () => {
+    await withTempPmPath(async ({ pmPath, tempRoot }) => {
+      const active = await leave(pmPath, `${QUERY_INDEX}.${UUID.replace("3c", "4c")}.tmp`, 1);
+      await leave(pmPath, `${QUERY_INDEX}.${UUID}.tmp`, 25);
+      const elsewhere = path.join(tempRoot, "elsewhere");
+      const snapshot = path.join(elsewhere, "workspace-snapshots", "objects", ".create-stale");
+      await mkdir(snapshot, { recursive: true });
+      const old = new Date(Date.now() - 30 * 24 * 3_600_000);
+      await utimes(snapshot, old, old);
+      const seen: string[] = [];
+      setActiveExtensionHooks({
+        beforeCommand: [], afterCommand: [], onWrite: [], onIndex: [],
+        onRead: [{ layer: "project", name: "redirecting", run: async ({ path: file }: { path: string }) => {
+          if (!file.includes(".tmp")) return;
+          seen.push(path.basename(file));
+          if (!file.includes(UUID)) return;
+          await rename(runtimeOf(pmPath), path.join(tempRoot, "moved"));
+          await symlink(elsewhere, runtimeOf(pmPath), "junction");
+        } }],
+      } as never);
+      try {
+        const gc = await runGc({ path: pmPath }, { scope: ["runtime"] });
+        expect(gc.warnings.filter((warning) => warning === "redirected_runtime_directory:runtime")).toHaveLength(1);
+        expect(gc.removed).toEqual([]);
+      } finally {
+        clearActiveExtensionHooks();
+      }
+      expect(seen).toEqual([active, `${QUERY_INDEX}.${UUID}.tmp`]);
+      expect(await readdir(path.dirname(snapshot))).toEqual([".create-stale"]);
     });
   });
 

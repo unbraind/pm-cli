@@ -158,6 +158,8 @@ async function runBackgroundLinkedTests(
       kind: "test",
       commandArgs: buildBackgroundTestCommandArgs(id, {
         ...options,
+        // The record of the run has the author, so that the same tests are the same run for everybody.
+        author: undefined,
         add: values.addValues,
         addJson: values.addJsonValues,
         remove: values.removeValues,
@@ -352,7 +354,7 @@ async function runTestAllAction(
     const result = await runStartBackgroundRun(
       {
         kind: "test-all",
-        commandArgs: buildBackgroundTestAllCommandArgs({ ...options, author: globalOptions.author }),
+        commandArgs: buildBackgroundTestAllCommandArgs(options),
         statusFilter: readOptionString(options, "status"),
         author: globalOptions.author,
         noExtensions: globalOptions.noExtensions === true,

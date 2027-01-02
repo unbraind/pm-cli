@@ -51,7 +51,8 @@ interface FieldRename {
 export function assertNoNewlySharedOptions(before: readonly RuntimeFieldDefinitionResolved[], after: readonly RuntimeFieldDefinitionResolved[], renamed?: FieldRename): void {
   const keyAfterwards = (key: string): string => (key === renamed?.from ? renamed.to : key);
   const nameOf = ({ command, fields, option }: SharedFieldOption, keyOf = (key: string): string => key): string => [...fields.map(keyOf).sort(), command, option].join("\n");
-  const known = new Set(findSharedFieldOptions(before).map((pair) => nameOf(pair, keyAfterwards)));
+  // A definition of the same key elsewhere can keep the old key in use, and then the pair is the one it was.
+  const known = new Set(findSharedFieldOptions(before).flatMap((pair) => [nameOf(pair), nameOf(pair, keyAfterwards)]));
   const shared = findSharedFieldOptions(after).find((pair) => !known.has(nameOf(pair)));
   if (shared === undefined) return;
   const [left, right] = shared.fields;

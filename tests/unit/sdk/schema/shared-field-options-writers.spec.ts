@@ -2,9 +2,10 @@
  * pm-custom-fields-one-option: two custom fields that take the same option of a command both store one value. Every
  * writer of the registry refuses a new pair, and validate names one that is stored.
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { inlineFieldDefinitions, readSettings } from "../../../../src/core/store/settings.js";
 import { createExtensionCommandSdk } from "../../../../src/sdk/extension-command-context.js";
 import { PmClient } from "../../../../src/sdk/index.js";
 import { scanSharedFieldOptions } from "../../../../src/sdk/schema/shared-field-options.js";
@@ -89,6 +90,25 @@ describe("writers of custom fields that one option would reach", () => {
       await writeFile(settingsPath, JSON.stringify({ ...settings, schema: { ...settings.schema, fields: [{ key: "declared", type: "string", commands: ["create"] }] } }));
       await expect(run({})).rejects.toThrow('Schema migration source "declared"');
     });
+    // One of the settings that the file hides counts again once the one of the file has gone.
+    await rename([{ key: "cost_2" }, { key: "price" }], "cost_2", "cost2", async (run, pmPath) => {
+      const settingsPath = path.join(pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(settingsPath, "utf8")) as { schema?: object };
+      await writeFile(settingsPath, JSON.stringify({ ...settings, schema: { ...settings.schema, fields: [{ key: "cost_2", type: "string", commands: ["create"] }] } }));
+      for (const options of [{ dryRun: true }, {}]) await expect(run(options)).rejects.toMatchObject(refusal);
+      expect(await storedKeys(pmPath)).toEqual(["cost_2", "price"]);
+      // Settings a program made itself have no file behind them, so they hide nothing.
+      const read = await readSettings(pmPath);
+      expect(inlineFieldDefinitions(read).map(({ key }) => key)).toEqual(["cost_2"]);
+      expect(inlineFieldDefinitions(structuredClone(read)).map(({ key }) => key).sort()).toEqual(["cost_2", "price"]);
+    });
+    // The same pair that was there before, which now has the hidden definition in it, is no new one.
+    await rename([{ key: "cost_2" }, { key: "cost2" }], "cost_2", "price", async (run, pmPath) => {
+      const settingsPath = path.join(pmPath, "settings.json");
+      const settings = JSON.parse(await readFile(settingsPath, "utf8")) as { schema?: object };
+      await writeFile(settingsPath, JSON.stringify({ ...settings, schema: { ...settings.schema, fields: [{ key: "cost_2", type: "string", commands: ["create", "update"] }] } }));
+      await expect(run({ dryRun: true })).resolves.toMatchObject({ action: "rename-field", applied: false });
+    });
     await rename([{ key: "cost_2" }, { key: "cost2" }], "cost2", "price", async (run, pmPath) => {
       await run({});
       expect(await storedKeys(pmPath)).toEqual(["cost_2", "price"]);
@@ -125,9 +145,19 @@ describe("writers of custom fields that one option would reach", () => {
         operationId: "another-file",
         mutate: (current) => ({ ...current, schema: { ...current.schema, files: { ...current.schema.files, fields: "schema/other-fields.json" } } }),
       })).rejects.toMatchObject(refusal);
-      // A registry that could not be read before says nothing about what is new; validate reports the pair.
+      // A file with a syntax error reads as one without fields, so a new pair is still known as one.
       await writeFile(fieldsFile(pmPath), "{ broken");
       await expect(write((fields) => [...fields, field("more")])).resolves.toMatchObject({ changed: true });
+      await expect(write((fields) => [...fields, field("more_1"), field("more1")])).rejects.toMatchObject(refusal);
+      // Where the schema could not be read at all, nothing says which pair is new. The repair passes, and validate names the pair.
+      await rm(fieldsFile(pmPath));
+      await mkdir(fieldsFile(pmPath));
+      await expect(sdk.mutateWorkspaceSettings({
+        operationId: "repair",
+        mutate: (current) => ({ ...current, schema: { ...current.schema, fields: [...current.schema.fields, field("more_1"), field("more1")], files: { ...current.schema.files, fields: "schema/other-fields.json" } } }),
+      })).resolves.toMatchObject({ changed: true });
+      const { checks } = await clientOf(pmPath).validate({ checkMetadata: true });
+      expect(checks.find(({ name }) => name === "metadata")!.details).toMatchObject({ schema_field_shared_options: expect.arrayContaining([{ fields: ["more_1", "more1"], command: "create", option: "more1" }]) });
     });
   }, 60_000);
 });

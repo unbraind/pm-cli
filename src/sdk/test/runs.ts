@@ -28,6 +28,7 @@ import {
 } from "../../core/store/paths.js";
 import { readSettings } from "../../core/store/settings.js";
 import { parseLimit } from "../../core/shared/numeric-parsers.js";
+import { withoutRecordedAuthor } from "./command-args.js";
 
 const BACKGROUND_STATUS_VALUES: readonly BackgroundTestRunStatus[] = [
   "queued",
@@ -153,6 +154,7 @@ export async function runStartBackgroundRun(
     kind: options.kind,
     commandArgs: options.commandArgs,
     requestedBy,
+    author: options.author?.trim() || undefined,
     targetId: options.targetId,
     statusFilter: options.statusFilter,
   });
@@ -317,7 +319,9 @@ export async function runTestRunsResume(
     runId,
     requestedBy,
     options.noExtensions === true,
-    options.author,
+    options.author?.trim() || undefined,
+    // The results belong to whoever resumes the run. Without a name the command finds out who that is, as it does for a new one.
+    withoutRecordedAuthor,
   );
   return {
     resumed_from: runId,

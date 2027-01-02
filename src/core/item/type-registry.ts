@@ -822,7 +822,7 @@ export function validateTypeOptions(
   const errors: string[] = [];
   const optionByAlias = buildTypeOptionAliasMap(typeDefinition);
 
-  const normalized: Record<string, string> = {};
+  const normalized = new Map<string, string>();
   for (const [rawKey, rawValue] of Object.entries(rawTypeOptions ?? {})) {
     const trimmedKey = rawKey.trim();
     const trimmedValue = rawValue.trim();
@@ -854,21 +854,18 @@ export function validateTypeOptions(
     if (resolvedValue === undefined) {
       continue;
     }
-    normalized[optionDefinition.key] = resolvedValue;
+    normalized.set(optionDefinition.key, resolvedValue);
   }
 
   for (const option of typeDefinition.options) {
-    if (option.required && !Object.hasOwn(normalized, option.key)) {
+    if (option.required && !normalized.has(option.key)) {
       errors.push(
         `Missing required type option "${option.key}" for type "${typeDefinition.name}"`,
       );
     }
   }
 
-  const sortedKeys = Object.keys(normalized).sort((left, right) =>
-    left.localeCompare(right),
-  );
-  if (sortedKeys.length === 0) {
+  if (normalized.size === 0) {
     return {
       normalized: undefined,
       errors,
@@ -876,7 +873,7 @@ export function validateTypeOptions(
   }
   return {
     normalized: Object.fromEntries(
-      sortedKeys.map((key) => [key, normalized[key]]),
+      [...normalized].sort(([left], [right]) => left.localeCompare(right)),
     ),
     errors,
   };

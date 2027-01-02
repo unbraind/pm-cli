@@ -2,7 +2,7 @@
  * pm-author-gate-other-commands: with `mutation_guard.require_attributed_author` no call changes a record of the
  * tracker without an author. The write contract of each command says which calls those are, and this spec walks them.
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Command } from "commander";
 import { describe, expect, it } from "vitest";
@@ -18,6 +18,7 @@ import { readHandlerOptions } from "../../../src/sdk/cli-contracts/command-invoc
 import { resolveCommandWriteTargets } from "../../../src/sdk/cli-contracts/command-write-contracts.js";
 import { PACKAGE_OWNED_COMMANDS } from "../../../src/sdk/cli-contracts/flag-contracts.js";
 import { createPmCliProgram } from "../../../src/sdk/cli-program.js";
+import { createTestItemId } from "../../helpers/itemFactory.js";
 import { withTempPmPath, type TempPmContext } from "../../helpers/withTempPmPath.js";
 
 type Options = Record<string, unknown>;
@@ -96,6 +97,36 @@ describe("commands of a tracker that asks for an author", () => {
     });
   });
 
+  it("leave every record as it is when they run without one and are not refused", async () => {
+    // The contracts are not asked here: the commands run, and the files of the tracker say what they did.
+    await withTempPmPath(async (context) => {
+      const id = createTestItemId(context, { title: "One" });
+      await requireAuthor(context.pmPath);
+      const records = async (): Promise<string> => {
+        const files = (await readdir(context.pmPath, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
+        // The index, the locks and the records of background runs are of this machine.
+        const kept = files.filter((file) => !/[\\/](?:runtime|locks|test-runs|search|telemetry)[\\/]/u.test(file.slice(context.pmPath.length))).sort();
+        return JSON.stringify(await Promise.all(kept.map(async (file) => [path.relative(context.pmPath, file), await readFile(file, "utf8")])));
+      };
+      const before = await records();
+      // These reach the network, go on until they are stopped, or run a process of their own.
+      const skipped = /^(?:extension|install|package|packages|upgrade|telemetry|test-runs-worker|events|init)(?: |$)/u;
+      const names = operations().filter((name) => !skipped.test(name)).map((name) => name.split(" "));
+      const calls = [
+        ...names.flatMap((name) => [[...name, id, "text"], [...name, "add", "x"]]),
+        ["comments", id, "--add", "text"], ["files", id, "--add", "path=README.md"], ["files", "discover", id, "--apply"], ["focus", id], ["gc"], ["graph", "audit", "--save-baseline"], ["normalize", "--apply"],
+        ["plan", "approve", id], ["profile", "apply", "agile"], ["remind", "Talk"], ["schema", "add-type", "Visit"], ["test", id, "--run"], ["test", id, "--add", "command=true"], ["test-all"], ["validate", "--auto-fix"],
+      ];
+      let refused = 0;
+      for (const call of calls) {
+        const { stderr } = await context.runCliInProcess([...call, "--author", "unknown", "--json"]);
+        if (stderr.includes("mutation_author_required")) refused += 1;
+        else expect(await records(), call.join(" ")).toBe(before);
+      }
+      expect(refused).toBeGreaterThan(25);
+    });
+  }, 120_000);
+
   it("include the writes that no verb among the operands gives away", async () => {
     await withGuardedTracker(async (isRefused) => {
       const writes: Array<[string, string[]?, Options?]> = [
@@ -124,7 +155,9 @@ describe("commands of a tracker that asks for an author", () => {
   it("leave the refusal of an unknown subcommand to the command", async () => {
     await withGuardedTracker(async (isRefused) => {
       for (const command of ["assurance", "merge", "package", "plan", "profile", "templates", "test-runs", "workspace snapshot"]) expect(await isRefused(command, ["stamp", "x"]), command).toBe(false);
-      for (const action of ["audti", ""]) expect(await isRefused("graph", [action], { saveBaseline: true }), action).toBe(false);
+      // Only an audit has a baseline, and every other analysis refuses the option.
+      for (const action of ["audti", "", "summary"]) expect(await isRefused("graph", [action], { saveBaseline: true }), action).toBe(false);
+      expect(await isRefused("graph", [], { saveBaseline: true })).toBe(false);
       expect(await isRefused("config", ["project", "stamp", "x"])).toBe(false);
     });
   });
@@ -135,6 +168,13 @@ describe("commands of a tracker that asks for an author", () => {
       expect(await isRefused("test", ["t-1"], { run: true, measure: ["size=1"] })).toBe(false);
       expect(await isRefused("test", ["t-1"], { run: true, add: ["command=true"] })).toBe(true);
     }, false);
+  });
+
+  it("take the reviewer of a disposition, which is who it is recorded with", async () => {
+    await withGuardedTracker(async (isRefused) => {
+      expect(await isRefused("history-author-acknowledge", [], { allActionable: true, reviewer: "maintainer" })).toBe(false);
+      for (const reviewer of ["unknown", " ", undefined]) expect(await isRefused("history-author-acknowledge", [], { allActionable: true, reviewer }), String(reviewer)).toBe(true);
+    });
   });
 
   it("take the author an observation of stats names, which is the one it is recorded with", async () => {

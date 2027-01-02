@@ -273,6 +273,11 @@ async function removePathTargets(
       removed.push(...result.removed);
       retained.push(...result.retained);
       warnings.push(...result.warnings);
+      // Hooks run in a sweep as well, and one of them may have redirected the folder.
+      if (await isRedirectedRuntimeDirectory(pmRoot)) {
+        warnings.push("redirected_runtime_directory:runtime");
+        break;
+      }
     }
   }
   return { removed, retained, warnings };
@@ -285,8 +290,12 @@ async function sweepIndexBuilds(
 ): Promise<{ removed: string[]; retained: string[]; warnings: string[] }> {
   const { abandoned, active } = await findIndexBuildFiles(pmRoot);
   const removed: string[] = [];
-  const retained = active.map((name) => `runtime/${name}`);
+  const retained: string[] = [];
   const warnings: string[] = [];
+  for (const name of active) {
+    warnings.push(...(await runActiveOnReadHooks({ path: path.join(pmRoot, "runtime", name), scope: "project" })));
+    retained.push(`runtime/${name}`);
+  }
   for (const name of abandoned) {
     const target: GcTarget = { scope: "runtime", relativePath: `runtime/${name}`, kind: "file" };
     const result = await removeCacheFile(pmRoot, target, dryRun);

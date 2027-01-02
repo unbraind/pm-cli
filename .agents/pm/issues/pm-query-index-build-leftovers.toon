@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[4]: "area:storage",cache,disk,gc
 created_at: "2027-01-01T22:14:34.865Z"
-updated_at: "2027-01-02T11:32:56.351Z"
+updated_at: "2027-01-02T12:09:03.453Z"
 closed_at: "2027-01-02T10:22:56.378Z"
 completed_at: "2027-01-02T10:22:56.378Z"
 author: "harness:claude-code"
@@ -18,8 +18,8 @@ confidence: high
 severity: low
 repro_steps: "Stop a pm list with SIGKILL while it builds the query index of a tracker with 500 items or more, then look into .agents/pm/runtime"
 resolution: "The file name has the process id, its start and the host. A build removes the files whose process is gone, pm gc --scope runtime lists and removes them, and a file with an unknown owner goes after 24 hours. The history event index does the same."
-expected_result: A stopped build leaves nothing behind for longer than until the next build.
-actual_result: Each stopped build left its temporary database in runtime for good; this tracker had eight files with 65 MB.
+expected_result: "A stopped build leaves nothing behind for longer than until the next build or pm gc; where the process cannot be looked up, for no longer than a day."
+actual_result: "The next build and pm gc remove the file of a build whose process is gone, and a file with an unknown owner after 24 hours."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1971,discovered_from,"2027-01-01T22:14:34.865Z","harness:claude-code","cli:create:dep",detected
 comments[3]{created_at,author,text}:

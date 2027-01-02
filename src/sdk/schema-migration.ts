@@ -21,7 +21,6 @@ import {
 import { appendWorkspaceHistoryChange } from "../core/history/workspace-history.js";
 import { resolveItemTypeRegistry } from "../core/item/type-registry.js";
 import {
-  normalizeFieldKey,
   parseFieldsFile,
   serializeFieldsFile,
 } from "../core/schema/fields-file.js";
@@ -47,7 +46,7 @@ import {
   readLocatedItem,
 } from "../core/store/item-store.js";
 import {resolvePmRoot } from "../core/store/paths.js";
-import { readSettings } from "../core/store/settings.js";
+import { inlineFieldDefinitions, readSettings } from "../core/store/settings.js";
 import { EXIT_CODE } from "../core/shared/constants.js";
 import type { GlobalOptions } from "../core/shared/command-types.js";
 import { PmCliError } from "../core/shared/errors.js";
@@ -333,8 +332,8 @@ function assertRenameTargetOptionsAvailable(schemaRaw: string, settings: PmSetti
   assertFieldDefinitionOptionsAvailable(target);
   // Compared as the file is now and as the migration leaves it, beside the fields declared elsewhere (pm-custom-fields-one-option).
   if (!file.includes(source)) return;
-  const inFile = new Set(file.map((definition) => normalizeFieldKey(definition.key)));
-  const elsewhere = settings.schema.fields.filter((definition) => !inFile.has(normalizeFieldKey(definition.key)));
+  // A definition in settings.json counts again once the one of the same key has left the file.
+  const elsewhere = inlineFieldDefinitions(settings);
   const migrated = parseFieldsFile(mutateFieldDefinition(mutateFieldDefinition(schemaRaw, request, "stage"), request, "retire")).fields;
   assertStoredFieldsKeepOptions([...elsewhere, ...file], [...elsewhere, ...migrated], request);
 }

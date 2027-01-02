@@ -14,6 +14,7 @@ import {
   runTestRunsWorker,
 } from "../../../../src/cli/commands/test/test-runs.js";
 import {
+  type BackgroundTestRunRecord,
   _testOnly as backgroundRunsTestOnly,
   buildBackgroundTestRunFingerprint,
   getBackgroundTestRunStatus,
@@ -31,6 +32,7 @@ import {
   getTestRunStderrPath,
   getTestRunStdoutPath,
 } from "../../../../src/core/store/paths.js";
+import { buildBackgroundTestAllCommandArgs, buildBackgroundTestCommandArgs, withoutRecordedAuthor } from "../../../../src/sdk/test/command-args.js";
 import { withTempPmPath } from "../../../helpers/withTempPmPath.js";
 
 async function setSettingsAuthorDefault(pmPath: string, authorDefault: string): Promise<void> {
@@ -529,8 +531,8 @@ describe("background test run lifecycle", () => {
         });
         const run = resumed.run as { id: string; attempt?: number; command_args?: string[]; resumed_from?: string; resumed_by?: string };
         expect(resumed.resumed_from).toBe(started.run.id);
-        // The results belong to whoever resumes the run.
-        expect(run.command_args).toEqual(["test", "pm-stale", "--force", "--author", "resume-author"]);
+        // The results belong to whoever resumes the run, and no longer to the author an earlier pm put into the command.
+        expect(run).toMatchObject({ author: "resume-author", command_args: ["test", "pm-stale", "--force"] });
         expect(run.id).not.toBe(started.run.id);
         expect(run.attempt).toBe(2);
         expect(run.resumed_from).toBe(started.run.id);
@@ -540,6 +542,52 @@ describe("background test run lifecycle", () => {
       });
     });
   });
+
+  it("records the results of a run as whoever started or resumed it", async () => {
+    await withTempPmPath(async (context) => {
+      const cliEntry = path.join(context.tempRoot, "argv-entry.cjs");
+      const received = path.join(context.tempRoot, "argv.json");
+      await writeFile(cliEntry, `require("node:fs").writeFileSync(${JSON.stringify(received)}, JSON.stringify(process.argv.slice(2)));\nconsole.log("{}");\n`);
+      const commandOf = async (run: BackgroundTestRunRecord): Promise<string[]> => {
+        await writeJsonFile(getTestRunRecordPath(context.pmPath, run.id), { ...run, status: "queued" });
+        await withTemporaryEnv("PM_BACKGROUND_CLI_ENTRY", cliEntry, () => runBackgroundTestRunWorker(context.pmPath, run.id)).catch(() => undefined);
+        return JSON.parse(await readFile(received, "utf8")) as string[];
+      };
+      const start = async (author: string | undefined, commandArgs: string[]): Promise<BackgroundTestRunRecord> =>
+        (await startBackgroundTestRun({ pmRoot: context.pmPath, globalPmRoot: context.globalPmPath, kind: "test-all", commandArgs, requestedBy: "unit", author })).run;
+      const [alice, bob, nobody] = [await start("alice", ["test-all"]), await start("bob", ["test-all"]), await start(undefined, ["test-all"])];
+      // The same tests are the same run, whoever asks for them.
+      expect(new Set([alice, bob, nobody].map(({ fingerprint }) => fingerprint)).size).toBe(1);
+      expect(await commandOf(alice)).toEqual(["--author", "alice", "test-all"]);
+      expect(await commandOf(nobody)).toEqual(["test-all"]);
+
+      const resume = async (commandArgs: string[], author?: string): Promise<Pick<BackgroundTestRunRecord, "author" | "command_args">> => {
+        const run = await start("first", commandArgs);
+        await writeJsonFile(getTestRunRecordPath(context.pmPath, run.id), { ...run, status: "failed", finished_at: "2000-01-01T00:00:01.000Z" });
+        return withTemporaryEnv("PM_BACKGROUND_CLI_ENTRY", cliEntry, async () => (await runTestRunsResume(run.id, { author, noExtensions: true }, { path: context.pmPath })).run as BackgroundTestRunRecord);
+      };
+      // Without a name the command finds out who runs it, whoever an earlier command names.
+      for (const [args, left, author] of [
+        [["test", "a", "--json"], ["test", "a", "--json"]],
+        [["test", "b", "--json"], ["test", "b", "--json"], " "],
+        [["test", "c", "--author=alice", "--json"], ["test", "c", "--json"]],
+        [["test", "d", "--author", "alice", "--json"], ["test", "d", "--json"]],
+        [["test", "--author", "alice", "--", "--author", "e"], ["test", "--", "--author", "e"]],
+      ] as Array<[string[], string[], string?]>) {
+        const run = await resume(args, author);
+        expect(run.author, args.join(" ")).toBeUndefined();
+        expect(run.command_args).toEqual(left);
+      }
+      expect(await resume(["test", "f"], " carol ")).toMatchObject({ author: "carol", command_args: ["test", "f"] });
+      // Whatever option takes a value keeps one that reads like the option of the author.
+      const value = "--author";
+      const options = { add: [value], addJson: [value], remove: [value], removeIndex: [value], match: value, onlyIndex: value, measure: [value], metricBelow: value, metricDiff: value, message: value, timeout: value, envSet: [value], envClear: [value], pmContext: value, workspaceContext: value, status: value, limit: value, offset: value };
+      for (const args of [buildBackgroundTestCommandArgs("pm-a", options), buildBackgroundTestAllCommandArgs(options)]) {
+        expect(args.filter((arg) => arg === value).length).toBeGreaterThan(7);
+        expect(withoutRecordedAuthor([...args, "--author", "alice"])).toEqual(args);
+      }
+    });
+  }, 60_000);
 
   it("deduplicates active runs and resume attempts with the same fingerprint", async () => {
     await withTempPmPath(async (context) => {

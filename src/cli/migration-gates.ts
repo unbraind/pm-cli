@@ -240,8 +240,12 @@ async function readSchemaAction(operands: string[]): Promise<string[] | undefine
   return action.length > 0 && !SCHEMA_SUBCOMMANDS.some((known) => known === action) ? undefined : [action];
 }
 
-/** The author a call names. An observation of `stats` names its own inside the document, and is recorded with exactly that one. */
+/**
+ * The author a call names. A disposition of unknown authors is recorded with its reviewer. An observation of `stats`
+ * names its author inside the document, and is recorded with exactly that one.
+ */
 function readNamedAuthor(operation: string, options: Record<string, unknown>, author: string | undefined): string | undefined {
+  if (operation === "history-author-acknowledge") return toNonEmptyStringOrUndefined(options.reviewer) ?? author;
   if (operation !== "stats" || typeof options.analytics !== "string") return author;
   try {
     const { author: observer } = JSON.parse(options.analytics) as { author?: unknown };

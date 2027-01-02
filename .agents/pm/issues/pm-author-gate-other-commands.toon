@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[3]: "area:cli",attribution,mutation-guard
 created_at: "2027-01-02T04:02:51.234Z"
-updated_at: "2027-01-02T11:32:54.960Z"
+updated_at: "2027-01-02T12:09:06.037Z"
 closed_at: "2027-01-02T10:22:54.465Z"
 completed_at: "2027-01-02T10:22:54.465Z"
 author: "harness:claude-code"
@@ -19,11 +19,12 @@ severity: medium
 repro_steps: "Set mutation_guard.require_attributed_author to true, run pm plan add-step <plan> --step-title step --author unknown"
 resolution: "The gate resolves the write targets of the call from the command contracts instead of a list of verbs. A contract says when a write touches only derived files, records test results, or names an action the command does not know. A background test-all hands the author to its worker."
 expected_result: "With mutation_guard.require_attributed_author on, no command changes the tracker without an author, and a preview or a read needs none."
-actual_result: "58 of 285 compared command lines wrote without an author, such as plan steps, history maintenance, gc, normalize, validate --auto-fix and recorded test runs; 11 previews and reads were refused."
+actual_result: "A spec runs every command of the contracts without an author: each one is refused or leaves every record as it is. Of 285 compared command lines 58 writes are refused now that were not, and 11 previews and reads need no author any more."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-author-gate-positional-text,discovered_from,"2027-01-02T04:02:51.234Z","harness:claude-code","cli:create:dep",detected
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2027-01-02T08:44:47.767Z","harness:claude-code","The gate asks resolveCommandWriteTargets for every command. Compared with the gate before over 285 command lines: 58 writes that passed are refused now, 11 reads and previews that were refused pass. A target says with the member only when a write touches derived files, results of tests or an action the command does not know. A spec walks every command of the core tree and of the packages."
+  "2027-01-02T12:09:06.037Z","harness:claude-code","The review of pull request 1977 found three cases, each with a spec now. A disposition of unknown authors counts its reviewer as the author. Saving a baseline outside an audit keeps the refusal of the option. The author of a background run is part of its record and not of its command, so the same tests stay one run for everybody. Commands of extensions that pm knows nothing about pass the gate as they did before; the writes they make through the SDK are its matter."
 files[9]{path,scope}:
   src/cli/migration-gates.ts,project
   src/cli/register-operations.ts,project

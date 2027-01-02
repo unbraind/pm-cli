@@ -33,8 +33,11 @@ describe("initialized workspace author provenance", () => {
       // The history starts again with the settings as this spec wrote them.
       await rm(path.join(pmRoot, "history", "_workspace.jsonl"), { force: true });
       const before = await readFile(settingsPath, "utf8");
-      expect((await init({})).warnings).toContain("agent_guidance:not_recorded:author_required");
+      const refused = await init({});
+      expect(refused.warnings).toContain("agent_guidance:not_recorded:author_required");
       expect(await readFile(settingsPath, "utf8")).toBe(before);
+      // The result tells what is stored.
+      expect(refused.settings.agent_guidance).toEqual((JSON.parse(before) as typeof settings).agent_guidance);
       await writeFile(settingsPath, before.replace('"author_default": ""', '"author_default": "Unknown"'));
       expect((await init({})).warnings).toContain("agent_guidance:not_recorded:author_required");
       await writeFile(settingsPath, before);

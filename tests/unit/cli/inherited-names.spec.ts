@@ -34,15 +34,19 @@ describe("a word that names an inherited member", () => {
         (word) => ["config", "project", "set", "metadata-required-fields", "--criterion", "author", "--criterion", word],
       ];
       for (const position of positions) {
-        /** The refusal of a word, with the word itself taken out. */
+        /** The whole refusal of a word with its advice, and with the word itself taken out in each spelling. */
         const refusal = async (word: string) => {
           const { code, stderr } = await context.runCliInProcess([...position(word), "--json"]);
-          const { code: name, exit_code: exitCode, type } = JSON.parse(stderr) as Record<string, unknown>;
-          return { code, name, exitCode, type };
+          const spellings = [word, word.toLowerCase(), word.toLowerCase().replaceAll("_", "-")];
+          return { code, payload: spellings.reduce((text, spelling) => text.replaceAll(spelling, "WORD"), stderr) };
         };
-        const unknown = await refusal("zzqqxx");
-        expect(unknown.code, position("zzqqxx").join(" ")).toBeGreaterThan(1);
-        for (const word of INHERITED) expect(await refusal(word), position(word).join(" ")).toEqual(unknown);
+        for (const word of INHERITED) {
+          // A word of the same shape that nothing knows, because a long message is cut at a length.
+          const unknown = await refusal(word.replaceAll(/[a-z]/gu, "q").replaceAll(/[A-Z]/gu, "Q"));
+          expect(unknown.code, position(word).join(" ")).toBeGreaterThan(1);
+          expect(unknown.payload).toContain("WORD");
+          expect(await refusal(word), position(word).join(" ")).toEqual(unknown);
+        }
       }
       expect(JSON.parse((await context.runCliInProcess(["list", "--json"])).stdout)).toMatchObject({ count: 1 });
     });
@@ -62,12 +66,15 @@ describe("a word that names an inherited member", () => {
         expect(await resolveBundledExtensionAliasSource(word), word).toBeNull();
         await expect(client.run(word as never, {}), word).rejects.toThrow("Unsupported native pm action");
       }
-      for (const word of ["constructor", "toString"]) {
+      for (const word of ["constructor", "__proto__"]) {
         expect(commandOptionFlagLabel("update", word), word).toMatch(/^--/u);
         const result = { items: [] };
         expect(attachContextIntentReceipt(word, { for: "orient" }, result), word).toBe(result);
         const type = { ...registry.by_type.Task!, options: [{ key: word, values: ["a"], required: true, aliases: [] }] };
         expect(validateTypeOptions("Task", undefined, { ...registry, by_type: { ...registry.by_type, Task: type } }).errors, word).toEqual([`Missing required type option "${word}" for type "Task"`]);
+        const given = validateTypeOptions("Task", Object.fromEntries([[word, "a"]]), { ...registry, by_type: { ...registry.by_type, Task: type } });
+        expect(given.errors, word).toEqual([]);
+        expect(Object.entries(given.normalized!), word).toEqual([[word, "a"]]);
       }
       expect(ownValue({ known: 1 } as Record<string, number>, "known")).toBe(1);
       expect(resolveTypeName("TASK", registry)).toBe("Task");

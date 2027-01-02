@@ -1072,6 +1072,7 @@ async function applyInitAgentGuidance(params: {
   settings: PmSettings;
   warnings: string[];
 }): Promise<InitAgentGuidanceResult> {
+  const recorded = structuredClone(params.settings.agent_guidance);
   const agentGuidanceResult = await runInitAgentGuidance({
     pm_root: params.pmRoot,
     cwd: params.cwd,
@@ -1083,8 +1084,10 @@ async function applyInitAgentGuidance(params: {
   if (agentGuidanceResult.settings_changed) {
     // A repeated call may note what it found. Where the tracker asks for an author, it does so only for a known one.
     const { author_default: fallback, mutation_guard: guard } = params.settings;
-    if (guard.require_attributed_author && resolveAuthorIdentity(undefined, fallback).author.toLowerCase() === "unknown") params.warnings.push("agent_guidance:not_recorded:author_required");
-    else await writeSettings(params.pmRoot, params.settings, undefined, initSettingsWriteOptions(params.pmRoot));
+    if (guard.require_attributed_author && resolveAuthorIdentity(undefined, fallback).author.toLowerCase() === "unknown") {
+      params.settings.agent_guidance = recorded;
+      params.warnings.push("agent_guidance:not_recorded:author_required");
+    } else await writeSettings(params.pmRoot, params.settings, undefined, initSettingsWriteOptions(params.pmRoot));
   }
   return {
     ...agentGuidanceResult.summary,

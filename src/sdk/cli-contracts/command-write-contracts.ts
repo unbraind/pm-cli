@@ -12,7 +12,7 @@
  */
 import { defaultConfigScope } from "../../core/config/positional-value.js";
 import type { CommandInvocation } from "./command-invocation.js";
-import { GRAPH_SUBCOMMAND_VALUES, MERGE_SUBCOMMAND_VALUES } from "./enum-contracts.js";
+import { MERGE_SUBCOMMAND_VALUES } from "./enum-contracts.js";
 import { PACKAGE_OWNED_COMMANDS, resolveSubcommandFlagContractsForCommand } from "./flag-contracts.js";
 import { PM_POSITIONAL_ACTION_CONTRACTS } from "./grammar-contracts.js";
 
@@ -271,10 +271,10 @@ const linkedTests: WriteRule = (input) => {
   return has(input, "--background", "--measure", "--run") ? TEST_RESULTS : NOTHING;
 };
 
-/** What `pm graph` writes: a baseline of an analysis it knows. */
+/** What `pm graph` writes: the baseline of an audit. Every other analysis refuses the option. */
 const graph: WriteRule = (input) => {
   if (!has(input, "--save-baseline")) return NOTHING;
-  return input.operands.length === 0 || GRAPH_SUBCOMMAND_VALUES.some((action) => action === actionOf(input)) ? TRACKER : UNKNOWN_ACTION;
+  return actionOf(input) === "audit" ? TRACKER : UNKNOWN_ACTION;
 };
 
 /** Every declared command by its stable name; the longest name that fits an invocation decides. */

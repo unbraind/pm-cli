@@ -519,6 +519,8 @@ export async function runProfileApply(
   }
 
   const dryRun = options.dryRun === true;
+  // The preview answers as the run would, which reads the settings afresh once it holds the locks.
+  clearSettingsReadCache(pmRoot);
   const settings = await readSettings(pmRoot);
   const schema = normalizeRuntimeSchemaSettings(settings.schema);
 

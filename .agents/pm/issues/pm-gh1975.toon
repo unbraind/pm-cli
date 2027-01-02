@@ -6,7 +6,7 @@ status: closed
 priority: 3
 tags[4]: "area:storage","gh:1975",performance,sdk
 created_at: "2027-01-02T10:33:22.158Z"
-updated_at: "2027-01-02T11:32:58.546Z"
+updated_at: "2027-01-02T12:09:05.429Z"
 closed_at: "2027-01-02T11:23:34.710Z"
 completed_at: "2027-01-02T11:23:34.710Z"
 author: "harness:claude-code"
@@ -19,7 +19,7 @@ severity: low
 repro_steps: "List a tracker with an installed package that registers a type, then call scanStorageIntegrity with resolveItemTypeRegistry(settings).type_to_folder"
 resolution: "item_files_decoded is 0 right after a listing with the same types, schema and extension fields, and the number of files with other ones."
 expected_result: A caller sees that its types are not those of the listing.
-actual_result: "Every file was decoded again, and neither the result nor the documentation said so."
+actual_result: "item_files_decoded is 0 after a listing with the same types, schema and fields, and the number of files with other ones."
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-gh1969,related,"2027-01-02T10:33:22.158Z","harness:claude-code","cli:create:dep",detected
 files[2]{path,scope}:

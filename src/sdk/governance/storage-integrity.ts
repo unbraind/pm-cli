@@ -478,9 +478,10 @@ async function scanConfigFiles(pmRoot: string): Promise<{
  * That holds only for the types, the schema and the extension fields of the
  * listing. With installed packages these are
  * `resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).type_to_folder`
- * and `collectRegisteredItemFieldNames(getActiveExtensionRegistrations())`. Any
- * other ones give the same findings and decode every file again, which
- * `item_files_decoded` shows (pm-gh1975).
+ * and `collectRegisteredItemFieldNames(getActiveExtensionRegistrations())`. With
+ * other ones every file is decoded again, which `item_files_decoded` shows
+ * (pm-gh1975), and a schema that rejects unknown fields can find files
+ * unreadable that the listing reads.
  */
 export async function scanStorageIntegrity(
   pmRoot: string,
