@@ -153,6 +153,7 @@ const POSITIONAL_MUTATION_VERBS = new Set([
   "add-status",
   "add-type",
   "apply",
+  "apply-preset",
   "compact",
   "create",
   "deactivate",
@@ -165,6 +166,10 @@ const POSITIONAL_MUTATION_VERBS = new Set([
   "install",
   "materialize",
   "migrate",
+  "policy-approve",
+  "policy-mode",
+  "policy-put",
+  "policy-remove",
   "redact",
   "remove",
   "remove-field",
@@ -240,7 +245,7 @@ function isMutationInvocation(
   ) {
     return true;
   }
-  // The operands of a schema subcommand are names, and a field can be named like a verb.
+  // The operands of a schema subcommand are names, and a field or a policy can be named like a verb.
   const verbs = normalizedCommand === "schema" ? commandArgs.slice(0, 1) : commandArgs;
   return verbs.some((argument) =>
     POSITIONAL_MUTATION_VERBS.has(argument.trim().toLowerCase()),

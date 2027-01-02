@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { collectMandatoryMigrationBlockers, decideWriteGate, enforceMandatoryMigrationWriteGate, enforceSchemaMigrationInput, resolveMigrationId, resolveNormalizedMigrationStatus, enforceMutationGuardPreflight } from "../../../src/cli/migration-gates.js";
 import { PmCliError } from "../../../src/core/shared/errors.js";
 import { readFile, writeFile } from "node:fs/promises";
+import { resolveCommandWriteTargets } from "../../../src/sdk/cli-contracts/command-write-contracts.js";
+import { SCHEMA_SUBCOMMANDS } from "../../../src/sdk/schema.js";
 import { withTempPmPath } from "../../helpers/withTempPmPath.js";
 
 describe("enforceSchemaMigrationInput", () => {
@@ -216,9 +218,17 @@ describe("mutations that need an author", () => {
       const settingsFile = path.join(context.pmPath, "settings.json");
       const settings = JSON.parse(await readFile(settingsFile, "utf8")) as { mutation_guard?: object };
       await writeFile(settingsFile, JSON.stringify({ ...settings, mutation_guard: { ...settings.mutation_guard, require_attributed_author: true } }));
-      const guard = (...args: string[]): Promise<void> => enforceMutationGuardPreflight("schema", args, {}, { author: "unknown", json: true }, context.pmPath);
-      for (const field of ["add-fields", "add-field", "update"]) await expect(guard("show-field", field), field).resolves.toBeUndefined();
-      for (const subcommand of ["add-fields", "add-field"]) await expect(guard(subcommand, "team"), subcommand).rejects.toMatchObject({ context: { code: "mutation_author_required" } });
+      const guard = (...args: string[]): Promise<void> => enforceMutationGuardPreflight("schema", args, { to: "target" }, { author: "unknown", json: true }, context.pmPath);
+      // A subcommand that the contracts say writes needs one, and no other does.
+      for (const subcommand of SCHEMA_SUBCOMMANDS) {
+        const isRead = resolveCommandWriteTargets({ operation: "schema", operands: [subcommand], options: new Map() })?.length === 0;
+        for (const operand of ["team", "add-fields", "update"]) {
+          const call = guard(subcommand, operand);
+          if (isRead) await expect(call, `${subcommand} ${operand}`).resolves.toBeUndefined();
+          else await expect(call, `${subcommand} ${operand}`).rejects.toMatchObject({ context: { code: "mutation_author_required" } });
+        }
+      }
+      await expect(guard()).resolves.toBeUndefined();
     });
   });
 });

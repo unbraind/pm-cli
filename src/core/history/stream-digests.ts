@@ -93,7 +93,8 @@ export class HistoryStreamDigests {
       known.isLoaded = true;
       // The file describes the whole tracker, however few of its streams this read is about, and its size is judged by that.
       const allStreams = isSelection ? await fs.readdir(path.join(pmRoot, "history")).catch(() => []) : [];
-      const { streams } = await new StreamRecordsFile(pmRoot, DIGESTS_FORMAT).read(Math.max(streamCount, allStreams.length));
+      const allCount = allStreams.filter((name) => name.endsWith(".jsonl")).length;
+      const { streams } = await new StreamRecordsFile(pmRoot, DIGESTS_FORMAT).read(Math.max(streamCount, allCount));
       // What this process hashed itself is newer.
       for (const [stream, digest] of streams) if (!known.streams.has(stream)) known.streams.set(stream, digest);
     }

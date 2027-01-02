@@ -267,7 +267,7 @@ async function findRequestedItem(requested: string, run: VerificationRun): Promi
   let ids = listStorageIdCandidates(requested, idPrefix).filter(isSingleFileItemId);
   const found = await lookUp().catch((error: unknown) => {
     id = ambiguousIdOf(error, id);
-    ids = [id];
+    ids = [id].filter(isSingleFileItemId);
     return null;
   });
   if (found !== null) return found;
