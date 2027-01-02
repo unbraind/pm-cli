@@ -1,0 +1,55 @@
+id: pm-gh1973
+title: "SDK: locateItem follows an id with ../ out of the tracker"
+description: "GH-1973. locateItem puts the id into a path without a check, so an id such as ../../../../b/.agents/pm/tasks/b-one returns an item of another tracker and readLocatedItem reads it. The commands and PmClient refuse such an id later, at the history or the lock. A package that calls locateItem with an id from an imported file is led out of its tracker. Found by a test of pm-csv."
+type: Issue
+status: closed
+priority: 1
+tags[4]: "area:sdk","gh:1973",security,tracker-selection
+created_at: "2027-01-02T03:11:03.257Z"
+updated_at: "2027-01-02T03:32:17.694Z"
+closed_at: "2027-01-02T03:32:16.958Z"
+completed_at: "2027-01-02T03:32:16.958Z"
+author: "harness:claude-code"
+estimated_minutes: 90
+acceptance_criteria: "locateItem and locateExactItem return null for an id with a path separator, for every type folder and format, and read no file outside the tracker; an id that is a single file name is found as before; every other export that looks an item up by id goes through the same check; get, update and the item batch keep refusing such an id, and an import of it writes nothing"
+parent: pm-9rxu
+risk: low
+confidence: high
+severity: high
+repro_steps: "With trackers /work/a and /work/b: await locateItem('/work/a/.agents/pm', '../../../../b/.agents/pm/tasks/b-one', prefix, format)"
+resolution: "locateItem and locateExactItem answer null for an id with a slash or a backslash, so an id from an imported file cannot lead a package out of its tracker"
+expected_result: "null"
+actual_result: "null for ids that lead to another tracker, to a folder below the type folder and to another folder of the tracker, with both separators; get, update and the item batch refuse them, and an import of five such ids wrote no file"
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-rjh9,related,"2027-01-02T03:11:03.257Z","harness:claude-code","cli:create:dep",detected
+learnings[1]{created_at,author,text}:
+  "2027-01-02T03:19:32.152Z","harness:claude-code","An id becomes a path in one function, locateStorageId, so the check belongs there and not in each caller. It answers null instead of throwing, because packages also look up references that are no items, such as links. The two bundled imports were tried with five ids that lead out of the tracker: commitImportedItem refuses at the history path before it writes."
+files[1]{path,scope}:
+  src/core/store/item-store.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/run-tests.mjs test -- tests/unit/core/store/tracker-read-scope.spec.ts,project,300,"harness:claude-code","2027-01-02T03:19:30.673Z",local_mutation,fix/ids-stay-in-tracker-author-gate
+test_runs[1]:
+  - run_id: test-local-mydusuer-bgo5zx
+    kind: test
+    status: passed
+    started_at: "2027-01-02T03:19:42.823Z"
+    finished_at: "2027-01-02T03:20:04.083Z"
+    recorded_at: "2027-01-02T03:20:04.083Z"
+    passed: 1
+    failed: 0
+    skipped: 0
+    linked_tests: 1
+    executions[1]{command,requested_pm_context_mode,pm_context_mode,workspace_context_mode,trust_reason}:
+      node scripts/run-tests.mjs test -- tests/unit/core/store/tracker-read-scope.spec.ts,schema,schema,source,local_source_ref
+docs[1]{path,scope}:
+  docs/SDK_CONTEXT_TRUTH_CONTRACTS.md,project
+close_reason: An id with a path separator names no item
+escape_class: production_defect
+gate_evidence:
+  disposition: gate_added
+  owner: pm-gh1973
+  gate_id: locate-item-path-separator
+  negative_control: Without the check locateItem returns the item of the other tracker for ../../../other/.agents/pm/tasks/pm-outside
+  local_checks[1]: node scripts/run-tests.mjs test -- tests/unit/core/store/tracker-read-scope.spec.ts
+  hosted_checks[1]: Gates (coverage)
+body: ""

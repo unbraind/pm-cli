@@ -563,8 +563,8 @@ async function readItemSnapshot(
   // spelling in between cannot pair one file's document with another file's id.
   const lookedUpFile = await locateItemFile(pmRoot, id);
   const lookedUp = lookedUpFile?.id;
-  // The store's lookup also answers an operand with directory parts; a batch target is one item file name, whose
-  // history and markers live beside it, so such an operand is refused before any read.
+  // The store's lookup also answers an id that is a file name on some systems only, such as `ref:v1`; a batch target
+  // has a history and markers of its name, so such an operand is refused before any read.
   if (lookedUp !== undefined && !isSingleFileItemId(lookedUp)) throw new PmCliError("Invalid item id: expected a single filename.", EXIT_CODE.USAGE);
   try {
     if (lookedUp === undefined) {

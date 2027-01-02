@@ -42,6 +42,12 @@ Defaults preserve author compatibility while providing secret advice:
 | `mutation_guard.secret_guard`              | `advise` | `off`, stderr/structured `advise`, or pre-write `block`. |
 | `mutation_guard.stale_in_progress_hours`   | `72`     | Inactivity threshold for stale work: `pm health` advisories, `pm context` idle counts, and `pm claim --takeover-stale`. |
 
+Whether a call changes something follows from its write contract, not from one
+flag. `pm comments <id> "text"`, `--text`, `--stdin` and `--file` need an author
+as `--add` does, and so do `--add-glob` and `--migrate` of files and docs. Reading
+needs none, also for an item whose id reads like a verb
+([pm-author-gate-positional-text](../.agents/pm/issues/pm-author-gate-positional-text.toon)).
+
 One activity clock serves every stale-work consumer: the newer of an item's
 `updated_at` and its latest substantive history entry. Ordinary mutations
 advance both; `pm restore` writes the historical document, with its older

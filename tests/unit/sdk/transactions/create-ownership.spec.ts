@@ -2643,7 +2643,14 @@ describe("batch target ids (GH-1827)", () => {
       await client.create({ id: "alpha", title: "Alpha", type: "Task" });
       const historyRead = await import("../../../../src/sdk/history-read.js");
       const reads = vi.spyOn(historyRead, "readHistoryEntries");
-      await expect(_testOnlyItemTransaction.readItemSnapshot(pmPath, "../tasks/pm-alpha")).rejects.toThrow("Invalid item id: expected a single filename.");
+      await expect(_testOnlyItemTransaction.readItemSnapshot(pmPath, "../tasks/pm-alpha")).rejects.toThrow("Invalid history item id: expected a single filename.");
+      // Only the lookup knows an item that an import on POSIX stored under a name no history can have.
+      if (process.platform !== "win32") {
+        const tasks = path.join(pmPath, "tasks");
+        await writeFile(path.join(tasks, "ref:v1.toon"), await readFile(path.join(tasks, "pm-alpha.toon"), "utf8"));
+        await expect(_testOnlyItemTransaction.readItemSnapshot(pmPath, "ref:v1")).rejects.toThrow("Invalid item id: expected a single filename.");
+        await rm(path.join(tasks, "ref:v1.toon"));
+      }
       expect(reads).not.toHaveBeenCalled();
       await expect(client.commitItemMutations({ transactionId: "traversal", mutations: [{ op: "update", id: "../tasks/pm-alpha", options: { title: "Moved" } }] })).rejects.toMatchObject({ exitCode: 2 });
       expect((await client.get("alpha")).item.title).toBe("Alpha");

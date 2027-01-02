@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- A comment given as plain text is stored without the attributed author the tracker asks for ([pm-author-gate-positional-text](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-author-gate-positional-text.toon))
 - GH-1969: schema add-field and the storage scan read and decode every item file several times, 11 CPU seconds for each field ([pm-gh1969](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1969.toon))
 - GH-1967: every page of history events hashes the whole history, so one event costs as much as a thousand ([pm-gh1967](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1967.toon))
 - GH-1966: an output budget renders a large result again and again, so a read that takes 1.7 s takes 6.7 s ([pm-gh1966](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1966.toon))
@@ -23,6 +24,10 @@
 - A package command that returns an exit_code above 7 ends with exit 0 ([pm-declared-exit-codes](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-declared-exit-codes.toon))
 - GH-1958: extra positional arguments of an extension command reach its handler, and are refused only after it ran and failed ([pm-gh1958](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1958.toon))
 - GH-1957: an extension command handler that throws a plain Error runs twice on the command line ([pm-gh1957](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1957.toon))
+
+### Security
+
+- SDK: locateItem follows an id with ../ out of the tracker ([pm-gh1973](https://github.com/unbraind/pm-cli/blob/main/.agents/pm/issues/pm-gh1973.toon))
 
 ### Other
 
